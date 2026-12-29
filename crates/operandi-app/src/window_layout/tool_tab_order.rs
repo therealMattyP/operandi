@@ -33,9 +33,10 @@ fn order_args(rest: &str) -> Result<(ToolSet, String)> {
     ))
 }
 
-fn tab_names(tabs: &[Category]) -> String {
+/// The tabs' saved names, comma-separated (a user tab is `form:<id>`).
+fn tab_names(app: &Operandi, tabs: &[Category]) -> String {
     tabs.iter()
-        .map(|tab| tab.label())
+        .map(|&tab| app.tab_key(tab))
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -53,9 +54,19 @@ const MARK_WIDTH: f32 = 2.;
 
 /// The set's tabs in `order`'s order, then any `order` leaves out in their
 /// built-in order. Names `order` has that the set lacks are skipped.
+#[cfg(test)]
 pub(crate) fn arranged(built_in: &[Category], order: &[String]) -> Vec<Category> {
+    arranged_by(built_in, order, Category::named)
+}
+
+/// [`arranged`], with `named` reading the saved names (user tabs too).
+fn arranged_by(
+    built_in: &[Category],
+    order: &[String],
+    named: impl Fn(&str) -> Option<Category>,
+) -> Vec<Category> {
     let mut out = Vec::with_capacity(built_in.len());
-    for tab in order.iter().filter_map(|name| Category::named(name)) {
+    for tab in order.iter().filter_map(|name| named(name)) {
         if built_in.contains(&tab) && !out.contains(&tab) {
             out.push(tab);
         }
@@ -74,9 +85,18 @@ impl Operandi {
         self.ordered_tabs_for(self.layouts.tool_set)
     }
 
+    #[cfg(test)]
+    pub(crate) fn ordered_tabs_for_test(&self, set: ToolSet) -> Vec<Category> {
+        self.ordered_tabs_for(set)
+    }
+
     fn ordered_tabs_for(&self, set: ToolSet) -> Vec<Category> {
         let order = self.layouts.tab_order.get(set.label());
-        arranged(&set.tabs(), order.map_or(&[][..], Vec::as_slice))
+        arranged_by(
+            &self.set_tabs(set),
+            order.map_or(&[][..], Vec::as_slice),
+            |n| self.tab_named(n),
+        )
     }
 
     /// Move `tab` to `index` in the current set's order and keep it.
@@ -95,7 +115,7 @@ impl Operandi {
             &format!(
                 "{COMMAND} set:{} order:{}",
                 self.layouts.tool_set.label(),
-                operandi_core::command_record::quote(&tab_names(&order)),
+                operandi_core::command_record::quote(&tab_names(self, &order)),
             ),
         );
     }
@@ -113,23 +133,23 @@ impl Operandi {
 
     pub(crate) fn tab_order_query(&self, rest: &str) -> Option<String> {
         let (set, value) = order_args(rest).ok()?;
-        (value == "?").then(|| tab_names(&self.ordered_tabs_for(set)))
+        (value == "?").then(|| tab_names(self, &self.ordered_tabs_for(set)))
     }
 
     fn tab_order_line(&mut self, rest: &str) -> Result<String> {
         let (set, value) = order_args(rest)?;
         if value == "?" {
-            return Ok(tab_names(&self.ordered_tabs_for(set)));
+            return Ok(tab_names(self, &self.ordered_tabs_for(set)));
         }
         if value.eq_ignore_ascii_case("default") {
             self.layouts.tab_order.remove(set.label());
             self.write_layouts_state();
             return Ok(format!("{} tabs back in their built-in order", set.label()));
         }
-        let built_in = set.tabs();
+        let built_in = self.set_tabs(set);
         let order = value
             .split(',')
-            .map(Category::named)
+            .map(|name| self.tab_named(name))
             .collect::<Option<Vec<_>>>();
         let Some(order) = order.filter(|tabs| {
             tabs.len() == built_in.len() && built_in.iter().all(|tab| tabs.contains(tab))
@@ -137,7 +157,7 @@ impl Operandi {
             return Err(format!(
                 "List each {} tab once ({})",
                 set.label(),
-                tab_names(&built_in)
+                tab_names(self, &built_in)
             ));
         };
         self.save_tab_order(set, &order);
@@ -152,11 +172,11 @@ impl Operandi {
             .tab_order
             .remove(set.label())
             .unwrap_or_default();
-        let mut visible = order.iter().map(|tab| tab.label().to_owned());
+        let mut visible = order.iter().map(|&tab| self.tab_key(tab));
         let mut seen = Vec::new();
         let mut names = Vec::new();
         for name in previous {
-            if let Some(tab) = Category::named(&name).filter(|tab| order.contains(tab)) {
+            if let Some(tab) = self.tab_named(&name).filter(|tab| order.contains(tab)) {
                 if !seen.contains(&tab) {
                     seen.push(tab);
                     names.extend(visible.next());
@@ -169,7 +189,7 @@ impl Operandi {
         if !names
             .iter()
             .map(String::as_str)
-            .eq(set.tabs().iter().map(|tab| tab.label()))
+            .eq(self.set_tabs(set).iter().map(|&tab| self.tab_key(tab)))
         {
             self.layouts.tab_order.insert(set.label().to_owned(), names);
         }

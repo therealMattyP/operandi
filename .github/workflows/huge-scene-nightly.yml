@@ -1,13 +1,17 @@
 # The nightly huge-scene test (guardrails G3, Jason 2026-12-06;
 # docs/HUGE_SCENE_TEST.md): three made-up 20-million-triangle scenes
 # through import, first picture, orbit, select, hide, a point move, undo,
-# journal, save and close, on Jason's Windows box (the real graphics card)
-# and his Mac. A number over its limit fails the run, naming the action;
-# the report is the run's summary and an artifact.
+# journal, save and close, on Jason's Windows box (the real graphics card).
+# A number over its limit fails the run, naming the action; the report is
+# the run's summary and an artifact.
 #
-# Runs every night on main (Windows 3 AM Central, the Mac 5 AM, after the
-# Mac's own nightly), or by hand: Actions > Huge-scene nightly > Run
-# workflow, where "write limits" records this run's numbers plus 20% as
+# The Mac runs the same test from its own scheduler, with no GitHub runner
+# (scripts/huge-scene-nightly-install.sh): this repository is public, and a
+# runner on the Mac would let a pull request run code there (docs/CI.md).
+# Its job here sat queued every night until GitHub cancelled it.
+#
+# Runs every night on main (3 AM Central), or by hand: Actions >
+# Huge-scene nightly > Run workflow, where "write limits" records this run's numbers plus 20% as
 # that machine's limits and opens nothing: it uploads the new limits file
 # as an artifact to put in a pull request. Only on this repository and,
 # by hand, only for the maintainer (manfriday), so nobody else's code runs
@@ -16,17 +20,12 @@ name: Huge-scene nightly
 on:
   schedule:
     - cron: "0 9 * * *"
-    - cron: "0 11 * * *"
   workflow_dispatch:
     inputs:
       windows:
         description: "Run on the Windows box"
         type: boolean
         default: true
-      mac:
-        description: "Run on the Mac"
-        type: boolean
-        default: false
       scenes:
         description: "Scenes (a = one mesh, b = 2,000 parts, c = instances)"
         type: string
@@ -105,51 +104,5 @@ jobs:
         if: always()
         with:
           name: huge-scene-windows
-          path: ${{ runner.temp }}/huge-scene/*.*
-          retention-days: 30
-
-  mac:
-    name: Mac
-    if: >-
-      github.repository_owner == 'operandi3d' &&
-      ((github.event_name == 'schedule' && github.event.schedule == '0 11 * * *') ||
-       (github.event_name == 'workflow_dispatch' && inputs.mac && github.actor == 'manfriday'))
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 120
-    steps:
-      - name: Get main
-        env:
-          TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -eu
-          D="$HOME/Developer/Operandi-huge-scene"
-          [ -d "$D/.git" ] || git init -q "$D"
-          cd "$D"
-          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
-          git -c http.extraheader="$AUTH" fetch --quiet --depth 1 --force \
-            "https://github.com/$GITHUB_REPOSITORY" "$SHA"
-          git checkout --quiet --force FETCH_HEAD
-          git clean -ffdq
-          git log -1 --oneline
-      - name: Huge-scene test
-        env:
-          SCENES: ${{ inputs.scenes || 'a b c' }}
-          WRITE: ${{ inputs.write_limits && '--write-limits' || '' }}
-          REPEAT: ${{ inputs.repeat || '3' }}
-        run: |
-          cd "$HOME/Developer/Operandi-huge-scene"
-          OUT="$RUNNER_TEMP/huge-scene"
-          export OPERANDI_HUGE_OUT="$OUT"
-          export OPERANDI_HUGE_DIR="$HOME/Developer/Operandi-huge-scene/development/huge-scene/scenes"
-          status=0
-          scripts/huge-scene-test.sh --machine mac --scenes "$SCENES" --repeat "$REPEAT" $WRITE || status=$?
-          cat "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
-          cp crates/operandi-app/src/tools/huge_scene_limits.txt "$OUT/"
-          exit $status
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: huge-scene-mac
           path: ${{ runner.temp }}/huge-scene/*.*
           retention-days: 30

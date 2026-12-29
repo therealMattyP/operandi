@@ -69,6 +69,11 @@ pub(crate) struct SubdivisionCache {
     lean: std::cell::Cell<bool>,
     /// The meshes being edited (`plan`).
     kept: std::cell::RefCell<FxHashSet<u64>>,
+    /// Small meshes that move as a whole (a playing morph, skin or cloth),
+    /// which draw as patches from then on (`moves`).
+    moving: std::cell::RefCell<FxHashSet<u64>>,
+    /// The scene has a procedural layer (`plan`'s `patterned`).
+    patterned: std::cell::Cell<bool>,
     /// Smooth pieces per item, with the mesh and settings counted.
     pieces: std::cell::RefCell<FxHashMap<u64, (u64, SubdivisionSettings, u64)>>,
     /// Items whose evaluated surface was asked for since the last sweep,
@@ -92,8 +97,27 @@ pub(super) struct Made {
     net: Arc<operandi_core::subdivision::patches::PatchNet>,
 }
 /// The mesh an item's patches were asked for, the rule they were asked
-/// under, and the patches if it draws so.
-type PatchEntry = (Shared<Mesh>, PatchRule, Option<Arc<Made>>);
+/// under, and the patches if it draws so. The mesh is kept only with
+/// patches (a drag updates them from it); its `MeshSlot::content_id` is
+/// always kept, so a mesh the idle packer packed (huge-scene E3e) is
+/// known again without opening it, and an entry without patches doesn't
+/// hold its open copy alive.
+struct PatchEntry {
+    mesh: Option<Shared<Mesh>>,
+    content: usize,
+    rule: PatchRule,
+    made: Option<Arc<Made>>,
+}
+impl PatchEntry {
+    fn new(slot: &operandi_core::MeshSlot, rule: PatchRule, made: Option<Arc<Made>>) -> Self {
+        Self {
+            mesh: made.as_ref().map(|_| slot.shared().clone()),
+            content: slot.content_id(),
+            rule,
+            made,
+        }
+    }
+}
 
 /// What decides whether a mesh draws as patches, and which patches,
 /// besides the mesh itself.
@@ -107,7 +131,28 @@ struct PatchRule {
     /// Whether Catmull-Clark polygons draw as patches: in a big scene, for
     /// the meshes nobody is editing (`SubdivisionCache::patches`).
     polygonal: bool,
+    /// A small mesh that moves as a whole (`SubdivisionCache::moves`).
+    moving: bool,
 }
+impl PatchRule {
+    /// `mesh`'s patches under this rule.
+    fn build(
+        &self,
+        mesh: &Mesh,
+        settings: &SubdivisionSettings,
+    ) -> Option<(
+        operandi_core::subdivision::patches::PatchState,
+        operandi_core::subdivision::patches::PatchNet,
+    )> {
+        let (state, mut net) =
+            operandi_core::subdivision::patches::PatchState::for_settings(mesh, settings)?;
+        net.steady_wire = self.moving;
+        Some((state, net))
+    }
+}
+/// Set in `PatchRule::key` for a mesh that moves, whose patches differ from
+/// a resting one's (`PatchNet::steady_wire`) and so aren't shared with it.
+const MOVING_KEY: u32 = 1 << 24;
 
 /// The settings a mesh's patches depend on, as one number: the two
 /// display levels and the boundary rule.
@@ -222,6 +267,10 @@ impl SubdivisionCache {
     /// patches are built again whole when the mesh changes, where the
     /// stored surface (which an edited mesh has anyway, for picking)
     /// updates near the moved points.
+    ///
+    /// A small mesh of either kind draws so too once it moves as a whole
+    /// (`moves`), whose stored surface would be worked out again for each
+    /// frame.
     pub fn patches(
         &self,
         item: &Item,
@@ -233,18 +282,32 @@ impl SubdivisionCache {
             return None;
         }
         let settings = item.subdivision.clone().unwrap_or_default();
-        let rule = self.rule(item, &settings);
+        let mut rule = self.rule(item, &settings);
         let level = rule.key;
         let mut entries = self.patches.borrow_mut();
-        if let Some((mesh, r, made)) = entries.get_mut(&item.id)
+        if let Some(PatchEntry {
+            mesh,
+            content,
+            rule: r,
+            made,
+        }) = entries.get_mut(&item.id)
             && *r == rule
         {
+            if *content == item.mesh.content_id() {
+                return made.as_ref().map(|made| made.net.clone());
+            }
+            let Some(mesh) = mesh else {
+                // No patches: nothing to update near moved points.
+                return self.patches_anew(item, &settings, rule, &mut entries);
+            };
             if Shared::same(mesh, item.mesh.shared()) {
+                *content = item.mesh.content_id();
                 return made.as_ref().map(|made| made.net.clone());
             }
             // Only points moved (a drag): update the patches near them.
             if let Some(moved) = patches::moved(mesh, &item.mesh) {
                 *mesh = item.mesh.shared().clone();
+                *content = item.mesh.content_id();
                 let Some(made) = made else {
                     return None;
                 };
@@ -263,12 +326,29 @@ impl SubdivisionCache {
                 }
                 return Some(made.net.clone());
             }
+            // Its polygons changed: it is being modelled, not played.
+            if self.moving.borrow_mut().remove(&item.id) {
+                rule = self.rule(item, &settings);
+            }
         }
+        self.patches_anew(item, &settings, rule, &mut entries)
+    }
+
+    /// `patches` for a mesh it has nothing usable for: built (or shared)
+    /// and remembered.
+    fn patches_anew(
+        &self,
+        item: &Item,
+        settings: &SubdivisionSettings,
+        rule: PatchRule,
+        entries: &mut BTreeMap<u64, PatchEntry>,
+    ) -> Option<Arc<operandi_core::subdivision::patches::PatchNet>> {
+        let level = rule.key;
         let made = self
-            .wanted(item, &settings, &rule)
+            .wanted(item, settings, &rule)
             .then(|| {
                 self.shared_for(item, level).or_else(|| {
-                    let (state, net) = patches::PatchState::for_settings(&item.mesh, &settings)?;
+                    let (state, net) = rule.build(&item.mesh, settings)?;
                     self.patch_builds.set(self.patch_builds.get() + 1);
                     let made = Arc::new(Made {
                         mesh: item.mesh.shared().clone(),
@@ -281,7 +361,7 @@ impl SubdivisionCache {
             })
             .flatten();
         let net = made.as_ref().map(|made| made.net.clone());
-        entries.insert(item.id, (item.mesh.shared().clone(), rule, made));
+        entries.insert(item.id, PatchEntry::new(&item.mesh, rule, made));
         net
     }
     /// Builds, on worker threads, the patches `patches` would otherwise
@@ -296,7 +376,6 @@ impl SubdivisionCache {
         items: impl Iterator<Item = &'a Item>,
         until: Option<std::time::Instant>,
     ) {
-        use operandi_core::subdivision::patches;
         use rayon::prelude::*;
         let mut jobs = Vec::new();
         {
@@ -317,17 +396,18 @@ impl SubdivisionCache {
                 {
                     continue;
                 }
-                jobs.push((item.id, item.mesh.shared().clone(), settings, rule));
+                jobs.push((item.id, item.mesh.clone(), settings, rule));
             }
         }
         // A few at a time, so `until` is looked at between them.
         for some in jobs.chunks(2 * rayon::current_num_threads().max(1)) {
             let built: Vec<_> = some
                 .par_iter()
-                .map(|(_, mesh, settings, _)| patches::PatchState::for_settings(mesh, settings))
+                .map(|(_, slot, settings, rule)| rule.build(slot, settings))
                 .collect();
             let mut entries = self.patches.borrow_mut();
-            for ((id, mesh, _, rule), built) in some.iter().zip(built) {
+            for ((id, slot, _, rule), built) in some.iter().zip(built) {
+                let mesh = slot.shared();
                 let made = built.map(|(state, net)| {
                     self.patch_builds.set(self.patch_builds.get() + 1);
                     let made = Arc::new(Made {
@@ -338,7 +418,7 @@ impl SubdivisionCache {
                     self.share(mesh, rule.key, &made);
                     made
                 });
-                entries.insert(*id, (mesh.clone(), *rule, made));
+                entries.insert(*id, PatchEntry::new(slot, *rule, made));
             }
             if until.is_some_and(|t| std::time::Instant::now() >= t) {
                 break;
@@ -351,15 +431,54 @@ impl SubdivisionCache {
         // polygons' wire has no patch colour yet (SUBD_GPU_DESIGN.md), so
         // a mesh with some keeps the size rule.
         let lean = self.lean.get() && item.elements.locked.is_empty();
+        let moving = !self.lean.get() && self.moves(item, settings);
         PatchRule {
-            key: patch_key(settings),
+            key: patch_key(settings) | if moving { MOVING_KEY } else { 0 },
             min: if lean {
                 0
             } else {
                 crate::subd_gpu::min_pieces()
             },
             polygonal: lean && !self.kept.borrow().contains(&item.id),
+            moving,
         }
+    }
+    /// Whether `item` is a small mesh that moves as a whole: most of its
+    /// points have moved since its stored surface was made, so that would
+    /// be worked out and sent to the card again whole for every frame of a
+    /// playing morph or rig (a 17,000-point head: 150 to 210 ms a frame on
+    /// an M1 Max, about 34 as patches; 2026-12-28). It stays so while only
+    /// its points move, so its look can't change as playback stops.
+    ///
+    /// Only where patches look the same as the stored surface: not with
+    /// creases (whose shading a stored surface blurs), locked polygons'
+    /// wire or a procedural layer.
+    fn moves(&self, item: &Item, settings: &SubdivisionSettings) -> bool {
+        let known = self.moving.borrow().contains(&item.id);
+        let entries = self.entries.borrow();
+        let was = entries
+            .get(&item.id)
+            .filter(|(mesh, cached, _)| *cached == *settings && *mesh != item.mesh);
+        // (Asked first: a mesh with neither may be packed, and reading its
+        // creases would open it.)
+        if !known && was.is_none() {
+            return false;
+        }
+        if self.patterned.get()
+            || !item.elements.locked.is_empty()
+            || !item.mesh.attributes.creases.is_empty()
+        {
+            return false;
+        }
+        let most = |(mesh, _, _): &Entry| {
+            operandi_core::subdivision::patches::moved(mesh, &item.mesh)
+                .is_some_and(|moved| moved.len() * 2 > item.mesh.vertices.len())
+        };
+        if !known && was.is_some_and(most) {
+            self.moving.borrow_mut().insert(item.id);
+            return true;
+        }
+        known
     }
     /// Whether `item` draws as patches under `rule`. Smaller surfaces
     /// keep the stored path (subdivision::PATCH_MIN_PIECES) unless the
@@ -367,6 +486,7 @@ impl SubdivisionCache {
     fn wanted(&self, item: &Item, settings: &SubdivisionSettings, rule: &PatchRule) -> bool {
         use operandi_core::subdivision::patches;
         match patches::scheme(&item.mesh, settings) {
+            Some(_) if rule.moving => true,
             Some(patches::Scheme::Curved) => {
                 rule.min == 0
                     || operandi_core::subdivision::display_pieces(&item.mesh, settings) >= rule.min
@@ -521,6 +641,7 @@ impl SubdivisionCache {
         if stored {
             self.stored.set(Some(frame));
         }
+        self.patterned.set(patterned);
         let lean = self.big(shown, patterned);
         let kept: FxHashSet<u64> = kept.collect();
         let mut set = self.kept.borrow_mut();

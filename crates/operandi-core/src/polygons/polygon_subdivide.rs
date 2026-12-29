@@ -1867,8 +1867,8 @@ fn groups_valid(
         faces.windows(2).all(|w| value(w[0]) == value(w[1]))
     };
     let breaks = |faces: &[usize]| {
-        (options.material_hint && !same(faces, &|f| Some(mesh.faces[f].material.clone())))
-            || (options.part_hint && !same(faces, &|f| mesh.faces[f].part.clone()))
+        (options.material_hint && !same(faces, &|f| Some(mesh.faces[f].material.to_string())))
+            || (options.part_hint && !same(faces, &|f| mesh.faces[f].part.map(Into::into)))
             || (options.smoothing_group_hint
                 && !same(faces, &|f| {
                     mesh.attributes.smoothing_labels.get(f).cloned().flatten()
@@ -2112,7 +2112,7 @@ impl crate::Editor {
             .filter(|id| {
                 self.scene.items.iter().any(|i| {
                     i.id == *id
-                        && self.scene.shows(i)
+                        && self.scene.shows_to_edit(i)
                         && i.backdrop.is_none()
                         && (0..i.mesh.faces.len()).any(|f| !i.mesh.is_polyline(f))
                 })

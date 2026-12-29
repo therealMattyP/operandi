@@ -130,6 +130,7 @@ pub fn copy_tab(tab: Tab, from: &Settings, to: &mut Settings) {
             t.lights = f.lights;
             t.cameras = f.cameras;
             t.locators = f.locators;
+            t.onion_skins = f.onion_skins;
             t.meshes = f.meshes;
             t.grid = f.grid;
             t.backdrops = f.backdrops;
@@ -137,11 +138,18 @@ pub fn copy_tab(tab: Tab, from: &Settings, to: &mut Settings) {
             t.symmetry_plane = f.symmetry_plane;
             t.rollovers = f.rollovers;
             t.smoothing = f.smoothing;
+            t.displacements = f.displacements;
+            t.use_shader_tree = f.use_shader_tree;
+            t.use_texture = f.use_texture;
             t.grid_follows_work_plane = f.grid_follows_work_plane;
             t.work_plane = f.work_plane;
             t.faded_grid = f.faded_grid;
             t.grid_axes = f.grid_axes;
+            t.ground_axes = f.ground_axes;
+            t.plane_badge = f.plane_badge;
             t.texture_locators = f.texture_locators;
+            t.pivots = f.pivots;
+            t.centers = f.centers;
             t.scene_lighting = f.scene_lighting;
             t.selections = f.selections;
             t.selection_normals = f.selection_normals;
@@ -163,6 +171,8 @@ pub fn copy_tab(tab: Tab, from: &Settings, to: &mut Settings) {
             t.uv_seams = f.uv_seams;
             t.weights = f.weights;
             t.distortion = f.distortion;
+            t.checker = f.checker;
+            t.edge_weights = f.edge_weights;
             t.show_vertices = f.show_vertices;
             t.independent_point_size = f.independent_point_size;
             t.point_size = f.point_size;

@@ -4,6 +4,7 @@
 //! from naming the viewport area (docs/AREA_DEPENDENCIES.md).
 use crate::command_handlers::{Commands, on, on_words};
 use crate::*;
+use operandi_core::command_runtime::CommandState;
 
 /// Each work plane command line and what it runs.
 pub(crate) fn register(r: &mut Commands) {
@@ -13,6 +14,16 @@ pub(crate) fn register(r: &mut Commands) {
     on(r, &["operandi.workPlane.alignToView"], |a, _| {
         a.align_workplane_to_view()
     });
+    on_words(r, &["operandi.workPlane.alignToScreen"], |a, c| {
+        a.align_to_screen_command(c.rest.trim())
+    });
+    on(r, &["operandi.workPlane.tool"], |a, _| {
+        a.toggle_work_plane_tool()
+    });
+    r.answer("operandi.workPlane.tool", |a, _| {
+        CommandState::lit(a.work_plane_tool_on())
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
     on(r, &["operandi.workPlane.offsetToSurface"], |a, _| {
         a.offset_workplane_to_surface()
     });
@@ -27,6 +38,7 @@ pub(crate) fn register(r: &mut Commands) {
         r,
         &["operandi.workPlane.rotate"],
         |a, c| match axis_and_number(c.rest) {
+            None if c.rest.trim().is_empty() => a.open_rotate_work_plane(),
             Some((axis, degrees)) => a.rotate_workplane(axis, degrees),
             None => a.workplane_error("Usage: operandi.workPlane.rotate x|y|z <degrees>"),
         },
@@ -35,12 +47,15 @@ pub(crate) fn register(r: &mut Commands) {
         r,
         &["operandi.workPlane.offset"],
         |a, c| match axis_and_number(c.rest) {
+            None if c.rest.trim().is_empty() => a.open_offset_work_plane(),
             Some((axis, metres)) => a.offset_workplane(axis, metres),
             None => a.workplane_error("Usage: operandi.workPlane.offset x|y|z <metres>"),
         },
     );
     on_words(r, &["operandi.workPlane.edit"], |a, c| {
-        if let Some((center, degrees)) = edit_arguments(c.rest) {
+        if c.rest.trim().is_empty() {
+            a.open_edit_work_plane();
+        } else if let Some((center, degrees)) = edit_arguments(c.rest) {
             a.edit_workplane(center, degrees);
         } else {
             a.workplane_error(

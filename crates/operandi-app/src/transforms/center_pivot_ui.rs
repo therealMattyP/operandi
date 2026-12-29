@@ -28,6 +28,38 @@ impl Operandi {
         }
     }
 
+    /// The bare form of a one-shot move of centers or pivots. Lines with
+    /// words run through `headless_command`, with the same note.
+    pub(crate) fn move_center_or_pivot(&mut self, line: &str) {
+        let steps = self.editor.history.history_serial;
+        self.last_failure = None;
+        self.run_frame_edit_line(line);
+        if self.last_failure.is_none()
+            && let Some(note) = self.frame_move_note(line, steps)
+        {
+            self.status = note;
+        }
+    }
+
+    /// What a one-shot move of centers or pivots did since `steps`. Items
+    /// mode draws neither and the item stays where it is, so the status
+    /// line says it (Jason, 2026-12-24). None for any other line.
+    pub(crate) fn frame_move_note(&self, line: &str, steps: u64) -> Option<String> {
+        let part = match line.split_whitespace().next()? {
+            "operandi.center.toBounds" | "operandi.center.toPivot" => "Center",
+            "operandi.pivot.toBounds" => "Pivot",
+            _ => return None,
+        };
+        if self.editor.scene.selection.mode != Mode::Item {
+            return None;
+        }
+        Some(if self.editor.history.history_serial == steps {
+            format!("The {} is already there", part.to_lowercase())
+        } else {
+            format!("{part} moved; the item stays put. {part} mode shows where it is now")
+        })
+    }
+
     /// A click on Center or Pivot. Like Vertices, Edges and Polygons
     /// (`run_button_action`), a second click on the lit button turns the
     /// mode off and goes back to Items (#960).

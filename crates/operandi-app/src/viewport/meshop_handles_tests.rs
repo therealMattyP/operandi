@@ -151,6 +151,33 @@ fn an_ops_falloff_points_are_handles() {
     assert!(end[1].as_f64().unwrap() > -0.75, "End moved up: {end}");
 }
 
+#[test]
+fn weight_map_falloff_has_no_geometric_handles() {
+    let (mut a, linear) = falloff_step();
+    let (op, _) = a.selected_primitive_op().unwrap();
+    a.run_command_line("meshop.falloffAdd type:weightmap");
+    let weight_map = a
+        .editor
+        .scene
+        .items
+        .iter()
+        .find(|i| i.falloff.as_ref().is_some_and(|f| f.weight_map.is_some()))
+        .expect("a weight map falloff item")
+        .id;
+    let r = rect();
+    a.pick_op_falloff(op, weight_map);
+    assert!(a.meshop_handles(r).is_empty(), "weight map has no handles");
+    assert!(a.op_falloff(op).is_none(), "no geometric falloff to draw");
+
+    a.pick_op_falloff(op, linear);
+    let handles = a.meshop_handles(r);
+    assert_eq!(handles.len(), 8, "Linear handles return");
+    let q = a.camera.project(handles[0].0, r).unwrap().0;
+    assert!(a.meshop_handle_hit(q, r).is_some());
+    a.pick_op_falloff(op, weight_map);
+    assert!(a.meshop_handle_hit(q, r).is_none());
+}
+
 /// A Falloff step with a Radial falloff, centred at the origin with Size
 /// 1 on every axis.
 fn radial_op() -> (Operandi, operandi_core::mesh_stack_editor::OpRef, u64) {

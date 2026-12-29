@@ -13,7 +13,7 @@ const PICTURE: Vec2 = vec2(900., 600.);
 /// The 2-unit box (box_app), `W` its selected weight map with every point
 /// at `w`, "Texture" its only UV map (each polygon the unit square), and
 /// the view at `view`.
-fn cube(view: View, w: f64) -> Operandi {
+pub(crate) fn cube(view: View, w: f64) -> Operandi {
     let mut a = crate::tests::box_app();
     // No grid: it draws over the cube's lower half (depth-tested), and its
     // red X axis would count as tint.
@@ -92,9 +92,9 @@ fn scale_uvs(a: &mut Operandi, k: f64) -> usize {
 
 /// A view's picture as RGBA rows.
 #[derive(PartialEq)]
-struct Picture {
+pub(crate) struct Picture {
     size: [u32; 2],
-    rgba: Vec<u8>,
+    pub(crate) rgba: Vec<u8>,
 }
 impl Picture {
     fn pixel(&self, i: usize) -> [u8; 3] {
@@ -132,13 +132,13 @@ fn grey_green(p: [u8; 3]) -> bool {
 }
 
 /// `a` on a headless graphics device; `None` without one.
-fn on_gpu(mut a: Operandi) -> Option<Operandi> {
+pub(crate) fn on_gpu(mut a: Operandi) -> Option<Operandi> {
     let state = crate::performance_tests::headless_gpu()?;
     a.viewport_gpu = Some(gpu::ViewportGpu::new(state));
     Some(a)
 }
 /// The first view's picture after a few frames.
-fn draw(a: &mut Operandi) -> Picture {
+pub(crate) fn draw(a: &mut Operandi) -> Picture {
     let ctx = Context::default();
     theme::install(&ctx);
     for _ in 0..3 {

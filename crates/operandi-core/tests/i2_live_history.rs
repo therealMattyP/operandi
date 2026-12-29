@@ -167,6 +167,7 @@ fn completed_history_anchor_and_capacity() {
             };
             e.history.undo.push(std::sync::Arc::new(Checkpoint {
                 falloff: None,
+                tool_presets: None,
                 label: format!("H{}", n - index + 1),
                 before,
                 after,
@@ -337,14 +338,20 @@ fn routing_changed_noop_refusal_cone_metadata_and_other_owner() {
             "{id} request"
         );
         // A changed work plane is its own undo step now (Jason,
-        // 2026-12-06), one past the recorded case's cursor.
-        let added = usize::from(id == "workplane-changed");
+        // 2026-12-06), and so is a mode switch (2026-12-23): one past the
+        // recorded case's cursor.
+        let step = match id {
+            "workplane-changed" => Some("Work Plane"),
+            "mode-changed" => Some("Selection Mode: Vertices"),
+            _ => None,
+        };
+        let added = usize::from(step.is_some());
         assert_eq!(
             e.history.undo.len(),
             row["document_cursor"].as_u64().unwrap() as usize + added
         );
-        if added == 1 {
-            assert_eq!(e.history.undo.last().unwrap().label, "Work Plane");
+        if let Some(label) = step {
+            assert_eq!(e.history.undo.last().unwrap().label, label);
         }
         assert!(e.history.redo.is_empty());
         for (c, d) in e
@@ -1013,6 +1020,7 @@ mod frozen_traces {
                 let v = &a[n.as_str().unwrap()];
                 std::sync::Arc::new(Checkpoint {
                     falloff: None,
+                    tool_presets: None,
                     label: v["label"].as_str().unwrap().into(),
                     before: scene(v["before"]["graph"].as_str().unwrap()),
                     after: scene(v["after"]["graph"].as_str().unwrap()),
@@ -1275,6 +1283,7 @@ fn malformed_101_completed_entries_refuse_without_eviction_or_partial_begin() {
     arm(&mut e, 0.);
     let c = Checkpoint {
         falloff: None,
+        tool_presets: None,
         label: "Malformed completed input".into(),
         before: e.scene.clone(),
         after: e.scene.clone(),

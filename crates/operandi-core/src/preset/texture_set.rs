@@ -333,227 +333,32 @@ impl TextureSet {
         choice: ResolutionChoice,
         size_of: &dyn Fn(&Path) -> Option<(u32, u32)>,
     ) -> Result<(Preset, Vec<String>)> {
-        let mut scene = Scene {
-            shader_tree: ShaderTree {
-                node_views: Default::default(),
-                nodes: Vec::new(),
-                next_id: 1,
-                outputs: Default::default(),
-                node_graphs: Default::default(),
+        let mut layers = SetLayers {
+            set: &self.name,
+            size_of,
+            scene: Scene {
+                shader_tree: ShaderTree::of_nodes(Vec::new(), 1).into(),
+                ..Scene::default()
             },
-            ..Scene::default()
-        };
-        let mut notes = Vec::new();
-        let mut later_notes: Vec<String> = Vec::new();
-        let group = node(1, None, &self.name, NodeKind::Group(GroupMask::default()));
-        let mut nodes = vec![group];
-        let mut next = 2;
-        let mut layer = |nodes: &mut Vec<Node>,
-                         scene: &mut Scene,
-                         map: &MapFile,
-                         effect: TextureEffect,
-                         settings: ImageSettings,
-                         blend: BlendMode|
-         -> Result<()> {
-            let Some((w, h)) = size_of(&map.path) else {
-                notes.push(format!(
-                    "{} left out: the picture can't be read",
-                    file_name(&map.path)
-                ));
-                return Ok(());
-            };
-            let image = scene.image_for_path(&map.path.to_string_lossy(), w, h)?;
-            let mut kind = NewLayer::ImageMap.kind();
-            if let NodeKind::Texture(TextureLayer {
-                source, effect: e, ..
-            }) = &mut kind
-            {
-                *source = TextureSource::ImageMap {
-                    image: Some(image),
-                    settings: Box::new(settings),
-                };
-                *e = effect;
-            }
-            let mut n = node(
-                next,
-                Some(1),
-                &format!("{} {}", self.name, map.kind.label()),
-                kind,
-            );
-            n.layer = Layer {
-                blend,
-                ..Layer::default()
-            };
-            next += 1;
-            nodes.push(n);
-            Ok(())
+            nodes: vec![node(
+                1,
+                None,
+                &self.name,
+                NodeKind::Group(GroupMask::default()),
+            )],
+            next: 2,
+            notes: Vec::new(),
         };
         let picked = self.pick(choice);
-        // Top of the list first: the AO multiply sits above the colour it
-        // darkens [BQ-04].
-        let order = [
-            MapKind::AmbientOcclusion,
-            MapKind::BaseColor,
-            MapKind::Packed,
-            MapKind::Roughness,
-            MapKind::Gloss,
-            MapKind::Metallic,
-            MapKind::NormalGl,
-            MapKind::NormalDx,
-            MapKind::Normal,
-            MapKind::Height,
-            MapKind::Opacity,
-            MapKind::Emission,
-        ];
-        let has_color = picked.iter().any(|m| m.kind == MapKind::BaseColor);
-        // AO multiplies the base colour from the top (BQ-04, BMC-Q09).
-        if has_color {
-            for (map, settings) in ao_maps(&picked) {
-                layer(
-                    &mut nodes,
-                    &mut scene,
-                    map,
-                    TextureEffect::DiffuseColor,
-                    settings,
-                    BlendMode::Multiply,
-                )?;
-            }
-        }
-        for kind in order {
-            for map in picked.iter().filter(|m| m.kind == kind) {
-                let plain = ImageSettings::default;
-                match kind {
-                    // BQ-04 default: multiply onto base colour; with no
-                    // colour map there's nothing to darken.
-                    // Added above, from `ao_maps`.
-                    MapKind::AmbientOcclusion if has_color => {}
-                    MapKind::AmbientOcclusion => {
-                        later_notes.push("AO map left out: the set has no base colour".into())
-                    }
-                    MapKind::BaseColor => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::DiffuseColor,
-                        plain(),
-                        BlendMode::Normal,
-                    )?,
-                    MapKind::Packed => {
-                        // R = AO, G = roughness, B = metal. Separate maps
-                        // win: the packed one fills only what's missing
-                        // [chosen, PB1-Q07].
-                        let has = |k: MapKind| picked.iter().any(|m| m.kind == k);
-                        let channel = |swizzle| ImageSettings { swizzle, ..plain() };
-                        // Its AO (red) went on top, above the base colour.
-                        for (effect, swizzle, separate) in [
-                            (
-                                TextureEffect::Roughness,
-                                Swizzle::Green,
-                                has(MapKind::Roughness) || has(MapKind::Gloss),
-                            ),
-                            (
-                                TextureEffect::Metallic,
-                                Swizzle::Blue,
-                                has(MapKind::Metallic),
-                            ),
-                        ] {
-                            if separate {
-                                continue;
-                            }
-                            layer(
-                                &mut nodes,
-                                &mut scene,
-                                map,
-                                effect,
-                                channel(swizzle),
-                                BlendMode::Normal,
-                            )?;
-                        }
-                    }
-                    MapKind::Roughness => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::Roughness,
-                        plain(),
-                        BlendMode::Normal,
-                    )?,
-                    MapKind::Gloss => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::Roughness,
-                        ImageSettings {
-                            invert_red: true,
-                            invert_green: true,
-                            invert_blue: true,
-                            ..plain()
-                        },
-                        BlendMode::Normal,
-                    )?,
-                    MapKind::Metallic => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::Metallic,
-                        plain(),
-                        BlendMode::Normal,
-                    )?,
-                    MapKind::NormalGl | MapKind::Normal => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::Normal,
-                        plain(),
-                        BlendMode::Normal,
-                    )?,
-                    // CD-22: a DirectX normal has its green flipped.
-                    MapKind::NormalDx => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::Normal,
-                        ImageSettings {
-                            invert_green: true,
-                            ..plain()
-                        },
-                        BlendMode::Normal,
-                    )?,
-                    MapKind::Height => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::Displacement,
-                        plain(),
-                        BlendMode::Normal,
-                    )?,
-                    // Provisional (PB1-Q03): opacity drives Dissolve, white
-                    // = solid, so the picture is inverted.
-                    MapKind::Opacity => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::Dissolve,
-                        ImageSettings {
-                            invert_red: true,
-                            invert_green: true,
-                            invert_blue: true,
-                            ..plain()
-                        },
-                        BlendMode::Normal,
-                    )?,
-                    MapKind::Emission => layer(
-                        &mut nodes,
-                        &mut scene,
-                        map,
-                        TextureEffect::LuminousColor,
-                        plain(),
-                        BlendMode::Normal,
-                    )?,
-                }
-            }
-        }
-        notes.extend(later_notes);
+        let ao_left_out = layers.add_maps(&picked)?;
+        let SetLayers {
+            mut scene,
+            mut nodes,
+            next,
+            mut notes,
+            ..
+        } = layers;
+        notes.extend(ao_left_out);
         if nodes.len() == 1 {
             return Err(format!("None of {}'s pictures can be read", self.name));
         }
@@ -571,18 +376,11 @@ impl TextureSet {
             &format!("{} Material", self.name),
             material,
         ));
-        next += 1;
-        scene.shader_tree = ShaderTree {
-            node_views: Default::default(),
-            nodes,
-            next_id: next,
-            outputs: Default::default(),
-            node_graphs: Default::default(),
-        };
+        scene.shader_tree = ShaderTree::of_nodes(nodes, next + 1).into();
         // Each image layer gets its Texture Locator (UV Map), as a file
         // read from disk would.
         let mut next_item = scene.next_id;
-        scene.give_layers_locators(&mut next_item)?;
+        scene.give_layers_locators(&mut next_item, true)?;
         scene.next_id = scene.next_id.max(next_item);
         scene.validate()?;
         Ok((
@@ -596,6 +394,159 @@ impl TextureSet {
             },
             notes,
         ))
+    }
+}
+
+/// A texture set's material group while its image layers go in, top first.
+struct SetLayers<'a> {
+    set: &'a str,
+    size_of: &'a dyn Fn(&Path) -> Option<(u32, u32)>,
+    scene: Scene,
+    nodes: Vec<Node>,
+    next: u64,
+    notes: Vec<String>,
+}
+
+impl SetLayers<'_> {
+    /// Every picked map's layers, top of the list first. Answers the notes
+    /// on AO maps left out, which go after the others.
+    fn add_maps(&mut self, picked: &[&MapFile]) -> Result<Vec<String>> {
+        let has_color = picked.iter().any(|m| m.kind == MapKind::BaseColor);
+        // AO multiplies the base colour from the top (BQ-04, BMC-Q09).
+        if has_color {
+            for (map, settings) in ao_maps(picked) {
+                self.add(
+                    map,
+                    TextureEffect::DiffuseColor,
+                    settings,
+                    BlendMode::Multiply,
+                )?;
+            }
+        }
+        let mut ao_left_out = Vec::new();
+        for kind in LAYER_ORDER {
+            for map in picked.iter().filter(|m| m.kind == kind) {
+                // BQ-04 default: multiply onto base colour (added above, from
+                // `ao_maps`); with no colour map there's nothing to darken.
+                if kind == MapKind::AmbientOcclusion && !has_color {
+                    ao_left_out.push("AO map left out: the set has no base colour".into());
+                }
+                for (effect, settings) in map_layers(kind, picked) {
+                    self.add(map, effect, settings, BlendMode::Normal)?;
+                }
+            }
+        }
+        Ok(ao_left_out)
+    }
+
+    /// One image layer, or a note when its picture can't be read.
+    fn add(
+        &mut self,
+        map: &MapFile,
+        effect: TextureEffect,
+        settings: ImageSettings,
+        blend: BlendMode,
+    ) -> Result<()> {
+        let Some((w, h)) = (self.size_of)(&map.path) else {
+            self.notes.push(format!(
+                "{} left out: the picture can't be read",
+                file_name(&map.path)
+            ));
+            return Ok(());
+        };
+        let image = self
+            .scene
+            .image_for_path(&map.path.to_string_lossy(), w, h)?;
+        let mut kind = NewLayer::ImageMap.kind();
+        if let NodeKind::Texture(TextureLayer {
+            source, effect: e, ..
+        }) = &mut kind
+        {
+            *source = TextureSource::ImageMap {
+                image: Some(image),
+                settings: Box::new(settings),
+            };
+            *e = effect;
+        }
+        let mut n = node(
+            self.next,
+            Some(1),
+            &format!("{} {}", self.set, map.kind.label()),
+            kind,
+        );
+        n.layer = Layer {
+            blend,
+            ..Layer::default()
+        };
+        self.next += 1;
+        self.nodes.push(n);
+        Ok(())
+    }
+}
+
+/// Top of the list first: the AO multiply sits above the colour it
+/// darkens [BQ-04].
+const LAYER_ORDER: [MapKind; 12] = [
+    MapKind::AmbientOcclusion,
+    MapKind::BaseColor,
+    MapKind::Packed,
+    MapKind::Roughness,
+    MapKind::Gloss,
+    MapKind::Metallic,
+    MapKind::NormalGl,
+    MapKind::NormalDx,
+    MapKind::Normal,
+    MapKind::Height,
+    MapKind::Opacity,
+    MapKind::Emission,
+];
+
+/// What a map of `kind` drives, and how its picture is read. AO goes in
+/// separately, from [`ao_maps`].
+fn map_layers(kind: MapKind, picked: &[&MapFile]) -> Vec<(TextureEffect, ImageSettings)> {
+    let plain = ImageSettings::default;
+    let inverted = || ImageSettings {
+        invert_red: true,
+        invert_green: true,
+        invert_blue: true,
+        ..plain()
+    };
+    let one = |effect, settings| vec![(effect, settings)];
+    match kind {
+        MapKind::AmbientOcclusion => Vec::new(),
+        MapKind::BaseColor => one(TextureEffect::DiffuseColor, plain()),
+        MapKind::Packed => {
+            // R = AO, G = roughness, B = metal. Separate maps win: the
+            // packed one fills only what's missing [chosen, PB1-Q07]. Its
+            // AO (red) went on top, above the base colour.
+            let has = |k: MapKind| picked.iter().any(|m| m.kind == k);
+            let channel = |swizzle| ImageSettings { swizzle, ..plain() };
+            let mut out = Vec::new();
+            if !has(MapKind::Roughness) && !has(MapKind::Gloss) {
+                out.push((TextureEffect::Roughness, channel(Swizzle::Green)));
+            }
+            if !has(MapKind::Metallic) {
+                out.push((TextureEffect::Metallic, channel(Swizzle::Blue)));
+            }
+            out
+        }
+        MapKind::Roughness => one(TextureEffect::Roughness, plain()),
+        MapKind::Gloss => one(TextureEffect::Roughness, inverted()),
+        MapKind::Metallic => one(TextureEffect::Metallic, plain()),
+        MapKind::NormalGl | MapKind::Normal => one(TextureEffect::Normal, plain()),
+        // CD-22: a DirectX normal has its green flipped.
+        MapKind::NormalDx => one(
+            TextureEffect::Normal,
+            ImageSettings {
+                invert_green: true,
+                ..plain()
+            },
+        ),
+        MapKind::Height => one(TextureEffect::Displacement, plain()),
+        // Provisional (PB1-Q03): opacity drives Dissolve, white = solid, so
+        // the picture is inverted.
+        MapKind::Opacity => one(TextureEffect::Dissolve, inverted()),
+        MapKind::Emission => one(TextureEffect::LuminousColor, plain()),
     }
 }
 
@@ -641,7 +592,8 @@ impl TextureSet {
         let tree = &preset.scene.shader_tree;
         let Some(group) = tree
             .nodes
-            .first()
+            .iter()
+            .next()
             .filter(|n| matches!(n.kind, NodeKind::Group(_)))
         else {
             return Ok(Vec::new());
@@ -697,7 +649,7 @@ impl TextureSet {
             at += 1;
         }
         let mut next_item = scene.next_id;
-        scene.give_layers_locators(&mut next_item)?;
+        scene.give_layers_locators(&mut next_item, true)?;
         scene.next_id = scene.next_id.max(next_item);
         scene.validate()?;
         Ok(notes)

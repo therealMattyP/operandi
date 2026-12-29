@@ -49,15 +49,20 @@ pub(crate) fn scene(desc: SmokeDesc, frames: i32) -> SimSetup {
         bodies: Vec::new(),
         colliders: Vec::new(),
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: Vec::new(),
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: Vec::new(),
         cloths: Vec::new(),
         mpms: Vec::new(),
         smokes: vec![desc],
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     }
 }
 
@@ -142,7 +147,7 @@ fn dissipation_reduces_density() {
 }
 
 /// Steps a world directly, so the test sees its face velocities.
-pub(crate) fn step_world(setup: &SimSetup, frames: i32) -> (SmokeWorld, Vec<SmokeGrid>) {
+pub(crate) fn step_world(setup: &SimSetup, frames: i32) -> (SmokeWorld, Vec<Vec<SmokeGrid>>) {
     let setup = setup.clone().normalized();
     let world = SmokeWorld::new(&setup, &mut ShapeCache::default())
         .unwrap()
@@ -150,7 +155,13 @@ pub(crate) fn step_world(setup: &SimSetup, frames: i32) -> (SmokeWorld, Vec<Smok
     let state = still_state(&setup);
     let mut grids = world.start();
     for frame in 2..=frames {
-        world.step(&mut grids, &state, &state, frame);
+        world.step(
+            &mut grids,
+            &state,
+            &state,
+            frame,
+            &crate::abort::Abort::never(),
+        );
     }
     (world, grids)
 }
@@ -175,6 +186,11 @@ pub(crate) fn still_state(setup: &SimSetup) -> FrameState {
         cloths: Vec::new(),
         mpms: Vec::new(),
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        shapes: Vec::new(),
+        body_values: Default::default(),
+        constraint_values: Default::default(),
     }
 }
 
@@ -186,7 +202,7 @@ fn projected_velocity_is_divergence_free() {
     desc.closed_walls = [true, true, true, false, true, true];
     let setup = with_block(scene(desc, 8), [0.0, 0.55, 0.0]);
     let (world, grids) = step_world(&setup, 8);
-    let g = &grids[0];
+    let g = &grids[0][0];
     // The last step worked in a box around the smoke (smoke_window.rs),
     // which is all that is kept: its air is divergence-free.
     let d: Dims = g.window.dims(&world.runs[0].d);
@@ -237,6 +253,51 @@ fn smoke_flows_around_a_body_and_never_into_it() {
     assert!(beside > 0.0, "nothing beside the box");
 }
 
+/// The smoke right above the source after `frames`, under `plate` (a
+/// static collider over the source at y = 0.5, or none).
+fn smoke_above_source(plate: Option<ColliderShape>, frames: i32) -> f64 {
+    let mut setup = scene(domain(hot_source()), frames);
+    if let Some(shape) = plate {
+        setup
+            .bodies
+            .push(body(BLOCK, BodyKind::Static, [0.0, 0.5, 0.0]));
+        setup.colliders.push(collider(BodyId(BLOCK), shape));
+    }
+    let f = smoke(&run(setup, frames), frames);
+    f.voxels(SmokeChannel::Density)
+        .filter(|(v, _)| {
+            let p = f.voxel_centre(*v);
+            p[1] > 0.56 && p[0].abs() < 0.2 && p[2].abs() < 0.2
+        })
+        .map(|(_, d)| f64::from(d))
+        .sum()
+}
+
+/// #1922: a plate thinner than a voxel and a flat mesh (no inside at
+/// all) hold the smoke back like a thick body, instead of letting it
+/// rise through.
+#[test]
+fn thin_and_mesh_colliders_hold_smoke_back() {
+    const FRAMES: i32 = 12;
+    let open = smoke_above_source(None, FRAMES);
+    assert!(open > 0.0, "the plume reaches y = 0.56 without a plate");
+    let thin = ColliderShape::Box {
+        half_extents: [0.35, 0.005, 0.35],
+    };
+    let h = 0.35;
+    let mesh = ColliderShape::TriMesh {
+        points: vec![[-h, 0.0, -h], [h, 0.0, -h], [h, 0.0, h], [-h, 0.0, h]],
+        triangles: vec![[0, 1, 2], [0, 2, 3]],
+    };
+    for (name, plate) in [("thin box", thin), ("mesh", mesh)] {
+        let above = smoke_above_source(Some(plate), FRAMES);
+        assert!(
+            above < 0.05 * open,
+            "{name}: {above} of {open} got above the plate"
+        );
+    }
+}
+
 #[test]
 fn fuel_burns_above_ignition_into_flame_and_smoke() {
     let mut source = hot_source();
@@ -270,6 +331,7 @@ fn wind_pushes_the_plume_sideways() {
     // Wind along +X: the force frame's Y axis turned onto X.
     let half = std::f32::consts::FRAC_1_SQRT_2;
     setup.forces.push(ForceDesc {
+        by_value: None,
         id: ForceId(1),
         kind: ForceKind::Wind { speed: 3.0 },
         frame: Pose {
@@ -281,6 +343,7 @@ fn wind_pushes_the_plume_sideways() {
         falloff: None,
         bodies: None,
         track: None,
+        surface: None,
     });
     let windy = run(setup, 12);
     let still = centroid(&smoke(&calm, 12))[0];
@@ -304,8 +367,14 @@ fn bad_domains_are_refused() {
     assert!(refused(&|d| d.voxel_size = f32::NAN));
     assert!(refused(&|d| d.domain_max = d.domain_min));
     assert!(refused(&|d| d.domain_max[1] = -1.0));
-    // 300³ voxels is past the cap.
-    assert!(refused(&|d| d.voxel_size = 1.0 / 300.0));
+    // 2100³ voxels is past the cap; 300³ only when the boxes don't
+    // follow the smoke (CFL 0).
+    assert!(refused(&|d| d.voxel_size = 1.0 / 2100.0));
+    assert!(!refused(&|d| d.voxel_size = 1.0 / 300.0));
+    assert!(refused(&|d| {
+        d.voxel_size = 1.0 / 300.0;
+        d.cfl = 0.0;
+    }));
     assert!(refused(
         &|d| d.sources[0].shape = SmokeShape::Sphere { radius: 0.0 }
     ));
@@ -496,7 +565,7 @@ fn a_small_plume_in_a_big_domain_works_in_a_box_around_it() {
     let setup = small_fire_big_domain();
     let (world, grids) = step_world(&setup, 12);
     let d = world.runs[0].d;
-    let g = &grids[0];
+    let g = &grids[0][0];
     let window = g.window;
     assert!(
         window.cells() > 0 && window.cells() * 3 < d.cells(),
@@ -627,7 +696,8 @@ fn a_source_fades_in_over_one_voxel_at_its_edge() {
         &d,
         &shape,
         &crate::rapier_solver::rapier_pose(Pose::at([0.0; 3])),
-    );
+    )
+    .unwrap();
     let mut rim = 0;
     for &(c, w) in &cells {
         let [i, j, k] = d.ijk(c);
@@ -676,15 +746,96 @@ fn air_drawn_in_through_an_open_side_is_clean() {
         .pop()
         .unwrap()
     };
-    // Closed (or clamped): the edge's smoke comes back in.
-    let held = step(None);
+    // Closed: the edge's smoke comes back in.
+    let held = step(crate::smoke_advect::Ambient::open([true; 6]));
     assert!(held.iter().all(|&x| (x - 1.0).abs() < 1e-6));
     // Open: the air moved 2 voxels, so the first two columns' came from
     // outside and are clean; the rest still full.
-    let open = step(Some(crate::smoke_advect::Ambient::open([false; 6])));
+    let open = step(crate::smoke_advect::Ambient::open([false; 6]));
     for (c, &x) in open.iter().enumerate() {
         let [i, ..] = d.ijk(c);
         let want = if i < 2 { 0.0 } else { 1.0 };
         assert!((x - want).abs() < 1e-6, "{i}: {x}");
     }
+}
+
+/// The fastest air of frame `frame`, m/s.
+fn fastest(sim: &Simulation, frame: i32) -> f32 {
+    let f = smoke(sim, frame);
+    f.velocity.iter().flatten().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+#[test]
+fn a_domain_barely_bigger_than_its_source_stays_calm() {
+    // Air drawn in through the open sides used to carry the edge's own
+    // speed back in: in a small domain the flow fed itself and blew up
+    // after a few seconds.
+    let mut source = hot_source();
+    source.shape = SmokeShape::Sphere { radius: 0.25 };
+    source.frame = Pose::at([0.0, 0.3, 0.0]);
+    let mut desc = SmokeDesc::new(SmokeId(SMOKE), [-0.3, 0.0, -0.3], [0.3, 0.6, 0.3], 0.04);
+    desc.sources.push(source);
+    desc.closed_walls[2] = true;
+    desc.vorticity = 3.0;
+    desc.output_velocity = true;
+    let sim = run(scene(desc, 144), 144);
+    let early = fastest(&sim, 24);
+    let worst = (24..=144).map(|f| fastest(&sim, f)).fold(0.0, f32::max);
+    assert!(worst < 2.0 * early, "{early} m/s grew to {worst}");
+}
+
+/// Bodies that close in a pocket of air of more than one voxel while
+/// they move (fresh pieces of an explosion) leave a piece of the pressure
+/// system with no open side whose walls squeeze it: the solve stays
+/// finite, and the air in the box and in the pocket flows nowhere.
+#[test]
+fn air_shut_in_between_moving_bodies_stays_finite() {
+    let n = 12;
+    let d = Dims {
+        n: [n; 3],
+        dx: 1.0 / n as f32,
+        origin: [0.0; 3],
+    };
+    let faces = |a: usize| d.face_size(a).iter().product::<usize>();
+    let (mut u, mut v, mut w) = (noise(faces(0), 1), noise(faces(1), 2), noise(faces(2), 3));
+    // A 4×3×3 shell of solid round a 2×1×1 pocket at (5..7, 5, 5).
+    let pocket = |ijk: [usize; 3]| (5..7).contains(&ijk[0]) && ijk[1] == 5 && ijk[2] == 5;
+    let shell = |ijk: [usize; 3]| {
+        (4..8).contains(&ijk[0]) && (4..7).contains(&ijk[1]) && (4..7).contains(&ijk[2])
+    };
+    let solid: Vec<bool> = (0..d.cells())
+        .map(|c| shell(d.ijk(c)) && !pocket(d.ijk(c)))
+        .collect();
+    // The shell flies apart: each voxel moves away from the pocket.
+    let velocity: Vec<[f32; 3]> = (0..d.cells())
+        .map(|c| {
+            let [i, j, k] = d.ijk(c).map(|x| x as f32);
+            [i - 5.5, j - 5.0, k - 5.0].map(|x| 5.0 * x)
+        })
+        .collect();
+    let boundary = Boundary {
+        solid: &solid,
+        solid_velocity: &velocity,
+        closed: [false, false, true, false, false, false],
+        liquid: None,
+    };
+    project(&d, [&mut u, &mut v, &mut w], &boundary, 200, 1.0e-6, None);
+    for (name, f) in [("u", &u), ("v", &v), ("w", &w)] {
+        assert!(f.iter().all(|x| x.is_finite()), "{name} isn't finite");
+    }
+    let flow = outflow(&d, [&u, &v, &w], &solid);
+    // Outside the pocket nothing flows; inside, only the part the walls
+    // force (the pocket can't keep up with them, its mean goes).
+    let worst = (0..d.cells())
+        .filter(|&c| !solid[c] && !pocket(d.ijk(c)))
+        .fold(0.0f32, |m, c| m.max(flow[c].abs()));
+    assert!(worst < 1.0e-3, "{worst}");
+    let pocket_flow: Vec<f32> = (0..d.cells())
+        .filter(|&c| pocket(d.ijk(c)))
+        .map(|c| flow[c])
+        .collect();
+    assert!(
+        (pocket_flow[0] - pocket_flow[1]).abs() < 1.0e-3,
+        "{pocket_flow:?}"
+    );
 }

@@ -57,6 +57,11 @@ int oa_read(const char *path, void *context, OaNodeFn on_node, OaMeshFn on_mesh,
 int oa_write(const char *path, const OaNode *nodes, size_t node_count, const OaMesh *meshes,
              size_t count, char *error, size_t error_len);
 
+/* From now on a crash (a bad memory access, abort...) ends this process at
+ * once with `code`, without the system's crash window or report. Only for
+ * a helper process that does nothing but read one archive. */
+void oa_exit_on_crash(int code);
+
 #ifdef __cplusplus
 }
 #endif

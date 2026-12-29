@@ -21,6 +21,10 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 # .opsim chunk compression (BSD-3-Clause; the bundled zstd C library is
 # BSD-3-Clause / BSD-2-Clause).
 zstd = { version = "0.13", default-features = false }
+# The cache's spill file (spill.rs): a file without a name, which the
+# system removes even after a crash (MIT OR Apache-2.0; already used by
+# core, same version).
+tempfile = "3.27.0"
 # Material bodies step on every core (MIT OR Apache-2.0; already used by
 # core and the app, same version).
 rayon = "1.12"

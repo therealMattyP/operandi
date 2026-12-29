@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod nurbs;
 pub mod patches;
 mod smooth_uvs;
+mod view_levels;
 pub use smooth_uvs::{PatchUvGrids, patch_grids as patch_uv_grids};
 
 /// SDV-06 Boundary Rule.
@@ -50,6 +51,11 @@ pub struct SubdivisionSettings {
         skip_serializing_if = "is_default_patch_cells"
     )]
     pub patch_subdivisions: u32,
+    /// The view levels (subdivision, Catmull-Clark) to go back to after
+    /// the level keys switched both off (view_levels.rs). Not saved: a
+    /// reopened mesh that is off starts again from 0.
+    #[serde(skip)]
+    pub levels_before_off: Option<(u8, u8)>,
 }
 fn default_patch_cells() -> u32 {
     crate::patch_live::DEFAULT_CELLS
@@ -68,6 +74,7 @@ impl Default for SubdivisionSettings {
             uv_boundary_rule: BoundaryRule::Crease,
             linear_uvs: false,
             patch_subdivisions: crate::patch_live::DEFAULT_CELLS,
+            levels_before_off: None,
         }
     }
 }
@@ -215,6 +222,12 @@ pub fn drawn_triangles(mesh: &Mesh, settings: &SubdivisionSettings) -> u64 {
     drawn_count(mesh, settings, |n| n.saturating_sub(2), 2)
 }
 
+/// Polygons `mesh` is drawn with at `settings`' levels: each smoothed one
+/// counts the quads it refines into, each plain one itself.
+pub fn drawn_polygons(mesh: &Mesh, settings: &SubdivisionSettings) -> u64 {
+    drawn_count(mesh, settings, |_| 1, 1)
+}
+
 /// Sum over the drawn polygons: `plain(n)` for an n-sided polygon drawn as
 /// it is, `per_quad` for each quad a smooth one refines into.
 fn drawn_count(
@@ -347,6 +360,9 @@ struct Net {
     /// Per point: whether it keeps its place at every step (SUV-04/05: UV
     /// corners of a UV mesh, `smooth_uvs.rs`). Empty: none is pinned.
     pinned: Vec<bool>,
+    /// Per point: its corner sharpness (VW-04: 10 × vertex weight), 0 for
+    /// none. Empty: no point has one.
+    corner: Vec<f64>,
 }
 
 /// The cage edge a refined polygon side lies on, if any.
@@ -409,12 +425,24 @@ fn catmull_clark_step(net: &Net, rule: BoundaryRule, soften: bool) -> Net {
         pinned
     };
     Net {
+        corner: child_corners(&net.corner, points.len()),
         points,
         faces,
         sharp,
         sides,
         pinned,
     }
+}
+
+/// VW-04: each old point carries its corner sharpness s - 1 into the next
+/// step (never below 0); new edge and polygon points have none.
+fn child_corners(corner: &[f64], count: usize) -> Vec<f64> {
+    if corner.iter().all(|&s| s <= 1.0) {
+        return Vec::new();
+    }
+    let mut out: Vec<f64> = corner.iter().map(|&s| (s - 1.0).max(0.0)).collect();
+    out.resize(count, 0.0);
+    out
 }
 
 /// What one Catmull-Clark step works out before its quads are written.
@@ -494,20 +522,6 @@ fn step_points(net: &Net, rule: BoundaryRule, soften: bool) -> Stepped {
             smooth + (mid - smooth) * s
         };
     }
-    // Per point: adjacent face-point sum and count, edge-midpoint sum and
-    // count, and the first two boundary / sharp neighbours with counts.
-    #[derive(Clone, Copy, Default)]
-    struct Around {
-        faces: DVec3,
-        face_count: u32,
-        mids: DVec3,
-        edge_count: u32,
-        boundary: [DVec3; 2],
-        boundary_count: u32,
-        sharp: [DVec3; 2],
-        sharp_count: u32,
-        sharp_sum: f64,
-    }
     let mut around = vec![Around::default(); n_points];
     for (fi, f) in net.faces.iter().enumerate() {
         for &v in f {
@@ -540,42 +554,8 @@ fn step_points(net: &Net, rule: BoundaryRule, soften: bool) -> Stepped {
             }
         }
     }
-    for v in 0..n_points {
-        let p = net.points[v];
-        let a = around[v];
-        if a.edge_count == 0 {
-            points[v] = p;
-            continue;
-        }
-        if net.pinned.get(v).copied().unwrap_or(false) {
-            points[v] = p;
-            continue;
-        }
-        if a.boundary_count > 0 {
-            // SDV-06: a corner is a boundary point used by one polygon.
-            let corner = a.face_count == 1;
-            points[v] = if a.boundary_count == 2 && (!corner || rule != BoundaryRule::Crease) {
-                (a.boundary[0] + 6.0 * p + a.boundary[1]) / 8.0
-            } else {
-                p
-            };
-            continue;
-        }
-        let n = a.edge_count as f64;
-        let f = a.faces / a.face_count as f64;
-        let r = a.mids / n;
-        let smooth = (f + 2.0 * r + (n - 3.0) * p) / n;
-        let average = a.sharp_sum / a.sharp_count.max(1) as f64;
-        let rule_point = match a.sharp_count {
-            0 | 1 => None,
-            2 => Some((a.sharp[0] + 6.0 * p + a.sharp[1]) / 8.0),
-            _ => Some(p),
-        };
-        points[v] = match rule_point {
-            None => smooth,
-            Some(q) if average >= 1.0 => q,
-            Some(q) => smooth + (q - smooth) * average,
-        };
+    for (v, a) in around.iter().enumerate() {
+        points[v] = old_point_place(net, v, a, rule, soften);
     }
     // Polygon points.
     let face_base = n_points + edges.len();
@@ -587,6 +567,73 @@ fn step_points(net: &Net, rule: BoundaryRule, soften: bool) -> Stepped {
         corner_edge,
         edge_id,
         edge_uses: edge_faces.iter().map(|f| f.1).collect(),
+    }
+}
+
+/// Per point: adjacent face-point sum and count, edge-midpoint sum and
+/// count, and the first two boundary / sharp neighbours with counts.
+#[derive(Clone, Copy, Default)]
+struct Around {
+    faces: DVec3,
+    face_count: u32,
+    mids: DVec3,
+    edge_count: u32,
+    boundary: [DVec3; 2],
+    boundary_count: u32,
+    sharp: [DVec3; 2],
+    sharp_count: u32,
+    sharp_sum: f64,
+}
+
+/// An old point's new place in one Catmull-Clark step (SDV-05..07, VW-04),
+/// from what `step_points` gathered around it.
+fn old_point_place(net: &Net, v: usize, a: &Around, rule: BoundaryRule, soften: bool) -> DVec3 {
+    let p = net.points[v];
+    if a.edge_count == 0 {
+        return p;
+    }
+    if net.pinned.get(v).copied().unwrap_or(false) {
+        return p;
+    }
+    if a.boundary_count > 0 {
+        // SDV-06: a corner is a boundary point used by one polygon.
+        let corner = a.face_count == 1;
+        return if a.boundary_count == 2 && (!corner || rule != BoundaryRule::Crease) {
+            (a.boundary[0] + 6.0 * p + a.boundary[1]) / 8.0
+        } else {
+            p
+        };
+    }
+    let n = a.edge_count as f64;
+    let f = a.faces / a.face_count as f64;
+    let r = a.mids / n;
+    let smooth = (f + 2.0 * r + (n - 3.0) * p) / n;
+    let average = a.sharp_sum / a.sharp_count.max(1) as f64;
+    // VW-04 (Catmull-Clark only; VW-05: the Subdivision kind ignores
+    // it): a corner sharpness of 1 or more keeps the point in place;
+    // a fraction blends it with the PLAIN smooth point, edge weights
+    // ignored for this step. With 3+ weighted edges a fraction is
+    // left out until measured (VW-Q1, provisional).
+    let corner = if soften {
+        0.0
+    } else {
+        net.corner.get(v).copied().unwrap_or(0.0)
+    };
+    if corner >= 1.0 {
+        return p;
+    }
+    if corner > 0.0 && a.sharp_count < 3 {
+        return p * corner + smooth * (1.0 - corner);
+    }
+    let rule_point = match a.sharp_count {
+        0 | 1 => None,
+        2 => Some((a.sharp[0] + 6.0 * p + a.sharp[1]) / 8.0),
+        _ => Some(p),
+    };
+    match rule_point {
+        None => smooth,
+        Some(q) if average >= 1.0 => q,
+        Some(q) => smooth + (q - smooth) * average,
     }
 }
 
@@ -910,6 +957,7 @@ pub fn same_topology(a: &Mesh, b: &Mesh) -> bool {
         && a.faces.len() == b.faces.len()
         && a.attributes.representations == b.attributes.representations
         && a.attributes.creases == b.attributes.creases
+        && a.attributes.vertex_weights == b.attributes.vertex_weights
         && a.faces
             .iter()
             .zip(&b.faces)
@@ -950,6 +998,21 @@ fn changed_points(old: &Mesh, new: &Mesh) -> Option<Vec<usize>> {
         for &(a, b) in was.keys().chain(now.keys()) {
             if was.get(&(a, b)) != now.get(&(a, b)) {
                 changed.extend([a as usize, b as usize]);
+            }
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        changed.retain(|&v| v < new.vertices.len());
+    }
+    // VW-04: a reweighted corner changes the rules at that point only.
+    if old.attributes.vertex_weights != new.attributes.vertex_weights {
+        let (was, now) = (
+            &old.attributes.vertex_weights,
+            &new.attributes.vertex_weights,
+        );
+        for &v in was.keys().chain(now.keys()) {
+            if was.get(&v).map(|w| w.to_bits()) != now.get(&v).map(|w| w.to_bits()) {
+                changed.push(v as usize);
             }
         }
         changed.sort_unstable();
@@ -1115,7 +1178,7 @@ pub fn update_surface(
             Face {
                 vertices,
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: face.smooth,
                 part: None,
                 material_label: None,
@@ -1140,6 +1203,12 @@ pub fn update_surface(
                 weight: c.weight,
             })
         })
+        .collect();
+    sub.attributes.vertex_weights = new
+        .attributes
+        .vertex_weights
+        .iter()
+        .filter_map(|(&v, &w)| Some((in_region(v)?, w)))
         .collect();
     RESUBDIVIDED.set(RESUBDIVIDED.get() + order.len() as u64);
     let (sub_out, sub_sources, _) = self::surface(&sub, settings, false).ok()?;
@@ -1208,6 +1277,17 @@ fn local_net(mesh: &Mesh, source: &[usize]) -> Net {
                 .insert(edge_key(a, b), 10.0 * c.weight.clamp(-1.0, 1.0));
         }
     }
+    // VW-04: corner sharpness = 10 × vertex weight; negatives do nothing.
+    for (&v, &w) in &mesh.attributes.vertex_weights {
+        if w > 0.0
+            && let Some(&l) = local.get(&v)
+        {
+            if net.corner.is_empty() {
+                net.corner = vec![0.0; net.points.len()];
+            }
+            net.corner[l as usize] = 10.0 * w;
+        }
+    }
     net
 }
 
@@ -1238,10 +1318,10 @@ fn surface_with(
     let plain = |f: &Face| Face {
         vertices: f.vertices.clone(),
         uv: None,
-        material: f.material.clone(),
+        material: f.material,
         smooth: f.smooth,
-        part: f.part.clone(),
-        material_label: f.material_label.clone(),
+        part: f.part,
+        material_label: f.material_label,
     };
     let mut sources = Vec::new();
     let mut traced: Vec<Vec<Side>> = Vec::new();
@@ -1351,10 +1431,29 @@ fn surface_with(
             .filter(|c| kept.contains(&(c.a, c.b)))
             .cloned()
             .collect();
+        freeze_hard_edges(mesh, &traced, &mut out);
     }
     drop_unused(&mut out);
     out.uv_maps = uvs.into();
     Ok((out, sources, traced))
+}
+
+/// KC-64b: a hard edge stays hard through Freeze, as every small edge it
+/// became. `traced` names the cage edge under each side of `out`.
+fn freeze_hard_edges(mesh: &Mesh, traced: &[Vec<Side>], out: &mut Mesh) {
+    let Some(hard) = crate::hard_edge_map::hard_edges(mesh) else {
+        return;
+    };
+    let mut edges = BTreeSet::new();
+    for (face, sides) in out.faces.iter().zip(traced) {
+        let v = &face.vertices;
+        for (i, side) in sides.iter().enumerate() {
+            if side.is_some_and(|cage| hard.contains(&cage)) {
+                edges.insert(edge_key(v[i], v[(i + 1) % v.len()]));
+            }
+        }
+    }
+    crate::hard_edge_map::set_hard_edges(out, edges);
 }
 
 /// Append the UVs of one source polygon's refined polygons, in refinement
@@ -1531,6 +1630,11 @@ fn drop_unused(mesh: &mut Mesh) {
         (c.a, c.b) = (a.min(b), a.max(b));
     }
     mesh.attributes.creases.sort_by_key(|c| (c.a, c.b));
+    if let Some(hard) = crate::hard_edge_map::hard_edges(mesh) {
+        let moved = |&(a, b): &(u32, u32)| edge_key(remap[a as usize], remap[b as usize]);
+        let hard = hard.iter().map(moved).collect();
+        crate::hard_edge_map::set_hard_edges(mesh, hard);
+    }
 }
 
 /// SDV-12 Freeze: smooth polygons become plain Face quads at the display
@@ -1539,7 +1643,7 @@ fn drop_unused(mesh: &mut Mesh) {
 /// linear subdivision of each polygon's UVs with Linear UVs on (SUV-07,
 /// SDV-15). Weights on
 /// frozen edges and other corner attributes are dropped (EW-10); edges of
-/// Face polygons keep their weights.
+/// Face polygons keep their weights. Hard edges stay hard (KC-64b).
 pub fn freeze(mesh: &Mesh, settings: &SubdivisionSettings) -> Result<Mesh> {
     freeze_only(mesh, settings, None)
 }
@@ -1704,7 +1808,8 @@ impl crate::Editor {
         let items = if empty_selection {
             let Some(item) = self.scene.active().filter(|item| {
                 item.is_mesh()
-                    && self.scene.drawn_in_viewport(item.id, true)
+                    && (self.scene.drawn_in_viewport(item.id, true)
+                        || self.scene.shows_to_edit(item))
                     // SAFE-05: stack results are not editable cages.
                     && (item.mesh_stack.is_none() || self.base_edit == Some(item.id))
             }) else {
@@ -1721,7 +1826,7 @@ impl crate::Editor {
             vec![
                 self.scene
                     .active()
-                    .filter(|item| item.is_mesh() && self.scene.shows(item))
+                    .filter(|item| item.is_mesh() && self.scene.shows_to_edit(item))
                     .ok_or("Select a visible mesh to subdivide")?
                     .id,
             ]
@@ -1771,6 +1876,17 @@ impl crate::Editor {
 
     /// SDV-03: levels and rules for the active mesh, one undo step.
     pub(crate) fn set_subdivision(&mut self, settings: SubdivisionSettings) -> Result<()> {
+        let id = self.scene.active().ok_or("Select a mesh")?.id;
+        self.set_subdivision_of(id, settings, "Subdivision Settings")
+    }
+
+    /// Item `id`'s settings, one undo step called `label`.
+    fn set_subdivision_of(
+        &mut self,
+        id: u64,
+        mut settings: SubdivisionSettings,
+        label: &str,
+    ) -> Result<()> {
         self.subdivision_ready("changing subdivision")?;
         if settings.subdivision_level > HARD_MAX_LEVEL
             || settings.catmull_clark_level > HARD_MAX_LEVEL
@@ -1779,16 +1895,20 @@ impl crate::Editor {
         {
             return Err(format!("Subdivision levels go up to {HARD_MAX_LEVEL}"));
         }
-        let item = self.scene.active().ok_or("Select a mesh")?;
+        if settings.subdivision_level > 0 || settings.catmull_clark_level > 0 {
+            // Not off, so there is nothing to go back to.
+            settings.levels_before_off = None;
+        }
+        let item = self.scene.item(id).ok_or("Select a mesh")?;
         if item.subdivision.clone().unwrap_or_default() == settings {
             return Ok(());
         }
-        self.check_display_memory([(&*item.mesh, Some(&settings))], "Subdivision Settings")?;
+        self.check_display_memory([(&*item.mesh, Some(&settings))], label)?;
         let mut candidate = self.scene.clone();
-        candidate.active_mut().ok_or("Missing mesh")?.subdivision =
+        candidate.item_mut(id).ok_or("Missing mesh")?.subdivision =
             (settings != SubdivisionSettings::default()).then_some(settings);
         let before = std::mem::replace(&mut self.scene, candidate);
-        self.record("Subdivision Settings".into(), before);
+        self.record(label.into(), before);
         Ok(())
     }
 }

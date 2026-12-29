@@ -165,6 +165,10 @@ impl Editor {
             let id = surface.ok_or("Select the mesh a Surface emitter emits from")?;
             self.check_surface(id)?;
         }
+        if shape == EmitterShape::Crests {
+            let id = surface.ok_or("Select the sea a Water Crests emitter emits from")?;
+            self.check_surface(id)?;
+        }
         Ok(())
     }
 
@@ -180,6 +184,28 @@ impl Editor {
         }
     }
 
+    /// An Event System or the item an Element Values emitter emits from:
+    /// a Particles item, a cloth, a Material Body, a Whitewater, a rigid
+    /// body or a Dynamics Solver (the adapter says when it doesn't fit the
+    /// type).
+    fn check_event_source(&self, id: u64) -> Result<()> {
+        let fits = |i: &crate::Item| {
+            i.is_particles()
+                || i.cloth().is_some()
+                || i.continuum().is_some()
+                || i.whitewater().is_some()
+                || i.physics_body().is_some()
+                || i.dynamics_solver().is_some()
+        };
+        if self.scene.item(id).is_some_and(fits) {
+            Ok(())
+        } else {
+            Err(format!(
+                "Item {id} isn't a Particles item, cloth, Material Body, Whitewater, body or Dynamics Solver"
+            ))
+        }
+    }
+
     fn check_emitter_edit(&self, edit: &EmitterEdit) -> Result<()> {
         let particles = |id: u64| {
             if self.scene.item(id).is_some_and(|i| i.is_particles()) {
@@ -189,7 +215,8 @@ impl Editor {
             }
         };
         match edit {
-            EmitterEdit::System(Some(id)) | EmitterEdit::EventsFrom(Some(id)) => particles(*id),
+            EmitterEdit::System(Some(id)) => particles(*id),
+            EmitterEdit::EventsFrom(Some(id)) => self.check_event_source(*id),
             EmitterEdit::Surface(Some(id)) => self.check_surface(*id),
             EmitterEdit::Start(Some(a)) | EmitterEdit::End(Some(a))
                 if i32::try_from(*a).is_err() =>
@@ -323,18 +350,26 @@ fn attr(a: &Args) -> Result<&str> {
 
 /// `operandi.physics.particles.set attr:<name> value:<v>`'s edit.
 fn system_edit(a: &Args) -> Result<SystemEdit> {
-    Ok(match attr(a)? {
+    let name = attr(a)?;
+    if let Some(edit) = crate::physics_point_values::ColorEdit::from_command(name, a.get("value")) {
+        return edit.map(SystemEdit::Color);
+    }
+    Ok(match name {
         "solver" => SystemEdit::Solver(optional_id(a)?),
         "enable" => SystemEdit::Enabled(boolean(a)?),
         "radius" => SystemEdit::Radius(number(a)?),
         "mass" => SystemEdit::Mass(number(a)?),
         "drag" => SystemEdit::Drag(number(a)?),
+        "dragBySize" => SystemEdit::DragBySize(boolean(a)?),
         "gravityScale" => SystemEdit::GravityScale(number(a)?),
         "collide" => SystemEdit::Collide(boolean(a)?),
         "bounce" => SystemEdit::Bounce(number(a)?),
         "friction" => SystemEdit::Friction(number(a)?),
         "roll" => SystemEdit::Roll(boolean(a)?),
         "dieOnHit" => SystemEdit::DieOnHit(boolean(a)?),
+        "keepApart" => SystemEdit::KeepApart(boolean(a)?),
+        "pushBodies" => SystemEdit::PushBodies(boolean(a)?),
+        "displaySize" => SystemEdit::DisplaySize(number(a)?),
         "maxParticles" => SystemEdit::MaxParticles(whole_u32(a, "maxParticles")?),
         "prototypes" => SystemEdit::Prototypes(whole_u32(a, "prototypes")?),
         "seed" => SystemEdit::Seed(whole_u32(a, "seed")?),
@@ -342,7 +377,8 @@ fn system_edit(a: &Args) -> Result<SystemEdit> {
     })
 }
 
-const SHAPES: &str = "type is point, sphere, box, disc, surface, impacts, hits, deaths or breaks";
+const SHAPES: &str =
+    "type is point, sphere, box, disc, surface, impacts, hits, deaths, breaks or elements";
 
 fn shape_word(v: &str) -> Result<EmitterShape> {
     EmitterShape::from_word(v).ok_or_else(|| SHAPES.to_string())
@@ -357,7 +393,13 @@ fn emitter_edit(a: &Args) -> Result<EmitterEdit> {
         "size" => EmitterEdit::Extent(vector(a)?.to_array()),
         "surface" => EmitterEdit::Surface(optional_id(a)?),
         "eventSystem" => EmitterEdit::EventsFrom(optional_id(a)?),
+        "byValue" => EmitterEdit::ByValue(match text(a)?.trim() {
+            "" | "none" => None,
+            name => Some(name.to_string()),
+        }),
+        "inheritValues" => EmitterEdit::InheritValues(boolean(a)?),
         "minImpulse" => EmitterEdit::MinImpulse(number(a)?),
+        "crestFoam" => EmitterEdit::CrestFoam(number(a)?),
         "rate" => EmitterEdit::Rate(number(a)?),
         "burst" => EmitterEdit::Burst(whole_u32(a, "burst")?),
         "start" => EmitterEdit::Start(optional_frame(a)?),
@@ -372,6 +414,10 @@ fn emitter_edit(a: &Args) -> Result<EmitterEdit> {
         "sizeRandom" => EmitterEdit::SizeRandom(number(a)?),
         "spin" => EmitterEdit::Spin(number(a)?),
         "randomRotation" => EmitterEdit::RandomRotation(boolean(a)?),
+        "value" => {
+            let (name, v) = crate::physics_values::args(a)?;
+            EmitterEdit::Value(name, v)
+        }
         other => return Err(format!("Unknown emitter setting {other}")),
     })
 }
@@ -382,11 +428,13 @@ fn emitter_edit(a: &Args) -> Result<EmitterEdit> {
 fn place(e: &Editor, a: &Args, shape: EmitterShape) -> Result<(DVec3, Option<u64>)> {
     let surface = match id_arg(a, "surface")? {
         Some(id) => Some(id),
-        None if shape == EmitterShape::Surface => e.scene.picked_items().into_iter().find(|&id| {
-            e.scene
-                .item(id)
-                .is_some_and(|i| i.is_mesh() && !i.is_particles())
-        }),
+        None if matches!(shape, EmitterShape::Surface | EmitterShape::Crests) => {
+            e.scene.picked_items().into_iter().find(|&id| {
+                e.scene
+                    .item(id)
+                    .is_some_and(|i| i.is_mesh() && !i.is_particles())
+            })
+        }
         None => None,
     };
     if a.contains_key("position") {
@@ -490,12 +538,17 @@ pub fn query(e: &Editor) -> (Vec<Value>, Vec<Value>) {
                 "radius": s.radius,
                 "mass": s.mass,
                 "drag": s.drag,
+                "dragBySize": s.drag_by_size,
                 "gravityScale": s.gravity_scale,
                 "collide": s.collide,
                 "bounce": s.bounce,
                 "friction": s.friction,
                 "roll": s.roll,
                 "dieOnHit": s.die_on_hit,
+                "keepApart": s.keep_apart,
+                "pushBodies": s.push_bodies,
+                "displaySize": s.display_size,
+                "colorBy": s.color_by,
                 "maxParticles": s.max_particles,
                 "prototypes": s.prototypes,
                 "seed": s.seed,
@@ -519,7 +572,10 @@ pub fn query(e: &Editor) -> (Vec<Value>, Vec<Value>) {
                 "size": m.extent,
                 "surface": m.surface,
                 "eventSystem": m.events_from,
+                "byValue": m.by_value,
+                "inheritValues": m.inherit_values,
                 "minImpulse": m.min_impulse,
+                "crestFoam": m.crest_foam,
                 "rate": m.rate,
                 "burst": m.burst,
                 "start": m.start,
@@ -534,6 +590,7 @@ pub fn query(e: &Editor) -> (Vec<Value>, Vec<Value>) {
                 "sizeRandom": m.size_random,
                 "spin": m.spin,
                 "randomRotation": m.random_rotation,
+                "values": m.values,
             })
         })
         .collect();

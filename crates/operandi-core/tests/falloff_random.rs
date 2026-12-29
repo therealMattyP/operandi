@@ -8,9 +8,9 @@ fn face(vertices: Vec<u32>, part: Option<&str>) -> Face {
     Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
-        part: part.map(str::to_string),
+        part: part.map(Into::into),
         material_label: None,
     }
 }

@@ -95,7 +95,7 @@ fn seams_are_corner_local() {
     let mut m = Mesh::box_mesh(DVec3::ZERO, DVec3::splat(2.), 0).unwrap();
     for (i, f) in m.faces.iter_mut().enumerate() {
         f.uv = Some(vec![DVec2::splat(i as f64); 4]);
-        f.material = format!("material-{i}");
+        f.material = format!("material-{i}").into();
         f.smooth = i % 2 == 0;
     }
     let edited = m
@@ -391,11 +391,9 @@ fn m11_history_hidden_items_identity_and_scene_state() {
         assert_eq!(e.history.undo.len(), history);
     }
     e.dispatch(Command::Visibility(id)).unwrap();
-    assert!(
-        e.dispatch(Command::Activate(Tool::Move))
-            .unwrap_err()
-            .contains("Show Mesh")
-    );
+    // #2764: component tools work on a hidden mesh while it is selected.
+    e.dispatch(Command::Activate(Tool::Move)).unwrap();
+    e.dispatch(Command::Drop).unwrap();
     e.dispatch(Command::Mode(Mode::Item)).unwrap();
     e.dispatch(Command::Activate(Tool::Move)).unwrap();
     let mesh = e.scene.active().unwrap().mesh.clone();
@@ -596,6 +594,7 @@ fn par_combined_transform_replacement_cancel_attributes_and_native_roundtrip() {
     e.dispatch(Command::ActionContext(ActionContext::default()))
         .unwrap();
     e.dispatch(Command::Mode(Mode::Item)).unwrap();
+    let n = e.history.undo.len();
     e.scene.active_mut().unwrap().transform.zxy = true;
     let before = e.scene.clone();
     e.dispatch(Command::Activate(Tool::Transform)).unwrap();

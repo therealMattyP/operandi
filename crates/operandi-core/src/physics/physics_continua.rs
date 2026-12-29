@@ -11,8 +11,9 @@
 //! replaces the mesh with one point per material point, carrying the maps
 //! a Replicator reads, so a Replicator can put a pebble on every grain.
 //!
-//! The material moves inside a box (its domain), the mesh's bounds grown
-//! by Domain Margin unless the box is given; the box's sides are walls.
+//! With Grow the material moves freely and the solver follows it. Without,
+//! it moves inside a box (its domain), the mesh's bounds grown by Domain
+//! Margin unless the box is given; the box's sides are walls.
 //!
 //! Scene data only, like `physics_cloth.rs`. Every name, default and range
 //! here is Operandi's own and *provisional* (PHYS-Q20 in
@@ -21,10 +22,12 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
+use crate::physics_values::GivenValues;
 // The presets live in their own file; other crates reach them here.
 pub use crate::physics::physics_continua_presets::{
     CONTINUUM_PRESETS, ContinuumPreset, MaterialValues, continuum_preset,
 };
+pub use crate::physics_continua_melting::{ContinuumMelting, MeltingEdit};
 use crate::physics_items::PhysicsData;
 use crate::scene::{Item, Scene};
 
@@ -44,15 +47,19 @@ pub enum ContinuumKind {
     Slurry,
     /// A liquid on the FLIP solver: keeps its volume, splashes.
     Liquid,
+    /// A purely elastic solid (MPM): jelly, rubber, foam. It springs back
+    /// to its shape however far it is pushed and never gives for good.
+    Jelly,
 }
 
 impl ContinuumKind {
-    pub const ALL: [ContinuumKind; 5] = [
+    pub const ALL: [ContinuumKind; 6] = [
         ContinuumKind::Sand,
         ContinuumKind::Snow,
         ContinuumKind::Soil,
         ContinuumKind::Slurry,
         ContinuumKind::Liquid,
+        ContinuumKind::Jelly,
     ];
     pub fn word(self) -> &'static str {
         match self {
@@ -61,6 +68,7 @@ impl ContinuumKind {
             ContinuumKind::Soil => "soil",
             ContinuumKind::Slurry => "slurry",
             ContinuumKind::Liquid => "liquid",
+            ContinuumKind::Jelly => "jelly",
         }
     }
     pub fn label(self) -> &'static str {
@@ -70,6 +78,7 @@ impl ContinuumKind {
             ContinuumKind::Soil => "Soil",
             ContinuumKind::Slurry => "Slurry",
             ContinuumKind::Liquid => "Liquid",
+            ContinuumKind::Jelly => "Jelly",
         }
     }
     pub fn from_word(word: &str) -> Option<Self> {
@@ -86,15 +95,58 @@ impl ContinuumKind {
     pub fn default_friction_angle(self) -> f64 {
         self.own_values().friction_angle
     }
-    /// Whether it is a solid on the MPM solver (sand, snow, soil): only
-    /// those have a stiffness and a Poisson's ratio.
+    /// Whether it is a solid on the MPM solver (sand, snow, soil, jelly):
+    /// only those have a stiffness and a Poisson's ratio, and only those
+    /// can melt.
     pub fn is_mpm_solid(self) -> bool {
         matches!(
             self,
-            ContinuumKind::Sand | ContinuumKind::Snow | ContinuumKind::Soil
+            ContinuumKind::Sand | ContinuumKind::Snow | ContinuumKind::Soil | ContinuumKind::Jelly
         )
     }
 }
+
+/// How an MPM body's substeps are solved (`operandi_physics::MpmSolver`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ContinuumMethod {
+    /// MLS-MPM: stress from the material's stiffness; substeps follow its
+    /// sound speed (stiff material, many substeps).
+    #[default]
+    Mls,
+    /// Position-based MPM: the material's shape is relaxed a few times a
+    /// substep, so substeps only follow its motion. Faster for sand and
+    /// soil; Stiffness and Bulk Modulus are left aside.
+    PositionBased,
+}
+
+impl ContinuumMethod {
+    pub const ALL: [ContinuumMethod; 2] = [ContinuumMethod::Mls, ContinuumMethod::PositionBased];
+    pub fn word(self) -> &'static str {
+        match self {
+            ContinuumMethod::Mls => "mls",
+            ContinuumMethod::PositionBased => "positionBased",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            ContinuumMethod::Mls => "MLS",
+            ContinuumMethod::PositionBased => "Position Based",
+        }
+    }
+    pub fn from_word(word: &str) -> Option<Self> {
+        let word = word.trim();
+        Self::ALL
+            .into_iter()
+            .find(|m| m.word().eq_ignore_ascii_case(word) || m.label().eq_ignore_ascii_case(word))
+    }
+}
+
+/// Relaxations a substep with the position-based method unless set.
+pub const DEFAULT_ITERATIONS: u32 = 4;
+/// At most this many (the solver's own limit,
+/// `operandi_physics::MAX_PB_ITERATIONS`, checked in the adapter).
+pub const MAX_ITERATIONS: u32 = 64;
 
 /// A material body's settings (`PhysicsData::Continuum` on a mesh item).
 /// SI units.
@@ -118,11 +170,26 @@ pub struct ContinuumSettings {
     pub domain_min: Option<DVec3>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain_max: Option<DVec3>,
+    /// The domain has no walls: the material goes on past it and the grid
+    /// follows. Off in files from before it (native version 155).
+    #[serde(
+        default = "crate::physics_smoke::held",
+        skip_serializing_if = "crate::physics_smoke::is_held"
+    )]
+    pub grow: bool,
     /// m/s the material starts with, world space.
     pub velocity: DVec3,
     pub gravity_scale: f64,
-    /// Collide with the rigid bodies (one way: it doesn't push them).
+    /// Collide with the rigid bodies: they push it aside.
     pub collide: bool,
+    /// And it pushes Dynamic bodies back. Off in files from before it
+    /// (native version 156; a liquid's from before 159, when liquid
+    /// learned to).
+    #[serde(
+        default = "crate::physics_smoke::held",
+        skip_serializing_if = "crate::physics_smoke::is_held"
+    )]
+    pub push_bodies: bool,
     /// Friction against walls and bodies (MPM).
     pub friction: f64,
     /// Degrees: how steep sand and soil pile.
@@ -154,11 +221,50 @@ pub struct ContinuumSettings {
     /// streams together. 0 is none.
     #[serde(skip_serializing_if = "is_zero_tension")]
     pub surface_tension: f64,
+    /// Pa·s (Liquid; water is 0.001, maple syrup about 0.2, honey 2 to
+    /// 10): thick liquid flows slowly, folds and coils. 0 is none, as in
+    /// files from before it (native version 202). Slurry's is `viscosity`.
+    #[serde(skip_serializing_if = "is_zero_tension")]
+    pub liquid_viscosity: f64,
+    /// kg/m³ (Liquid): how heavy it is (water 1000, syrup about 1330).
+    /// Viscosity and surface tension act on this much mass and bodies
+    /// float against it. Water in files from before it (native version
+    /// 202). The MPM types' is `density`.
+    #[serde(skip_serializing_if = "is_water_density")]
+    pub liquid_density: f64,
+    /// Liquid: the mesh is a source, kept full of liquid from Keep Full
+    /// Start to Keep Full End, and what leaves it at Velocity pours on: a
+    /// tap or a nozzle (PHYS-Q61, `scene-features/keep_full.feature`). Off
+    /// fills the mesh once, at the start.
+    #[serde(skip_serializing_if = "is_false")]
+    pub keep_full: bool,
+    /// The first frame the source fills (`None`: the solver's start, and
+    /// the mesh starts full). With a frame, the mesh starts empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_full_start: Option<i32>,
+    /// The last frame it fills (`None`: to the solver's end).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_full_end: Option<i32>,
     /// Voxels of particles under the surface (Liquid); the liquid deeper
     /// down is kept on the grid, which is far cheaper. 0 is off
     /// (particles everywhere), else 2 to 16.
     #[serde(skip_serializing_if = "is_zero_band")]
     pub narrow_band: u32,
+    /// Faster liquid takes more steps (Liquid): none moves it further than
+    /// this many voxels (the CFL number). The old value in files from
+    /// before it (native version 158, `physics_smoke::OLD_CFL`).
+    #[serde(
+        default = "crate::physics_smoke::old_cfl",
+        skip_serializing_if = "crate::physics_smoke::is_old_cfl"
+    )]
+    pub cfl: f64,
+    /// The most steps per frame, however fast the liquid (Liquid). The
+    /// old value in files from before it (native version 158).
+    #[serde(
+        default = "crate::physics_smoke::old_max_substeps",
+        skip_serializing_if = "crate::physics_smoke::is_old_max_substeps"
+    )]
+    pub max_substeps: u32,
     // The material laws' finer settings (native version 116). `None` is
     // the type's own value (`ContinuumKind::own_values`), so a body made
     // before them, or never given one, keeps simulating as it did and its
@@ -178,6 +284,45 @@ pub struct ContinuumSettings {
     /// Pa, how hard Slurry resists being squeezed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bulk_modulus: Option<f64>,
+    /// How the MPM solver solves it (native version 126); Liquid (FLIP)
+    /// leaves it aside.
+    #[serde(skip_serializing_if = "is_mls")]
+    pub method: ContinuumMethod,
+    /// Relaxations a substep with the position-based method.
+    #[serde(skip_serializing_if = "is_default_iterations")]
+    pub iterations: u32,
+    /// Simulation values every point starts with (physics_values.rs,
+    /// native version 162); sand, snow, soil and slurry only.
+    #[serde(skip_serializing_if = "GivenValues::is_empty")]
+    pub values: GivenValues,
+    /// It melts when hot and sets when it cools
+    /// (`physics_continua_melting.rs`); MPM solids with the MLS method.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub melting: Option<ContinuumMelting>,
+    /// Liquid: starts with its mesh full of liquid. Off, it starts empty
+    /// and the mesh only sets the domain
+    /// (`scene-features/liquid_take.feature`).
+    #[serde(skip_serializing_if = "is_true")]
+    pub fill_mesh: bool,
+    /// Liquid: the Particles item, Material Body or cloth whose elements
+    /// it takes in (PHYS-Q51, `scene-features/liquid_take.feature`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_from: Option<u64>,
+    /// Liquid: the value that turns an element of Take In From into
+    /// liquid when it is above 0.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub take_by: String,
+    /// Shows the points in colours by a value (only the drawing).
+    #[serde(skip_serializing_if = "crate::physics_point_values::ColorByValue::is_default")]
+    pub color_by: Box<crate::physics_point_values::ColorByValue>,
+}
+
+fn is_mls(value: &ContinuumMethod) -> bool {
+    *value == ContinuumMethod::Mls
+}
+
+fn is_default_iterations(value: &u32) -> bool {
+    *value == DEFAULT_ITERATIONS
 }
 
 fn is_true(value: &bool) -> bool {
@@ -188,9 +333,27 @@ fn is_zero_tension(value: &f64) -> bool {
     *value == 0.0
 }
 
+fn is_water_density(value: &f64) -> bool {
+    *value == WATER_DENSITY
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 fn is_zero_band(value: &u32) -> bool {
     *value == 0
 }
+
+/// The hardening a new snow body starts with: the type's own value
+/// (Stomakhin et al.'s reference, 10). It was 7 while packed snow grew as
+/// strong in tension as it grew stiff, so a snowball at 10 bounced off a
+/// wall whole. Now that packed snow breaks in tension as fresh snow does,
+/// a 10 cm ball (4 mm points) at 6 m/s leaves 15 % of itself on the wall
+/// and at 15 m/s bursts, leaving 6 %; at 7 nothing stays, because looser
+/// snow packs too little to hold. Bodies saved with 7 keep it;
+/// *provisional*.
+pub const NEW_SNOW_HARDENING: f64 = 10.0;
 
 impl Default for ContinuumSettings {
     fn default() -> Self {
@@ -202,9 +365,11 @@ impl Default for ContinuumSettings {
             domain_margin: 1.0,
             domain_min: None,
             domain_max: None,
+            grow: true,
             velocity: DVec3::ZERO,
             gravity_scale: 1.0,
             collide: true,
+            push_bodies: true,
             friction: 0.5,
             friction_angle: 30.0,
             cohesion: 2000.0,
@@ -217,21 +382,38 @@ impl Default for ContinuumSettings {
             apic: true,
             reseed: true,
             surface_tension: 0.0,
+            liquid_viscosity: 0.0,
+            liquid_density: WATER_DENSITY,
+            keep_full: false,
+            keep_full_start: None,
+            keep_full_end: None,
             narrow_band: 0,
+            cfl: crate::physics_smoke::DEFAULT_CFL,
+            max_substeps: crate::physics_smoke::DEFAULT_MAX_SUBSTEPS,
             poisson_ratio: None,
             critical_compression: None,
             critical_stretch: None,
             hardening: None,
             bulk_modulus: None,
+            method: ContinuumMethod::Mls,
+            iterations: DEFAULT_ITERATIONS,
+            values: GivenValues::new(),
+            melting: None,
+            fill_mesh: true,
+            take_from: None,
+            take_by: String::new(),
+            color_by: Default::default(),
         }
     }
 }
 
 impl ContinuumSettings {
-    /// A new body of `kind` with that kind's defaults.
+    /// A new body of `kind` with that kind's defaults; new snow writes its
+    /// hardening (`NEW_SNOW_HARDENING`).
     pub fn of(kind: ContinuumKind) -> Self {
         Self {
             kind,
+            hardening: (kind == ContinuumKind::Snow).then_some(NEW_SNOW_HARDENING),
             friction_angle: kind.default_friction_angle(),
             friction: if matches!(kind, ContinuumKind::Slurry | ContinuumKind::Liquid) {
                 0.0
@@ -316,9 +498,13 @@ pub enum ContinuumEdit {
     DomainMargin(f64),
     /// Both corners, or `None` for the automatic box.
     Domain(Option<(DVec3, DVec3)>),
+    /// The domain has no walls.
+    Grow(bool),
     Velocity(DVec3),
     GravityScale(f64),
     Collide(bool),
+    /// It pushes the Dynamic bodies it touches.
+    PushBodies(bool),
     Friction(f64),
     FrictionAngle(f64),
     Cohesion(f64),
@@ -331,17 +517,50 @@ pub enum ContinuumEdit {
     Apic(bool),
     Reseed(bool),
     SurfaceTension(f64),
+    LiquidViscosity(f64),
+    LiquidDensity(f64),
+    /// Liquid: the mesh is a source that stays full.
+    KeepFull(bool),
+    /// Liquid: the source's first and last frame (`None`: the solver's).
+    KeepFullStart(Option<i32>),
+    KeepFullEnd(Option<i32>),
     NarrowBand(u32),
+    /// Liquid: the CFL number.
+    Cfl(f64),
+    /// Liquid: the most steps per frame.
+    MaxSubsteps(u32),
     /// `None` puts each of these back to the type's own value.
     PoissonRatio(Option<f64>),
     CriticalCompression(Option<f64>),
     CriticalStretch(Option<f64>),
     Hardening(Option<f64>),
     BulkModulus(Option<f64>),
+    Method(ContinuumMethod),
+    Iterations(u32),
+    /// A simulation value, or `None` to take it away.
+    Value(String, Option<f64>),
+    /// Melting on (the default melting settings when it had none) or off
+    /// (its settings go), and one melting setting
+    /// (`physics_continua_melting.rs`).
+    Melts(bool),
+    Melting(MeltingEdit),
+    /// Liquid: start with the mesh full.
+    FillMesh(bool),
+    /// Liquid: the item whose elements it takes in, or `None`.
+    TakeFrom(Option<u64>),
+    /// Liquid: the value it takes them in by; empty is none.
+    TakeBy(String),
     /// Fills the type and every material value from a preset
     /// (`physics_continua_presets.rs`); the values stay editable.
     Preset(&'static ContinuumPreset),
+    Color(crate::physics_point_values::ColorEdit),
 }
+
+/// Metres: the finest and coarsest Resolution. A tenth of a millimetre
+/// lets a liquid be as fine as a real milk drop needs (a 4 mm drop is
+/// about 25 voxels across at 0.16 mm); the solvers' own voxel limits
+/// still stop a domain that is too big for it.
+pub const RESOLUTION_RANGE: (f64, f64) = (1.0e-4, 10.0);
 
 /// Poisson's ratio stays under 0.5: at 0.5 the material can't change
 /// volume and the Lamé λ = Eν/((1+ν)(1−2ν)) goes to infinity.
@@ -355,6 +574,15 @@ pub const MAX_SURFACE_TENSION: f64 = 10.0;
 /// (`operandi_physics::MAX_NARROW_BAND`, checked where the adapter builds
 /// the solver's setup).
 pub const MAX_NARROW_BAND: u32 = 16;
+
+/// kg/m³: water, a liquid's density unless set. The most viscous liquid
+/// (Pa·s) and the lightest and heaviest one (kg/m³): the solver's own
+/// limits (`operandi_physics::WATER_DENSITY` and its neighbours, checked
+/// where the adapter builds the solver's setup).
+pub const WATER_DENSITY: f64 = 1000.0;
+pub const MAX_LIQUID_VISCOSITY: f64 = 1.0e4;
+pub const MIN_LIQUID_DENSITY: f64 = 1.0;
+pub const MAX_LIQUID_DENSITY: f64 = 25_000.0;
 
 fn between(name: &str, v: f64, lo: f64, hi: f64) -> Result<()> {
     if v.is_finite() && (lo..=hi).contains(&v) {
@@ -373,9 +601,11 @@ impl ContinuumEdit {
             ContinuumEdit::Resolution(_) => "Resolution",
             ContinuumEdit::DomainMargin(_) => "Domain Margin",
             ContinuumEdit::Domain(_) => "Domain",
+            ContinuumEdit::Grow(_) => "Grow Domain",
             ContinuumEdit::Velocity(_) => "Start Velocity",
             ContinuumEdit::GravityScale(_) => "Gravity Scale",
             ContinuumEdit::Collide(_) => "Material Collisions",
+            ContinuumEdit::PushBodies(_) => "Push Bodies",
             ContinuumEdit::Friction(_) => "Material Friction",
             ContinuumEdit::FrictionAngle(_) => "Friction Angle",
             ContinuumEdit::Cohesion(_) => "Cohesion",
@@ -385,23 +615,42 @@ impl ContinuumEdit {
             ContinuumEdit::FlipRatio(_) => "Splashiness",
             ContinuumEdit::NoSlip(_) => "Sticky Walls",
             ContinuumEdit::OpenTop(_) => "Open Top",
+            ContinuumEdit::Color(c) => c.label(),
             ContinuumEdit::Apic(_) => "Keep Swirls",
             ContinuumEdit::Reseed(_) => "Even Particles",
             ContinuumEdit::SurfaceTension(_) => "Surface Tension",
+            ContinuumEdit::LiquidViscosity(_) => "Liquid Viscosity",
+            ContinuumEdit::LiquidDensity(_) => "Liquid Density",
+            ContinuumEdit::KeepFull(_) => "Keep Full",
+            ContinuumEdit::KeepFullStart(_) => "Keep Full Start",
+            ContinuumEdit::KeepFullEnd(_) => "Keep Full End",
             ContinuumEdit::NarrowBand(_) => "Narrow Band",
+            ContinuumEdit::Cfl(_) => "Liquid CFL Number",
+            ContinuumEdit::MaxSubsteps(_) => "Liquid Max Substeps",
             ContinuumEdit::PoissonRatio(_) => "Poisson's Ratio",
             ContinuumEdit::CriticalCompression(_) => "Critical Compression",
             ContinuumEdit::CriticalStretch(_) => "Critical Stretch",
             ContinuumEdit::Hardening(_) => "Hardening",
             ContinuumEdit::BulkModulus(_) => "Bulk Modulus",
+            ContinuumEdit::Method(_) => "Material Method",
+            ContinuumEdit::Iterations(_) => "Iterations",
             ContinuumEdit::Preset(_) => "Material Preset",
+            ContinuumEdit::Value(..) => "Material Value",
+            ContinuumEdit::Melts(_) => "Melts",
+            ContinuumEdit::Melting(m) => m.label(),
+            ContinuumEdit::FillMesh(_) => "Fill Mesh",
+            ContinuumEdit::TakeFrom(_) => "Take In From",
+            ContinuumEdit::TakeBy(_) => "Take In by Value",
         }
     }
 
     /// Refuses a value out of range, with what is allowed.
     pub fn check(&self) -> Result<()> {
         match self {
-            ContinuumEdit::Resolution(v) => between("Resolution", *v, 0.001, 10.0),
+            ContinuumEdit::Color(c) => c.check(),
+            ContinuumEdit::Resolution(v) => {
+                between("Resolution", *v, RESOLUTION_RANGE.0, RESOLUTION_RANGE.1)
+            }
             ContinuumEdit::DomainMargin(v) => between("Domain Margin", *v, 0.0, 1.0e3),
             ContinuumEdit::Domain(Some((lo, hi))) => {
                 if lo.is_finite() && hi.is_finite() && lo.cmplt(*hi).all() {
@@ -424,10 +673,27 @@ impl ContinuumEdit {
             ContinuumEdit::SurfaceTension(v) => {
                 between("Surface Tension", *v, 0.0, MAX_SURFACE_TENSION)
             }
+            ContinuumEdit::LiquidViscosity(v) => {
+                between("Liquid Viscosity", *v, 0.0, MAX_LIQUID_VISCOSITY)
+            }
+            ContinuumEdit::LiquidDensity(v) => {
+                between("Liquid Density", *v, MIN_LIQUID_DENSITY, MAX_LIQUID_DENSITY)
+            }
             ContinuumEdit::NarrowBand(v) if *v == 1 || *v > MAX_NARROW_BAND => Err(format!(
                 "Narrow Band must be 0 (off) or 2 to {}",
                 MAX_NARROW_BAND
             )),
+            ContinuumEdit::Cfl(v) => between(
+                "CFL Number",
+                *v,
+                crate::physics_smoke::MIN_CFL,
+                crate::physics_smoke::MAX_CFL,
+            ),
+            ContinuumEdit::MaxSubsteps(v)
+                if !(1..=crate::physics_smoke::MAX_SUBSTEPS).contains(v) =>
+            {
+                Err("Max Substeps must be between 1 and 64".into())
+            }
             ContinuumEdit::PoissonRatio(Some(v)) => {
                 between("Poisson's Ratio", *v, 0.0, MAX_POISSON_RATIO)
             }
@@ -437,6 +703,15 @@ impl ContinuumEdit {
             ContinuumEdit::CriticalStretch(Some(v)) => between("Critical Stretch", *v, 0.0, 1.0),
             ContinuumEdit::Hardening(Some(v)) => between("Hardening", *v, 0.0, 100.0),
             ContinuumEdit::BulkModulus(Some(v)) => between("Bulk Modulus", *v, 1.0, 1.0e10),
+            ContinuumEdit::Iterations(v) if !(1..=MAX_ITERATIONS).contains(v) => {
+                Err(format!("Iterations must be between 1 and {MAX_ITERATIONS}"))
+            }
+            ContinuumEdit::Value(name, v) => crate::physics_values::check(name, *v),
+            ContinuumEdit::Melting(m) => m.check(),
+            // A value rules set, as Emit From Elements reads.
+            ContinuumEdit::TakeBy(name) if !name.is_empty() => {
+                crate::physics_values::check(name, None)
+            }
             _ => Ok(()),
         }
     }
@@ -448,13 +723,17 @@ impl ContinuumEdit {
             ContinuumEdit::Kind(v) => c.kind = *v,
             ContinuumEdit::Resolution(v) => c.resolution = *v,
             ContinuumEdit::DomainMargin(v) => c.domain_margin = *v,
+            ContinuumEdit::Grow(v) => c.grow = *v,
             ContinuumEdit::Domain(v) => {
                 c.domain_min = v.map(|d| d.0);
                 c.domain_max = v.map(|d| d.1);
+                // A box given by its corners is there to hold the material.
+                c.grow &= v.is_none();
             }
             ContinuumEdit::Velocity(v) => c.velocity = *v,
             ContinuumEdit::GravityScale(v) => c.gravity_scale = *v,
             ContinuumEdit::Collide(v) => c.collide = *v,
+            ContinuumEdit::PushBodies(v) => c.push_bodies = *v,
             ContinuumEdit::Friction(v) => c.friction = *v,
             ContinuumEdit::FrictionAngle(v) => c.friction_angle = *v,
             ContinuumEdit::Cohesion(v) => c.cohesion = *v,
@@ -464,16 +743,34 @@ impl ContinuumEdit {
             ContinuumEdit::FlipRatio(v) => c.flip_ratio = *v,
             ContinuumEdit::NoSlip(v) => c.no_slip = *v,
             ContinuumEdit::OpenTop(v) => c.open_top = *v,
+            ContinuumEdit::Color(e) => e.apply(&mut c.color_by),
             ContinuumEdit::Apic(v) => c.apic = *v,
             ContinuumEdit::Reseed(v) => c.reseed = *v,
             ContinuumEdit::SurfaceTension(v) => c.surface_tension = *v,
+            ContinuumEdit::LiquidViscosity(v) => c.liquid_viscosity = *v,
+            ContinuumEdit::LiquidDensity(v) => c.liquid_density = *v,
+            ContinuumEdit::KeepFull(v) => c.keep_full = *v,
+            ContinuumEdit::KeepFullStart(v) => c.keep_full_start = *v,
+            ContinuumEdit::KeepFullEnd(v) => c.keep_full_end = *v,
             ContinuumEdit::NarrowBand(v) => c.narrow_band = *v,
+            ContinuumEdit::Cfl(v) => c.cfl = *v,
+            ContinuumEdit::MaxSubsteps(v) => c.max_substeps = *v,
             ContinuumEdit::PoissonRatio(v) => c.poisson_ratio = *v,
             ContinuumEdit::CriticalCompression(v) => c.critical_compression = *v,
             ContinuumEdit::CriticalStretch(v) => c.critical_stretch = *v,
             ContinuumEdit::Hardening(v) => c.hardening = *v,
             ContinuumEdit::BulkModulus(v) => c.bulk_modulus = *v,
+            ContinuumEdit::Method(v) => c.method = *v,
+            ContinuumEdit::Iterations(v) => c.iterations = *v,
             ContinuumEdit::Preset(p) => p.apply(c),
+            ContinuumEdit::Value(name, v) => crate::physics_values::set(&mut c.values, name, *v),
+            ContinuumEdit::Melts(on) => {
+                c.melting = on.then(|| c.melting.unwrap_or_default());
+            }
+            ContinuumEdit::Melting(m) => m.apply(c.melting.get_or_insert_with(Default::default)),
+            ContinuumEdit::FillMesh(v) => c.fill_mesh = *v,
+            ContinuumEdit::TakeFrom(v) => c.take_from = *v,
+            ContinuumEdit::TakeBy(v) => c.take_by = v.clone(),
         }
     }
 }
@@ -501,10 +798,10 @@ impl Item {
     pub fn is_continuum(&self) -> bool {
         self.continuum().is_some()
     }
-    /// Whether the simulation shows it as points (a Particles item or a
-    /// material body).
+    /// Whether the simulation shows it as points (a Particles item, a
+    /// material body or a Whitewater).
     pub fn shows_simulated_points(&self) -> bool {
-        self.is_particles() || self.is_continuum()
+        self.is_particles() || self.is_continuum() || self.is_whitewater()
     }
 }
 
@@ -524,4 +821,33 @@ impl Scene {
         }
         self.dynamics_solvers().next().map(|s| s.id)
     }
+}
+
+/// Whether a scene has a liquid whose mesh stays full (Keep Full, or its
+/// frames): an older Operandi would fill it once
+/// (`scene-features/keep_full.feature`).
+pub(crate) fn has_keep_full(scene: &Scene) -> bool {
+    scene
+        .continua()
+        .filter_map(Item::continuum)
+        .any(|c| c.keep_full || c.keep_full_start.is_some() || c.keep_full_end.is_some())
+}
+
+/// Whether a scene has a liquid that starts empty (Fill Mesh off) or takes
+/// in other elements: an older Operandi doesn't know the fields
+/// (`scene-features/liquid_take.feature`).
+pub(crate) fn has_liquid_takes(scene: &Scene) -> bool {
+    scene
+        .continua()
+        .filter_map(Item::continuum)
+        .any(|c| !c.fill_mesh || c.take_from.is_some() || !c.take_by.is_empty())
+}
+
+/// Whether the scene has a Jelly body (`scene-features/jelly.feature`):
+/// Operandi before it can't read the type.
+pub(crate) fn has_jelly(scene: &Scene) -> bool {
+    scene
+        .continua()
+        .filter_map(Item::continuum)
+        .any(|c| c.kind == ContinuumKind::Jelly)
 }

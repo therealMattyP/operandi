@@ -46,6 +46,12 @@ pub enum FactorDisplay {
 thread_local! {
     /// The next value field shows "(mixed)" (UIC-118).
     static MIXED_NEXT: Cell<bool> = const { Cell::new(false) };
+    /// The next "(mixed)" field belongs to several Shader Tree layers
+    /// (MLE): typed only, and a commit is reported (`note_mixed_commit`).
+    static MIXED_LAYERS: Cell<bool> = const { Cell::new(false) };
+    /// A "(mixed)" field was committed this frame (typed and accepted,
+    /// picked, clicked), even to the value the first layer already had.
+    static MIXED_COMMIT: Cell<bool> = const { Cell::new(false) };
     static CURRENT: Cell<(ColorUnits, FactorDisplay)> =
         const { Cell::new((ColorUnits::FloatingPoint, FactorDisplay::Percentage)) };
     /// "Display colour values in display space" (A7): colour numbers are
@@ -63,7 +69,27 @@ pub(crate) fn mixed(mixed: bool) {
 }
 /// Takes the pending "(mixed)" flag (value fields call this once).
 pub(crate) fn take_mixed() -> bool {
-    MIXED_NEXT.with(|c| c.replace(false))
+    take_mixed_layers().0
+}
+/// The next value field is "(mixed)" over several Shader Tree layers
+/// (MLE-04): a number field is typed only while it shows "(mixed)"
+/// (MLE-Q2 not measured yet), and a commit is reported.
+pub(crate) fn mixed_layers(mixed: bool) {
+    MIXED_NEXT.with(|c| c.set(mixed));
+    MIXED_LAYERS.with(|c| c.set(mixed));
+}
+/// Takes the pending flags: (mixed, over several Shader Tree layers).
+pub(crate) fn take_mixed_layers() -> (bool, bool) {
+    let layers = MIXED_LAYERS.with(|c| c.replace(false));
+    (MIXED_NEXT.with(|c| c.replace(false)), layers)
+}
+/// A "(mixed)" field over several layers was committed (MLE-05..07).
+pub(crate) fn note_mixed_commit() {
+    MIXED_COMMIT.with(|c| c.set(true));
+}
+/// Takes the commit flag of `note_mixed_commit`.
+pub(crate) fn take_mixed_commit() -> bool {
+    MIXED_COMMIT.with(|c| c.replace(false))
 }
 /// Whether the next value field is "(mixed)", without taking the flag.
 pub(crate) fn is_mixed() -> bool {

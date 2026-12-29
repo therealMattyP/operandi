@@ -7,10 +7,6 @@ use crate::*;
 use operandi_layout::{Pane, Side};
 
 const SIZE: Vec2 = vec2(1440., 900.);
-/// Distance from the mode bar's left edge to a spot (around Falloff and
-/// Symmetry in the default layout at `SIZE`) whose button has no right-click
-/// menu of its own, so only the bar's dock menu opens there.
-const MODE_BAR_PLAIN_X: f32 = 560.;
 
 /// One frame with these events and modifiers held.
 fn frame(
@@ -360,10 +356,38 @@ fn panel_header_menu_floats_and_docks_at_existing_work_area_edges() {
 fn mode_bar_menu_only_offers_top_and_bottom() {
     let (mut a, ctx) = one_view();
     let row = a.layouts.mode_bar_rect.unwrap();
-    // Not the row's centre: since the mode buttons lost their key hints,
-    // Mesh Constraint sits there, and its own right-click pop-up covers the
-    // bar's dock menu.
-    let at = pos2(row.left() + MODE_BAR_PLAIN_X, row.center().y);
+    // On the bar's plain stretch, between its last centred part (or its
+    // "»" button) and the timeline clock pinned right with the zone
+    // toggles: a button's own right-click pop-up would cover the bar's
+    // dock menu.
+    use crate::window_layout::mode_bar_overflow::ModeBarPart;
+    let last = a
+        .layouts
+        .mode_bar_overflow_rect
+        .into_iter()
+        .chain(
+            crate::window_layout::mode_bar_overflow::ModeBarPart::ALL
+                .iter()
+                .filter(|part| !a.layouts.mode_bar_hidden.contains(part))
+                .filter(|part| **part != ModeBarPart::Timeline)
+                .filter_map(|part| {
+                    let key = format!("part:{}", part.name());
+                    a.layouts.mode_bar_rects.get(&key).copied()
+                }),
+        )
+        .map(|r| r.right())
+        .fold(row.left(), f32::max);
+    let zones = crate::window_layout::zone_toggles::ORDER
+        .iter()
+        .map(|z| a.window_pie.toggles[z].left())
+        .fold(row.right(), f32::min);
+    let zones = a
+        .layouts
+        .mode_bar_rects
+        .get(&format!("part:{}", ModeBarPart::Timeline.name()))
+        .map_or(zones, |clock| clock.left().min(zones));
+    assert!(zones - last > 8., "no plain stretch: {last} .. {zones}");
+    let at = pos2((last + zones) / 2., row.center().y);
     let out = right_click_panel(&mut a, &ctx, at);
     for label in ["Float Panel", "Float Tab", "Dock at Left", "Dock at Right"] {
         assert!(menu_label(&out, label).is_none(), "unexpected {label}");
@@ -378,6 +402,28 @@ fn mode_bar_menu_only_offers_top_and_bottom() {
     assert!(menu_label(&out, "Dock at Bottom").is_some());
     click(&mut a, &ctx, menu_label(&out, label).unwrap());
     assert_ne!(a.layouts.mode_bar_bottom, was_bottom);
+}
+
+#[test]
+fn mode_bar_buttons_keep_their_right_click_to_themselves() {
+    // #1665: a right-click on a bar button opens that button's own
+    // options (or nothing), never the bar's Dock at Top/Bottom menu too.
+    // Parts that fit in the test window (the rest sit in the "»" menu;
+    // since the four selection switches, Snapping is there at 1440 px).
+    let mut checked = 0;
+    for part in ["Snapping", "Mesh Constraint", "Symmetry", "Falloff"] {
+        let (mut a, ctx) = one_view();
+        if a.layouts.mode_bar_hidden.iter().any(|p| p.name() == part) {
+            continue;
+        }
+        checked += 1;
+        let rect = a.layouts.mode_bar_rects[&format!("part:{part}")];
+        let out = right_click_panel(&mut a, &ctx, rect.center());
+        for label in ["Dock at Top", "Dock at Bottom"] {
+            assert!(menu_label(&out, label).is_none(), "{part} opened {label}");
+        }
+    }
+    assert!(checked >= 3, "only {checked} parts fit the test window");
 }
 
 #[test]
@@ -1971,7 +2017,8 @@ fn shader_tree_with_detached_mesh_stack() -> (Operandi, Context) {
     assert!(!a.upper_frame.contains(K::MeshStack));
     assert!(a.dock_tab_visible(K::MeshStack));
 
-    let op = a.mesh_stack_tree.rects[0].1.center();
+    // Row 0 is the mesh (MOL-01); the op is under it.
+    let op = a.mesh_stack_tree.rects[1].1.center();
     click(&mut a, &ctx, op);
     assert!(a.selected_mesh_op().is_some());
     assert_eq!(a.property_tabs(), [crate::mesh_stack_ui::MESH_OP_TAB]);
@@ -2418,60 +2465,29 @@ fn docking_double_click_collapse_and_reopen_keep_the_column_width() {
     }
 }
 
-/// Jason, 2026-11-19: with the logo clicked, the top bar collapses to the
-/// same thin line as the side columns (no wider empty band), and the line
-/// brings it back.
+/// Jason, 2026-12-17: with the mode bar at the bottom nothing is left
+/// above the views (the logo and tool set row is gone; the tool sets go
+/// with the mode bar).
 #[test]
-fn top_bar_collapses_to_a_thin_line() {
+fn nothing_sits_above_the_views_with_the_mode_bar_at_the_bottom() {
     use crate::layouts_tests::{data_root, launch};
 
     let root = data_root();
     let ctx = Context::default();
     let mut a = launch(&root, &ctx);
-    // With the mode bar at the bottom (it ships at the top since Jason,
-    // 2026-12-14).
     a.dock_mode_bar(true);
     idle(&mut a, &ctx);
     assert!(a.layouts.mode_bar_bottom);
-    let logo = a.layouts.logo_rect.unwrap();
-    frame(
-        &mut a,
-        &ctx,
-        vec![Event::PointerMoved(logo.center())],
-        Modifiers::NONE,
-    );
-    for pressed in [true, false] {
-        frame(
-            &mut a,
-            &ctx,
-            vec![Event::PointerButton {
-                pos: logo.center(),
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            }],
-            Modifiers::NONE,
-        );
-    }
-    idle(&mut a, &ctx);
-    assert!(a.layouts.top_collapsed, "{}", a.status);
-    let strip = a.layouts.strip_rect.expect("the collapsed line");
-    // On Windows and Linux the menu bar keeps its own row above the line
-    // (Jason, 2026-11-22); on macOS the line is the window's top edge.
+    // On Windows and Linux the menu bar keeps its own row at the top;
+    // on macOS the views start at the window's top edge.
     let menu = a.layouts.menu_bar_rect.map_or(0., |r| r.bottom());
-    assert!(
-        strip.height() <= crate::collapse_line::TOP_AREA + 0.5 && strip.top() <= menu + 1.,
-        "a thin line at the top, under the menu row ({menu}): {strip:?}"
-    );
-    // TMB-02: no Tool Tabs row; the side column starts under the line.
+    // TMB-02: no Tool Tabs row; the side column starts under the menu.
     let tools = dock_leaf(&a, Pane::Toolbox);
     assert!(
-        tools.top() <= strip.bottom() + 2.,
-        "the toolbox sits right under the line: {tools:?}"
+        tools.top() <= menu + 2.,
+        "the toolbox sits right under the menu ({menu}): {tools:?}"
     );
-    a.execute("operandi.bar.collapse bar:top on:false");
-    idle(&mut a, &ctx);
-    assert!(!a.layouts.top_collapsed);
+    assert!(!a.layouts.tool_set_rects.is_empty());
 }
 
 #[test]

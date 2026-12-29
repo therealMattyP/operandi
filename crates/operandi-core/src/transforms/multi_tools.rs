@@ -23,7 +23,7 @@ impl Scene {
         if self.selection.mode != Mode::Item {
             return self.component_transform_meshes();
         }
-        let active = self.active_meshes();
+        let active = self.item_mode_edit_meshes();
         match active[..] {
             [] => None,
             [only] if Some(only) == self.selection.item => None,
@@ -40,7 +40,7 @@ impl Scene {
 /// that join, bridge or move geometry between items (Merge Items, Paste,
 /// Weld with explicit point ids, Sync Vertex Order) stay on the primary.
 pub(crate) fn runs_on_each_mesh(cmd: &Command) -> bool {
-    use crate::{EdgeCommand, VertexCommand};
+    use crate::VertexCommand;
     match cmd {
         Command::FlipPolygons
         | Command::UnifyPolygons(_)
@@ -59,6 +59,7 @@ pub(crate) fn runs_on_each_mesh(cmd: &Command) -> bool {
         | Command::MeshCleanup { .. }
         | Command::MakePolygon
         | Command::MakePolygonAs { .. }
+        | Command::SplitEdges(_)
         | Command::SubdivideEdges { .. }
         | Command::SubdividePolygons { .. }
         | Command::UnsubdividePolygons(_)
@@ -71,7 +72,7 @@ pub(crate) fn runs_on_each_mesh(cmd: &Command) -> bool {
         | Command::SetPart(_)
         | Command::SetMaterial(_)
         | Command::SetPosition(_) => true,
-        Command::EdgeCommand(c) => EdgeCommand::ALL.contains(c),
+        Command::EdgeCommand(_) => true,
         Command::VertexCommand(c) => matches!(
             c,
             VertexCommand::Split
@@ -245,6 +246,7 @@ impl Editor {
                 .undo
                 .push(std::sync::Arc::new(crate::Checkpoint {
                     falloff: first.falloff,
+                    tool_presets: first.tool_presets,
                     identity_before: first.identity_before,
                     identity_after: None,
                     label: first.label,

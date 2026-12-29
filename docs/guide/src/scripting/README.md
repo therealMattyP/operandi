@@ -11,7 +11,7 @@ There are three ways in:
 |---|---|---|
 | **Python scripts** | Python code that runs commands, asks questions and edits mesh data | [Python scripting](python.md) |
 | **Forms** | Buttons and menu entries that run any command line, your scripts included | [Kits and extensions](kits.md) |
-| **The test bridge** | Lets another program drive Operandi over a local connection, using the Model Context Protocol | **Window > MCP Bridge** |
+| **The test bridge** | Lets another program drive Operandi over a local connection, using the Model Context Protocol | **Window > MCP Bridge**; to connect an AI app, see [Connect an AI app](ai-apps.md) |
 
 With two copies of Operandi open, each gets its own test bridge
 connection. The second copy's title bar ends in **MCP 2**, the third's in
@@ -23,7 +23,7 @@ the same refusals.
 
 ## Find the command for something
 
-Do it once by hand, then look in the **Command History** panel (at the
+Do it once by hand, then look in the **Command History** panel (**F5**, at the
 bottom of the right column in the Model layout; drag the line above its
 command entry up to open it). Each step on its **History** tab shows the
 command line it ran.

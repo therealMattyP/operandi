@@ -28,17 +28,27 @@ The owner file `../viewport.rs` declares the files and shared helpers.
     HUD, tool overlays, handles and drafts over the scene.
 - `handles.rs`, `handle_drag.rs`, `plane_handles.rs`: the live tool's
   handles and dragging them. Tool-specific handles: `*_handles.rs`,
-  `bend_view.rs`, `tweak_view.rs`.
+  `bend_view.rs`, `tweak_view.rs`, `tweak_through.rs` (Always Raycast off), `element_handle.rs`
+  (Element Move's handle). `edge_weight_labels.rs`: Edge
+  Weight's Show Weight labels (SW-10).
 - `center_drag.rs`, `right_press_center.rs`: placing the Action Center
   with a left press off the handle and with a right press (UIC-318,
   UIC-320). `press_placement.rs`: the rule both share (depth, main axis,
   5 mm step).
+  `center_hover.rs`: what the pointer shows before that press (Automatic's
+  snap marker, Element's polygon highlight; #1844).
 - `pick.rs`, `pick_glyphs.rs`, `select_click.rs`, `lasso_select.rs`:
-  picking and clicking.
+  picking and clicking. `wireframe_click.rs`: what a click takes, adds or removes
+  in a Wireframe view (both sides, WFP-01..14, 40, 41).
 - `gesture.rs`, `nav_cursor.rs`: navigation gestures and the pointer they
   show (its orbit, pan and zoom shapes: `input_devices/nav_pointer.rs`).
+  `view_overlays.rs` `show_mode_pointer` shows the crosshair for
+  Vertices, Edges, Polygons and Materials (`input_devices/mode_pointer.rs`);
+  `tool_pointer.rs` says when a tool's pointer shows instead (UV views:
+  `uv_view/uv_pointer.rs`).
 - `falloff_view.rs`, `falloff_screen_view.rs`, `falloff_drag.rs`:
-  falloffs in the view.
+  falloffs in the view. `kit_falloff_view.rs`: the handles of falloffs from
+  kits.
 - `base_memo.rs`: values computed once per drag (`BaseMemo`).
 
 ## Testing

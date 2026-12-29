@@ -219,7 +219,8 @@ fn m11_amendment_category_switch_preserves_task_grid_and_focus_at_both_scales() 
         let cube = a.toolbox_rects["Cube"];
         assert_eq!(cube.height(), 34.);
         let header = a.toolbox_rects["Primitives"];
-        assert_eq!(header.height(), 20.);
+        // TBH-07: a toolbox section header is 16 pt tall.
+        assert_eq!(header.height(), 16.);
         assert!((cube.width() * 4. + 6. - header.width()).abs() < 0.1);
         assert!(cube.right() <= tab.left(), "tabs on the right of the tools");
         let p = tab.center();
@@ -567,7 +568,7 @@ fn par_t17_rotated_text_native_scale_ink_center_and_physical_origin() {
         let _ = ctx.run(raw, |ctx| {
             CentralPanel::default().show(ctx, |ui| {
                 for label in ["Create", "Polygon"] {
-                    for color in [theme::chrome::active_text(), theme::chrome::text()] {
+                    for color in [theme::lit::toolbox_ink(), theme::chrome::text()] {
                         let rect = Rect::from_min_size(pos2(23.37, 81.23), vec2(18., 52.));
                         let text = toolbox::category_text(ui, label, rect, color);
                         assert_eq!(text.galley.pixels_per_point, ctx.pixels_per_point());

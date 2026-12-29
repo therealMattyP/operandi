@@ -67,6 +67,8 @@ pub enum PhysicsCommand {
     /// Adds, edits or freezes Particle Surfaces
     /// (physics_surface_commands.rs).
     Surface(crate::physics::physics_surface_commands::SurfaceCommand),
+    /// Adds or edits Whitewater items (physics_whitewater_commands.rs).
+    Whitewater(crate::physics::physics_whitewater_commands::WhitewaterCommand),
     /// Breaks a mesh into glued pieces (physics_shatter.rs).
     Shatter {
         item: u64,
@@ -100,6 +102,15 @@ impl Editor {
                         .is_none()
                 {
                     return Err("That item isn't a Dynamics Solver".into());
+                }
+                if let BodyEdit::Link(Some(id)) = edit
+                    && self
+                        .scene
+                        .item(id)
+                        .and_then(|i| i.physics_constraint())
+                        .is_none()
+                {
+                    return Err("Link copies with a Dynamics Constraint item".into());
                 }
                 let items = bodies_among(&self.scene, &items)?;
                 if let BodyEdit::Role(BodyRole::Dynamic) = edit {
@@ -153,6 +164,7 @@ impl Editor {
             PhysicsCommand::Continuum(c) => self.physics_continuum(c),
             PhysicsCommand::Smoke(c) => self.physics_smoke(c),
             PhysicsCommand::Surface(c) => self.physics_surface(c),
+            PhysicsCommand::Whitewater(c) => self.physics_whitewater(c),
             PhysicsCommand::Shatter { item, options } => self.physics_shatter(item, options),
         }
     }
@@ -253,7 +265,7 @@ fn items_arg(e: &Editor, a: &Args) -> Result<Vec<u64>> {
 }
 
 /// A whole number argument (a number or its text); `None` when not given.
-fn whole_arg(a: &Args, name: &str) -> Result<Option<i64>> {
+pub(crate) fn whole_arg(a: &Args, name: &str) -> Result<Option<i64>> {
     match a.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(n)) => n
@@ -277,7 +289,7 @@ pub(crate) fn id_arg(a: &Args, name: &str) -> Result<Option<u64>> {
 }
 
 /// The solver `item` names, or the selected one, or the scene's first.
-fn solver_arg(e: &Editor, a: &Args) -> Result<u64> {
+pub(crate) fn solver_arg(e: &Editor, a: &Args) -> Result<u64> {
     if let Some(id) = id_arg(a, "item")? {
         return Ok(id);
     }
@@ -377,6 +389,7 @@ fn body_edit(a: &Args) -> Result<BodyEdit> {
         "spin" => BodyEdit::Spin(vector(a)?),
         "sleep" => BodyEdit::MaySleep(boolean(a)?),
         "asleep" => BodyEdit::StartAsleep(boolean(a)?),
+        "reshape" => BodyEdit::Reshape(boolean(a)?),
         "group" => BodyEdit::Group(whole(a)?),
         "filter" => BodyEdit::Filter(whole(a)?),
         "size" => BodyEdit::Size(number(a)?),
@@ -397,7 +410,23 @@ fn body_edit(a: &Args) -> Result<BodyEdit> {
         ),
         "goalStrength" => BodyEdit::GoalStiffness(number(a)?),
         "goalDamping" => BodyEdit::GoalDamping(number(a)?),
+        "linearDamping" => BodyEdit::LinearDamping(number(a)?),
+        "angularDamping" => BodyEdit::AngularDamping(number(a)?),
+        "gravityScale" => BodyEdit::GravityScale(number(a)?),
         "goalTurn" => BodyEdit::GoalTurn(boolean(a)?),
+        "link" => BodyEdit::Link(
+            if text(a).is_ok_and(|t| ["none", "off", ""].contains(&t.to_ascii_lowercase().as_str()))
+            {
+                None
+            } else {
+                match whole::<u64>(a)? {
+                    0 => None,
+                    id => Some(id),
+                }
+            },
+        ),
+        "linkClosed" => BodyEdit::LinkClosed(boolean(a)?),
+        "temperature" => BodyEdit::Temperature(number(a)?),
         other => return Err(format!("Unknown body setting {other}")),
     })
 }
@@ -424,6 +453,7 @@ fn solver_edit(a: &Args) -> Result<SolverEdit> {
         "gravity" => SolverEdit::Gravity(vector(a)?),
         "seed" => SolverEdit::Seed(whole(a)?),
         "checkpoint" => SolverEdit::CheckpointInterval(whole(a)?),
+        "timeScale" => SolverEdit::TimeScale(number(a)?),
         "method" => SolverEdit::Method(
             SolverMethod::from_word(&text(a)?).ok_or("method is rapier or avbd")?,
         ),
@@ -455,6 +485,9 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<Command>> {
             edit: body_edit(a)?,
         }))),
         "operandi.physics.solver.add" => Ok(Some(Command::Physics(PhysicsCommand::AddSolver))),
+        "operandi.physics.rule.add"
+        | "operandi.physics.rule.set"
+        | "operandi.physics.rule.remove" => crate::physics_rules::rule_command(e, name, a),
         "operandi.physics.solver.set" => Ok(Some(Command::Physics(PhysicsCommand::EditSolver {
             item: solver_arg(e, a)?,
             edit: solver_edit(a)?,
@@ -473,11 +506,18 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<Command>> {
             e.physics_simulate_headless(to)?;
             Ok(None)
         }
+        "operandi.physics.cancel" => {
+            e.physics.ask_cancel()?;
+            Ok(None)
+        }
         "operandi.physics.clearCache" => {
             e.physics_clear_cache()?;
             Ok(None)
         }
-        "operandi.physics.query" | "operandi.physics.events" => Ok(None),
+        "operandi.physics.query"
+        | "operandi.physics.events"
+        | "operandi.physics.points"
+        | "operandi.physics.rules" => Ok(None),
         "operandi.physics.shatter" => crate::physics_shatter::run(e, a),
         "operandi.physics.replicas.freeze" => {
             Ok(Some(Command::Physics(PhysicsCommand::FreezeReplicas {
@@ -501,6 +541,9 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<Command>> {
         _ if name.starts_with("operandi.physics.surface.") => {
             crate::physics::physics_surface_commands::run(e, name, a)
         }
+        _ if name.starts_with("operandi.physics.whitewater.") => {
+            crate::physics::physics_whitewater_commands::run(e, name, a)
+        }
         _ if name.starts_with("operandi.physics.force.") => {
             crate::physics_force_commands::run(e, name, a)
         }
@@ -515,6 +558,9 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<Command>> {
 
 /// `operandi.physics.query`: every solver and body, with the cache's state.
 pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String>> {
+    if let Some(answer) = crate::physics::physics_points_commands::answer(e, name, a) {
+        return Some(answer);
+    }
     if name == "operandi.physics.events" {
         return Some(crate::physics_force_commands::events_answer(e, a));
     }
@@ -539,6 +585,7 @@ pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String>> {
                 "gravity": [s.gravity.x, s.gravity.y, s.gravity.z],
                 "seed": s.seed,
                 "checkpoint": s.checkpoint_interval,
+                "rules": crate::physics_rules::query(&s.rules),
                 "method": s.method.word(),
                 "compute": s.compute.word(),
                 "output": s.output().word(),
@@ -552,7 +599,7 @@ pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String>> {
         .iter()
         .filter_map(|item| {
             let b = item.physics_body()?;
-            Some(json!({
+            let mut row = json!({
                 "item": item.id,
                 "name": item.name,
                 "type": b.role.word(),
@@ -567,6 +614,10 @@ pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String>> {
                 "spin": [b.spin.x, b.spin.y, b.spin.z],
                 "sleep": b.may_sleep,
                 "asleep": b.start_asleep,
+                "reshape": b.reshape,
+                "linearDamping": b.linear_damping,
+                "angularDamping": b.angular_damping,
+                "gravityScale": b.gravity_scale,
                 "group": b.group,
                 "filter": b.filter,
                 "size": b.size,
@@ -575,7 +626,12 @@ pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String>> {
                 "goalStrength": b.goal_stiffness,
                 "goalDamping": b.goal_damping,
                 "goalTurn": b.goal_turn,
-            }))
+                "link": b.link,
+                "linkClosed": b.link_closed,
+            });
+            // Apart: one json! this long passes the macro's recursion limit.
+            row["temperature"] = json!(b.temperature);
+            Some(row)
         })
         .collect();
     let constraints = crate::physics_constraint_commands::query(e);
@@ -594,6 +650,7 @@ pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String>> {
         "smokeDomains": smoke_domains,
         "smokeSources": smoke_sources,
         "particleSurfaces": crate::physics::physics_surface_commands::query(e),
+        "whitewaters": crate::physics::physics_whitewater_commands::query(e),
     })
     .to_string()))
 }

@@ -9,7 +9,7 @@
 use crate::Result;
 use crate::scene::Scene;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What happens to a deleted item's children.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +176,86 @@ impl Scene {
         scene.select_item(None);
         *self = scene;
         Ok(unplaced)
+    }
+}
+
+/// Said when an export of the selection has nothing selected.
+pub const NOTHING_SELECTED: &str = "Select the items to export";
+
+impl Scene {
+    /// Adds the copies an evaluated scene holds of every Instancer in
+    /// `keep`: they are top-level items there, not its children.
+    pub(crate) fn keep_copies(&self, keep: &mut BTreeSet<u64>) {
+        let copies: Vec<u64> = (self.items.iter())
+            .map(|i| i.id)
+            .filter(|id| crate::replicator::copy_replicator(*id).is_some_and(|r| keep.contains(&r)))
+            .collect();
+        keep.extend(copies);
+    }
+
+    /// Instances whose source was left behind (`before` still has it) keep
+    /// the mesh they show: the first of each source's becomes an ordinary
+    /// mesh and the others instances of it, so files still share it.
+    pub(crate) fn share_among_orphans(&mut self, before: &Scene) {
+        let mut first: BTreeMap<u64, u64> = BTreeMap::new();
+        let orphans: Vec<(u64, u64)> = (self.items.iter())
+            .filter(|i| i.instance_of.is_some())
+            .filter_map(|i| Some((i.id, before.instance_source(i.id)?)))
+            .filter(|(_, source)| self.item(*source).is_none())
+            .collect();
+        // The one the others follow takes the source's Mesh Stack, so it
+        // can't be one that has a stack of its own (instance_stacks.rs).
+        for &(id, source) in &orphans {
+            if self.item(id).is_some_and(|i| i.mesh_stack.is_none()) {
+                first.entry(source).or_insert(id);
+            }
+        }
+        for (id, source) in orphans {
+            let new = *first.entry(source).or_insert(id);
+            if let Some(item) = self.item_mut(id) {
+                item.instance_of = (new != id).then_some(new);
+                if new == id
+                    && let Some(shown) = before.instance_stack_source(id)
+                {
+                    item.mesh_stack = shown.mesh_stack.clone();
+                }
+            }
+        }
+        self.sync_instances(None);
+    }
+
+    /// A copy with only `ids`, everything under them and the items above
+    /// them (which keep them where they are), for exporting a selection
+    /// (`scene.saveAs selected:true`). Every other item is deleted as
+    /// Delete does it, environments too.
+    pub fn only_items(&self, ids: &[u64]) -> Result<Scene> {
+        let mut keep = self.deleted_with(ids, ChildrenOnDelete::Delete);
+        if keep.is_empty() {
+            return Err(NOTHING_SELECTED.into());
+        }
+        for &id in ids {
+            let mut parent = self.item(id).and_then(|i| i.parent);
+            // Acyclic (Scene::validate); the bound only guards a corrupt scene.
+            for _ in 0..self.items.len() {
+                let Some(p) = parent.filter(|p| keep.insert(*p)) else {
+                    break;
+                };
+                parent = self.item(p).and_then(|i| i.parent);
+            }
+        }
+        self.keep_copies(&mut keep);
+        let doomed: Vec<u64> = (self.items.iter())
+            .map(|i| i.id)
+            .filter(|id| !keep.contains(id))
+            .collect();
+        let mut out = self.clone();
+        if !doomed.is_empty() {
+            let locators = out.environment_locators(&doomed);
+            out.delete_items(&doomed, ChildrenOnDelete::Delete)?;
+            out.drop_environment_locators(&locators);
+            out.share_among_orphans(self);
+        }
+        Ok(out)
     }
 }
 

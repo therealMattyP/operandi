@@ -2,7 +2,7 @@
 //! (view_display.rs holds the settings and their rules).
 use crate::unavailable::Gate;
 use crate::*;
-use view_display::{Group, Include, ShowVertices, Style};
+use view_display::{Group, Include, Overlay, ShowVertices, Style};
 
 /// Save Viewport Preset… or Delete Preset…, in the shared form dialog
 /// (UIC-80..99).
@@ -52,6 +52,14 @@ impl Operandi {
             self.display
                 .group(active)
                 .map(|g| self.display.effective(g, self.editor.scene.selection.mode))
+                .map(|mut g| {
+                    // A playblast leaves the wire over a filled style out
+                    // (TL-71), as the graphics-card path does.
+                    if self.playblasting() && !g.style.is_lines() {
+                        g.overlay = Overlay::None;
+                    }
+                    g
+                })
         })
     }
 
@@ -83,15 +91,14 @@ impl Operandi {
     /// Display: styles (the active meshes'), toggles, then presets.
     /// Returns the Display button's rect.
     pub(crate) fn display_menu(&mut self, ui: &mut Ui) -> Rect {
-        let presets = self.view_presets.all();
+        let presets = self.viewport_presets();
         // The button names this view's active-mesh style and is as wide as
-        // the longest style name, so it doesn't jump when the style changes.
+        // the longest name it can show, so it doesn't jump when the style changes.
         let font = egui::TextStyle::Button.resolve(ui.style());
-        let widest = Style::ALL
-            .iter()
-            .map(|s| {
+        let widest = crate::menus::pie_lux::button_labels()
+            .map(|label| {
                 ui.fonts_mut(|f| {
-                    f.layout_no_wrap(s.short_label().into(), font.clone(), Color32::WHITE)
+                    f.layout_no_wrap(label, font.clone(), Color32::WHITE)
                         .size()
                         .x
                 })
@@ -99,32 +106,37 @@ impl Operandi {
             .fold(0., f32::max);
         let padding = ui.spacing().button_padding.x * 2.;
         // UIC-24/25: the Display button names the selected style or renderer.
-        let storm_label = crate::storm_view::available()
-            .as_ref()
-            .map(crate::storm_view::short_label);
-        let storm_on = self.storm_on(self.drawing_view);
+        let live: Vec<(String, String)> = crate::storm_view::live_renderers()
+            .iter()
+            .map(|r| (r.id.clone(), crate::storm_view::short_label(r)))
+            .collect();
+        let live_on = self.live_renderer_of(self.drawing_view).map(str::to_owned);
+        let storm_label = live_on
+            .as_deref()
+            .and_then(|id| live.iter().find(|(i, _)| i == id))
+            .map(|(_, label)| label.clone());
         let cycles = self
             .commands
             .state(self, crate::render::cycles_view::COMMAND)
             .filter(|state| state.unavailable.is_none())
             .map(|_| self.cycles_on(self.drawing_view));
         let renderer = if cycles == Some(true) {
-            Some("Cycles")
+            Some(self.cycles_label(self.drawing_view))
         } else {
-            storm_label.as_deref().filter(|_| storm_on)
+            storm_label.as_deref()
         };
-        let shown = renderer.unwrap_or_else(|| self.display.menu_label());
+        let shown = renderer.map_or_else(|| self.shading_button_label(), str::to_owned);
         let button = Button::new(shown).min_size(vec2(widest + padding, 0.));
         let tip = renderer.map_or_else(
             || format!(
                 "Shading style for this view's active meshes: {} (inactive meshes: Viewport Properties)",
-                self.display.settings.active.style.label()
+                self.shading_button_label()
             ),
             |name| format!("This view renders live with {name}. Pick a shading style to return."),
         );
         let response = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
             ui.set_min_width(240.);
-            self.display_shading_choices(ui, storm_label.as_deref(), storm_on, cycles);
+            self.display_shading_choices(ui, &live, live_on.as_deref(), cycles);
             let d = &mut self.display.settings.drawing;
             ui.separator();
             ui.checkbox(&mut d.grid, "Show Grid");
@@ -157,7 +169,7 @@ impl Operandi {
                 },
             );
             ui.checkbox(&mut d.uv_seams, "Show UV Seam")
-                .on_hover_text("Edges where the first UV map's islands break");
+                .on_hover_text("Edges where the selected UV map's islands break");
             ui.checkbox(&mut d.checker, "Checker").on_hover_text(
                 "Show a numbered grey and white check through the selected UV map: stretched UVs show as stretched squares",
             );
@@ -174,8 +186,9 @@ impl Operandi {
             );
             ui.separator();
             let modified = self.display.modified(&presets);
+            let current = self.display.current(&presets).map(|p| p.name.clone());
             for preset in &presets {
-                let checked = self.display.applied_name() == Some(preset.name.as_str());
+                let checked = current.as_deref() == Some(preset.name.as_str());
                 let text = format!(
                     "{} {}{}",
                     if checked { "✔" } else { "   " },
@@ -184,15 +197,14 @@ impl Operandi {
                 );
                 if ui
                     .add(Button::new(text).frame(false))
-                    .on_hover_text("Choose again to restore the settings from before it")
+                    .on_hover_text(if preset.built_in {
+                        "Settings you've changed stay; the rest follow the preset"
+                    } else {
+                        "Replaces the view's settings with the ones you saved"
+                    })
                     .clicked()
                 {
-                    self.stop_cycles_view(self.active_view);
-                    self.display.choose(preset);
-                    self.status = match self.display.applied_name() {
-                        Some(name) => format!("Viewport preset: {name}"),
-                        None => "Viewport preset off; settings restored".into(),
-                    };
+                    self.apply_viewport_preset(&preset.name);
                     ui.close();
                 }
             }
@@ -230,57 +242,58 @@ impl Operandi {
         rect
     }
 
+    /// `live` lists the kit renderers that can draw a view here (id,
+    /// name), `live_on` the one drawing this view.
     fn display_shading_choices(
         &mut self,
         ui: &mut Ui,
-        storm_label: Option<&str>,
-        storm_on: bool,
+        live: &[(String, String)],
+        live_on: Option<&str>,
         cycles: Option<bool>,
     ) {
-        // VP-30..34: only the display styles, no active/inactive split;
-        // a pick sets Active Meshes > Shading Style for this view (the
-        // inactive look is set only in Viewport Properties).
-        let active = self.display.settings.active.style;
-        for style in Style::ALL {
-            let text = format!(
-                "{} {}",
-                if style == active && !storm_on && cycles != Some(true) {
-                    "✔"
-                } else {
-                    "   "
-                },
-                style.label()
-            );
+        let storm_on = live_on.is_some();
+        // VP-30..34: only the display styles, no active/inactive split.
+        // A pick is the viewport preset of that name, the same as its pie
+        // slot (Jason 2026-12-29).
+        for (look, ticked) in self.shading_looks() {
+            let ticked = ticked && !storm_on && cycles != Some(true);
+            let text = format!("{} {}", if ticked { "✔" } else { "   " }, look.label());
             if ui
                 .add(Button::new(text).frame(false))
-                .on_hover_text("This view's active meshes")
+                .on_hover_text("Settings you've changed stay; the rest follow the preset")
                 .clicked()
             {
-                self.set_storm(false);
-                self.stop_cycles_view(self.active_view);
-                self.display.set_style(style, false);
-                self.status = format!("Shading style: {}", style.label());
+                self.pick_shading_look(look);
                 ui.close();
             }
         }
         // Hydra H4: Storm draws the whole view, so it sits after the
         // styles, one more choice of the same group (UIC-24: the
-        // ticked entry is the view's look). Left out where the Hydra
-        // kit is off or can't run (UIC-117's exception for what isn't
-        // built for this computer).
-        if storm_label.is_some() || cycles.is_some() {
+        // ticked entry is the view's look). Every other kit renderer
+        // that runs live sessions joins it, found each time the menu
+        // opens. Left out where no such kit is on or can run (UIC-117's
+        // exception for what isn't built for this computer).
+        if !live.is_empty() || cycles.is_some() {
             ui.separator();
         }
-        if let Some(name) = storm_label {
-            let text = format!("{} {name}", if storm_on { "✔" } else { "   " });
+        for (id, name) in live {
+            let on = live_on == Some(id.as_str());
+            let text = format!("{} {name}", if on { "✔" } else { "   " });
+            let tip = if id == crate::storm_view::RENDERER {
+                format!(
+                    "Draw this view live with {name}, the Hydra kit's renderer: real materials and the environment's light, Operandi's grid, selection and handles on top. Shadows and bounced light: use Cycles"
+                )
+            } else {
+                format!(
+                    "Draw this view live with {name}, a renderer kit's live renderer, with Operandi's grid, selection and handles on top"
+                )
+            };
             if ui
                 .add(Button::new(text).frame(false))
-                .on_hover_text(format!(
-                    "Draw this view live with {name}, the Hydra kit's renderer: real materials and the environment's light, Operandi's grid, selection and handles on top. Shadows and bounced light: use Cycles"
-                ))
+                .on_hover_text(tip)
                 .clicked()
             {
-                self.set_storm(true);
+                self.execute(&format!("operandi.view.hydra on:true renderer:{id}"));
                 ui.close();
             }
         }
@@ -334,10 +347,8 @@ impl Operandi {
                 Ok(()) => {
                     self.remember_form(&dialog.form);
                     // The saved preset is the view's look now: check it.
-                    self.display.applied = Some(view_display::Applied {
-                        name: name.trim().to_string(),
-                        before: self.display.settings,
-                    });
+                    let presets = self.viewport_presets();
+                    self.display.note_saved(name.trim(), &presets);
                     format!("Saved viewport preset “{}”", name.trim())
                 }
                 Err(e) => {

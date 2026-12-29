@@ -181,7 +181,7 @@ fn moved_points_and_a_new_material_override_the_mesh() {
         .mesh
         .faces
         .iter()
-        .map(|f| f.material.clone())
+        .map(|f| f.material.to_string())
         .collect();
     assert!(tags.iter().all(|t| t == "Red"), "{tags:?}");
     {

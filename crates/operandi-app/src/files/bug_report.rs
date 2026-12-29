@@ -11,13 +11,16 @@
 //!   hint, the tool and selection, recent commands and the last log lines
 //!   (bug_report_capture.rs).
 //! - A panic hook writes a crash file to `<data folder>/crashes/`. On the next
-//!   launch the app asks whether to report it; Report opens the bug form with
-//!   a summary and a trimmed backtrace and shows the full file in Finder so
-//!   the user can drag it into the issue.
+//!   launch the app asks whether to report it; Report opens the crash form
+//!   ([`CRASH_FORM`]) with everything that matters already in it (summary,
+//!   build and system, Operandi's backtrace frames, recent log), so the user
+//!   only presses Submit. Nothing to drag in: testers didn't (2026-12-19).
 //! - On macOS, native crashes (for example in the Cycles C++ code, which a
 //!   Rust panic hook can't see) leave a report in
 //!   ~/Library/Logs/DiagnosticReports. New ones for this executable are
-//!   offered the same way.
+//!   offered the same way, with the report's key lines
+//!   (mac_crash_report.rs). On Windows, native_crash.rs turns such crashes
+//!   into ordinary crash files.
 //!
 //! URL building, body formatting, truncation, crash-file writing and parsing
 //! and DiagnosticReports matching are plain functions with unit tests below.
@@ -36,10 +39,20 @@ pub const REPORT_REPO_URL: &str = "https://github.com/operandi3d/operandi";
 /// `.github/ISSUE_TEMPLATE` (label `bug`). Its field ids are the query keys
 /// below; the idea form (`idea.yml`) is linked from its top.
 pub const BUG_FORM: &str = "bug.yml";
+/// The crash form (`crash.yml`, labels `bug` and `crash`): one prefilled
+/// text block, [`FIELD_CRASH`], and an optional "what were you doing" box,
+/// so a crash report can be sent with one press of Submit. Nothing the
+/// user is asked to write is ever prefilled: GitHub's form snaps a field
+/// filled from the link back to that text after each edit (2026-12-06).
+pub const CRASH_FORM: &str = "crash.yml";
 /// Bug form field ids: what happened, and the environment (a text block).
-/// The form's `steps` and `expected` are left for the user.
+/// What happened, `steps` and `expected` are the user's to write and are
+/// never prefilled; tests check links leave them out.
+#[cfg(test)]
 pub const FIELD_WHAT: &str = "what";
 pub const FIELD_ENVIRONMENT: &str = "environment";
+/// Crash form field id: the crash details (a text block).
+pub const FIELD_CRASH: &str = "crash";
 /// GitHub refuses very long new-issue links; stay well under its limit.
 pub const MAX_URL: usize = 7000;
 /// Log lines included in a report.
@@ -50,8 +63,9 @@ const STATE_FILE: &str = "state.json";
 /// A native crash report this close after a panic file is the same crash
 /// (a panic that can't unwind aborts, and macOS records the abort too).
 const SAME_CRASH_SECS: u64 = 120;
-/// Native reports read at most this much (they can be large).
-const MAX_NATIVE_READ: u64 = 512 * 1024;
+/// Native reports read at most this much. An `.ips` report is JSON that
+/// only parses whole; they are rarely over a few hundred KB.
+const MAX_NATIVE_READ: u64 = 16 * 1024 * 1024;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Short commit hash from build.rs, "+dirty" with local changes.
@@ -173,9 +187,15 @@ pub fn percent_encode(text: &str) -> String {
 /// field (form field id, text) filled in. Empty fields are left out, so the
 /// form shows its own placeholder there.
 pub fn issue_url(title: &str, fields: &[(&str, &str)]) -> String {
+    form_url(BUG_FORM, title, fields)
+}
+
+/// [`issue_url`] for any issue form in the repository (`form`, e.g.
+/// [`CRASH_FORM`]).
+pub fn form_url(form: &str, title: &str, fields: &[(&str, &str)]) -> String {
     let mut url = format!(
         "{REPORT_REPO_URL}/issues/new?template={}&title={}",
-        percent_encode(BUG_FORM),
+        percent_encode(form),
         percent_encode(title)
     );
     for (key, value) in fields {
@@ -206,10 +226,7 @@ impl TrimmedBody<'_> {
         };
         let mut text = self.head.clone();
         if keep < n {
-            let note = format!(
-                "… {} of {n} lines left out to fit the link; the full text is in the attached file.",
-                n - keep
-            );
+            let note = format!("… {} of {n} lines left out to fit the link.", n - keep);
             if self.keep_newest {
                 text.push_str(&note);
                 text.push('\n');
@@ -227,11 +244,12 @@ impl TrimmedBody<'_> {
     }
 }
 
-/// The issue-form link with `fields` as they are and `body` in field
-/// `key`, cutting the body's lines (with a note saying so) until the whole
-/// link fits in `max` characters. If the rest alone is too long, the
+/// The link to issue form `form` with `fields` as they are and `body` in
+/// field `key`, cutting the body's lines (with a note saying so) until the
+/// whole link fits in `max` characters. If the rest alone is too long, the
 /// longest texts are cut too, so the result always fits.
 pub fn fit_issue_url(
+    form: &str,
     title: &str,
     fields: &[(&str, &str)],
     key: &str,
@@ -242,7 +260,7 @@ pub fn fit_issue_url(
     let url_with = |text: &str| {
         let mut all = fields.to_vec();
         all.push((key, text));
-        issue_url(&title, &all)
+        form_url(form, &title, &all)
     };
     let n = body.lines.len();
     // The most lines that fit: the link only grows with more lines, so a
@@ -275,7 +293,7 @@ pub fn fit_issue_url(
     texts.push((key, format!("{}{}", body.head, body.tail)));
     loop {
         let pairs: Vec<(&str, &str)> = texts.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let url = issue_url(&title, &pairs);
+        let url = form_url(form, &title, &pairs);
         if url.len() <= max {
             return url;
         }
@@ -545,6 +563,13 @@ fn write_panic(info: &std::panic::PanicHookInfo) {
     thread_local! {
         static IN_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
+    // A damaged file its reader gave up on: the import says so, and
+    // nothing crashed. The log keeps the place, for a bug report.
+    if operandi_core::interchange::is_guarded() {
+        let place = info.location().map(ToString::to_string);
+        log_ring::log_line!("Import reader stopped at {}", place.unwrap_or_default());
+        return;
+    }
     // A panic while writing the file must not loop.
     if IN_HOOK.with(|f| f.replace(true)) {
         return;
@@ -587,10 +612,13 @@ fn write_panic(info: &std::panic::PanicHookInfo) {
         log: log_ring::try_tail(LOG_LINES),
     };
     let record = scrub_record(record, home.as_deref());
+    let first_line = record.message.lines().next().unwrap_or_default().to_owned();
     match write_crash_file(&dir, &record, secs) {
         Ok(path) => eprintln!("Operandi crash report written to {}", path.display()),
         Err(e) => eprintln!("Operandi could not write a crash report: {e}"),
     }
+    // Windows, before the window is up: nothing else would show it.
+    crate::files::startup_failure::on_panic(&first_line, &dir);
     IN_HOOK.with(|f| f.set(false));
 }
 
@@ -783,8 +811,10 @@ impl PendingCrash {
     }
 }
 
-/// The issue link for a panic crash file: the panic in What happened; the
-/// environment, Operandi's backtrace frames and the log in Environment.
+/// The crash-form link for a panic crash file. Everything goes in the
+/// prefilled crash field: the panic and where it happened, the build and
+/// system, then Operandi's backtrace frames and the recent log (cut to fit
+/// the link, log first). The user only has to press Submit.
 pub fn panic_issue_url(record: &CrashRecord, file_name: &str) -> String {
     let first_line = record.message.lines().next().unwrap_or("");
     let title = format!("Crash: {}", first_line.chars().take(80).collect::<String>());
@@ -794,14 +824,13 @@ pub fn panic_issue_url(record: &CrashRecord, file_name: &str) -> String {
         os: record.os.clone(),
         gpu: record.gpu.clone(),
     };
-    let what = format!(
-        "Operandi crashed (Rust panic) at {}.\n\n\
-         **Please drag the crash file `{file_name}` (shown in Finder) into this issue.**\n\n\
-         ```text\n{}\nat {} (thread {})\n```\n",
+    let head = format!(
+        "Operandi crashed at {}.\n{}\nat {} (thread {})\n\n{}\nBacktrace (Operandi frames):\n",
         record.time,
         record.message.trim(),
         record.location,
         record.thread,
+        env.text(),
     );
     // Frames first, then the log: cutting to fit drops the log before the
     // top frames.
@@ -811,44 +840,41 @@ pub fn panic_issue_url(record: &CrashRecord, file_name: &str) -> String {
         lines.push("Recent log:".into());
         lines.extend(record.log.iter().cloned());
     }
-    let environment = TrimmedBody {
-        head: format!("{}\nBacktrace (Operandi frames):\n", env.text()),
+    let crash = TrimmedBody {
+        head,
         lines: &lines,
         keep_newest: false,
-        tail: String::new(),
+        tail: format!("\nCrash file: {file_name}\n"),
     };
-    fit_issue_url(
-        &title,
-        &[(FIELD_WHAT, &what)],
-        FIELD_ENVIRONMENT,
-        &environment,
-        MAX_URL,
-    )
+    fit_issue_url(CRASH_FORM, &title, &[], FIELD_CRASH, &crash, MAX_URL)
 }
 
-/// The issue link for a native (macOS) crash report: its summary in What
-/// happened, the reporting app's environment in Environment (the crash
-/// report holds the rest).
-pub fn native_issue_url(file_name: &str, summary: &str, env: &Environment) -> String {
-    let what = format!(
-        "Operandi crashed (native crash; macOS crash report `{file_name}`).\n\n\
-         **Please drag the crash report `{file_name}` (shown in Finder) into this issue.**\n\n\
-         ```text\n{}\n```\n",
-        summary.trim_end()
+/// The crash-form link for a native (macOS) crash report: its summary,
+/// the reporting app's build and system, and the report's key lines
+/// (`lines`: exception, termination, crashed thread; cut to fit).
+pub fn native_issue_url(
+    file_name: &str,
+    summary: &str,
+    lines: &[String],
+    env: &Environment,
+) -> String {
+    let first_line = summary.lines().next().unwrap_or("");
+    let title = format!(
+        "Crash (native): {}",
+        first_line.chars().take(80).collect::<String>()
     );
-    let environment = TrimmedBody {
-        head: format!("Reported by:\n{}", env.text()),
-        lines: &[],
+    let head = format!(
+        "Operandi crashed (native crash, macOS crash report {file_name}).\n{}\n\nReported by:\n{}\n",
+        summary.trim_end(),
+        env.text()
+    );
+    let crash = TrimmedBody {
+        head,
+        lines,
         keep_newest: false,
         tail: String::new(),
     };
-    fit_issue_url(
-        "Crash (native): ",
-        &[(FIELD_WHAT, &what)],
-        FIELD_ENVIRONMENT,
-        &environment,
-        MAX_URL,
-    )
+    fit_issue_url(CRASH_FORM, &title, &[], FIELD_CRASH, &crash, MAX_URL)
 }
 
 /// Every crash not yet answered: panic files in `crash_dir`, then (macOS)
@@ -919,6 +945,7 @@ pub fn find_pending(
             .collect();
         reports.sort();
         let env = Environment::current(gpu);
+        let home = home_folder();
         for (time, path, name) in reports {
             present.push(name.clone());
             if time < since || state.is_handled(&name) {
@@ -932,11 +959,14 @@ pub fn find_pending(
                 state.mark(&name);
                 continue;
             }
-            let summary = read_prefix(&path)
-                .map(|t| native_summary(&t))
-                .unwrap_or_default();
+            let text = read_prefix(&path).unwrap_or_default();
+            let summary = native_summary(&text);
+            let lines: Vec<String> = crate::files::mac_crash_report::key_lines(&text)
+                .iter()
+                .map(|l| scrub_home(l, home.as_deref()))
+                .collect();
             pending.push(PendingCrash {
-                url: native_issue_url(&name, &summary, &env),
+                url: native_issue_url(&name, &summary, &lines, &env),
                 summary: format!("macOS crash report {name}\n{summary}"),
                 path,
                 kind: CrashKind::Native,
@@ -1016,8 +1046,8 @@ impl CrashPrompt {
         !self.snoozed && !self.pending.is_empty()
     }
 
-    /// Applies an answer to the first pending crash. Report opens the issue
-    /// and reveals the file; Report and Don't Ask mark it answered.
+    /// Applies an answer to the first pending crash. Report opens the
+    /// filled-in crash form; Report and Don't Ask mark it answered.
     /// Returns a status line for the app.
     pub fn answer(&mut self, answer: CrashAnswer) -> Option<String> {
         let crash = self.pending.first()?.clone();
@@ -1026,17 +1056,11 @@ impl CrashPrompt {
                 self.snoozed = true;
                 return None;
             }
-            CrashAnswer::Report => {
-                let opened = open_url(&crash.url);
-                let _ = reveal(&crash.path);
-                Some(match opened {
-                    Ok(()) => format!(
-                        "Opened a crash issue in your browser; drag {} into it",
-                        crash.name()
-                    ),
-                    Err(e) => format!("Couldn't open the browser: {e}"),
-                })
-            }
+            CrashAnswer::Report => Some(match open_url(&crash.url) {
+                Ok(()) => "Opened the crash report in your browser: press Submit there to send it"
+                    .to_owned(),
+                Err(e) => format!("Couldn't open the browser: {e}"),
+            }),
             CrashAnswer::DontAsk => None,
         };
         self.state.mark(&crash.name());
@@ -1062,9 +1086,9 @@ impl CrashPrompt {
         // Cancel is "not now", and the extra button stops asking about
         // this crash.
         let message = format!(
-            "Operandi crashed last time{of}: {}\n\nOK opens a new GitHub issue in your \
-             browser with a summary filled in and shows the crash file in Finder so you \
-             can drag it in. Nothing is sent until you submit the issue yourself.",
+            "Operandi crashed last time{of}: {}\n\nOK opens a crash report on GitHub in \
+             your browser with the details already filled in: just press Submit. \
+             Nothing is sent until you do.",
             crash.summary
         );
         let key = format!("Report Crash {}", crash.name());
@@ -1177,6 +1201,7 @@ mod tests {
     fn bug_link_fills_only_environment_with_the_newest_log_lines() {
         let logs: Vec<String> = (0..30).map(|i| format!("12:00:{i:02} line {i}")).collect();
         let url = fit_issue_url(
+            BUG_FORM,
             "Bug: ",
             &[],
             FIELD_ENVIRONMENT,
@@ -1212,6 +1237,7 @@ mod tests {
             .map(|i| format!("{i:04} {}", "x".repeat(60)))
             .collect();
         let url = fit_issue_url(
+            BUG_FORM,
             "Bug: ",
             &[],
             FIELD_ENVIRONMENT,
@@ -1236,16 +1262,19 @@ mod tests {
             keep_newest: false,
             tail: "tail\n".into(),
         };
-        let url = fit_issue_url("t", &[("what", "summary")], "environment", &body, 3000);
+        let url = fit_issue_url(
+            BUG_FORM,
+            "t",
+            &[("what", "summary")],
+            "environment",
+            &body,
+            3000,
+        );
         assert!(url.len() <= 3000);
         assert_eq!(query(&url, "what"), "summary");
         let text = query(&url, "environment");
         assert!(text.contains("frame_0000") && !text.contains("frame_0299"));
-        assert!(
-            text.ends_with(
-                "left out to fit the link; the full text is in the attached file.\ntail\n"
-            )
-        );
+        assert!(text.ends_with("left out to fit the link.\ntail\n"));
 
         // Even oversized fixed parts are cut rather than overflowing.
         let huge = TrimmedBody {
@@ -1255,7 +1284,14 @@ mod tests {
             tail: String::new(),
         };
         let what = "z".repeat(20_000);
-        let url = fit_issue_url("t", &[("what", &what)], "environment", &huge, MAX_URL);
+        let url = fit_issue_url(
+            BUG_FORM,
+            "t",
+            &[("what", &what)],
+            "environment",
+            &huge,
+            MAX_URL,
+        );
         assert!(url.len() <= MAX_URL, "{}", url.len());
         assert!(has(&url, "what") && has(&url, "environment"));
     }
@@ -1329,8 +1365,19 @@ mod tests {
         assert_eq!(operandi_frames("   0: <unknown>").len(), 1);
     }
 
+    /// The crash form, its title and the crash field; nothing the user is
+    /// asked to write is prefilled (GitHub snaps such fields back).
+    fn crash_form_fields(url: &str) -> String {
+        assert!(url.len() <= MAX_URL, "{}", url.len());
+        assert!(url.contains("?template=crash.yml&"), "{url}");
+        for key in ["what", "steps", "expected", "environment"] {
+            assert!(!has(url, key), "{key} must not be prefilled: {url}");
+        }
+        query(url, FIELD_CRASH)
+    }
+
     #[test]
-    fn panic_issue_link_has_summary_and_asks_for_the_file() {
+    fn panic_crash_link_fills_everything_in_and_needs_no_file() {
         let record = CrashRecord {
             time: "2026-11-05T14:51:04Z".into(),
             message: "OPERANDI_TEST_PANIC: deliberate test crash".into(),
@@ -1343,19 +1390,23 @@ mod tests {
             ..Default::default()
         };
         let url = panic_issue_url(&record, "crash-x.txt");
-        assert!(url.len() <= MAX_URL);
-        assert!(url.contains("?template=bug.yml&"), "{url}");
         assert_eq!(
             query(&url, "title"),
             "Crash: OPERANDI_TEST_PANIC: deliberate test crash"
         );
-        let what = query(&url, "what");
-        assert!(what.contains("drag the crash file `crash-x.txt`"));
-        assert!(what.contains("at src/bug_report.rs:1:1 (thread main)"));
-        let environment = query(&url, "environment");
-        assert!(environment.starts_with("Operandi: "), "{environment}");
-        assert!(environment.contains("Backtrace (Operandi frames):\n"));
-        assert!(environment.contains("operandi_app::f0\n") && environment.contains("left out"));
+        let crash = crash_form_fields(&url);
+        assert!(
+            crash.starts_with(
+                "Operandi crashed at 2026-11-05T14:51:04Z.\n\
+             OPERANDI_TEST_PANIC: deliberate test crash\n\
+             at src/bug_report.rs:1:1 (thread main)\n\nOperandi: "
+            ),
+            "{crash}"
+        );
+        assert!(!crash.contains("drag"), "nothing to drag in: {crash}");
+        assert!(crash.contains("Backtrace (Operandi frames):\n"));
+        assert!(crash.contains("operandi_app::f0\n") && crash.contains("left out"));
+        assert!(crash.ends_with("Crash file: crash-x.txt\n"), "{crash}");
 
         // A short trace fits whole, with the log after the frames.
         let record = CrashRecord {
@@ -1363,10 +1414,36 @@ mod tests {
             log: vec!["14:51:03 drag".into()],
             ..record
         };
-        let environment = query(&panic_issue_url(&record, "crash-x.txt"), "environment");
-        let frame = environment.find("operandi_app::main").unwrap();
-        let log = environment.find("Recent log:\n14:51:03 drag\n").unwrap();
-        assert!(frame < log, "{environment}");
+        let crash = crash_form_fields(&panic_issue_url(&record, "crash-x.txt"));
+        let frame = crash.find("operandi_app::main").unwrap();
+        let log = crash.find("Recent log:\n14:51:03 drag\n").unwrap();
+        assert!(frame < log, "{crash}");
+        assert!(!crash.contains("left out"), "{crash}");
+    }
+
+    #[test]
+    fn native_crash_link_carries_the_reports_key_lines() {
+        let lines: Vec<String> = std::iter::once("Exception: EXC_BAD_ACCESS / SIGSEGV".to_owned())
+            .chain((0..3000).map(|i| format!("{i:<3} libcycles.dylib   ccl::f{i} + 4")))
+            .collect();
+        let url = native_issue_url(
+            "operandi-app-1.ips",
+            "Exception: EXC_BAD_ACCESS / SIGSEGV",
+            &lines,
+            &env(),
+        );
+        assert_eq!(
+            query(&url, "title"),
+            "Crash (native): Exception: EXC_BAD_ACCESS / SIGSEGV"
+        );
+        let crash = crash_form_fields(&url);
+        assert!(crash.starts_with(
+            "Operandi crashed (native crash, macOS crash report operandi-app-1.ips).\n"
+        ));
+        assert!(crash.contains("Reported by:\nOperandi: 0.1.0 (abc1234+dirty)\n"));
+        assert!(crash.contains("ccl::f0 + 4\n"), "top frames kept");
+        assert!(!crash.contains("ccl::f2999 "), "deep frames cut to fit");
+        assert!(crash.contains("left out to fit the link"));
     }
 
     #[test]
@@ -1484,9 +1561,10 @@ mod tests {
             .find(|c| c.name() == "operandi-app-new.ips")
             .unwrap();
         assert!(new.summary.contains("EXC_BAD_ACCESS / SIGSEGV"));
-        assert!(query(&new.url, "what").contains("`operandi-app-new.ips`"));
-        assert!(query(&new.url, "what").contains("EXC_BAD_ACCESS / SIGSEGV"));
-        assert!(query(&new.url, "environment").contains("GPU: gpu\n"));
+        let crash = crash_form_fields(&new.url);
+        assert!(crash.contains("macOS crash report operandi-app-new.ips"));
+        assert!(crash.contains("EXC_BAD_ACCESS / SIGSEGV"));
+        assert!(crash.contains("GPU: gpu\n"));
         assert!(
             !state.is_handled(&panic_name),
             "answers for files that are gone are forgotten"

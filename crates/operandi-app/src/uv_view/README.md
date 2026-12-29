@@ -15,6 +15,12 @@ the active mesh's UV map and handles selection there; this folder's
 - `uv_layers.rs` turns them into GPU layers and `uv_gpu.rs` draws those
   inside egui's render pass; without a graphics card the view falls back
   to egui shapes for the polygons in view.
+- `uv_islands.rs` tells islands apart: open edges (the islands' outline)
+  are a `borders` layer a little wider than the wire, patched like the
+  seams, and the Islands toggle tints each island its own colour.
+- `tool_view.rs` decides whether a transform tool works in the UV view or in
+  3D: the view under the pointer, the one clicked last, or the one pressed.
+- `uv_pointer.rs`: the pointer over the view (the mode's, or a tool's).
 - `speed_tests.rs`: regression tests and the opt-in big-mesh speed probe.
 
 See [`uv/`](../uv/README.md) for the UV editor and tools.

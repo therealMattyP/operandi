@@ -30,11 +30,13 @@ const CHUNK: usize = 16_384;
 pub const PROXY_NEIGHBOURS: usize = 6;
 
 /// Whether a Gaussian Splats item's stack takes op type `type_id`: the
-/// Deformers. Falloffs shape them through each deformer's own Falloffs
+/// Deformers, and UV Transform, which is filed under Deform (AB §5) but
+/// moves points as they do. Falloffs shape them through each deformer's own Falloffs
 /// slot (meshop_tool_chain.rs), not a step of their own.
 pub fn takes_op(type_id: &str) -> bool {
-    crate::meshop_types::op_def(type_id)
-        .is_some_and(|d| d.folder() == crate::meshop_deformer_common::FOLDER)
+    type_id == crate::meshop_uv_transform::UV_TRANSFORM_ID
+        || crate::meshop_types::op_def(type_id)
+            .is_some_and(|d| d.folder() == crate::meshop_deformer_common::FOLDER)
 }
 
 /// What one op of a splat stack reads besides its values: its item links,
@@ -180,7 +182,7 @@ pub fn run_stack(
     let mut statuses: Vec<OpStatus> = ops
         .iter()
         .map(|op| {
-            if !op.enabled {
+            if !op.live() {
                 OpStatus::Off
             } else if !takes_op(op.kind.type_id()) {
                 OpStatus::Failed(NOT_A_DEFORMER.into())
@@ -376,7 +378,7 @@ impl SplatDrive {
 
     /// Nothing moves the splats.
     pub fn is_empty(&self) -> bool {
-        self.proxy.is_none() && self.ops.iter().all(|o| !o.enabled)
+        self.proxy.is_none() && self.ops.iter().all(|o| !o.live())
     }
 
     /// The splats' deformation and how each step ended. `binding` is the

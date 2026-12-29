@@ -36,7 +36,7 @@ impl Operandi {
 
     /// The selected item's row in the Items list: its parents opened and
     /// the row scrolled into view (the primary item, else the first).
-    fn show_selection_in_items_list(&mut self) {
+    pub(crate) fn show_selection_in_items_list(&mut self) {
         let scene = &self.editor.scene;
         let Some(item) = scene
             .selection

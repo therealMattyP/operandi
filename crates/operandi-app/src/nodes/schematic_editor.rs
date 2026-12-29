@@ -8,7 +8,7 @@
 //!   read only (`node_edit_ui.rs`, `node_material_ui.rs`);
 //! - **a node graph** (`mtlx:<id>`): read only (`node_material_ui.rs`).
 //!
-//! Going in is the go-in mark on a box that opens a level (double-click
+//! Going in is the go-in mark on a box that opens a level (click
 //! it) or *Open* in its menu; going out is a breadcrumb part or the go-out
 //! key (Cmd+Up; Ctrl+Up off macOS). Each level and page keeps its view
 //! (NG-82). Which panel shows what: `schematic_instances.rs`.
@@ -20,14 +20,16 @@
 //! `panels`.
 use super::schematic_instances::{Domain, FIRST, Host, InstanceId};
 use super::schematic_path::{
-    Crumb, DEFAULT_PAGE, LevelAddress, LevelPath, MATERIAL, MTLX, RIG, SCENE, word_arg,
+    Crumb, DEFAULT_PAGE, GROUP, LevelAddress, LevelPath, MATERIAL, MTLX, MTLXGROUP, PRESET, RIG,
+    SCENE, STACK, word_arg,
 };
+use crate::nodes::material_level;
 use crate::*;
+use operandi_core::nodes::mtlx_graph::Address;
 use operandi_core::shader_tree::{NodeId, NodeKind, ShaderTree};
 
 /// The go-out key's command (NG-153), bound over a Schematic panel
 /// (`keymap.rs`, `command_handlers.rs`; a test checks they agree).
-#[cfg(test)]
 pub(crate) const LEVEL_UP: &str = "operandi.graph.levelUp";
 /// The go-out key: Cmd+Up (Ctrl+Up on Windows and Linux; Jason on #1289).
 /// The binding itself is a factory extra key in `keymap.rs`.
@@ -97,10 +99,21 @@ impl Operandi {
         if self.schematics.current_mut().domain == Domain::Material && self.schematic_follows() {
             self.node_view_follow_selection();
         }
+        // NG-452, NG-450, NG-451: the toolbar, the tabs, then the
+        // breadcrumb of the tab shown.
+        self.schematic_tabs_frame();
+        self.schematic_toolbar(ui);
+        self.schematic_tab_strip(ui);
+        if self.schematics.current_mut().tabs.list.is_empty() {
+            self.schematic_tabs_empty_hint(ui);
+            return;
+        }
         let path = self.schematic_path();
         self.schematic_bar(ui, &path);
         match self.schematics.current_mut().domain {
             Domain::Rig => self.schematic_panel(ui),
+            Domain::Stack => self.stack_level_body(ui),
+            Domain::Preset => self.preset_level_body(ui),
             Domain::Material => {
                 self.schematic_remember_view(&path);
                 let rect = ui.available_rect_before_wrap();
@@ -131,6 +144,46 @@ impl Operandi {
             .get(self.schematics.current())
             .map_or(Domain::Rig, |i| i.domain);
         if domain == Domain::Rig {
+            crumbs.extend(self.schematic_group_crumbs());
+            // NG-465: the stack being edited in a frame on the page.
+            if let Some((item, label)) = self.stack_frame_crumb() {
+                crumbs.push(Crumb {
+                    address: LevelAddress::of(STACK, item),
+                    label,
+                });
+            }
+            return LevelPath(crumbs);
+        }
+        if domain == Domain::Preset {
+            // NG-295: `Tool Presets › <label>`, "read only" on a factory one.
+            if let Some(id) = &self.schematic.preset.id {
+                let label = operandi_core::tool_preset_user::source(id)
+                    .and_then(|t| t.get("label").and_then(|v| v.as_str()).map(str::to_owned))
+                    .unwrap_or_else(|| id.clone());
+                let lock = if operandi_core::tool_preset_user::is_user(id) {
+                    ""
+                } else {
+                    " (read only)"
+                };
+                crumbs.push(Crumb {
+                    address: LevelAddress::named(PRESET, id),
+                    label: format!("Tool Presets › {label}{lock}"),
+                });
+            }
+            return LevelPath(crumbs);
+        }
+        if domain == Domain::Stack {
+            if let Some(item) = self.schematic.stack.item {
+                let name = self
+                    .editor
+                    .scene
+                    .item(item)
+                    .map_or(String::new(), |i| i.name.clone());
+                crumbs.push(Crumb {
+                    address: LevelAddress::of(STACK, item),
+                    label: format!("{name} Stack"),
+                });
+            }
             return LevelPath(crumbs);
         }
         let tree = &self.editor.scene.shader_tree;
@@ -157,15 +210,44 @@ impl Operandi {
                 address: LevelAddress::of(MTLX, graph),
                 label: label.unwrap_or_else(|| format!("Graph {graph}")),
             });
+            // The groups gone into on the graph (NG-311a).
+            for (i, (_, name)) in w.inside.iter().enumerate() {
+                let at = material_level::address(graph, &w.inside[..=i]).to_string();
+                let id = at.split_once(':').map_or(at.as_str(), |(_, id)| id);
+                crumbs.push(Crumb {
+                    address: LevelAddress::named(MTLXGROUP, id),
+                    label: name.clone(),
+                });
+            }
         }
         LevelPath(crumbs)
+    }
+
+    /// The name of material level `level`: its Material Group's, or its
+    /// graph's layer's. `None` when this scene has no such level.
+    pub(crate) fn schematic_material_name(&self, level: &LevelAddress) -> Option<String> {
+        let tree = &self.editor.scene.shader_tree;
+        let id = level.number()?;
+        match level.domain() {
+            MATERIAL => tree
+                .get(id)
+                .filter(|n| matches!(n.kind, NodeKind::Group(_)))
+                .map(|n| n.name.clone()),
+            MTLX => {
+                let graph = tree.node_graphs.get(id)?;
+                let layer = graph_layer(tree, id, None).and_then(|l| tree.get(l));
+                let name = layer.map(|n| n.name.clone()).filter(|n| !n.is_empty());
+                Some(name.unwrap_or_else(|| graph.material.name.clone()))
+            }
+            _ => None,
+        }
     }
 
     /// Whether the level shown is read only (NG-83): a node graph, or a
     /// Material Group "As rendered".
     fn schematic_read_only(&self, path: &LevelPath) -> bool {
         match path.here().map(|c| c.address.domain()) {
-            Some(MTLX) => true,
+            Some(MTLX | MTLXGROUP) => true,
             Some(MATERIAL) => self.graph_window.board.as_rendered,
             _ => false,
         }
@@ -197,32 +279,11 @@ impl Operandi {
             if read_only {
                 ui.weak("Read only");
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.schematic_bar_buttons(ui);
-            });
         });
         if let Some(address) = go
             && let Err(e) = self.schematic_open_level(&address, None)
         {
             self.status = e;
-        }
-    }
-
-    fn schematic_bar_buttons(&mut self, ui: &mut Ui) {
-        if ui
-            .small_button("New Window")
-            .on_hover_text("Open this level in another Schematic window, which keeps it\noperandi.graph.newWindow")
-            .clicked()
-        {
-            self.schematic_new_window();
-        }
-        let mut follow = self.schematic_follows();
-        if ui
-            .checkbox(&mut follow, "Follow selection")
-            .on_hover_text("On: this panel follows the Shader Tree selection, and Node View and Show as Nodes may show their material here. Off: it keeps its level\noperandi.graph.followSelection")
-            .changed()
-        {
-            self.schematics.current_mut().follow = follow;
         }
     }
 
@@ -251,8 +312,21 @@ impl Operandi {
     ) -> std::result::Result<(), String> {
         let tree = &self.editor.scene.shader_tree;
         match (level.domain(), level.number()) {
-            (RIG, _) if level.id().is_none() => {
+            (RIG, _) | (GROUP, _) if level.id().is_none() == (level.domain() == RIG) => {
+                let inside = if level.domain() == GROUP {
+                    let scene = &self.editor.scene;
+                    let id = level
+                        .number()
+                        .filter(|id| {
+                            operandi_core::rigging::graph_groups::group(scene, *id).is_some()
+                        })
+                        .ok_or_else(|| format!("There is no level {level}"))?;
+                    Some(id)
+                } else {
+                    None
+                };
                 self.schematics.current_mut().domain = Domain::Rig;
+                self.schematic_go_to_group(inside);
                 if let Some(page) = page {
                     let pages = operandi_core::schematic_pages::pages(&self.editor.scene);
                     let found = pages.iter().find(|(_, name)| name == page);
@@ -268,19 +342,70 @@ impl Operandi {
                 self.schematics.current_mut().domain = Domain::Material;
                 self.show_group_level(group);
             }
+            (STACK, Some(item))
+                if self
+                    .editor
+                    .scene
+                    .item(item)
+                    .and_then(|i| i.mesh_stack.as_ref())
+                    .is_some_and(|s| !s.ops.is_empty()) =>
+            {
+                // Plan 4.1: a mesh item's Mesh Stack.
+                self.schematics.current_mut().domain = Domain::Stack;
+                self.schematic.stack.open(item);
+            }
+            (PRESET, _)
+                if level
+                    .id()
+                    .is_some_and(|id| operandi_core::tool_preset_user::source(id).is_some()) =>
+            {
+                // Plan 5.2: a tool preset's graph (NG-295).
+                let id = level.id().unwrap_or_default().to_owned();
+                self.schematics.current_mut().domain = Domain::Preset;
+                self.schematic.preset.open(&id);
+                self.tool_presets.selected = Some(id);
+            }
             (MTLX, Some(graph)) if tree.node_graphs.get(graph).is_some() => {
                 let within = self.graph_window.group;
                 let layer = graph_layer(tree, graph, within);
                 self.schematics.current_mut().domain = Domain::Material;
                 self.show_graph_level(graph, layer);
             }
+            (MTLXGROUP, _) => self.schematic_open_graph_group(level)?,
             _ => return Err(format!("There is no level {level}")),
         }
         if let Some(page) = page
-            && level.domain() != RIG
+            && !matches!(level.domain(), RIG | GROUP)
             && page != DEFAULT_PAGE
         {
             return Err(format!("{level} has one page, {DEFAULT_PAGE}"));
+        }
+        Ok(())
+    }
+
+    /// `mtlxgroup:<graph>-<step>…` (NG-311a): the graph's level, then
+    /// into each group in turn. Refused unless every step names a group.
+    fn schematic_open_graph_group(
+        &mut self,
+        level: &LevelAddress,
+    ) -> std::result::Result<(), String> {
+        let missing = || format!("There is no level {level}");
+        let address = Address::parse(&level.to_string())
+            .and_then(Result::ok)
+            .filter(|a| !a.path.is_empty())
+            .ok_or_else(missing)?;
+        let tree = &self.editor.scene.shader_tree;
+        let inside = material_level::inside(tree, &address).ok_or_else(missing)?;
+        let graph = address.graph;
+        let layer = graph_layer(tree, graph, self.graph_window.group);
+        self.schematics.current_mut().domain = Domain::Material;
+        self.show_graph_level(graph, layer);
+        let w = &mut self.graph_window;
+        if w.inside != inside {
+            w.inside = inside;
+            w.selected = None;
+            w.pan = Vec2::ZERO;
+            w.zoom = 0.;
         }
         Ok(())
     }
@@ -498,13 +623,6 @@ impl Operandi {
         self.schematic_host(Host::Panel, ui);
     }
 
-    /// The Node View tab's body (`PanelKind::NodeView`): a Schematic panel
-    /// that opens at a material level; the tab keeps its name so saved
-    /// layouts open unchanged until step 6.
-    pub(crate) fn node_view_tab(&mut self, ui: &mut Ui) {
-        self.schematic_host(Host::NodeView, ui);
-    }
-
     /// F12's window's body.
     pub(crate) fn schematic_window_panel(&mut self, ui: &mut Ui) {
         self.schematic_host(Host::Window(0), ui);
@@ -521,33 +639,32 @@ impl Operandi {
         }
     }
 
-    /// The Windows pie's Node View zone: Material Group `group` in the Node
-    /// View tab's panel.
-    pub(crate) fn node_view_tab_show_group(&mut self, group: NodeId) {
-        let id = self.schematic_instance_for(Host::NodeView);
+    /// A layout that had a Node View tab opened (#1953): the docked panel
+    /// in its place shows the material level, on the Material Group
+    /// Window ▸ Node View would show (none: the empty material level).
+    pub(crate) fn schematic_panel_show_material(&mut self) {
+        let id = self.schematic_instance_for(Host::Panel);
         self.schematic_checkout(id);
         self.schematics.current_mut().domain = Domain::Material;
-        if !self.schematics.reveal.contains(&Host::NodeView) {
-            self.schematics.reveal.push(Host::NodeView);
+        if let Some(group) = self.node_view_group() {
+            self.show_group_level(group);
         }
-        self.show_group_level(group);
-        self.graph_window.reveal = true;
     }
 
-    /// Whether the current panel is the Node View tab's.
-    pub(crate) fn schematic_in_node_view_tab(&self) -> bool {
+    /// Whether the current panel is the docked one, showing a material
+    /// (what Window ▸ Node View's key closes, node_view_open.rs).
+    pub(crate) fn schematic_panel_at_material(&self) -> bool {
         self.schematics
             .get(self.schematics.current())
-            .and_then(|i| i.host)
-            == Some(Host::NodeView)
+            .is_some_and(|i| i.host == Some(Host::Panel) && i.domain == Domain::Material)
     }
 
     /// Brings the panels material entry points chose to the front
-    /// (`node_view_frame`); the Node View tab when none was chosen.
+    /// (`node_view_frame`); the docked panel when none was chosen.
     pub(crate) fn schematic_reveal_chosen(&mut self) -> Result<()> {
         let mut hosts = std::mem::take(&mut self.schematics.reveal);
         if hosts.is_empty() {
-            hosts.push(Host::NodeView);
+            hosts.push(Host::Panel);
         }
         for host in hosts {
             self.schematic_reveal_host(host)?;
@@ -565,7 +682,6 @@ impl Operandi {
             }
             // An extra window is open while its panel exists.
             Host::Window(_) => Ok(()),
-            Host::NodeView => self.reveal_registry_panel(PanelKind::NodeView),
         }
     }
 }

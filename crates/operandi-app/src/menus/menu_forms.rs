@@ -116,30 +116,40 @@ fn layouts(a: &Operandi) -> Vec<ListEntry> {
         .collect()
 }
 
-/// UIC-10 / UIC-157 / UIC-220: Window > Panels is a registry-backed list of commands.
+/// UIC-10 / UIC-157 / UIC-220: Window > Panels is a registry-backed list of
+/// commands, plus Node View just before Schematic: since #1953 it is the
+/// Schematic panel at the material level, opened on the selection's
+/// Material Group with its key (node_view_open.rs).
 fn panels(a: &Operandi) -> Vec<ListEntry> {
-    crate::panel_registry::REGISTRY
-        .iter()
-        .map(|panel| {
-            // Node View opens on the selection's Material Group, with its
-            // key (node_view_open.rs): the one Window ▸ Node View entry.
-            let node_view = panel.kind == crate::panel_registry::PanelKind::NodeView;
-            ListEntry {
-                label: if node_view {
-                    format!("{}{}", panel.name, a.menu_shortcut("Node View"))
-                } else {
-                    panel.name.into()
-                },
-                line: if node_view {
-                    "operandi.window.nodeView".into()
-                } else {
-                    format!("operandi.panel.show kind:{{{}}}", panel.name)
-                },
+    use crate::panel_registry::PanelKind;
+    let mut list = Vec::new();
+    for panel in crate::panel_registry::REGISTRY {
+        if panel.kind == PanelKind::Schematic {
+            list.push(ListEntry {
+                label: format!("Node View{}", a.menu_shortcut("Node View")),
+                line: "operandi.window.nodeView".into(),
                 why: None,
-                on: a.registry_panel_open(panel.kind),
-            }
-        })
-        .collect()
+                on: a.schematic_panel_at_material() && a.registry_panel_open(panel.kind),
+            });
+        }
+        list.push(ListEntry {
+            label: panel.name.into(),
+            line: format!("operandi.panel.show kind:{{{}}}", panel.name),
+            why: None,
+            on: a.registry_panel_open(panel.kind),
+        });
+    }
+    // The panels of the kits that are on, by their labels.
+    list.extend(a.kit_panel_kinds().into_iter().map(|kind| ListEntry {
+        label: crate::window_layout::kit_panel_tab::label(kind),
+        line: format!(
+            "operandi.panel.show kind:{{{}}}",
+            crate::panel_registry::panel_type(kind).name
+        ),
+        why: None,
+        on: a.registry_panel_open(kind),
+    }));
+    list
 }
 
 /// Layout > Windows/Palettes: every palette, ticked while open (LAY-55);
@@ -238,12 +248,7 @@ impl Operandi {
     }
 
     fn menu_slots(&self) -> Vec<&Form> {
-        self.forms
-            .ids()
-            .into_iter()
-            .filter_map(|id| self.forms.get(id))
-            .filter(|form| form.slot.is_some())
-            .collect()
+        self.forms.with_slots().collect()
     }
 
     /// A menu's entries from form `form` (layouts stage 7, UIC-10 /

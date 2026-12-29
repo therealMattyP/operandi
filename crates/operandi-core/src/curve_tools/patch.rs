@@ -98,7 +98,7 @@ pub struct PatchGrid {
 /// the one before, around the loop. The first is the patch's "bottom":
 /// `parallel` divisions run along it (PC-4) and `perpendicular` across.
 /// With three curves the side opposite the first collapses to the corner
-/// where the second and third meet (PROVISIONAL, PC-Q1): one shared point,
+/// where the second and third meet: one shared point,
 /// and the row of cells touching it is triangles (PC-3).
 pub fn coons_patch(
     boundary: &[&[DVec3]],
@@ -177,7 +177,7 @@ pub fn coons_patch(
             m.faces.push(Face {
                 vertices: corners.iter().map(|c| c.0).collect(),
                 uv: make_uvs.then(|| corners.iter().map(|c| c.1).collect()),
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

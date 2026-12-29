@@ -15,10 +15,15 @@ impl Operandi {
     /// The active mesh and its stack's full result while the view shows a
     /// lower level of it (MSS-103/108), else `None`.
     pub(crate) fn stack_ghost_mesh(&self) -> Option<(u64, Shared<Mesh>)> {
-        if self.editor.scene.selection.mode == Mode::Item {
+        let item = self.editor.scene.selection.item?;
+        if self.editor.scene.selection.mode == Mode::Item
+            && !self
+                .editor
+                .picked_sel_row()
+                .is_some_and(|(r, _)| r.item == item)
+        {
             return None;
         }
-        let item = self.editor.scene.selection.item?;
         if self.gpu_memory.unloaded(item) || !self.editor.stack_ghosted(item) {
             return None;
         }

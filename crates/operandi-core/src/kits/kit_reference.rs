@@ -438,8 +438,9 @@ pub fn check_with(path: &Path, kit_commands: &[&str]) -> Result<PortReport> {
 
 /// Reads `files` as a reference-style kit for platform `os` (Rust's
 /// `std::env::consts::OS`). `manifest` is the kit's kit.toml, when it has
-/// one: it gives the id, name, version and licence. Unreadable XML is an
-/// error naming the file and line.
+/// one: it gives the id, name, version and licence. An unreadable
+/// index.cfg is an error naming the file and line; an imported file that
+/// can't be read is a note in the report, and the rest is checked.
 pub fn read(
     files: &KitFiles,
     manifest: Option<&crate::kit_manifest::KitManifest>,
@@ -504,6 +505,7 @@ pub fn read_with(
         files,
         kit_name: kit_name.clone(),
         read: BTreeSet::new(),
+        unreadable: BTreeSet::new(),
         notes: Vec::new(),
         atoms: BTreeMap::new(),
         commands: Vec::new(),
@@ -678,6 +680,8 @@ struct Reader<'a> {
     kit_name: String,
     /// Config files read so far (each once).
     read: BTreeSet<String>,
+    /// Those of them that couldn't be read.
+    unreadable: BTreeSet<String>,
     notes: Vec<String>,
     atoms: BTreeMap<String, Tally>,
     /// (command line, where), in reading order.
@@ -716,7 +720,7 @@ impl Reader<'_> {
                     match self.resolve(path, &target) {
                         Ok(found) => {
                             for file in found {
-                                self.import(&file, &at)?;
+                                self.import(&file, &at);
                             }
                         }
                         Err(why) => self.notes.push(format!("{at}: import {target} {why}")),
@@ -768,16 +772,29 @@ impl Reader<'_> {
         tally.files.push(at.to_owned());
     }
 
-    fn import(&mut self, file: &str, at: &str) -> Result<()> {
+    /// A file that can't be read becomes a note (file, line, reason), and
+    /// the rest of the kit is still checked: published kits have files
+    /// that strict XML refuses.
+    fn import(&mut self, file: &str, at: &str) {
         if !self.read.insert(file.to_owned()) {
-            return Ok(());
+            return;
         }
         let Some(text) = self.files.text(file) else {
-            self.notes.push(format!("{at}: import {file} not found"));
-            return Ok(());
+            let why = if self.files.has(file) {
+                "isn't UTF-8 text; left out"
+            } else {
+                "not found"
+            };
+            self.notes.push(format!("{at}: import {file} {why}"));
+            return;
         };
-        let (_, cleaned) = split_root(&text).map_err(|(line, e)| format!("{file}:{line}: {e}"))?;
-        self.read_config(file, &cleaned)
+        let read = split_root(&text)
+            .map_err(|(line, e)| format!("{file}:{line}: {e}"))
+            .and_then(|(_, cleaned)| self.read_config(file, &cleaned));
+        if let Err(why) = read {
+            self.unreadable.insert(file.to_owned());
+            self.notes.push(format!("{why}; file left out"));
+        }
     }
 
     /// The config files an import names: one file, or every .cfg under a
@@ -909,7 +926,8 @@ impl Reader<'_> {
             by_kind.entry(kind).or_default().push(file.clone());
         }
         let mut parts = Vec::new();
-        let imports = self.read.len() - 1;
+        let read: Vec<String> = self.read.difference(&self.unreadable).cloned().collect();
+        let imports = read.len() - 1;
         parts.push(Part {
             kind: "config".into(),
             label: format!(
@@ -917,8 +935,8 @@ impl Reader<'_> {
                 if imports == 1 { "" } else { "s" }
             ),
             status: Status::Works,
-            count: self.read.len(),
-            files: self.read.iter().cloned().collect(),
+            count: read.len(),
+            files: read,
             step: Some(2),
             why: String::new(),
         });
@@ -1202,11 +1220,15 @@ pub fn stand_in_manifest(report: &PortReport) -> crate::kit_manifest::KitManifes
         meshops: Vec::new(),
         menus: Vec::new(),
         panels: Vec::new(),
+        settings: Vec::new(),
         views: Vec::new(),
         renderers: Vec::new(),
         hydra: None,
         items: Vec::new(),
         materials: Vec::new(),
+        forms: Vec::new(),
+        keymaps: Vec::new(),
+        properties: Vec::new(),
     }
 }
 

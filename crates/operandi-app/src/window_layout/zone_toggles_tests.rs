@@ -39,20 +39,19 @@ fn open(a: &Operandi, zone: Zone) -> bool {
 }
 
 #[test]
-fn the_toggles_sit_at_the_top_bars_right_end_in_zone_order() {
+fn the_toggles_sit_at_the_mode_bars_right_end_in_zone_order() {
     let (a, _ctx) = app();
-    let logo = a.layouts.logo_rect.expect("the top bar drew");
+    // Jason, 2026-12-17: the top bar is gone; the toggles end the mode bar.
+    let bar = a.layouts.mode_bar_rect.expect("the mode bar drew");
+    let (_, first) = a.layouts.tool_set_rects[0];
     let rects: Vec<Rect> = ORDER.iter().map(|z| a.window_pie.toggles[z]).collect();
     for pair in rects.windows(2) {
         assert!(pair[0].right() <= pair[1].left(), "{rects:?}");
     }
     for r in &rects {
-        assert!(r.left() > logo.right());
+        assert!(r.left() > first.right());
         assert!(r.right() <= SIZE.x);
-        assert!(
-            (r.center().y - logo.center().y).abs() < 2.,
-            "{r:?} {logo:?}"
-        );
+        assert!(bar.y_range().contains(r.center().y), "{r:?} {bar:?}");
     }
     // The last one ends near the window's right edge.
     assert!(SIZE.x - rects[2].right() < 24., "{rects:?}");
@@ -326,4 +325,43 @@ fn a_right_click_on_a_toggle_lists_what_its_zone_shows_and_a_pick_opens_it() {
     click_at(&mut a, &ctx, pick);
     let line = format!("{ZONE} zone:lower show:{{Mesh Stack}}");
     assert!(a.line_state(&line).unwrap().on, "{}", a.status);
+}
+
+#[test]
+fn holding_a_zone_toggle_opens_its_panel_list() {
+    let (mut a, ctx) = app();
+    let zone = Zone::Lower;
+    let was = open(&a, zone);
+    let at = a.window_pie.toggles[&zone].center();
+    let popup = Id::new(("zone-toggle-list", zone.word()));
+    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+    let start = ctx.input(|i| i.time) + 0.1;
+    let mut frame = |time, events| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+                time: Some(time),
+                events,
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| {
+                a.begin_input(ctx);
+                a.compose(ctx);
+                a.finish_keyboard_input(ctx);
+            },
+        )
+    };
+
+    frame(start, vec![pointer(at, true)]);
+    assert!(!egui::Popup::is_id_open(&ctx, popup));
+    frame(start + 1., vec![]);
+    assert!(egui::Popup::is_id_open(&ctx, popup), "hold opens the list");
+    let out = frame(start + 1.1, vec![pointer(at, false)]);
+    assert!(
+        egui::Popup::is_id_open(&ctx, popup),
+        "release keeps the list open"
+    );
+    assert!(entry_at(&out, "All Panels").is_some());
+    assert_eq!(open(&a, zone), was);
 }

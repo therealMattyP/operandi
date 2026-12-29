@@ -19,33 +19,79 @@ use serde::{Deserialize, Serialize};
 use crate::avbd_contacts::{BodyView, stiffness_scale, tuning};
 use crate::avbd_math::{System6, outer, rotation_between};
 use crate::constraint::{ConstraintDesc, ConstraintId, ConstraintKind, Motor};
+use crate::joint_axes::{AXIS_COUNT, AxisDrive, FIRST_TURN, JointAxes};
 use crate::setup::Vec3;
 
 /// Rows of one joint: three linear, three angular, lower and upper limit,
-/// motor. A joint uses the ones its kind needs.
-const ROWS: usize = 9;
+/// motor; then a custom joint's lower limits, upper limits and motors, one
+/// per axis. A joint uses the ones its kind needs.
+const ROWS: usize = STORED_ROWS + 3 * AXIS_COUNT;
 const LIN: usize = 0;
 const ANG: usize = 3;
 const LOWER: usize = 6;
 const UPPER: usize = 7;
 const MOTOR: usize = 8;
+/// The rows every joint's snapshot holds: a snapshot from before custom
+/// joints reads as it did. A custom joint's own rows follow the joint
+/// states ([`CustomRows`]).
+const STORED_ROWS: usize = 9;
+const CUSTOM_LOWER: usize = STORED_ROWS;
+const CUSTOM_UPPER: usize = CUSTOM_LOWER + AXIS_COUNT;
+const CUSTOM_MOTOR: usize = CUSTOM_UPPER + AXIS_COUNT;
+/// The limit and motor rows of the hinge's or slider's one free axis.
+const FREE_SLOTS: [usize; 3] = [LOWER, UPPER, MOTOR];
+/// The frame axes, by index.
+const FRAME_AXES: [Vector; 3] = [Vector::X, Vector::Y, Vector::Z];
 /// A joint's angular rows act at least this far out, metres.
 const MIN_LEVER: f32 = 0.01;
 
 /// What a step changes: goes into the snapshot.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct JointState {
+    #[serde(with = "stored")]
     pub penalty: [f32; ROWS],
     /// Force of each row, newtons (angular rows: at the lever).
+    #[serde(with = "stored")]
     pub lambda: [f32; ROWS],
     /// Each row's error at the start of the substep; for the motor, where
-    /// the joint was; for a spring, its stretch.
+    /// the joint was; for a spring, its stretch (a custom joint's spring
+    /// axis: where the axis was, in its motor's row).
+    #[serde(with = "stored")]
     pub c0: [f32; ROWS],
     pub broken: bool,
 }
 
+/// A joint state's rows as a snapshot holds them: the first
+/// [`STORED_ROWS`], the rest zero when read back.
+mod stored {
+    use super::{ROWS, STORED_ROWS};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(rows: &[f32; ROWS], s: S) -> Result<S::Ok, S::Error> {
+        let mut first = [0.0; STORED_ROWS];
+        first.copy_from_slice(&rows[..STORED_ROWS]);
+        first.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[f32; ROWS], D::Error> {
+        let first = <[f32; STORED_ROWS]>::deserialize(d)?;
+        let mut rows = [0.0; ROWS];
+        rows[..STORED_ROWS].copy_from_slice(&first);
+        Ok(rows)
+    }
+}
+
+/// A custom joint's rows past [`STORED_ROWS`], in a snapshot after the
+/// joint states (only when the setup has custom joints).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct CustomRows {
+    penalty: [f32; ROWS - STORED_ROWS],
+    lambda: [f32; ROWS - STORED_ROWS],
+    c0: [f32; ROWS - STORED_ROWS],
+}
+
 /// What kind of rows a joint has.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Rows {
     Fixed,
     Ball,
@@ -62,6 +108,7 @@ enum Rows {
         stiffness: f32,
         damping: f32,
     },
+    Custom(JointAxes),
 }
 
 /// One constraint as the AVBD solver keeps it.
@@ -82,6 +129,8 @@ pub(crate) struct Joint {
     break_torque: f32,
     /// Whether the two bodies may not collide.
     pub keeps_apart: bool,
+    /// Whether it acts (constraint_drive.rs); off, it holds nothing.
+    on: bool,
 }
 
 /// A body as a joint sees it at its start: centre of mass, turn, reach
@@ -99,6 +148,7 @@ const WORLD: BodyView = BodyView {
     q: Rotation::IDENTITY,
     dx: Vector::ZERO,
     dq: Vector::ZERO,
+    q0: Rotation::IDENTITY,
     mass: 0.0,
 };
 
@@ -108,6 +158,27 @@ fn rotation(q: crate::setup::Quat) -> Rotation {
 
 fn point(p: Vec3) -> Vector {
     Vector::from_array(p)
+}
+
+/// The rows a joint of `kind` has.
+fn rows_of(kind: &ConstraintKind) -> Rows {
+    match *kind {
+        ConstraintKind::Fixed | ConstraintKind::Bond => Rows::Fixed,
+        ConstraintKind::Ball => Rows::Ball,
+        ConstraintKind::Hinge { limits, motor } => Rows::Hinge { limits, motor },
+        ConstraintKind::Slider { limits, motor } => Rows::Slider { limits, motor },
+        ConstraintKind::Spring {
+            rest_length,
+            stiffness,
+            damping,
+            ..
+        } => Rows::Spring {
+            rest: rest_length,
+            stiffness,
+            damping,
+        },
+        ConstraintKind::Custom { axes } => Rows::Custom(axes),
+    }
 }
 
 impl Joint {
@@ -133,22 +204,7 @@ impl Joint {
         };
         let (ra, fa) = local(&a, anchor_b);
         let (rb, fb) = local(&b, frame_p);
-        let rows = match c.kind {
-            ConstraintKind::Fixed | ConstraintKind::Bond => Rows::Fixed,
-            ConstraintKind::Ball => Rows::Ball,
-            ConstraintKind::Hinge { limits, motor } => Rows::Hinge { limits, motor },
-            ConstraintKind::Slider { limits, motor } => Rows::Slider { limits, motor },
-            ConstraintKind::Spring {
-                rest_length,
-                stiffness,
-                damping,
-                ..
-            } => Rows::Spring {
-                rest: rest_length,
-                stiffness,
-                damping,
-            },
-        };
+        let rows = rows_of(&c.kind);
         let reach = |side: &Option<(u32, JointBody)>| side.as_ref().map_or(0.0, |s| s.1.radius);
         let lighter = [&a, &b]
             .iter()
@@ -167,7 +223,19 @@ impl Joint {
             break_force,
             break_torque,
             keeps_apart: !c.collide_connected && c.body_b.is_some(),
+            on: true,
         }
+    }
+
+    /// Gives the joint the settings of `c` (its bodies and frame stay) and
+    /// turns it on or off. Whether anything changed.
+    pub fn reset(&mut self, c: &ConstraintDesc, on: bool) -> bool {
+        let rows = rows_of(&c.kind);
+        if rows == self.rows && on == self.on {
+            return false;
+        }
+        (self.rows, self.on) = (rows, on);
+        true
     }
 
     fn views(&self, bodies: &[BodyView]) -> [BodyView; 2] {
@@ -190,16 +258,69 @@ impl Joint {
                 g.linear_world(&mut rows);
                 g.hinge_swing(&mut rows, lever);
                 let turn = g.hinge_angle(lever);
-                free_axis(&mut rows, turn, lever, limits, motor, state, h);
+                let free = FreeAxis::turn(FREE_SLOTS, lever);
+                free.rows(&mut rows, turn, limits, motor, state, h);
             }
             Rows::Slider { limits, motor } => {
                 g.slider_sideways(&mut rows);
                 g.angular_world(&mut rows, lever);
-                free_axis(&mut rows, g.slide(), 1.0, limits, motor, state, h);
+                let free = FreeAxis::slide(FREE_SLOTS);
+                free.rows(&mut rows, g.slide_along(0), limits, motor, state, h);
             }
             Rows::Spring { .. } => {}
+            Rows::Custom(axes) => {
+                g.custom_held(&mut rows, &axes, lever);
+                for (k, axis) in axes.iter().enumerate() {
+                    if axis.is_locked() {
+                        continue;
+                    }
+                    let (at, free) = g.position(k, lever);
+                    let motor = match axis.drive {
+                        Some(AxisDrive::Motor {
+                            velocity,
+                            max_force,
+                        }) => Some(Motor {
+                            velocity,
+                            max_force,
+                        }),
+                        _ => None,
+                    };
+                    free.rows(&mut rows, at, axis.limits(), motor, state, h);
+                }
+            }
         }
         rows
+    }
+
+    /// The spring drives of a custom joint's axes: each one's position row
+    /// and its stiffness, damping and target in that row's units.
+    fn axis_springs(&self, bodies: &[BodyView]) -> Vec<AxisSpring> {
+        let Rows::Custom(axes) = &self.rows else {
+            return Vec::new();
+        };
+        let [a, b] = self.views(bodies);
+        let g = Geometry::new(self, &a, &b);
+        (axes.iter().enumerate())
+            .filter_map(|(k, axis)| match axis.acting_drive() {
+                Some(AxisDrive::Spring {
+                    target,
+                    stiffness,
+                    damping,
+                }) => {
+                    let (at, free) = g.position(k, self.lever);
+                    let per = 1.0 / (free.unit * free.unit);
+                    Some(AxisSpring {
+                        slot: free.slots[2],
+                        at,
+                        free,
+                        target: target * free.unit,
+                        stiffness: stiffness * per,
+                        damping: damping * per,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// At the start of a substep (bodies where they started it): keeps
@@ -207,7 +328,7 @@ impl Joint {
     /// eq. 19).
     pub fn start_step(&self, state: &mut JointState, bodies: &[BodyView], h: f32) {
         use tuning::*;
-        if state.broken {
+        if state.broken || !self.on {
             return;
         }
         if let Rows::Spring { .. } = self.rows {
@@ -222,7 +343,7 @@ impl Joint {
         for (k, row) in rows.iter().enumerate() {
             match row {
                 Some(row) => {
-                    state.c0[k] = if k == MOTOR { row.at } else { row.c };
+                    state.c0[k] = if is_motor(k) { row.at } else { row.c };
                     state.lambda[k] *= ALPHA * GAMMA;
                     state.penalty[k] = (state.penalty[k] * GAMMA).clamp(lo, hi);
                 }
@@ -231,6 +352,10 @@ impl Joint {
                     state.penalty[k] = 0.0;
                 }
             }
+        }
+        // A spring axis has no row; its motor's slot keeps where it was.
+        for spring in self.axis_springs(bodies) {
+            state.c0[spring.slot] = spring.at.c;
         }
     }
 
@@ -245,7 +370,7 @@ impl Joint {
         sys: &mut System6,
         rhs: &mut [Vector; 2],
     ) {
-        if state.broken {
+        if state.broken || !self.on {
             return;
         }
         let which = usize::from(self.bodies[0] != Some(body));
@@ -275,6 +400,14 @@ impl Joint {
             let (lin, ang) = row.jacobian(which);
             add(sys, rhs, lin, ang, state.penalty[k], f);
         }
+        for spring in self.axis_springs(bodies) {
+            let free = spring.free;
+            let c = free.wrap(spring.at.c - spring.target);
+            let moved = free.wrap(spring.at.c - state.c0[spring.slot]);
+            let f = spring.stiffness * c + spring.damping * moved / h;
+            let (lin, ang) = spring.at.jacobian(which);
+            add(sys, rhs, lin, ang, spring.stiffness + spring.damping / h, f);
+        }
         // A ball joint's arm turns with the body: the reference's diagonal
         // stand-in for that part of the Hessian keeps it stable.
         if self.linear_rows_in_world() {
@@ -289,7 +422,11 @@ impl Joint {
     }
 
     fn linear_rows_in_world(&self) -> bool {
-        matches!(self.rows, Rows::Fixed | Rows::Ball | Rows::Hinge { .. })
+        match &self.rows {
+            Rows::Fixed | Rows::Ball | Rows::Hinge { .. } => true,
+            Rows::Custom(axes) => all_moves_locked(axes),
+            _ => false,
+        }
     }
 
     /// After a sweep: keeps each row's force, ramps up the stiffness of
@@ -297,7 +434,7 @@ impl Joint {
     /// when its force or torque passes the limit.
     pub fn update(&self, state: &mut JointState, bodies: &[BodyView], h: f32) {
         use tuning::*;
-        if state.broken || matches!(self.rows, Rows::Spring { .. }) {
+        if state.broken || !self.on || matches!(self.rows, Rows::Spring { .. }) {
             return;
         }
         let (beta, hi) = (BETA * self.scale, PENALTY_MAX * self.scale);
@@ -308,7 +445,7 @@ impl Joint {
             state.lambda[k] = f;
             let capped = f <= row.lo || f >= row.hi;
             let reached = !row.one_sided() || f < 0.0;
-            if reached && !(capped && k == MOTOR) {
+            if reached && !(capped && is_motor(k)) {
                 let c = stabilised(row, state, k);
                 state.penalty[k] = (state.penalty[k] + beta * c.abs()).min(hi);
             }
@@ -331,6 +468,19 @@ impl Joint {
         match self.rows {
             Rows::Hinge { .. } => ang += free,
             Rows::Slider { .. } => lin += free,
+            Rows::Custom(_) => {
+                for k in 0..AXIS_COUNT {
+                    let held: f32 = [CUSTOM_LOWER, CUSTOM_UPPER, CUSTOM_MOTOR]
+                        .iter()
+                        .map(|slot| l[slot + k] * l[slot + k])
+                        .sum();
+                    if k < FIRST_TURN {
+                        lin += held
+                    } else {
+                        ang += held
+                    }
+                }
+            }
             _ => {}
         }
         (lin.sqrt(), ang.sqrt() * self.lever)
@@ -467,58 +617,109 @@ fn geometric_stiffness(f: Vector, v: Vector) -> Matrix {
     Matrix::from_diagonal(Vector::new(col(0), col(1), col(2)))
 }
 
-/// The hinge's or slider's free axis: its limits and motor rows. `turn`
-/// is the joint's position along the axis as a row (angle times the
-/// lever, or slide), `unit` what one radian or metre is in it.
-fn free_axis(
-    rows: &mut [Option<Row>; ROWS],
-    turn: Row,
-    unit: f32,
-    limits: Option<[f32; 2]>,
-    motor: Option<Motor>,
-    state: &JointState,
-    h: f32,
-) {
-    if let Some([lo, hi]) = limits {
-        let below = Row {
-            c: turn.c - lo * unit,
-            hi: 0.0,
-            ..turn
-        };
-        rows[LOWER] = Some(below);
-        let above = Row {
-            c: turn.c - hi * unit,
-            ..turn
-        }
-        .negated();
-        rows[UPPER] = Some(Row { hi: 0.0, ..above });
-    }
-    if let Some(m) = motor {
-        let cap = m.max_force / unit;
-        // How far it turned since the substep began, against how far the
-        // motor wants it to.
-        let moved = wrap(turn.c - state.c0[MOTOR], unit);
-        rows[MOTOR] = Some(Row {
-            c: moved - m.velocity * h * unit,
-            lo: -cap,
-            hi: cap,
-            stabilised: false,
-            at: turn.c,
-            ..turn
-        });
-    }
+/// Whether row `k` is a motor's (its force is capped, its error never
+/// eased out).
+fn is_motor(k: usize) -> bool {
+    k == MOTOR || (CUSTOM_MOTOR..ROWS).contains(&k)
 }
 
-/// A hinge angle difference (at the lever) brought back into a half turn
-/// each way; a slide is left alone.
-fn wrap(delta: f32, unit: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    if unit == 1.0 {
-        return delta;
+/// Whether a custom joint holds all three moves.
+fn all_moves_locked(axes: &JointAxes) -> bool {
+    axes[..FIRST_TURN].iter().all(|a| a.is_locked())
+}
+
+/// A custom joint's spring drive on one axis, in its row's units.
+struct AxisSpring {
+    /// The motor slot whose `c0` keeps where the axis was.
+    slot: usize,
+    at: Row,
+    free: FreeAxis,
+    target: f32,
+    stiffness: f32,
+    damping: f32,
+}
+
+/// An axis free to move or turn: the rows its limits and motor go in, and
+/// what one metre or radian is in its position row.
+#[derive(Clone, Copy, Debug)]
+struct FreeAxis {
+    /// Lower limit, upper limit and motor rows.
+    slots: [usize; 3],
+    unit: f32,
+    turning: bool,
+}
+
+impl FreeAxis {
+    fn slide(slots: [usize; 3]) -> FreeAxis {
+        FreeAxis {
+            slots,
+            unit: 1.0,
+            turning: false,
+        }
     }
-    let turns = delta / unit;
-    let wrapped = turns - TAU * ((turns + PI) / TAU).floor();
-    wrapped * unit
+
+    fn turn(slots: [usize; 3], lever: f32) -> FreeAxis {
+        FreeAxis {
+            slots,
+            unit: lever,
+            turning: true,
+        }
+    }
+
+    /// The limit and motor rows of the axis at `at`, its position as a row
+    /// (angle times the lever, or slide).
+    fn rows(
+        &self,
+        rows: &mut [Option<Row>; ROWS],
+        at: Row,
+        limits: Option<[f32; 2]>,
+        motor: Option<Motor>,
+        state: &JointState,
+        h: f32,
+    ) {
+        let [lower, upper, motor_slot] = self.slots;
+        let unit = self.unit;
+        if let Some([lo, hi]) = limits {
+            let below = Row {
+                c: at.c - lo * unit,
+                hi: 0.0,
+                ..at
+            };
+            rows[lower] = Some(below);
+            let above = Row {
+                c: at.c - hi * unit,
+                ..at
+            }
+            .negated();
+            rows[upper] = Some(Row { hi: 0.0, ..above });
+        }
+        if let Some(m) = motor {
+            let cap = m.max_force / unit;
+            // How far it moved since the substep began, against how far
+            // the motor wants it to.
+            let moved = self.wrap(at.c - state.c0[motor_slot]);
+            rows[motor_slot] = Some(Row {
+                c: moved - m.velocity * h * unit,
+                lo: -cap,
+                hi: cap,
+                stabilised: false,
+                at: at.c,
+                ..at
+            });
+        }
+    }
+
+    /// A turn's difference (at the lever) brought back into a half turn
+    /// each way; a slide is left alone.
+    fn wrap(&self, delta: f32) -> f32 {
+        use std::f32::consts::{PI, TAU};
+        if !self.turning {
+            return delta;
+        }
+        let turns = delta / self.unit;
+        let wrapped = turns - TAU * ((turns + PI) / TAU).floor();
+        wrapped * self.unit
+    }
 }
 
 /// Where both sides of a joint are now.
@@ -568,10 +769,56 @@ impl Geometry {
         rows[LIN + 2] = Some(self.linear(self.frame_a * Vector::Z));
     }
 
-    /// How far B slid from A along the axis, as a row.
-    fn slide(&self) -> Row {
-        let x = self.frame_a * Vector::X;
+    /// How far B slid from A along frame axis `k`, as a row.
+    fn slide_along(&self, k: usize) -> Row {
+        let x = self.frame_a * FRAME_AXES[k];
         Row::held(-x.dot(self.d), -x, self.ra.cross(-x), self.rb.cross(x))
+    }
+
+    /// Axis `k` of a custom joint (moves first, then turns): its position
+    /// as a row and how it is free.
+    fn position(&self, k: usize, lever: f32) -> (Row, FreeAxis) {
+        let slots = [CUSTOM_LOWER + k, CUSTOM_UPPER + k, CUSTOM_MOTOR + k];
+        if k < FIRST_TURN {
+            (self.slide_along(k), FreeAxis::slide(slots))
+        } else {
+            let turn = k - FIRST_TURN;
+            (self.angle_about(turn, lever), FreeAxis::turn(slots, lever))
+        }
+    }
+
+    /// The held rows of a custom joint: its locked moves along the frame
+    /// axes (all three: along the world's, like a ball joint), and its
+    /// locked turns: all three like a fixed joint, two like a hinge's
+    /// swing, one about its own frame axis.
+    fn custom_held(&self, rows: &mut [Option<Row>; ROWS], axes: &JointAxes, lever: f32) {
+        if all_moves_locked(axes) {
+            self.linear_world(rows);
+        } else {
+            for (k, axis) in axes[..FIRST_TURN].iter().enumerate() {
+                if axis.is_locked() {
+                    rows[LIN + k] = Some(self.linear(self.frame_a * FRAME_AXES[k]));
+                }
+            }
+        }
+        let turns = &axes[FIRST_TURN..];
+        let free: Vec<usize> = (0..3).filter(|&k| !turns[k].is_locked()).collect();
+        match free[..] {
+            [] => self.angular_world(rows, lever),
+            [one] => self.swing_about(one, rows, lever),
+            _ => {
+                let e = rotation_between(self.frame_a, self.frame_b);
+                for k in (0..3).filter(|&k| turns[k].is_locked()) {
+                    let axis = self.frame_a * FRAME_AXES[k];
+                    rows[ANG + k] = Some(Row::held(
+                        lever * axis.dot(e),
+                        Vector::ZERO,
+                        -axis * lever,
+                        axis * lever,
+                    ));
+                }
+            }
+        }
     }
 
     /// Both frames turned alike, about every world axis.
@@ -589,9 +836,15 @@ impl Geometry {
 
     /// The hinge axes kept in line (B's X across A's Y and Z).
     fn hinge_swing(&self, rows: &mut [Option<Row>; ROWS], lever: f32) {
-        let swing = (self.frame_a * Vector::X).cross(self.frame_b * Vector::X);
-        for k in 1..3 {
-            let axis = self.frame_a * [Vector::X, Vector::Y, Vector::Z][k];
+        self.swing_about(0, rows, lever);
+    }
+
+    /// Frame axis `free` of both sides kept in line: B's across A's other
+    /// two axes.
+    fn swing_about(&self, free: usize, rows: &mut [Option<Row>; ROWS], lever: f32) {
+        let swing = (self.frame_a * FRAME_AXES[free]).cross(self.frame_b * FRAME_AXES[free]);
+        for k in (0..3).filter(|&k| k != free) {
+            let axis = self.frame_a * FRAME_AXES[k];
             rows[ANG + k] = Some(Row::held(
                 lever * axis.dot(swing),
                 Vector::ZERO,
@@ -603,12 +856,19 @@ impl Geometry {
 
     /// B's turn against A about the hinge axis, at the lever, as a row.
     fn hinge_angle(&self, lever: f32) -> Row {
+        self.angle_about(0, lever)
+    }
+
+    /// B's turn against A about frame axis `k` (the twist about it), at
+    /// the lever, as a row.
+    fn angle_about(&self, k: usize, lever: f32) -> Row {
         let mut rel = self.frame_a.conjugate() * self.frame_b;
         if rel.w < 0.0 {
             rel = -rel;
         }
-        let angle = 2.0 * rel.x.atan2(rel.w);
-        let axis = self.frame_a * Vector::X;
+        let part = [rel.x, rel.y, rel.z][k];
+        let angle = 2.0 * part.atan2(rel.w);
+        let axis = self.frame_a * FRAME_AXES[k];
         Row::held(lever * angle, Vector::ZERO, -axis * lever, axis * lever)
     }
 }
@@ -626,4 +886,47 @@ pub(crate) fn broken(joints: &[Joint], states: &[JointState]) -> Vec<ConstraintI
         .filter(|(_, s)| s.broken)
         .map(|(j, _)| j.id)
         .collect()
+}
+
+/// Whether any joint is a custom one: its rows past [`STORED_ROWS`] then
+/// go into the snapshot.
+pub(crate) fn any_custom(joints: &[Joint]) -> bool {
+    joints.iter().any(|j| matches!(j.rows, Rows::Custom(_)))
+}
+
+/// The rows past [`STORED_ROWS`] of each custom joint, in joint order.
+pub(crate) fn custom_rows(joints: &[Joint], states: &[JointState]) -> Vec<CustomRows> {
+    let tail = |rows: &[f32; ROWS]| {
+        let mut out = [0.0; ROWS - STORED_ROWS];
+        out.copy_from_slice(&rows[STORED_ROWS..]);
+        out
+    };
+    (joints.iter().zip(states))
+        .filter(|(j, _)| matches!(j.rows, Rows::Custom(_)))
+        .map(|(_, s)| CustomRows {
+            penalty: tail(&s.penalty),
+            lambda: tail(&s.lambda),
+            c0: tail(&s.c0),
+        })
+        .collect()
+}
+
+/// Puts back what [`custom_rows`] took; `false` when the counts differ.
+pub(crate) fn put_custom_rows(
+    joints: &[Joint],
+    states: &mut [JointState],
+    rows: &[CustomRows],
+) -> bool {
+    let custom =
+        (joints.iter().zip(states.iter_mut())).filter(|(j, _)| matches!(j.rows, Rows::Custom(_)));
+    let mut given = rows.iter();
+    for (_, state) in custom {
+        let Some(r) = given.next() else {
+            return false;
+        };
+        state.penalty[STORED_ROWS..].copy_from_slice(&r.penalty);
+        state.lambda[STORED_ROWS..].copy_from_slice(&r.lambda);
+        state.c0[STORED_ROWS..].copy_from_slice(&r.c0);
+    }
+    given.next().is_none()
 }

@@ -250,7 +250,7 @@ The presentation adapter combines local evaluated geometry with scene instances,
 
 Each displayed triangle maps to a source FaceId. Evaluated edge curves and displayed vertex markers map to editable EdgeId and VertexId. A marker may use a limit-surface sample even when exported mesh points use finite refinement; the snapshot records that sampling method. Highlighting follows the displayed smooth patch or curve. UV-space picking uses the corresponding map assignment identities.
 
-Observed component visibility differs by mode: the sampled far-side vertex was selectable in Default, while the sampled occluded edge needed Wireframe. Explicitly hidden caps were excluded. Preserve these as separate acceptance examples; no single “occlusion on/off” boolean should silently govern every mode and gesture. General through-selection remains open. [B-B]
+Observed component visibility differs by mode: the sampled far-side vertex was selectable in Default, while the sampled occluded edge needed Wireframe. Explicitly hidden caps were excluded. (Corrected 2026-12-26, WFP-08: in Default a hidden vertex isn't selectable either; see `viewport/wireframe_click.rs`.) Preserve these as separate acceptance examples; no single “occlusion on/off” boolean should silently govern every mode and gesture. General through-selection remains open. [B-B]
 
 ### Input routing
 

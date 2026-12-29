@@ -42,7 +42,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh before Set Material")?;
         let faces = crate::tag_target_faces_in(&item.mesh, &self.scene.selection);
         // A Vertex or Edge selection tags no polygon but still creates the
@@ -78,7 +78,7 @@ impl Editor {
                 .all(|n| crate::material::is_default_name(n))
                 .then(|| crate::material::DEFAULT_MATERIAL.to_owned());
         }
-        names.all(|n| n == first).then(|| first.clone())
+        names.all(|n| n == first).then(|| first.to_string())
     }
     pub(crate) fn set_material(&mut self, assignment: MaterialAssignment) -> Result<()> {
         let name = &assignment.name;
@@ -99,9 +99,10 @@ impl Editor {
         let default = crate::material::is_default_name(name);
         // What the selected polygons' tag fields become.
         let (tag, label) = if default {
-            (String::new(), None)
+            (crate::Tag::default(), None)
         } else {
-            (name.clone(), Some(name.clone()))
+            let tag = crate::Tag::new(name);
+            (tag, Some(tag))
         };
         let item = target.scene.active().ok_or("Select a mesh")?;
         let selected = &target.faces;
@@ -165,8 +166,8 @@ impl Editor {
             let mesh = &mut self.scene.active_mut().ok_or("Select a mesh")?.mesh;
             for &f in selected {
                 let face = &mut mesh.faces[f as usize];
-                face.material = tag.clone();
-                face.material_label = label.clone();
+                face.material = tag;
+                face.material_label = label;
             }
         }
         if let Err(e) = self
@@ -179,5 +180,27 @@ impl Editor {
         }
         self.record("Set Material".into(), before);
         Ok(())
+    }
+
+    /// Makes material `tag`'s Material Group and Material in the Shader
+    /// Tree when it has none, as one undo step "New Material", without
+    /// tagging any polygon (scripts' material_set, #1960). Returns the
+    /// Material layer's id; an existing one changes nothing.
+    pub fn ensure_material_tag(&mut self, tag: &str) -> Result<crate::shader_tree::NodeId> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err("A material needs a name".into());
+        }
+        if let Some(id) = self.scene.render_shader_tree().material_for_tag(tag) {
+            return Ok(id);
+        }
+        let mut made = None;
+        self.anim_step("New Material", |e| {
+            e.scene.map_materials_into_default_tree()?;
+            let shown = e.scene.material_or_default(tag);
+            made = Some(e.scene.shader_tree.ensure_material(tag, &shown)?);
+            Ok(true)
+        })?;
+        made.ok_or_else(|| "The material wasn't made".into())
     }
 }

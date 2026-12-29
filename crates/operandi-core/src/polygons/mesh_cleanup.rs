@@ -184,7 +184,7 @@ impl Editor {
             .scene
             .active()
             .ok_or("Select a mesh before Mesh Cleanup")?;
-        if !self.scene.shows(item) {
+        if !self.scene.shows_to_edit(item) {
             return Err("Show the mesh before Mesh Cleanup".into());
         }
         Ok(CleanupTarget {

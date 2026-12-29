@@ -291,7 +291,7 @@ impl Editor {
         if channel.transform_part().is_none()
             && !animation::keyable(&self.scene, channel.item, &channel.channel)
         {
-            return Err(format!("{} can't hold keys", channel.channel));
+            return Err(animation::cannot_key(&self.scene, channel));
         }
         let rate = self.scene.time.rate;
         let t = if self.scene.animation.settings.snap {
@@ -309,20 +309,17 @@ impl Editor {
                 .entry(channel.clone())
                 .or_insert_with(|| AnimChannel {
                     curve: Curve {
-                        keys: Vec::new(),
+                        keys: Default::default(),
                         stepped,
                         ..Default::default()
                     },
                     rest: now,
                 });
-            let v = value.unwrap_or_else(|| {
-                if c.curve.is_empty() {
-                    now
-                } else {
-                    c.curve.value_at(t)
-                }
-            });
-            c.curve.set(t, v);
+            match value {
+                Some(v) => c.curve.set_own(t, v),
+                None if c.curve.is_empty() => c.curve.set(t, now),
+                None => c.curve.set(t, c.curve.value_at(t)),
+            }
             animation::repose(&mut e.scene);
             Ok(true)
         })
@@ -343,7 +340,7 @@ impl Editor {
                 let Some(c) = e.scene.animation.channels.get_mut(k) else {
                     continue;
                 };
-                if c.curve.key_at(t).is_some() || c.curve.is_empty() {
+                if c.curve.key_at(t).is_some() || !c.curve.has_keys() {
                     continue;
                 }
                 let first = c.curve.keys[0].time;
@@ -376,7 +373,7 @@ impl Editor {
                     }
                 }
                 let slope = snapshot.derivative(t);
-                let mut key = Key::new(t, snapshot.value_at(t));
+                let mut key = Key::new(t, snapshot.own_at(t));
                 key.slope_in = Slope::Manual;
                 key.slope_out = Slope::Manual;
                 key.manual_in = slope;
@@ -488,7 +485,7 @@ impl Editor {
             ShadowAction::Clear => "Clear Shadow",
         };
         self.anim_step(label, |e| {
-            let anim = &mut e.scene.animation;
+            let anim = &mut *e.scene.animation;
             let mut changed = false;
             for k in &channels {
                 match action {
@@ -568,7 +565,7 @@ impl Editor {
                 trial.keys.remove(i);
                 let ok = samples
                     .iter()
-                    .all(|t| (trial.value_at(*t) - reference.value_at(*t)).abs() <= tolerance);
+                    .all(|t| (trial.own_at(*t) - reference.own_at(*t)).abs() <= tolerance);
                 if ok {
                     *c = trial;
                 } else {
@@ -715,7 +712,7 @@ impl Editor {
                 .animation
                 .channels
                 .get(k)
-                .filter(|c| !c.curve.is_empty())
+                .filter(|c| c.curve.has_keys())
                 .ok_or_else(|| format!("{} has no keys", k.text()))?;
             let mut curve = c.curve.clone();
             let start = curve.keys[0].time;
@@ -783,7 +780,7 @@ impl Editor {
                     .entry(k.clone())
                     .or_insert_with(|| AnimChannel {
                         curve: Curve {
-                            keys: Vec::new(),
+                            keys: Default::default(),
                             stepped,
                             ..Default::default()
                         },

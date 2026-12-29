@@ -65,11 +65,11 @@ These are in **Tool Properties** while Bevel is active. Distances use your
 | **Square Corner** | Keeps corners square where one polygon meets the bevel. | Off |
 | **Edge Rail** | Slides the new edges along the existing edges of the group, so the bevel follows them. Needs **Group Polygons**. | Off |
 | **Offset Even** | Keeps the inset the same distance from every edge, so corners stay crisp. Off, each corner moves by **Inset** along its own diagonal. | On |
-| **Thicken Polygon** | Keeps a reversed copy of the original polygons behind the bevel, so the result is a closed, thick piece. | Off |
+| **Thicken Polygon** | Keeps a reversed copy of the original polygons behind the bevel, so the result is a closed, thick piece. Connected polygons get no copy if any of them shares an edge with a polygon you didn't select; touching one at a corner point is fine. Afterwards the copy is selected too with **Group Polygons** on; with it off, only the raised polygons are. | Off |
 | **Max. Smoothing Angle** | Polygons that meet at less than this angle push out together, as one smooth surface; sharper corners push out separately. | 89.9° |
 | **Use Vertex Normal Map** | Pushes the cap along the mesh's vertex normal map instead of its polygon normals. | Off |
 | **Open Boundary** | Keeps points on an open edge of the mesh on that edge, so an open border doesn't pull in. | Off |
-| **Auto Weld** | Joins new points that land on top of each other, for example when **Inset** is bigger than the polygon. | Off |
+| **Auto Weld** | Joins new points that land on top of each other, for example when **Inset** is bigger than the polygon. On a selection that isn't flat, such as a loop round a box, it can't join points yet: Bevel works until they would meet, then says so and stops. | Off |
 | **Weld Range** | How close points must be for **Auto Weld** to join them. Needs **Auto Weld**. | 0.1 mm |
 | **Falloff Weight** | With a falloff on: **Vertex** weights each point, **Averaged** each polygon by its points' average, **Polygon** each polygon as a whole. Where the weight is 0 the polygon is still beveled, its new points on top of the old ones, so the result has the same polygons as without a falloff. Needs **Group Polygons** off. | Averaged |
 | **Falloff Shift** | Lets the falloff scale **Shift**. | On |
@@ -81,10 +81,11 @@ These are in **Tool Properties** while Bevel is active. Distances use your
 | **Apply** | Makes a bevel with the current values, without dragging. | |
 | **Profile** | A shape for the side walls from the shared list of [profiles](profiles.md), your own included. **Content Browse** shows the same list as pictures; Ctrl-click the picked one to go back to **None**. | None |
 | **Tool State** | Saved sets of Bevel values. Type a **Name** and click **Save** to keep the current values; pick one from the list to use it again. | None |
-| **Reset Tool Attributes** | Puts every value back to its default. Also **Ctrl+D** while Bevel is active. | |
+| **Reset Tool Attributes** | Puts every value back to its default. Also **Control+D** while Bevel is active. | |
 
 ## Tips
 
+- On a scaled item, the distances you type are in the mesh's own units: 0.2 on an item scaled by 2 looks like 0.4 in the scene. Dragging still follows the pointer.
 - Zero **Shift** and zero **Inset** still build new side polygons, flat on
   top of the old edges. That's useful as a start for a second bevel, but it
   leaves overlapping points if you stop there; press **Ctrl+Z** to take it

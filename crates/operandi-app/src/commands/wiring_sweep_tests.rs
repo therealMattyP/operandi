@@ -176,7 +176,8 @@ struct Snap {
     /// The line's own light and greyed state.
     on: bool,
     unavailable: Option<String>,
-    /// Links opened, text for the clipboard, files shown.
+    /// Links opened, text for the clipboard, files shown, the field with
+    /// the keyboard.
     side: Vec<String>,
     /// View display settings, layouts and preferences, as text.
     settings: Vec<String>,
@@ -201,6 +202,8 @@ fn snap(a: &mut Operandi, ctx: &Context, line: &str) -> Snap {
             format!("{:?}", a.copy_next),
             format!("{:?}", a.revealed_path),
             window_commands,
+            // Go to Command Line only moves the keyboard focus.
+            format!("{:?}", ctx.memory(|m| m.focused())),
         ],
         settings: settings(a),
     }
@@ -499,6 +502,28 @@ fn judge(line: &str, found_on: Vec<String>) -> LineReport {
     }
 }
 
+/// A command that no control runs is pressed by its bare name when it needs
+/// no arguments. Where that does nothing (`operandi.shot.template` puts back
+/// the empty template a scene starts with), its example is judged instead.
+fn judge_with_example(line: &str, found_on: Vec<String>) -> LineReport {
+    let bare = judge(line, found_on.clone());
+    if bare.verdict != Verdict::Dead || found_on != ["registry only"] {
+        return bare;
+    }
+    let example = command_handlers::registry()
+        .iter()
+        .find(|c| c.entry.name == line)
+        .map(|c| c.entry.example.to_owned())
+        .filter(|e| !e.is_empty() && e != line && !e.ends_with('?'));
+    match example {
+        Some(example) => LineReport {
+            line: line.to_owned(),
+            ..judge(&example, found_on)
+        },
+        None => bare,
+    }
+}
+
 // ---------------------------------------------------------------------
 // The control sweep
 
@@ -561,7 +586,9 @@ fn wiring_sweep_controls() {
         .collect();
     eprintln!("wiring sweep: {} lines", todo.len());
     quiet_panics();
-    let reports = spread(&todo, |(line, found)| judge(line, found.clone()));
+    let reports = spread(&todo, |(line, found)| {
+        judge_with_example(line, found.clone())
+    });
     let _ = std::panic::take_hook();
     let dir = out_dir();
     std::fs::write(
@@ -616,7 +643,7 @@ struct FieldReport {
 
 /// A different value for `row`, as `tool.attr` takes it, from the current
 /// one (`?`'s answer).
-fn other_value(row: &form::Row, now: &str) -> Option<String> {
+pub(super) fn other_value(row: &form::Row, now: &str) -> Option<String> {
     match &row.kind {
         form::Kind::Number { unit, min, max } => {
             let v: f64 = now
@@ -738,7 +765,9 @@ fn tool_result(tool: Tool, fields: &[(String, String)]) -> (Option<Scene>, Vec<S
 /// applied with every setting moved off its default (so a Bevel has a size
 /// and its Segments can show), then with all but one moved. When putting
 /// that one back changes nothing, the setting reaches nothing, at least in
-/// that company.
+/// that company. It is then tried alone, and next to each other setting in
+/// turn: Vertex Slide's Duplicate shows only with a Percent, and the crowd
+/// switches Percent off by moving Interpolation to Distance.
 #[test]
 #[ignore = "report probe: cargo test -p operandi-app wiring_sweep -- --ignored"]
 fn wiring_sweep_tool_properties() {
@@ -796,6 +825,15 @@ fn wiring_sweep_tool_properties() {
         let plain = catch_unwind(AssertUnwindSafe(|| tool_result(tool, &[])))
             .ok()
             .and_then(|r| r.0);
+        let apply = |fields: &[(String, String)]| {
+            catch_unwind(AssertUnwindSafe(|| tool_result(tool, fields)))
+                .ok()
+                .and_then(|r| r.0)
+        };
+        // Each setting's result on its own, made once and only when needed.
+        let singles: Vec<std::cell::OnceCell<Option<Scene>>> =
+            all.iter().map(|_| Default::default()).collect();
+        let single = |k: usize| singles[k].get_or_init(|| apply(&all[k..=k])).as_ref();
         for (k, (key, label, from, to)) in moved.iter().enumerate() {
             if let Some(why) = refused.iter().find(|r| r.starts_with(&format!("{key}:"))) {
                 out.push(FieldReport {
@@ -812,18 +850,18 @@ fn wiring_sweep_tool_properties() {
             rest.remove(k);
             // Then on its own, from the defaults: a setting that works in
             // either company is wired.
-            let alone = || {
-                let one = [(key.clone(), to.clone())];
-                catch_unwind(AssertUnwindSafe(|| tool_result(tool, &one)))
-                    .ok()
-                    .and_then(|r| r.0)
-                    .is_some_and(|s| Some(&s) != plain.as_ref())
+            let alone = || single(k).is_some_and(|s| Some(s) != plain.as_ref());
+            let in_a_pair = || {
+                (0..all.len()).filter(|&other| other != k).any(|other| {
+                    let pair = [all[other].clone(), all[k].clone()];
+                    apply(&pair).is_some_and(|s| single(other).is_some_and(|o| s != *o))
+                })
             };
             let result = match catch_unwind(AssertUnwindSafe(|| tool_result(tool, &rest))) {
                 Err(e) => format!("crash: {}", panic_text(&e)),
                 Ok((None, ..)) => "tool didn't open".into(),
                 Ok((Some(s), ..)) if s != busy => "works".into(),
-                Ok(_) if alone() => "works".into(),
+                Ok(_) if alone() || in_a_pair() => "works".into(),
                 Ok(_) if idle => "not exercised (apply makes nothing headless)".into(),
                 Ok(_) => {
                     // What the tool said with only this setting moved.

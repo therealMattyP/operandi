@@ -103,10 +103,8 @@ fn the_example_kits_commands_work_everywhere_while_it_is_on() {
         a.status
     );
     a.execute("macroDemo.namedMesh");
-    assert_eq!(
-        a.status,
-        "macroDemo.namedMesh: Missing required argument name"
-    );
+    assert_eq!(a.open_dialog(), Some("kit command's dialog"));
+    a.kits.asking = None;
 
     // A failing second line takes the first back with it.
     let before = a.editor.scene.clone();

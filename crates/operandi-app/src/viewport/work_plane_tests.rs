@@ -1,7 +1,7 @@
 //! The Work Plane button (WP-10..12) and its command lines: grey aligns
 //! the plane to the selection (`operandi.workPlane.alignToSelection`), lit
-//! resets it (`operandi.workPlane.reset`), and a click always shows the
-//! plane (Jason, 2026-12-06).
+//! resets it (`operandi.workPlane.reset`). On shows the work plane's own
+//! grid, off hides it; the ground grid stays (Jason, 2026-12-25).
 use crate::*;
 use operandi_core::workplane_fit::ALIGN_TO_SELECTION;
 
@@ -79,20 +79,23 @@ fn the_align_line_fits_the_work_plane() {
 }
 
 #[test]
-fn the_button_toggles_and_always_shows_the_plane() {
+fn the_button_shows_the_plane_when_on_and_hides_it_when_off() {
     let mut a = cube_app();
-    a.viewport_preferences.workplane_display = false;
     a.display.settings.drawing.work_plane = crate::view::view_display::WorkPlaneShow::Never;
     a.toggle_workplane();
     assert!(a.editor.scene.workplane.fixed, "grey click aligns: lit");
-    assert!(
-        a.viewport_preferences.workplane_display,
-        "the click shows the plane"
-    );
     assert_ne!(
         a.display.settings.drawing.work_plane,
-        crate::view::view_display::WorkPlaneShow::Never
+        crate::view::view_display::WorkPlaneShow::Never,
+        "the click shows the plane"
     );
+    let drawing = |a: &Operandi| a.display.settings.drawing;
+    assert!(
+        drawing(&a).floor_grid(true, true),
+        "the ground grid stays while the work plane is on"
+    );
+    // However it got there, no view keeps the grid once the plane is off.
+    a.display.settings.drawing.work_plane = crate::view::view_display::WorkPlaneShow::Always;
     let history = a.editor.history.undo.len();
     a.toggle_workplane();
     assert_eq!(
@@ -100,7 +103,11 @@ fn the_button_toggles_and_always_shows_the_plane() {
         operandi_core::Workplane::default(),
         "lit click resets: grey"
     );
-    assert!(a.viewport_preferences.workplane_display, "still shown");
+    assert!(!drawing(&a).work_plane_grid(false), "off hides the grid");
+    assert!(
+        drawing(&a).floor_grid(false, false),
+        "the ground grid stays"
+    );
     assert_eq!(a.editor.history.undo.len(), history + 1, "an undo step");
 }
 
@@ -116,7 +123,7 @@ fn the_align_line_is_a_registered_ui_command() {
 }
 
 /// The Setup toolset's Work Plane row: `operandi.workPlane.reset` puts a
-/// fixed work plane back to automatic, as Reset / Automatic in the
+/// fixed work plane back to automatic, as Reset Work Plane in the
 /// settings, and is a UI command that dispatches a Work Plane edit.
 #[test]
 fn the_reset_line_puts_the_work_plane_back_to_automatic() {
@@ -140,10 +147,12 @@ fn the_reset_line_puts_the_work_plane_back_to_automatic() {
     );
 }
 
-/// Camera and pointer aimed at the front face of the box.
+/// Camera and pointer aimed at the front face of the box, in a view the
+/// work plane doesn't turn (Front would, WP-90).
 fn surface_app() -> Operandi {
     let mut app = cube_app();
-    app.camera.view = View::Front;
+    app.camera.view = View::Orthographic;
+    (app.camera.yaw, app.camera.pitch) = (0., 0.);
     app.viewport_rect = app.nav_rect();
     app.nav_pointer = Some(app.viewport_rect.center());
     app.corner.areas.insert(app.active_view, app.viewport_rect);
@@ -162,11 +171,11 @@ fn work_plane_cursor_commands_hit_the_surface_and_miss_safely() {
     assert!(aligned.normal().abs_diff_eq(DVec3::Z, 1e-9));
 
     app.execute("operandi.workPlane.edit 3 4 5 30 40 50");
-    let turned = app.editor.scene.workplane.clone();
+    // WP-88: the old turn goes, and only the depth comes from the surface.
     app.execute("operandi.workPlane.offsetToSurface");
     let moved = app.editor.scene.workplane.clone();
     assert!(moved.center.abs_diff_eq(point, 1e-9));
-    assert!(moved.frame().abs_diff_eq(turned.frame(), 1e-9));
+    assert_eq!((moved.plane, moved.rotation), (2, None));
 
     app.nav_pointer = Some(app.viewport_rect.right_top());
     for line in [
@@ -228,7 +237,7 @@ fn work_plane_relative_commands_use_local_axes_and_grid_spacing() {
 }
 
 #[test]
-fn work_plane_edit_and_reset_show_the_grid_even_in_automatic() {
+fn a_placed_work_plane_shows_its_grid_and_automatic_hides_it() {
     use crate::view::view_display::WorkPlaneShow;
     let mut app = surface_app();
     for line in [
@@ -237,17 +246,20 @@ fn work_plane_edit_and_reset_show_the_grid_even_in_automatic() {
         "operandi.workPlane.alignToSelection",
         "operandi.workPlane.reset",
     ] {
-        app.viewport_preferences.workplane_display = false;
-        app.display.settings.drawing.work_plane = WorkPlaneShow::Never;
+        let fixes = !line.ends_with("0 0 0 0 0 0") && !line.ends_with(".reset");
+        app.display.settings.drawing.work_plane = if fixes {
+            WorkPlaneShow::Never
+        } else {
+            WorkPlaneShow::Always
+        };
         let count = app.editor.history.undo.len();
         app.execute(line);
         let plane = &app.editor.scene.workplane;
+        assert_eq!(plane.fixed, fixes);
         assert_eq!(
-            plane.fixed,
-            !line.ends_with("0 0 0 0 0 0") && !line.ends_with(".reset")
+            app.display.settings.drawing.work_plane_grid(plane.fixed),
+            fixes
         );
-        assert!(app.viewport_preferences.workplane_display);
-        assert!(app.display.settings.drawing.work_plane_grid(plane.fixed));
         assert_eq!(app.editor.history.undo.len(), count + 1);
         assert_eq!(app.editor.history.undo.last().unwrap().label, "Work Plane");
     }
@@ -374,4 +386,95 @@ fn work_plane_default_keys_match_their_commands_without_clashes() {
             operandi_core::CommandClass::Ui
         );
     }
+}
+
+/// SC-073: the keypad's * hides the grid in this view only, and shows it
+/// again; the plane stays as it is.
+#[test]
+fn toggle_work_plane_display_changes_only_this_view() {
+    use crate::view::view_display::WorkPlaneShow;
+    let mut app = surface_app();
+    app.display.settings.drawing.work_plane = WorkPlaneShow::Always;
+    let before = app.editor.scene.clone();
+    app.execute(crate::input::WORK_PLANE_ACTION);
+    assert!(!app.display.settings.drawing.work_plane_grid(true));
+    app.execute(crate::input::WORK_PLANE_ACTION);
+    assert!(app.display.settings.drawing.work_plane_grid(false));
+    assert_eq!(app.editor.scene, before);
+}
+
+#[test]
+fn work_plane_toggle_preserves_active_visibility() {
+    use crate::view::view_display::WorkPlaneShow;
+    let mut app = cube_app();
+    app.display.settings.drawing.work_plane = WorkPlaneShow::Active;
+    app.toggle_workplane();
+    assert!(app.display.settings.drawing.work_plane_grid(true));
+    app.toggle_workplane();
+    assert_eq!(
+        app.display.settings.drawing.work_plane,
+        WorkPlaneShow::Active
+    );
+}
+
+/// GS-30: what each Show Work Plane and Show Grid pair draws with the work
+/// plane off and on, as (ground, plane).
+#[test]
+fn every_show_grid_and_show_work_plane_pair_draws_its_grids() {
+    use crate::view::view_display::WorkPlaneShow::{self, *};
+    // Show Grid as (`grid`, `grid_follows_work_plane`).
+    const NO_GRID: (bool, bool) = (false, false);
+    const ALWAYS: (bool, bool) = (true, false);
+    const INACTIVE: (bool, bool) = (true, true);
+    let pairs: [(WorkPlaneShow, _, _, _); 9] = [
+        (Never, NO_GRID, (false, false), (false, false)),
+        (Never, ALWAYS, (true, false), (true, false)),
+        // Ours keeps the ground grid when no plane grid replaces it.
+        (Never, INACTIVE, (true, false), (true, false)),
+        (Always, NO_GRID, (false, true), (false, true)),
+        (Always, ALWAYS, (true, true), (true, true)),
+        (Always, INACTIVE, (true, true), (false, true)),
+        (Active, NO_GRID, (false, false), (false, true)),
+        (Active, ALWAYS, (true, false), (true, true)),
+        (Active, INACTIVE, (true, false), (false, true)),
+    ];
+    for (work_plane, (grid, follows), off, on) in pairs {
+        let mut drawing = cube_app().display.settings.drawing;
+        drawing.work_plane = work_plane;
+        drawing.grid = grid;
+        drawing.grid_follows_work_plane = follows;
+        for (moved, expected) in [(false, off), (true, on)] {
+            let plane = drawing.work_plane_grid(moved);
+            let drawn = (drawing.floor_grid(moved, plane), plane);
+            assert_eq!(drawn, expected, "{work_plane:?} {grid} {follows} {moved}");
+        }
+    }
+}
+
+/// GS-31/32: the ground axes are coloured only with both Faded Grid Color
+/// Axes and Draw Faded Grid on; otherwise grey. They hide with the ground grid.
+#[test]
+fn ground_axes_turn_grey_instead_of_going_away() {
+    let axis_color = |color_axes: bool, fade: bool, grid: bool| {
+        let mut a = Operandi::empty();
+        a.camera.view = View::Perspective;
+        let drawing = &mut a.display.settings.drawing;
+        drawing.grid_axes = color_axes;
+        drawing.faded_grid = fade;
+        drawing.grid = grid;
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+        let (grids, _) = a.view_grids(&Context::default(), r, 0, DVec3::ZERO);
+        // `PlaneGrid::data`: whether axes draw, then the first one's colour.
+        let axes = grids.iter().find(|g| g.data[27] > 0.5)?;
+        Some([axes.data[28], axes.data[29], axes.data[30]])
+    };
+    let shader = |c: Color32| [c.r(), c.g(), c.b()].map(|v| (f64::from(v) / 255.) as f32);
+    let grey = Some(shader(theme::viewport::grid()));
+    let red = Some(shader(theme::viewport::grid_axes()[0]));
+    assert_eq!(axis_color(true, true, true), red);
+    assert_eq!(axis_color(false, true, true), grey);
+    assert_eq!(axis_color(true, false, true), grey);
+    assert_eq!(axis_color(false, false, true), grey);
+    assert_eq!(axis_color(false, true, false), None);
+    assert_eq!(axis_color(true, true, false), None, "GS-31a");
 }

@@ -9,7 +9,7 @@ fn face(vertices: Vec<u32>) -> Face {
     Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -125,7 +125,7 @@ fn lasso_weights_inside_and_soft_border() {
     assert!(circle.iter().all(|p| close(p.length(), 10.)));
 }
 
-/// FO-44: each pass adds Strength × Smooth(d / Size), clamped to 1.
+/// FO-44, SBR-11: each pass adds Strength × (1 − d / Size), clamped to 1.
 #[test]
 fn airbrush_builds_up_and_clamps() {
     let a = AirbrushFalloff::default();
@@ -135,6 +135,8 @@ fn airbrush_builds_up_and_clamps() {
     let at = DVec2::new(50., -50.);
     front_view(|v| fs::airbrush_dab(&mut w, &mesh, DMat4::IDENTITY, v, a, at));
     assert!(close(w[5 * 11 + 5], 0.1));
+    // The next point is 10 of the brush's 20 pixels away: half as much.
+    assert!(close(w[5 * 11 + 6], 0.05));
     for _ in 0..20 {
         front_view(|v| fs::airbrush_dab(&mut w, &mesh, DMat4::IDENTITY, v, a, at));
     }

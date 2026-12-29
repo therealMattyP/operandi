@@ -34,11 +34,15 @@ fn value(a: &Operandi, key: &ChannelKey) -> f64 {
 #[test]
 fn the_menu_has_every_entry_once_in_spec_order() {
     let all: Vec<Entry> = SECTIONS.iter().flat_map(|s| s.iter().copied()).collect();
-    assert_eq!(all.len(), 21);
+    assert_eq!(all.len(), 23);
     assert_eq!(all[0], Entry::Cut);
     assert_eq!(all[2], Entry::Paste);
     assert_eq!(SECTIONS[1][0].label(), "Graph Editor");
-    assert_eq!(all.last(), Some(&Entry::AddToSchematic));
+    // NG-178c: the node port entries follow Add Channel to Schematic.
+    let last = SECTIONS.last().unwrap();
+    assert_eq!(last[0], Entry::AddToSchematic);
+    assert_eq!(last[1].label(), "Add Node Port In");
+    assert_eq!(last[2].label(), "Add Node Port Out");
     for (i, e) in all.iter().enumerate() {
         assert!(!all[..i].contains(e), "{e:?} twice");
     }
@@ -344,4 +348,63 @@ fn a_locked_row_is_greyed_in_the_value_cell() {
     );
     choose(&mut a, Entry::LockToggle, &k(id, "pos.X"));
     assert!(crate::anim::channel_value_editors::refusal(&a.editor.scene, &x).is_some());
+}
+
+/// NG-178c: Add Node Port In maps the clicked row's channel on its item's
+/// node as the node's + IN does, in one undo step; then In is greyed with
+/// the map command's own reason (NG-17b).
+#[test]
+fn ng178c_add_node_port_in_maps_the_rows_channel_on_its_node() {
+    use operandi_core::rigging::rig_node_maps::map_of;
+    let (mut a, id) = app();
+    let row = k(id, "pos.X");
+    assert_eq!(a.channels_menu_why(Entry::AddKey, &row), None);
+    assert_eq!(a.node_port_why(&row, true), None);
+    let action = a.channels_menu_action(Entry::AddNodePortIn, &row);
+    assert_eq!(
+        action,
+        Action::Lines(vec![format!(
+            "operandi.graph.map node:item:{id} channel:pos.X as:input"
+        )])
+    );
+    a.channels_menu_run(action);
+    let inputs = |a: &Operandi| {
+        map_of(&a.editor.scene, id)
+            .map(|m| m.inputs.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(inputs(&a), ["pos.X"], "{}", a.status);
+    let why = a.node_port_why(&row, true).expect("greyed once mapped");
+    assert!(why.contains("already mapped"), "{why}");
+    // One undo step takes it back.
+    a.run(Command::Undo);
+    assert!(inputs(&a).is_empty());
+    assert_eq!(a.node_port_why(&row, true), None);
+}
+
+/// NG-178c: the entries act on the clicked row even when other channels
+/// are selected, map a composed row as its group (NG-17d), and are greyed
+/// for a shader layer's settings.
+#[test]
+fn ng178c_node_port_entries_follow_the_row_clicked() {
+    use crate::form::node_ports::port_target;
+    let (mut a, id) = app();
+    a.execute(&format!("operandi.channel.select channels:{id}:rot.Y"));
+    let row = k(id, "pos.X");
+    let action = a.channels_menu_action(Entry::AddNodePortOut, &row);
+    assert_eq!(
+        action,
+        Action::Lines(vec![format!(
+            "operandi.graph.map node:item:{id} channel:pos.X as:output"
+        )])
+    );
+    let composed: Vec<ChannelKey> = ["pos.X", "pos.Y", "pos.Z"]
+        .iter()
+        .map(|c| ChannelKey::new(id, c))
+        .collect();
+    assert_eq!(port_target(&composed), Some((id, "pos".into())));
+    let mixed = vec![ChannelKey::new(id, "pos.X"), ChannelKey::new(id, "rot.Y")];
+    assert_eq!(port_target(&mixed), None);
+    let layer = vec![ChannelKey::layer(3, "color")];
+    assert!(a.node_port_why(&layer, true).is_some());
 }

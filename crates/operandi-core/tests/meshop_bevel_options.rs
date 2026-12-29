@@ -167,12 +167,7 @@ fn use_material_tags_the_sides() {
         ..BevelOptions::default()
     };
     let want = tool(&cube, &options);
-    let materials = |m: &Mesh| {
-        m.faces
-            .iter()
-            .map(|f| f.material.clone())
-            .collect::<Vec<_>>()
-    };
+    let materials = |m: &Mesh| m.faces.iter().map(|f| f.material).collect::<Vec<_>>();
     assert_eq!(materials(&step), materials(&want));
     assert!(materials(&step).iter().any(|m| m == "Rim"));
 }

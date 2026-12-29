@@ -352,6 +352,30 @@ fn grouped_bevel_of_a_whole_closed_box_grows_it() {
     assert!(one.mesh.faces.len() > 6);
 }
 
+/// #2193: on a partial selection, Thicken cannot add a back skin if
+/// the region meets unselected polygons. It must not leave loose twins.
+#[test]
+fn bevel_thicken_shift_has_no_floating_vertices() {
+    let cube = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0).unwrap();
+    let all: Vec<u32> = (0..cube.faces.len() as u32).collect();
+    let options = BevelOptions {
+        thicken: true,
+        ..Default::default()
+    };
+    // Five sides form a connected region, with four points whose incident
+    // polygons are all selected. The complete cube does get a back skin.
+    for selected in [&all[1..], &all[..]] {
+        for shift in [0.1, 0.2] {
+            let result = bevel_geometry(&cube, selected, shift, 0., true, &options, None).unwrap();
+            assert!(result.mesh.used_points().into_iter().all(|used| used));
+            if selected.len() == all.len() {
+                assert_eq!(result.mesh.faces.len(), 2 * cube.faces.len());
+                assert_eq!(result.mesh.vertices.len(), 2 * cube.vertices.len());
+            }
+        }
+    }
+}
+
 /// PB-CT-01..06 (was PB2-11): two polygons that touch at only one corner
 /// are neither refused nor grouped. Each bevels on its own, so Group
 /// Polygons on gives what Group Polygons off gives: the shared corner

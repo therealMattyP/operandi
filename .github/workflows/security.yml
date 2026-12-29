@@ -1,5 +1,6 @@
 # Checks Cargo.lock against the RustSec advisory database (known security
-# holes in the crates we use). Runs when Cargo.lock or this file changes,
+# holes in the crates we use). Runs when Cargo.lock, .cargo/audit.toml (the
+# advisories we ignore, each with its reason) or this file changes,
 # weekly (new advisories appear without our code changing), and by hand.
 #
 # Only real vulnerabilities fail the job. "Unmaintained", "unsound" and
@@ -12,9 +13,9 @@ name: Security audit
 on:
   push:
     branches: [main]
-    paths: ["**/Cargo.lock", "**/Cargo.toml", ".github/workflows/security.yml"]
+    paths: ["**/Cargo.lock", "**/Cargo.toml", ".cargo/audit.toml", ".github/workflows/security.yml"]
   pull_request:
-    paths: ["**/Cargo.lock", "**/Cargo.toml", ".github/workflows/security.yml"]
+    paths: ["**/Cargo.lock", "**/Cargo.toml", ".cargo/audit.toml", ".github/workflows/security.yml"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:

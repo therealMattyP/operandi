@@ -450,6 +450,9 @@ fn channels_set_and_read_back() {
         (item, "visCamera", "off", "false"),
         (item, "visRefraction", "false", "false"),
         (item, "lpeLabel", "key", "key"),
+        (item, "mistStart", "5m", "5"),
+        (item, "mistDepth", "40", "40"),
+        (item, "mistFalloff", "2", "2"),
         (material, "enable", "false", "false"),
         (material, "opacity", "50%", "0.5"),
         (material, "blend", "Multiply", "Multiply"),
@@ -785,4 +788,44 @@ fn item_presets_leave_environments_out() {
     .build(&e.scene)
     .unwrap();
     assert_eq!(built.preset.scene.environments().count(), 1);
+}
+
+/// CP-37a..c: the Mist rows save on the Environment (version 174), are
+/// checked, and the camera's environment wins.
+#[test]
+fn mist_rows_save_reopen_and_follow_the_camera_environment() {
+    let mut e = new_scene();
+    let old = envs(&e)[0].id;
+    assert_eq!(e.scene.scene_mist(), EnvironmentMist::default());
+    let edit = |e: &mut Editor, item, edit| e.dispatch(Command::EditEnvironment { item, edit });
+    edit(&mut e, old, EnvironmentEdit::MistStart(5.0)).unwrap();
+    edit(&mut e, old, EnvironmentEdit::MistDepth(40.0)).unwrap();
+    let before = e.scene.clone();
+    assert!(edit(&mut e, old, EnvironmentEdit::MistDepth(0.0)).is_err());
+    assert!(edit(&mut e, old, EnvironmentEdit::MistFalloff(0.0)).is_err());
+    assert_eq!(e.scene.items, before.items, "refused edits change nothing");
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["version"], 174);
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(back.scene_mist().start, 5.0);
+    v["version"] = 173.into();
+    let err = persistence::decode(&serde_json::to_vec(&v).unwrap()).unwrap_err();
+    assert!(err.contains("version 174"), "{err}");
+    // A newer environment the camera sees wins; hidden from the camera,
+    // the older one is used again.
+    e.dispatch(Command::AddItem(item_list::AddItemKind::Environment))
+        .unwrap();
+    let new = e.scene.selection.item.unwrap();
+    edit(&mut e, new, EnvironmentEdit::MistStart(9.0)).unwrap();
+    assert_eq!(e.scene.scene_mist().start, 9.0);
+    edit(
+        &mut e,
+        new,
+        EnvironmentEdit::Visible(RayKind::Camera, false),
+    )
+    .unwrap();
+    assert_eq!(e.scene.scene_mist().start, 5.0);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.scene_mist().start, 9.0);
 }

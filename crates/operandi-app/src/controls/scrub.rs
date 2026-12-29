@@ -262,10 +262,67 @@ impl Scrub {
 /// handle is the mini-slider arrows at the field's right end (UIC-53,
 /// UIC-113), as in every form field.
 pub(crate) fn split(cell: Rect) -> (Rect, Rect) {
+    if arrows_off() {
+        return (Rect::from_min_max(cell.right_top(), cell.max), cell);
+    }
     let handle = Rect::from_min_max(pos2(cell.max.x - HANDLE_WIDTH, cell.min.y), cell.max);
     let mut field = cell;
     field.max.x = handle.min.x - GAP;
     (handle, field)
+}
+
+thread_local! {
+    static ARROWS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Draws the number fields in `add` without their arrows, the value
+/// centred (the value strip, UIC-332). Dragging the value still scrubs.
+pub(crate) fn without_arrows<R>(add: impl FnOnce() -> R) -> R {
+    let before = ARROWS_OFF.replace(true);
+    let r = add();
+    ARROWS_OFF.set(before);
+    r
+}
+
+/// Whether number fields are drawn without arrows now.
+pub(crate) fn arrows_off() -> bool {
+    ARROWS_OFF.get()
+}
+
+/// Where a number field's text sits: left (UIC-90), or centred without
+/// arrows.
+pub(crate) fn text_align() -> eframe::egui::Align {
+    if arrows_off() {
+        eframe::egui::Align::Center
+    } else {
+        eframe::egui::Align::LEFT
+    }
+}
+
+/// The short text shown for a number field's `text` in the value strip
+/// (UIC-332): at most three decimals, angles and percentages one. Only what
+/// is drawn: the field opens with its full text. `None` elsewhere, and for
+/// text that isn't a plain number.
+pub(crate) fn short_text(text: &str, kind: Kind) -> Option<String> {
+    use operandi_core::{numeric, units};
+    if !arrows_off() {
+        return None;
+    }
+    if kind == Kind::Distance {
+        let metres = numeric::parse_quantity(text, numeric::Quantity::Distance).ok()?;
+        return Some(units::format_distance_short(metres));
+    }
+    let end = text
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '.')))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(end);
+    let decimals = match kind {
+        Kind::Angle | Kind::Percent => 1,
+        _ if unit.trim() == "%" => 1,
+        _ => 3,
+    };
+    let number = units::short_number(number.parse().ok()?, decimals);
+    Some(format!("{number}{unit}"))
 }
 
 /// Space between the handle and its text field.
@@ -274,6 +331,9 @@ pub(crate) const GAP: f32 = 2.;
 /// Draws the handle for field `key` in `rect` and returns its response
 /// (drag- and click-sensed, with a horizontal-resize cursor).
 pub(crate) fn handle(ui: &mut Ui, rect: Rect, key: &str, active: bool) -> Response {
+    if arrows_off() {
+        return ui.interact(rect, ui.id().with(("scrub", key)), Sense::hover());
+    }
     let response = ui
         .interact(rect, ui.id().with(("scrub", key)), Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::ResizeHorizontal)

@@ -178,3 +178,105 @@ fn an_old_magnet_opens_with_its_effector_moved_by_the_offset() {
         }
     });
 }
+
+/// EFX-11's test bar: 2 m long, 0.5 m square, starting at the origin and
+/// running along `axis` (0 X, 1 Y, 2 Z).
+fn bar(axis: usize) -> Mesh {
+    let mut m = cube();
+    for p in &mut m.vertices {
+        let mut q = *p * 0.5;
+        q[axis] = p[axis] * 2. + 1.;
+        *p = q;
+    }
+    m
+}
+
+/// The centre of the bar's far end after the stack: the mean of the
+/// points that started there.
+fn far_end(e: &Editor, id: u64, axis: usize) -> DVec3 {
+    let ends: Vec<DVec3> = ok(e, id)
+        .vertices
+        .iter()
+        .zip(&bar(axis).vertices)
+        .filter(|(_, was)| (was[axis] - 2.).abs() < 1e-9)
+        .map(|(p, _)| *p)
+        .collect();
+    ends.iter().sum::<DVec3>() / ends.len() as f64
+}
+
+/// EFX-10/11, measured: the far end of a bent 2 m bar.
+#[test]
+#[allow(clippy::approx_constant)] // the measured numbers, as measured
+fn bend_curls_the_measured_way_by_the_measured_amount() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let cases = [
+        // Axis Y curls to +Z; Length 1 puts the first metre on the arc.
+        (
+            1,
+            json!({ "axis": 1, "angle": quarter, "length": 1. }),
+            DVec3::new(0., 0.6366, 1.6366),
+        ),
+        (
+            1,
+            json!({ "axis": 1, "angle": quarter, "length": 2. }),
+            DVec3::new(0., 1.2732, 1.2732),
+        ),
+        (
+            1,
+            json!({ "axis": 1, "angle": quarter, "useLength": false, "radius": 0.5 }),
+            DVec3::new(0., 0.5, 1.7146),
+        ),
+        // A negative Angle curls the other way.
+        (
+            1,
+            json!({ "axis": 1, "angle": -quarter, "length": 1. }),
+            DVec3::new(0., 0.6366, -1.6366),
+        ),
+        // Axis X curls to +Y, Axis Z to +X.
+        (
+            0,
+            json!({ "axis": 0, "angle": quarter, "length": 1. }),
+            DVec3::new(0.6366, 1.6366, 0.),
+        ),
+        (
+            2,
+            json!({ "axis": 2, "angle": quarter, "length": 1. }),
+            DVec3::new(1.6366, 0., 0.6366),
+        ),
+    ];
+    for (axis, values, want) in cases {
+        let (mut e, id) = with_base(bar(axis));
+        add(&mut e, id, BEND, values.clone());
+        let got = far_end(&e, id, axis);
+        assert!(got.distance(want) < 1e-4, "{values}: {got}, want {want}");
+    }
+}
+
+/// EFX-11, measured: the bend starts at the effector and turns with it.
+#[test]
+#[allow(clippy::approx_constant)] // the measured numbers, as measured
+fn bend_starts_at_its_effector_and_turns_with_it() {
+    let values = json!({ "axis": 1, "angle": std::f64::consts::FRAC_PI_2, "length": 1. });
+    let (mut e, id) = with_base(bar(1));
+    let op = add(&mut e, id, BEND, values.clone());
+    let fx = effector_of(&e, op);
+    place(&mut e, fx, moved(DVec3::Y));
+    let got = far_end(&e, id, 1);
+    assert!(got.distance(DVec3::new(0., 1.6366, 0.6366)) < 1e-4, "{got}");
+    // The bottom half is below the effector: unchanged.
+    for (p, was) in ok(&e, id).vertices.iter().zip(&bar(1).vertices) {
+        if was.y < 1e-9 {
+            assert!(p.distance(*was) < 1e-9);
+        }
+    }
+    place(
+        &mut e,
+        fx,
+        Transform {
+            rotation: DVec3::new(0., std::f64::consts::FRAC_PI_2, 0.),
+            ..Default::default()
+        },
+    );
+    let got = far_end(&e, id, 1);
+    assert!(got.distance(DVec3::new(1.6366, 0.6366, 0.)) < 1e-4, "{got}");
+}

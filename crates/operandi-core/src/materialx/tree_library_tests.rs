@@ -3,7 +3,9 @@
 //! specification (test only).
 use super::*;
 use crate::Scene;
-use crate::materialx::doc::{self, Document, Element};
+use crate::materialx::doc::{self, Document, Element, Port};
+use crate::materialx::network::{NetNode, NetValue, Network, tree_network};
+use crate::materialx::network_simplify::{covers_everything, no_alpha_is_solid, simplify};
 use crate::materialx::tree;
 use crate::shader_eval::{Expr, ImageLookup, Input, Mix, Principled, ShadingPoint, extended};
 use crate::shader_tree::Filtering;
@@ -268,6 +270,10 @@ impl Eval<'_> {
                 let b = broadcast(&n("bg"), &m, |x, m| x * (1. - m));
                 broadcast(&a, &b, |x, y| x + y)
             }
+            "difference" => {
+                let m = n("mix")[0];
+                broadcast(&n("bg"), &n("fg"), |b, f| m * (b - f).abs() + (1. - m) * b)
+            }
             "dotproduct" => {
                 let (a, b) = (n("in1"), n("in2"));
                 vec![(0..a.len()).map(|i| a[i] * b[i]).sum()]
@@ -518,10 +524,8 @@ fn points() -> Vec<ShadingPoint> {
     ]
 }
 
-#[test]
-fn implementations_match_the_tree_at_shading_points() {
-    let std = stdlib();
-    let lib = doc::parse(&library()).unwrap();
+/// A scene with image 7, "pic.png".
+fn one_picture() -> Scene {
     let mut scene = Scene::default();
     scene.images.push(crate::backdrop::SceneImage {
         id: 7,
@@ -530,25 +534,40 @@ fn implementations_match_the_tree_at_shading_points() {
         width: 8,
         height: 8,
         colorspace: Default::default(),
+        sequence: None,
     });
+    scene
+}
+
+/// A surface with `e` as its base colour.
+fn coloured(e: &Expr) -> Principled {
+    Principled {
+        inputs: vec![(Input::BaseColor, e.clone())],
+        shader: Default::default(),
+        bump: None,
+        normal_map: None,
+        displacement: None,
+        coat_bump: 0.,
+        see_through: None,
+        rounded_edge: None,
+        absorption: None,
+        scatter: None,
+        thin_walled: false,
+        glass_principled: false,
+        node: None,
+        stack: None,
+        values: Vec::new(),
+    }
+}
+
+#[test]
+fn implementations_match_the_tree_at_shading_points() {
+    let std = stdlib();
+    let lib = doc::parse(&library()).unwrap();
+    let scene = one_picture();
     let mut seen = std::collections::BTreeSet::new();
     for e in cases() {
-        let p = Principled {
-            inputs: vec![(Input::BaseColor, e.clone())],
-            shader: Default::default(),
-            bump: None,
-            normal_map: None,
-            displacement: None,
-            coat_bump: 0.,
-            see_through: None,
-            rounded_edge: None,
-            absorption: None,
-            scatter: None,
-            thin_walled: false,
-            glass_principled: false,
-            node: None,
-            values: Vec::new(),
-        };
+        let p = coloured(&e);
         let text = tree::write(&p, &scene, "Case");
         let d = doc::parse(&text).unwrap();
         for el in &d.elements {
@@ -609,4 +628,180 @@ fn falloff_and_tiling_families_cover_every_mode() {
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted);
+}
+
+/// A network's nodes as elements the evaluator reads.
+fn as_elements(net: &Network) -> Vec<Element> {
+    let element = |n: &NetNode| Element {
+        category: n.id.split('_').nth(1).unwrap().into(),
+        name: n.name.clone(),
+        ty: n.ty.clone(),
+        inputs: n
+            .inputs
+            .iter()
+            .map(|i| {
+                let mut p = Port {
+                    name: i.name.clone(),
+                    ty: i.ty.clone(),
+                    ..Default::default()
+                };
+                match &i.value {
+                    NetValue::Text(t) => p.value = Some(t.clone()),
+                    NetValue::Node(n) => p.nodename = Some(n.clone()),
+                    NetValue::Image(7) => p.value = Some("pic.png".into()),
+                    other => panic!("unexpected {other:?}"),
+                }
+                p
+            })
+            .collect(),
+        ..Default::default()
+    };
+    net.nodes.iter().map(element).collect()
+}
+
+/// What a renderer gets, with the needless steps out, gives the tree's
+/// colours too.
+#[test]
+fn simplified_networks_match_the_tree_at_shading_points() {
+    let std = stdlib();
+    let lib = Document::default();
+    let scene = one_picture();
+    let pic = |_: &str, uv: [f64; 2]| picture(uv);
+    for e in cases() {
+        // A layer over the case, so its sums meet more nodes.
+        let e = Expr::Mix {
+            mode: Mix::Multiply,
+            fac: boxed(Expr::scalar(0.5)),
+            a: boxed(e),
+            b: boxed(Expr::Const([0.5, 1., 0.25])),
+        };
+        let Ok((mut net, _)) = tree_network(&scene, &coloured(&e), "Case", None) else {
+            continue;
+        };
+        let before = net.nodes.len();
+        simplify(&mut net);
+        assert!(net.nodes.len() <= before);
+        let nodes = as_elements(&net);
+        for el in nodes.iter().filter(|el| el.name != net.terminal) {
+            assert!(matching_def(&std, el).is_some(), "{el:?} isn't standard");
+        }
+        let surface = nodes.iter().find(|el| el.name == net.terminal).unwrap();
+        let top = Scope {
+            nodes: &nodes,
+            caller: None,
+        };
+        for at in points() {
+            let ev = Eval {
+                std: &std,
+                lib: &lib,
+                at,
+                picture: &pic,
+            };
+            let got = ev.input(surface, "base_color", &top).n();
+            let want = e.eval_at(&at, &|l, raw| {
+                extended(raw, l.extension).map_or([0.; 4], picture)
+            });
+            for k in 0..3 {
+                let tol = 1e-9 * (1. + want[k].abs());
+                assert!(
+                    (got[k] - want[k]).abs() <= tol,
+                    "{e:?}\nat {at:?}: network {got:?}, tree {want:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A plain picture at half strength is one picture, its UVs and a mix.
+#[test]
+fn a_simplified_picture_layer_is_a_handful_of_nodes() {
+    let look = || Box::new(ImageLookup::uv(7, Filtering::Bilinear));
+    let e = Expr::Mix {
+        mode: Mix::Blend,
+        fac: boxed(Expr::times(Expr::scalar(0.5), Expr::ImageAlpha(look()))),
+        a: boxed(Expr::Const([0.1, 0.2, 0.3])),
+        b: boxed(Expr::ImageColor(look())),
+    };
+    let (mut net, _) = tree_network(&one_picture(), &coloured(&e), "Case", None).unwrap();
+    simplify(&mut net);
+    let mut ids: Vec<&str> = net.nodes.iter().map(|n| n.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        [
+            "ND_clamp_float",
+            "ND_convert_color4_color3",
+            "ND_extract_color4",
+            "ND_image_color4",
+            "ND_mix_color3",
+            "ND_multiply_float",
+            "ND_open_pbr_surface_surfaceshader",
+            "ND_texcoord_vector2",
+        ]
+    );
+    let picture = net.nodes.iter().find(|n| n.id == "ND_image_color4");
+    let file = picture.unwrap().inputs.iter().find(|i| i.name == "file");
+    assert_eq!(file.unwrap().colorspace.as_deref(), Some("srgb_texture"));
+}
+
+/// A picture with no alpha isn't blended by it: 3Delight reads it as 0.
+#[test]
+fn a_picture_without_alpha_covers_what_is_below() {
+    let look = || Box::new(ImageLookup::uv(7, Filtering::Bilinear));
+    let e = Expr::Mix {
+        mode: Mix::Blend,
+        fac: boxed(Expr::ImageAlpha(look())),
+        a: boxed(Expr::Const([0.1, 0.2, 0.3])),
+        b: boxed(Expr::ImageColor(look())),
+    };
+    let ids = |solid: bool, ends: bool| {
+        let (mut net, _) = tree_network(&one_picture(), &coloured(&e), "Case", None).unwrap();
+        for i in net.inputs_mut().filter(|i| i.name == "uaddressmode") {
+            let mode = if ends { "constant" } else { "periodic" };
+            i.value = NetValue::Text(mode.into());
+        }
+        no_alpha_is_solid(&mut net, &|file| solid && *file == NetValue::Image(7));
+        simplify(&mut net);
+        let mut ids: Vec<String> = net.nodes.iter().map(|n| n.id.clone()).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let whole = [
+        "ND_image_color3",
+        "ND_open_pbr_surface_surfaceshader",
+        "ND_texcoord_vector2",
+    ];
+    assert_eq!(ids(true, false), whole);
+    // One with alpha, or one that ends at its edge, still blends.
+    for blended in [ids(false, false), ids(true, true)] {
+        assert!(blended.contains(&"ND_mix_color3".into()), "{blended:?}");
+    }
+}
+
+#[test]
+fn files_that_cover_everything_are_told_from_the_rest() {
+    let dir = std::env::temp_dir().join(format!("operandi-alpha-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = |name: &str, p: image::DynamicImage| {
+        let path = dir.join(name);
+        p.save(&path).unwrap();
+        path
+    };
+    use image::DynamicImage as D;
+    assert!(covers_everything(&save("rgb.png", D::new_rgb8(2, 2))));
+    assert!(covers_everything(&save("grey.png", D::new_luma16(2, 2))));
+    assert!(!covers_everything(&save("rgba.png", D::new_rgba8(2, 2))));
+    assert!(!covers_everything(&save(
+        "grey-alpha.png",
+        D::new_luma_a8(2, 2)
+    )));
+    // An alpha that is full everywhere covers too, until a pixel changes.
+    let full = |p| image::Rgba([9u8, 9, 9, p]);
+    let solid = image::RgbaImage::from_pixel(2, 2, full(255));
+    assert!(covers_everything(&save("solid.png", solid.clone().into())));
+    let mut holed = solid;
+    holed.put_pixel(1, 1, full(254));
+    assert!(!covers_everything(&save("holed.png", holed.into())));
+    assert!(!covers_everything(&dir.join("missing.png")));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -188,7 +188,7 @@ fn pen_press_adds_drag_moves_and_drop_faces_the_viewer() {
         .unwrap()
         .points()
         .to_vec();
-    let plane = app.pen_plane.unwrap().0;
+    let plane = app.pen_plane.unwrap().plane;
     let axis = match plane {
         1 => 0,
         2 => 2,

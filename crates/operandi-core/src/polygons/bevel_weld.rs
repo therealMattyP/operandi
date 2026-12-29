@@ -22,6 +22,79 @@ fn intersection(a: DVec3, da: DVec3, b: DVec3, db: DVec3, n: DVec3) -> Option<(f
     (t.is_finite() && u.is_finite()).then_some((t, u))
 }
 
+/// Whether the region is flat and its outline stays flat as it moves: the
+/// only shape the weld below works on.
+pub(crate) fn stays_flat(
+    source: &Mesh,
+    region: &Region,
+    moves: &BTreeMap<u32, (DVec3, DVec3)>,
+) -> bool {
+    let (Some(&face), Some(&first)) = (region.faces.first(), region.vertices.first()) else {
+        return false;
+    };
+    let n = source.normal(face);
+    let origin = source.vertices[first as usize];
+    let eps = region_span(source, region, origin) * 1e-9;
+    let shift = moves[&first].0;
+    region.vertices.iter().all(|v| {
+        let (s, i) = moves[v];
+        (source.vertices[*v as usize] - origin).dot(n).abs() <= eps
+            && (s - shift).dot(n).abs() <= eps
+            && i.dot(n).abs() <= eps
+    })
+}
+
+/// The region's reach from `origin`, at least 1: what tolerances scale with.
+fn region_span(source: &Mesh, region: &Region, origin: DVec3) -> f64 {
+    region
+        .vertices
+        .iter()
+        .map(|&v| source.vertices[v as usize].distance(origin))
+        .fold(1., f64::max)
+}
+
+/// A region that isn't flat bevels without welding, which is only right
+/// while there is nothing to weld: no two outline points have moved within
+/// `range` of each other and no cap polygon has closed up or turned over.
+/// What a weld would build there isn't measured (docs/questions).
+pub(crate) fn check_nothing_to_weld(
+    source: &Mesh,
+    region: &Region,
+    cap: &BTreeMap<u32, DVec3>,
+    range: f64,
+) -> Result<()> {
+    const REFUSED: &str = "Auto Weld can't join points on a selection that isn't flat; lower Inset or turn Auto Weld off";
+    for &f in &region.faces {
+        let vs = &source.faces[f].vertices;
+        let origin = cap[&vs[0]];
+        let area: DVec3 = (1..vs.len().saturating_sub(1))
+            .map(|c| (cap[&vs[c]] - origin).cross(cap[&vs[c + 1]] - origin))
+            .sum();
+        if area.dot(source.normal(f)) <= 0. {
+            return Err(REFUSED.into());
+        }
+    }
+    let outline: BTreeSet<_> = region.boundary.iter().flat_map(|e| [e.a, e.b]).collect();
+    // Sorted along X, so each point is only compared with those in reach.
+    let mut outline: Vec<_> = outline.into_iter().map(|v| (cap[&v], v)).collect();
+    outline.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    for (index, &(at, v)) in outline.iter().enumerate() {
+        for &(other_at, other) in &outline[index + 1..] {
+            if other_at.x - at.x >= range {
+                break;
+            }
+            let before = source.vertices[v as usize].distance(source.vertices[other as usize]);
+            let after = at.distance(other_at);
+            // Points of a very fine mesh start within range; only points
+            // brought closer together are for Auto Weld to join.
+            if after < range && after < before * (1. - 1e-9) {
+                return Err(REFUSED.into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn plan(
     source: &Mesh,
     region: &Region,
@@ -452,7 +525,7 @@ mod tests {
             faces: vec![Face {
                 vertices: vec![0, 1, 2, 3],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

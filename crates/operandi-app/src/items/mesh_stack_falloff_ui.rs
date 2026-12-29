@@ -13,6 +13,7 @@
 //! shown on the falloff's tab in Properties; rows drag to reorder. The
 //! slot is typed (MSF-06): only ops whose type declares a Falloffs slot
 //! show it, and it takes falloff items only.
+use crate::tools::value_strip::StripNumber;
 use crate::tree_list::{Cell, RowIcon, TreeRow};
 use crate::unavailable::Gate;
 use crate::window_layout::falloff_curve_ui;
@@ -92,6 +93,9 @@ pub(crate) fn falloff_catalog(
             icon: Some(crate::icons::Icon::Falloff),
         });
     }
+    if op_type.is_some_and(operandi_core::meshop_kit_falloff::takes_kit_falloff) {
+        entries.extend(super::mesh_stack_kit_falloff_ui::entries());
+    }
     // MSS-80: a group, after the falloff types.
     entries.push(crate::add_browser::Entry {
         id: crate::items::mesh_stack_falloff_groups_ui::NEW_GROUP_ID.into(),
@@ -121,6 +125,9 @@ pub(crate) fn picked_edit(id: &str, op: OpRef) -> Option<FalloffEdit> {
     }
     if id == crate::items::mesh_stack_weight_map_falloff_ui::NEW_WEIGHT_MAP_ID {
         return Some(FalloffEdit::AddWeightMap { op });
+    }
+    if let Some(edit) = super::mesh_stack_kit_falloff_ui::picked_edit(id, op) {
+        return Some(edit);
     }
     if let Some(word) = id.strip_prefix("new:") {
         return Some(FalloffEdit::Add {
@@ -299,6 +306,27 @@ pub(crate) fn falloff_layer_rows(
     })
 }
 
+const AXES: [&str; 3] = ["X", "Y", "Z"];
+
+/// The points and sizes `f`'s handles move: channel stem, name and value.
+fn handle_vectors(
+    f: &mut operandi_core::Falloff,
+) -> Vec<(&'static str, &'static str, &mut glam::DVec3)> {
+    use operandi_core::Falloff;
+    match f {
+        Falloff::Linear(f) => vec![("start", "Start", &mut f.start), ("end", "End", &mut f.end)],
+        Falloff::Radial(f) => vec![
+            ("cen", "Center", &mut f.center),
+            ("size", "Size", &mut f.size),
+        ],
+        Falloff::Cylinder(f) => vec![
+            ("cen", "Center", &mut f.center),
+            ("size", "Size", &mut f.size),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 /// The Noise falloff's rows: its Type (falloff_noise_type.rs; a dropdown,
 /// UIC-88) and Scale.
 fn noise_rows(ui: &mut egui::Ui, f: &mut operandi_core::NoiseFalloff, light: &dyn Fn(&str)) {
@@ -429,14 +457,18 @@ impl Operandi {
     ) {
         use crate::mesh_stack_ui::OpKey;
         let mut chain = TreeRow::new(OpKey::Chain(item, op.id), 1, TOOL_CHAIN, 2);
-        chain.icon = RowIcon::Icon(crate::icons::Icon::Falloff);
+        // MOL-04: the group rows are plain labels.
         chain.fixed = true;
+        chain.disclosure = self.slot_open(chain.key, !op.falloffs.is_empty());
         chain.tip = Some(
             "The falloffs that shape this operation, stacked: the bottom one starts the weight \
              and each one above blends in. Drag a falloff to reorder"
                 .into(),
         );
         rows.push(chain);
+        if rows.last().is_some_and(|r| r.disclosure == Some(false)) {
+            return;
+        }
         // Top to bottom as they stack: the last row is evaluated first.
         for link in op.falloffs.iter().rev() {
             let name = self
@@ -590,6 +622,69 @@ impl Operandi {
         self.editor.history.undo_fold = previous;
     }
 
+    /// The numbers its handles move on falloff item `falloff` (the value
+    /// strip watches them), keyed as its channels.
+    pub(crate) fn falloff_numbers(&self, falloff: u64) -> Vec<StripNumber> {
+        let item = self.editor.scene.item(falloff);
+        let Some(f) = item.and_then(|i| i.falloff.as_ref()) else {
+            return Vec::new();
+        };
+        // A kit's falloff leaves its layers unused.
+        if f.kit.is_some() {
+            return Vec::new();
+        }
+        let mut first = f.layers.first;
+        handle_vectors(&mut first)
+            .into_iter()
+            .flat_map(|(stem, name, v)| {
+                let v = *v;
+                AXES.into_iter().enumerate().map(move |(a, axis)| {
+                    StripNumber::new(&format!("{stem}{axis}"), format!("{name} {axis}"), v[a])
+                })
+            })
+            .collect()
+    }
+
+    /// Values `keys` of falloff item `falloff` side by side, each `width`
+    /// wide (the value strip). Edits go the same way as its rows'.
+    pub(crate) fn falloff_strip_fields(
+        &mut self,
+        falloff: u64,
+        ui: &mut egui::Ui,
+        keys: &[String],
+        width: f32,
+    ) {
+        use crate::form::{Unit, captions, rows};
+        let item = self.editor.scene.item(falloff);
+        let Some(kept) = item.and_then(|i| i.falloff.as_ref()).map(|f| &f.layers) else {
+            return;
+        };
+        let kept = kept.clone();
+        let mut next = kept.clone();
+        for (stem, name, v) in handle_vectors(&mut next.first) {
+            for (a, axis) in AXES.into_iter().enumerate() {
+                let key = format!("{stem}{axis}");
+                if !keys.contains(&key) {
+                    continue;
+                }
+                let size = vec2(width, crate::option_row::ROW_HEIGHT);
+                ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(width);
+                    rows::scope(ui, &format!("value-strip-{key}"), |ui| {
+                        captions::with(ui, |ui| {
+                            let label = format!("{name} {axis}");
+                            let any = -1e9..=1e9;
+                            rows::number_d(ui, &label, &mut v[a], 0., Unit::Distance, any, "")
+                        })
+                    });
+                });
+            }
+        }
+        if next.first != kept.first && next.first.validate().is_ok() {
+            self.apply_falloff_layers(ui, falloff, &kept, next);
+        }
+    }
+
     /// A falloff item's rows (its own tab, or the op's tab for it):
     /// type and values, who uses it, and for an op Remove from Tool Chain.
     pub(crate) fn falloff_item_rows(&mut self, ui: &mut egui::Ui, falloff: u64, op: Option<OpRef>) {
@@ -622,6 +717,7 @@ impl Operandi {
             .and_then(|(op, link)| edit_falloff_row(ui, op, link, &chain));
         let mut next = None;
         let mut map_edit = None;
+        let mut kit_edit = None;
         let mut curve_edit = None;
         let mut unlink = false;
         let mut select = false;
@@ -633,6 +729,8 @@ impl Operandi {
             let weight_map = item.falloff.as_ref().and_then(|f| f.weight_map.as_ref());
             if item.falloff.as_ref().is_some_and(|f| f.is_group()) {
                 rows::note(ui, GROUP_NOTE);
+            } else if let Some(kit) = item.falloff.as_ref().and_then(|f| f.kit) {
+                kit_edit = super::mesh_stack_kit_falloff_ui::rows(ui, kit);
             } else if let Some(settings) = weight_map {
                 let meshes = users
                     .iter()
@@ -702,6 +800,9 @@ impl Operandi {
                     strength,
                 },
             )));
+        }
+        if let Some(values) = kit_edit {
+            self.set_kit_falloff_values(ui, falloff, values);
         }
         if let Some(edit) = row_edit {
             self.run(Command::MeshOpFalloff(Box::new(edit)));

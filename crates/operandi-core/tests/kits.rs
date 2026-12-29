@@ -22,6 +22,9 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// The test kit gives its helper 30 s: the scripts finish at once, but a
+/// busy computer can take seconds to start one. The test of the limit
+/// itself (`a_helper_that_hangs_is_stopped`) sets its own.
 fn manifest(id: &str, ext: &str, helper: &str) -> String {
     format!(
         r#"
@@ -37,7 +40,7 @@ authors = ["Tester"]
 label = "Test files"
 extensions = ["{ext}"]
 output = "ply"
-timeout_seconds = 2
+timeout_seconds = 30
 
 [importer.helper]
 any = "{helper}"
@@ -56,7 +59,7 @@ fn a_good_manifest_parses() {
     let imp = &m.importers[0];
     assert_eq!(imp.extensions, ["toy"]);
     assert_eq!(imp.helper_for(&this_platform()), Some("bin/helper"));
-    assert_eq!(imp.timeout_seconds, 2);
+    assert_eq!(imp.timeout_seconds, 30);
 }
 
 #[test]
@@ -143,7 +146,7 @@ fn bad_manifests_are_refused_with_a_reason() {
             "Unknown helper platform",
         ),
         (
-            good.replace("timeout_seconds = 2", "timeout_seconds = 0"),
+            good.replace("timeout_seconds = 30", "timeout_seconds = 0"),
             "timeout",
         ),
         (
@@ -318,8 +321,8 @@ fn structure_option_decides_whether_parts_are_picked() {
     let base = manifest("sop", "sop", "bin/helper")
         .replace("api_version = 1", "api_version = 2")
         .replace(
-            "timeout_seconds = 2\n",
-            "timeout_seconds = 2\nstructure = true\nstructure_option = \"content\"\n",
+            "timeout_seconds = 30\n",
+            "timeout_seconds = 30\nstructure = true\nstructure_option = \"content\"\n",
         );
     let choice = "[[importer.option]]\nkey = \"content\"\nlabel = \"Content\"\n\
                   kind = \"choice\"\nchoices = [\"Geometry\", \"Structure\"]\ndefault = 0\n";
@@ -584,8 +587,8 @@ mod helper_route {
     #[test]
     fn structure_reserves_the_include_key() {
         let base = manifest("res", "res", "h").replace(
-            "timeout_seconds = 2\n",
-            "timeout_seconds = 2\nstructure = true\n",
+            "timeout_seconds = 30\n",
+            "timeout_seconds = 30\nstructure = true\n",
         );
         let text = format!(
             "{base}[[importer.option]]\nkey = \"include\"\nlabel = \"Include\"\nkind = \"check\"\n"
@@ -623,26 +626,31 @@ mod helper_route {
         // not yet reaped), which `kill -0` still finds. Wait up to 2 s and
         // count a zombie as stopped.
         let running = || {
-            let found = std::process::Command::new("kill")
+            // Linux tells in one read. With `kill -0` first, a zombie reaped
+            // before the second question counted as running.
+            if std::path::Path::new("/proc/self/stat").exists() {
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+                return stat.is_ok_and(|s| {
+                    let state = s.rsplit_once(')').map(|(_, r)| r.trim_start());
+                    !state.is_some_and(|r| r.starts_with(['Z', 'X']))
+                });
+            }
+            std::process::Command::new("kill")
                 .args(["-0", pid])
                 .stderr(std::process::Stdio::null())
                 .status()
                 .unwrap()
-                .success();
-            let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .and_then(|s| {
-                    s.rsplit_once(')')
-                        .map(|(_, r)| r.trim_start().starts_with('Z'))
-                })
-                .unwrap_or(false);
-            found && !zombie
+                .success()
         };
+        // One look that finds it gone settles it: `running` asks twice, so a
+        // zombie reaped in between reads as still running.
         let waited = std::time::Instant::now();
-        while running() && waited.elapsed().as_millis() < 2000 {
+        let mut stopped = !running();
+        while !stopped && waited.elapsed().as_millis() < 2000 {
             std::thread::sleep(std::time::Duration::from_millis(20));
+            stopped = !running();
         }
-        assert!(!running(), "the helper's worker {pid} still runs");
+        assert!(stopped, "the helper's worker {pid} still runs");
     }
 
     #[test]
@@ -1135,7 +1143,7 @@ fn polygon_groups_select_whole_cad_faces_and_their_borders() {
         .mesh
         .faces
         .iter()
-        .map(|f| f.part.clone())
+        .map(|f| f.part)
         .collect();
     assert_eq!(parts[0].as_deref(), Some("Face 3"));
     assert_eq!(parts[5].as_deref(), Some("Face 8"));

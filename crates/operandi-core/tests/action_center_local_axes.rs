@@ -11,7 +11,7 @@ fn face(v: &[u32]) -> Face {
     Face {
         vertices: v.to_vec(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

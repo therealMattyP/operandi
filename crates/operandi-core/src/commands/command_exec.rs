@@ -10,8 +10,8 @@
 //! current one; "offset" means it is added.
 use crate::command_names;
 use crate::{
-    Command, EdgeCommand, Editor, MaterialAssignment, Mode, PartAssignment, Symmetry, UseSetMode,
-    VertexCommand,
+    Command, EdgeCommand, EdgeSplitOptions, Editor, MaterialAssignment, Mode, PartAssignment,
+    Symmetry, UseSetMode, VertexCommand,
 };
 use glam::DVec3;
 use serde_json::{Map, Value, json};
@@ -209,6 +209,9 @@ pub fn help_entry(spec: &CommandSpec) -> Value {
                     .collect::<Vec<_>>()
             );
         }
+        "selop.create" => {
+            entry["types"] = super::command_help_types::selection_types();
+        }
         "item.drop" => {
             entry["actions"] = json!(
                 crate::DropAction::ALL
@@ -222,8 +225,22 @@ pub fn help_entry(spec: &CommandSpec) -> Value {
     entry
 }
 
-/// `command_help`: one command (a kit command `e` has included), or every
-/// built-in command.
+/// What to do about a command or tool only the app's window can run.
+fn needs_the_app(name: &str) -> Option<String> {
+    use crate::command_registry::{TOOL_IDS, find};
+    if TOOL_IDS.contains(&name) {
+        return Some(format!(
+            "{name} is a tool, which works only in the app: start it there with app_command, \
+             'tool.set {name} on'"
+        ));
+    }
+    find(name).map(|_| {
+        format!("{name} works only in the app: run it there with app_command, or from its button")
+    })
+}
+
+/// `command_help`: one command (a kit command `e` has included), one Mesh
+/// Operation or selection operation type, or every built-in command.
 pub fn help(e: &Editor, command: Option<&str>) -> std::result::Result<Value, String> {
     match command {
         // Old names still find their command (`item.add` is `item.create`).
@@ -231,12 +248,59 @@ pub fn help(e: &Editor, command: Option<&str>) -> std::result::Result<Value, Str
             .or_else(|| spec(&command_names::canonical_name(name)))
             .as_ref()
             .map(help_entry)
-            .ok_or_else(|| format!("Unknown command {name}")),
+            // A Mesh Operation's or selection operation's type id, as
+            // `meshop.create` and `selop.create` take it.
+            .or_else(|| super::command_help_types::type_entry(name))
+            .ok_or_else(|| {
+                format!(
+                    "Unknown command {name}; it isn't a Mesh Operation or selection operation \
+                     type either (command_help meshop.create and selop.create list those)"
+                )
+            }),
         None => Ok(json!({
-            "units": "lengths metres, angles radians, fractions 0–1; \"absolute\" replaces, \"offset\" adds",
-            "commands": specs().map(|s| help_entry(&s)).collect::<Vec<_>>(),
+            "commands": specs()
+                .map(|s| json!({"command": s.name, "about": in_short(s.about)}))
+                .collect::<Vec<_>>(),
+            "note": "pass command for one command's arguments, or find for every command whose name or description has those words",
         })),
     }
+}
+
+/// `command_help` with `find`: every command whose name or description has
+/// all of `words`, with its arguments, at most `FOUND_LISTED` of them.
+pub fn help_find(words: &str) -> Value {
+    let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    let found: Vec<_> = specs()
+        .filter(|s| {
+            let text = format!("{} {}", s.name, s.about).to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        })
+        .collect();
+    let mut out = json!({
+        "units": "lengths metres, angles radians, fractions 0–1; \"absolute\" replaces, \"offset\" adds",
+        "found": found.len(),
+        "commands": found.iter().take(FOUND_LISTED).map(help_entry).collect::<Vec<_>>(),
+    });
+    if found.len() > FOUND_LISTED {
+        out["note"] = json!(format!("the first {FOUND_LISTED}; add a word to narrow it"));
+    }
+    out
+}
+
+/// Most commands `help_find` answers in full, so an agent can read them.
+const FOUND_LISTED: usize = 20;
+
+/// Longest description in the list of every command, in characters.
+const SHORT: usize = 70;
+
+/// The start of `text`: its first sentence, cut at a word when it is long.
+fn in_short(text: &str) -> String {
+    let first = text.split_once(". ").map_or(text, |(first, _)| first);
+    let Some((end, _)) = first.char_indices().nth(SHORT) else {
+        return first.to_owned();
+    };
+    let cut = first[..end].rfind(' ').unwrap_or(end);
+    format!("{}…", &first[..cut])
 }
 
 /// The command list for the `command_run` description: name and argument
@@ -291,6 +355,7 @@ pub fn markdown() -> String {
 /// index, so it still works when Max Undo Level trimmed the history while
 /// they were recorded (Astra P4-003).
 pub fn fold_steps(e: &mut Editor, mark: u64, label: &str) {
+    keep_last_selection(e, mark);
     let from = e.history.undo.len() - e.steps_since(mark);
     if e.history.undo.len() <= from + 1 {
         if e.history.undo.len() == from + 1
@@ -301,33 +366,28 @@ pub fn fold_steps(e: &mut Editor, mark: u64, label: &str) {
         return;
     }
     use std::sync::Arc;
-    let mut steps = e.history.undo.split_off(from);
-    let last = Arc::unwrap_or_clone(steps.pop().expect("more than one step"));
-    let mut steps = steps.into_iter();
+    let mut steps = e.history.undo.split_off(from).into_iter();
     let mut first = Arc::unwrap_or_clone(steps.next().expect("more than one step"));
     for step in steps {
-        let step = Arc::unwrap_or_clone(step);
-        first.records.0.extend(step.records.0);
-        merge_falloff_changes(&mut first, step.falloff);
+        first.join(Arc::unwrap_or_clone(step), usize::MAX);
     }
-    first.records.0.extend(last.records.0);
-    first.after = last.after;
-    first.identity_after = last.identity_after;
-    merge_falloff_changes(&mut first, last.falloff);
     first.label = label.into();
     e.history.undo.push(Arc::new(first));
 }
 
-fn merge_falloff_changes(
-    step: &mut crate::Checkpoint,
-    next: Option<crate::editor::falloff_history::FalloffChange>,
-) {
-    if let Some(next) = next {
-        if let Some(change) = &mut step.falloff {
-            change.after = next.after;
-        } else {
-            step.falloff = Some(next);
-        }
+/// Selecting items is no undo step, so a command that selects after its
+/// last edit left that out of its step, and Redo brought back the selection
+/// the edit had. Gives the newest step, when it came since `mark`, the
+/// selection as it is now.
+pub fn keep_last_selection(e: &mut Editor, mark: u64) {
+    // A tool that is still on has its own idea of what is selected.
+    if e.steps_since(mark) == 0 || e.session.has_active_task() {
+        return;
+    }
+    if let Some(last) = e.history.undo.last_mut()
+        && last.after.selection != e.scene.selection
+    {
+        std::sync::Arc::make_mut(last).after.selection = e.scene.selection.clone();
     }
 }
 
@@ -397,7 +457,7 @@ pub fn command_for(
         if let Some(ran) = added_commands().and_then(|a| (a.run_json)(e, &name, &resolved)) {
             return ran;
         }
-        return Err(format!("Unknown command {name}"));
+        return Err(needs_the_app(&name).unwrap_or_else(|| format!("Unknown command {name}")));
     };
     check_args(&name, &resolved)?;
     crate::channel_lock::check_setter(e, &name, &resolved)?;
@@ -417,10 +477,13 @@ pub fn built_in(e: &mut Editor, name: &str, a: &Map<String, Value>) -> Result<Op
     if let Some(cmd) = crate::mesh_stack_editor::script_command(e, name, a)? {
         return Ok(Some(cmd));
     }
-    if let Some(cmd) = crate::uv_ops::script_command(e, name, a)? {
-        return Ok(Some(cmd));
+    if let Some(ran) = crate::uv_ops::script_command(e, name, a)? {
+        return Ok(ran);
     }
     if let Some(cmd) = crate::bridge_commands::script_command(e, name, a)? {
+        return Ok(Some(cmd));
+    }
+    if let Some(cmd) = crate::nodes::make_unique::script_command(name, a)? {
         return Ok(Some(cmd));
     }
     if let Some(cmd) = crate::node_view_commands::script_command(e, name, a)? {
@@ -464,6 +527,9 @@ fn built_in_scene_items(
             if let Some(v) = a.get("crease_by_angle") {
                 s.crease_by_angle = boolean(v)?;
             }
+            if let Some(v) = a.get("crease_by_hard_edges") {
+                s.crease_by_hard_edges = boolean(v)?;
+            }
             if let Some(v) = a.get("groups") {
                 use crate::shading::SmoothingGroups as G;
                 s.groups = match v.as_str().map(str::to_ascii_lowercase).as_deref() {
@@ -488,9 +554,8 @@ fn built_in_scene_items(
                 return Err(format!("Unknown item type {kind}"));
             }
             match (known, create_parent(a)?) {
-                // No parent: after the selected item, as Add Item.
-                (Some(k), None) => Command::AddItem(k),
-                (None, None) => Command::AddKitItem(kind.into()),
+                // No parent: the top level, whatever is selected (NI-02).
+                (_, None) => Command::CreateItem(kind.into()),
                 (_, Some(parent)) => Command::AddItemUnder {
                     kind: kind.into(),
                     parent,
@@ -550,10 +615,7 @@ fn built_in_scene_items(
                 (None, Some(children)) => Command::DeleteItems(children),
             }
         }
-        "item.name" if opt_str(a, "item")?.is_some() => Command::MeshOpRename {
-            target: crate::meshops::meshop_rename::OpNameTarget::parse(req_str(a, "item")?)?,
-            name: req_str(a, "name")?.into(),
-        },
+        "item.name" if a.get("item").is_some_and(|v| !v.is_null()) => rename_given(a)?,
         "item.name" => match opt_u64(a, "layer")? {
             None => Command::Rename(req_str(a, "name")?.into()),
             // A shader-tree layer (environment layers too).
@@ -610,19 +672,9 @@ fn drop_action_command(e: &Editor, a: &Map<String, Value>) -> Result<Command> {
     let action = req_str(a, "action")?;
     let action =
         crate::DropAction::from_key(action).ok_or(format!("Unknown drop action {action}"))?;
-    let sel = &e.scene.selection;
-    let mut selected: Vec<u64> = if sel.mode.edits_item_frame()
-        && matches!(
-            action,
-            crate::DropAction::MatchPosition | crate::DropAction::MatchRotation
-        ) {
-        e.scene.picked_items()
-    } else {
-        sel.item
-            .into_iter()
-            .chain(sel.also.iter().copied())
-            .collect()
-    };
+    // In the order they were picked, so the last one is the destination
+    // here as it is for Parent (Jason, 2026-12-24).
+    let mut selected = e.scene.picked_items();
     let destination = match opt_u64(a, "destination")? {
         Some(id) => id,
         None => {
@@ -776,7 +828,12 @@ fn built_in_polygons_and_uvs(
         "operandi.edge.zip" => Command::EdgeZip,
         "operandi.mesh.fixBlackDots" => Command::FixBlackDots,
         "operandi.poly.diagonalRedirect" => Command::DiagonalRedirect,
-        "poly.make" => Command::MakePolygon,
+        "poly.make" => {
+            match crate::MakeType::from_args(opt_str(a, "type")?, opt_bool(a, "close")?)? {
+                None | Some((crate::MakeType::Auto, _)) => Command::MakePolygon,
+                Some((kind, close)) => Command::MakePolygonAs { kind, close },
+            }
+        }
         "poly.makeCurveOpen" => Command::MakeCurve { closed: false },
         "poly.makeCurveClosed" => Command::MakeCurve { closed: true },
         "poly.makeCurveFill" => Command::MakeCurveFill,
@@ -1041,14 +1098,28 @@ fn built_in_sets_and_edges(
         "edge.collapse" => Command::EdgeCommand(EdgeCommand::Collapse),
         "edge.remove" => Command::EdgeCommand(EdgeCommand::Remove),
         "edge.spinQuads" => Command::EdgeCommand(EdgeCommand::Spin),
-        "edge.split" => Command::EdgeCommand(EdgeCommand::Split),
+        "edge.split" => Command::SplitEdges(EdgeSplitOptions {
+            caps: opt_bool(a, "caps")?.unwrap_or(false),
+            gap: a.get("gap").map(num).transpose()?.unwrap_or(0.),
+        }),
         "edge.join" => Command::EdgeCommand(if opt_bool(a, "average")?.unwrap_or(false) {
             EdgeCommand::JoinAveraged
         } else {
             EdgeCommand::Join
         }),
-        "edge.growQuads" => Command::EdgeCommand(EdgeCommand::GrowQuads),
-        "edge.fillQuads" => Command::EdgeCommand(EdgeCommand::FillQuads),
+        "edge.growQuads" => {
+            let offset = a.get("offset").map(num).transpose()?;
+            Command::EdgeCommand(if opt_bool(a, "auto")?.unwrap_or(true) {
+                EdgeCommand::GrowQuads
+            } else {
+                EdgeCommand::GrowQuadsBy(offset.unwrap_or(0.))
+            })
+        }
+        "edge.fillQuads" => Command::EdgeCommand(if opt_bool(a, "grid")?.unwrap_or(false) {
+            EdgeCommand::FillQuadsGrid
+        } else {
+            EdgeCommand::FillQuads
+        }),
         "edge.unbevel" => Command::EdgeCommand(EdgeCommand::Unbevel),
         "edge.addLoop" | "edge.addPoint" => {
             let (a_, b_, t) = (req_u32(a, "a")?, req_u32(a, "b")?, req_num(a, "t")?);
@@ -1214,6 +1285,15 @@ fn built_in_lights_and_images(
                 edit: crate::camera_light::LightEdit::Prototype(mesh),
             }
         }
+        "light.photometryFile" => Command::LoadPhotometry {
+            item: match opt_u64(a, "item")? {
+                Some(id) => id,
+                None => active(e)?,
+            },
+            // The scene keeps the path, so it can't depend on the folder
+            // this run started in.
+            path: crate::kits::render_snapshot_lights::absolute(req_str(a, "filename")?),
+        },
         "texture.setIMap" => {
             if a.get("name").is_some_and(|n| !n.is_null()) {
                 return Err("texture.setIMap name isn't supported yet; leave it out".into());
@@ -1229,7 +1309,7 @@ fn built_in_lights_and_images(
                     .iter()
                     .find(|i| i.name == want || i.path == want)
                     .ok_or(format!("No scene image {want}"))?;
-                Some((i.path.clone(), i.width, i.height))
+                Some((i.pick_text(), i.width, i.height))
             };
             Command::ShaderTree(crate::shader_tree::ShaderTreeEdit::SetImage { node, image })
         }
@@ -1418,6 +1498,23 @@ fn built_in_maps_and_scene(
     name: &str,
     a: &Map<String, Value>,
 ) -> Result<Option<Command>> {
+    // Morph maps (MRF-10/13/18/30): vertMap.new and select.vertexMap with
+    // a morph type, and the operandi.morph.* commands.
+    if let Some(cmd) = crate::color_maps::script_command(e, name, a)? {
+        return Ok(Some(cmd));
+    }
+    if let Some(cmd) = crate::color_map_edit::script_command(name, a)? {
+        return Ok(Some(cmd));
+    }
+    if let Some(cmd) = crate::morph_edit::script_command(e, name, a)? {
+        return Ok(Some(cmd));
+    }
+    if let Some(cmd) = crate::tangent_basis::script_command(name, a)? {
+        return Ok(Some(cmd));
+    }
+    if let Some(cmd) = crate::weight_map_edit::script_command(name, a)? {
+        return Ok(Some(cmd));
+    }
     let cmd = match name {
         // BRQ-10: options not given take the Reset values, not the last used.
         "poly.subdivide" => {
@@ -1452,7 +1549,7 @@ fn built_in_maps_and_scene(
             if let Some(t) = opt_str(a, "type")?
                 && !t.eq_ignore_ascii_case("weight")
             {
-                return Err("Operandi makes weight and UV maps only".into());
+                return Err("type is weight, uv, morf, spot, rgb or rgba".into());
             }
             let value = match a.get("value").filter(|v| !v.is_null()) {
                 None => None,
@@ -1538,7 +1635,8 @@ fn built_in_maps_and_scene(
             })
         }
         "scene.saveAs" => {
-            export_scene(e, a)?;
+            let notes = export_notes(e, a)?;
+            e.command_note = (!notes.is_empty()).then(|| notes.join(". "));
             return Ok(None);
         }
         "item.channel" => {
@@ -1588,6 +1686,22 @@ pub fn item_id(m: &Map<String, Value>, k: &str) -> Result<Option<u64>> {
             .map(Some)
             .ok_or_else(|| format!("{k} must be an item id (scene_info lists them), not {v}")),
     }
+}
+
+/// `item.name` with `item`: an item id, or an op's reference
+/// (`op:<item>:<op>`, `selop:<id>`).
+fn rename_given(a: &Map<String, Value>) -> Result<Command> {
+    let name = req_str(a, "name")?.into();
+    Ok(match item_id(a, "item") {
+        Ok(Some(id)) => Command::RenameItems {
+            items: vec![id],
+            name,
+        },
+        _ => Command::MeshOpRename {
+            target: crate::meshops::meshop_rename::OpNameTarget::parse(req_str(a, "item")?)?,
+            name,
+        },
+    })
 }
 
 /// `item.create`'s `parent`: `Some(Some(id))` under that item,
@@ -1856,6 +1970,33 @@ fn absolute_args(a: &Map<String, Value>) -> Result<crate::AbsoluteScale> {
     })
 }
 
+/// `scene.saveAs`'s export (filename, format, items, local, animation)
+/// without touching the document, giving the export's notes: what it
+/// left out or approximated. Kit Python's `export_file` uses it, and its
+/// `sync: false` (not a `scene.saveAs` argument) writes without waiting
+/// for the disk (`interchange::without_disk_wait`).
+pub fn export_notes(e: &Editor, a: &Map<String, Value>) -> Result<Vec<String>> {
+    let report = match opt_bool(a, "sync")? {
+        Some(false) => crate::interchange::without_disk_wait(|| export_scene(e, a)),
+        _ => export_scene(e, a),
+    };
+    let mut notes = report?.notes;
+    if let Some(saved) = opt_str(a, "filename")?.and_then(relative_file) {
+        notes.push(format!("Saved to {}", saved.display()));
+    }
+    Ok(notes)
+}
+
+/// Where a file name without a full path was saved: in the folder the app
+/// runs in, which nobody can guess. `None` for a full path.
+fn relative_file(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(name);
+    if path.is_absolute() {
+        return None;
+    }
+    std::path::absolute(path).ok()
+}
+
 /// scene.saveAs without a window: File > Export's writer on the scene as
 /// Mesh Stacks evaluate it. Changes nothing in the editor (no history step);
 /// the document's own file name and saved state are the caller's and stay.
@@ -1891,6 +2032,7 @@ fn export_scene(e: &Editor, a: &Map<String, Value>) -> Result<crate::interchange
         return Err("USD export needs the running app's exporter: start Operandi with Window > MCP Bridge on and connect with operandi-mcp --attach".into());
     }
     let path = std::path::Path::new(path);
+    let selected = opt_bool(a, "selected")?.unwrap_or(false);
     // TL-83: animation:on (default), off or current, for this export.
     let before = interchange::io_options();
     if let Some(word) = opt_str(a, "animation")? {
@@ -1901,10 +2043,40 @@ fn export_scene(e: &Editor, a: &Map<String, Value>) -> Result<crate::interchange
             ..before.clone()
         });
     }
-    let result = interchange::export(path, &e.evaluated(crate::evaluate::Purpose::Final), format)
-        .map_err(|err| format!("Export {}: {err}", path.display()));
+    if let Some(smooth_shape) = opt_bool(a, "smooth")? {
+        interchange::set_io_options(interchange::IoOptions {
+            smooth_shape: Some(smooth_shape),
+            ..interchange::io_options()
+        });
+    }
+    let result = if selected {
+        if opt_str(a, "items")?.is_some() {
+            return Err("give items: or selected:true, not both".into());
+        }
+        let scene = e.evaluated(crate::evaluate::Purpose::Final);
+        interchange::export_selected::export_only(path, &scene, &e.scene.selected_items(), format)
+    } else {
+        export_chosen(e, a).and_then(|scene| interchange::export(path, &scene, format))
+    }
+    .map_err(|err| format!("Export {}: {err}", path.display()));
     interchange::set_io_options(before);
     result
+}
+
+/// The evaluated scene, cut down to `items:` (with `local:`) when given.
+fn export_chosen<'e>(
+    e: &'e Editor,
+    a: &Map<String, Value>,
+) -> Result<std::borrow::Cow<'e, crate::Scene>> {
+    use crate::interchange::export_items;
+    let scene = e.evaluated(crate::evaluate::Purpose::Final);
+    let local = opt_bool(a, "local")?.unwrap_or(false);
+    match opt_str(a, "items")? {
+        Some(text) => export_items::only_items(&scene, &export_items::parse_ids(text)?, local)
+            .map(std::borrow::Cow::Owned),
+        None if local => Err("local:true needs items:".into()),
+        None => Ok(scene),
+    }
 }
 
 /// operandi.nodeMaterial.setDefault's graph, exposed input and value text,
@@ -1936,6 +2108,26 @@ fn node_default_args(e: &Editor, a: &Map<String, Value>) -> Result<(u64, String,
             "Graph {graph} has no exposed input \u{201c}{input}\u{201d}"
         ))?;
     Ok((graph, input, value))
+}
+
+/// The queries made for scripts and kits: each reads one thing as JSON.
+fn kit_answer(e: &Editor, name: &str, a: &Map<String, Value>) -> Option<Result<String>> {
+    // Every item with its tags.
+    crate::item_query::answer(e, name, a)
+        // What is selected.
+        .or_else(|| crate::selection_query::answer(e, name, a))
+        // The open tool and what it works with.
+        .or_else(|| crate::state_query::answer(e, name, a))
+        // The commands themselves.
+        .or_else(|| crate::command_query::answer(e, name, a))
+        // The Shader Tree's layers.
+        .or_else(|| crate::materials::shader_tree_query::answer(e, name, a))
+        // The evaluated scene for bridges to outside renderers (kit API 2).
+        .or_else(|| crate::scene_snapshot::answer(e, name, a))
+        // Items' worlds, lenses and lights over a frame range (exporters).
+        .or_else(|| crate::scene_sample::answer(e, name, a))
+        // Kits' panel values, for a kit's Python.
+        .or_else(|| crate::kit_panel::answer(e, name, a))
 }
 
 /// A query's answer (`item.channel ... value:?`): `Some` when `given` with
@@ -1973,14 +2165,26 @@ pub fn answer(e: &Editor, given: &str, given_args: &Map<String, Value>) -> Optio
             Ok(format!("Grab Size: {} × {} × {} m", s.x, s.y, s.z))
         }));
     }
+    if let Some(answer) = crate::bake_items::commands::answer(e, &name) {
+        return Some(answer);
+    }
     // Animation state and curves (anim_commands.rs), read any time.
     if let Some(answer) = crate::anim_commands::answer(e, &name, &a) {
+        return Some(answer);
+    }
+    if let Some(answer) = crate::anim::timeline_audio::answer(e, &name) {
         return Some(answer);
     }
     if let Some(answer) = crate::channel_state::answer(e, &name, &a) {
         return Some(answer);
     }
+    if let Some(answer) = crate::rigging::graph_groups::answer(e, &name, &a) {
+        return Some(answer);
+    }
     if let Some(answer) = crate::rigging::graph_ports::answer(e, &name, &a) {
+        return Some(answer);
+    }
+    if let Some(answer) = crate::rigging::graph_query::answer(e, &name, &a) {
         return Some(answer);
     }
     if let Some(answer) = crate::schematic_pages::answer(e, &name, &a) {
@@ -2033,24 +2237,7 @@ pub fn answer(e: &Editor, given: &str, given_args: &Map<String, Value>) -> Optio
     if let Some(answer) = crate::eval_state::answer(e, &name, &a) {
         return Some(answer);
     }
-    // Every item with its tags (item_query.rs), for scripts and kits.
-    if let Some(answer) = crate::item_query::answer(e, &name, &a) {
-        return Some(answer);
-    }
-    // The Shader Tree's layers (shader_tree_query.rs), for scripts and kits.
-    if let Some(answer) = crate::materials::shader_tree_query::answer(e, &name, &a) {
-        return Some(answer);
-    }
-    // The evaluated scene for bridges to outside renderers (kit API 2).
-    if let Some(answer) = crate::scene_snapshot::answer(e, &name, &a) {
-        return Some(answer);
-    }
-    // Items' worlds, lenses and lights over a frame range (exporters).
-    if let Some(answer) = crate::scene_sample::answer(e, &name, &a) {
-        return Some(answer);
-    }
-    // Kits' panel values (kit_panel.rs), for a kit's Python.
-    if let Some(answer) = crate::kit_panel::answer(e, &name, &a) {
+    if let Some(answer) = kit_answer(e, &name, &a) {
         return Some(answer);
     }
     if a.get("value").and_then(Value::as_str).map(str::trim) != Some("?") {

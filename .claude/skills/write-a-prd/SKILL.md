@@ -13,7 +13,7 @@ Use it only when the work is too big for one session and must be split across se
 
 ## Process
 
-1. Explore the repo as needed: `docs/CODEMAP.md`, the area README, `docs/PROGRESS.md`, `docs/SPECIFICATION_QUESTIONS.md`. Use the project's own words (command and tool names follow `docs/COMMAND_NAMES.md`).
+1. Explore the repo as needed: `docs/CODEMAP.md`, the area README, `docs/PROGRESS.md`, `docs/notes/`, `docs/SPECIFICATION_QUESTIONS.md`, `docs/questions/`. Use the project's own words (command and tool names follow `docs/COMMAND_NAMES.md`).
 2. Name the **seams** where the feature will be tested: the highest existing seam that works (core tests without a window, the command contract tests, the monkey tests). Fewer is better; one is ideal. Check them with the maintainer in one short question.
 3. Write the PRD with the template below. Save it as a Markdown file in `$TMPDIR` (else `/tmp`) and show the maintainer the path, or, when the maintainer asks, publish it as a GitHub issue. Never commit it to the repo unless asked, and never include user scene files or anything from Modo (clean-room boundary in `AGENTS.md`).
 4. End by proposing how to split the work into stages that each fit one session and can merge on their own (small PRs, one file per tool). Do not start building.
@@ -39,7 +39,7 @@ What makes a good test here (external behaviour only), which seams are tested, a
 What this PRD deliberately does not cover, including anything parked by the feature freeze.
 
 ### Open Questions
-Anything still unanswered, with the conservative reading to build meanwhile (marked provisional).
+Anything still unanswered, and who can answer it (the maintainer or research). Leave those parts out of the build until they are answered; today's behaviour stays. No provisional guesses.
 
 ### Further Notes
 Anything else a fresh session needs.

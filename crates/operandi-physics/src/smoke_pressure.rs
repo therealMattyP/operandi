@@ -60,6 +60,25 @@ impl Boundary<'_> {
     }
 }
 
+/// The voxels below and above face `face` across `axis` (`None` beyond
+/// the domain), as [`for_each_face`] hands them out.
+pub(crate) fn face_sides(d: &Dims, axis: usize, face: usize) -> (Option<usize>, Option<usize>) {
+    let size = d.face_size(axis);
+    let ijk = [
+        face % size[0],
+        (face / size[0]) % size[1],
+        face / (size[0] * size[1]),
+    ];
+    let at = ijk[axis];
+    let mut cell = ijk;
+    let upper = (at < d.n[axis]).then(|| d.cell(cell[0], cell[1], cell[2]));
+    let lower = (at > 0).then(|| {
+        cell[axis] = at - 1;
+        d.cell(cell[0], cell[1], cell[2])
+    });
+    (lower, upper)
+}
+
 /// Calls `visit(face, lower, upper)` for every face across `axis`, with
 /// the voxels on either side (`None` beyond the domain), in face order.
 pub(crate) fn for_each_face(
@@ -141,9 +160,11 @@ struct System {
     /// unknown too, bit `2a + 1` for the one after.
     links: Vec<u8>,
     stride: [usize; 3],
-    /// Some voxel touches an open wall or air, so the pressure is pinned
-    /// there.
-    pinned: bool,
+    /// The pieces of connected unknowns that touch no open wall and no
+    /// air (a closed box, or air shut in between bodies): their pressure
+    /// is free up to a constant, so each needs a right-hand side that sums
+    /// to zero. Each piece's voxels, in voxel order.
+    shut: Vec<Vec<usize>>,
 }
 
 impl System {
@@ -182,7 +203,7 @@ impl System {
             }
             (count, pinned)
         });
-        let pinned = counts.iter().any(|&(_, p)| p);
+        let pinned: Vec<bool> = counts.iter().map(|&(_, p)| p).collect();
         let diag: Vec<f64> = counts.into_iter().map(|(count, _)| count).collect();
         let unknown: Vec<bool> = diag.iter().map(|&v| v > 0.0).collect();
         let links = par_map(d.cells(), |c| {
@@ -201,12 +222,13 @@ impl System {
             }
             links
         });
+        let shut = shut_pieces(&unknown, &links, &pinned, stride);
         System {
             unknown,
             diag,
             links,
             stride,
-            pinned,
+            shut,
         }
     }
 
@@ -246,6 +268,50 @@ impl System {
         });
         Multigrid::new(n, rows)
     }
+}
+
+/// The pieces of connected unknowns with no pinned voxel, found by a
+/// flood fill in voxel order (the same pieces in the same order on any
+/// machine).
+fn shut_pieces(
+    unknown: &[bool],
+    links: &[u8],
+    pinned: &[bool],
+    stride: [usize; 3],
+) -> Vec<Vec<usize>> {
+    let mut seen = vec![false; unknown.len()];
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..unknown.len() {
+        if !unknown[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let mut piece = Vec::new();
+        let mut open = false;
+        while let Some(c) = stack.pop() {
+            piece.push(c);
+            open |= pinned[c];
+            for (a, step) in stride.into_iter().enumerate() {
+                for after in [false, true] {
+                    if links[c] & (1 << (2 * a + usize::from(after))) == 0 {
+                        continue;
+                    }
+                    let m = if after { c + step } else { c - step };
+                    if !seen[m] {
+                        seen[m] = true;
+                        stack.push(m);
+                    }
+                }
+            }
+        }
+        if !open {
+            piece.sort_unstable();
+            out.push(piece);
+        }
+    }
+    out
 }
 
 /// The dot product, block sums added in block order.
@@ -302,6 +368,9 @@ fn solve(
             return iteration;
         }
         let alpha = sigma / curvature;
+        if !alpha.is_finite() {
+            return iteration;
+        }
         p.par_iter_mut()
             .zip(r.par_iter_mut())
             .zip(s.par_iter().zip(z.par_iter()))
@@ -325,7 +394,9 @@ fn solve(
 
 /// Makes the velocity divergence-free in the open voxels: sets the
 /// blocked faces, solves for the pressure and subtracts its gradient.
-/// Returns the pressure iterations taken.
+/// Returns the pressure iterations taken. The solver itself calls
+/// [`project_expanding`]; tests reach the plain solve here.
+#[cfg(test)]
 pub(crate) fn project(
     d: &Dims,
     vel: [&mut [f32]; 3],
@@ -334,25 +405,50 @@ pub(crate) fn project(
     tolerance: f32,
     card: Card,
 ) -> u32 {
+    project_expanding(d, vel, b, None, (iterations, tolerance), card)
+}
+
+/// Makes the velocity divergence-free in the open voxels as `project`
+/// does, but where `expansion` (1/s per voxel) is given the
+/// velocity is left spreading out by that much instead of none: burning
+/// gas swells and pushes the air around it away.
+pub(crate) fn project_expanding(
+    d: &Dims,
+    vel: [&mut [f32]; 3],
+    b: &Boundary,
+    expansion: Option<&[f32]>,
+    (iterations, tolerance): (u32, f32),
+    card: Card,
+) -> u32 {
     let [u, v, w] = vel;
     enforce(d, [&mut *u, &mut *v, &mut *w], b);
     let sys = System::new(d, b);
-    let flow = outflow(d, [&*u, &*v, &*w], b.solid);
+    let mut flow = outflow(d, [&*u, &*v, &*w], b.solid);
     let dx = f64::from(d.dx);
+    if let Some(made) = expansion {
+        // Outflow is divergence × voxel size: the target outflow is taken
+        // off, so the solve leaves that much.
+        for ((f, &e), &k) in flow.iter_mut().zip(made).zip(&sys.unknown) {
+            if k {
+                *f -= e * d.dx;
+            }
+        }
+    }
     let mut rhs: Vec<f64> = flow
         .iter()
         .zip(&sys.unknown)
         .map(|(&f, &k)| if k { -dx * f64::from(f) } else { 0.0 })
         .collect();
-    if !sys.pinned {
-        // A closed box: the pressure is free up to a constant, and only a
-        // right-hand side that sums to zero has a solution.
-        let count = sys.unknown.iter().filter(|&&k| k).count().max(1) as f64;
-        let mean = rhs.iter().sum::<f64>() / count;
-        for (r, &k) in rhs.iter_mut().zip(&sys.unknown) {
-            if k {
-                *r -= mean;
-            }
+    // A shut piece (a closed box, or a pocket of air that bodies close in)
+    // has its pressure free up to a constant, and only a right-hand side
+    // that sums to zero over it has a solution. Moving walls round a pocket
+    // squeeze or stretch its air, which can't happen: the mean goes, and
+    // the pocket's air keeps its volume. Without this the solve grows
+    // without bound and the velocity turns to NaN.
+    for piece in &sys.shut {
+        let mean = piece.iter().map(|&c| rhs[c]).sum::<f64>() / piece.len() as f64;
+        for &c in piece {
+            rhs[c] -= mean;
         }
     }
     let mut p = vec![0.0f64; d.cells()];
@@ -365,6 +461,11 @@ pub(crate) fn project(
         f64::from(tolerance),
         card,
     );
+    if !p.iter().all(|x| x.is_finite()) {
+        // A solve that broke down leaves the velocity unprojected for this
+        // step rather than spreading NaN through the whole box.
+        return taken;
+    }
     for (axis, field) in [u, v, w].into_iter().enumerate() {
         for_each_face(d, axis, |face, lower, upper| {
             let side = |c: Option<usize>, wall: usize| match c {

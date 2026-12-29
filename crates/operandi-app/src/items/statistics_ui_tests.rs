@@ -175,9 +175,9 @@ fn renaming_in_place_renames_the_part() {
         key,
         name: "Top".into(),
     });
-    let part = a.editor.scene.active().unwrap().mesh.faces[0].part.clone();
+    let part = a.editor.scene.active().unwrap().mesh.faces[0].part;
     assert_eq!(part.as_deref(), Some("Top"), "{}", a.status);
     a.run(Command::Undo);
-    let part = a.editor.scene.active().unwrap().mesh.faces[0].part.clone();
+    let part = a.editor.scene.active().unwrap().mesh.faces[0].part;
     assert_eq!(part.as_deref(), Some("Lid"));
 }

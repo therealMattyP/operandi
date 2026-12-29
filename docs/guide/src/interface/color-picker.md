@@ -5,7 +5,10 @@ On a Mac or Windows, clicking a color field opens your system's own color
 picker (the Mac **Colors** panel, or the Windows color dialog). Operandi's
 own Color Picker opens instead on Linux, for colors brighter than white
 (values above 1), and when **Use OS Color Picker** is off in
-Preferences > Defaults.
+Preferences > Defaults. Either picker closes when you close the panel or
+window holding the color field that opened it. The Mac **Colors** panel
+opens next to that panel; drag it anywhere, and it stays there while you
+click other colors in the same panel.
 
 Operandi's Color Picker edits its field live, and it closes when your
 pointer moves away or you press Esc.

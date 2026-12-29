@@ -19,7 +19,9 @@ fn main() {
     stamp_git_commit();
     embed_shipped_layouts();
     embed_rendered_icons();
+    embed_tips();
     set_windows_main_stack();
+    embed_windows_icon();
     find_linux_libpython();
     println!("cargo:rerun-if-env-changed=DEP_OPERANDI_CYCLES_ROOT");
     println!("cargo:rerun-if-env-changed=DEP_OPERANDI_USD_ROOT");
@@ -74,8 +76,30 @@ fn set_windows_main_stack() {
     }
 }
 
+/// The icon Explorer shows for Operandi.exe. The window and taskbar icon
+/// is set at run time (main.rs), but the file itself only has one if it
+/// carries an icon resource. Needs a Windows host (rc.exe); a build for
+/// Windows from another system goes without it.
+fn embed_windows_icon() {
+    println!("cargo:rerun-if-changed=windows/operandi.rc");
+    println!("cargo:rerun-if-changed=windows/operandi.ico");
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_resource::compile("windows/operandi.rc", embed_resource::NONE)
+            .manifest_required()
+            .expect("embedding the Windows program icon (windows/operandi.rc)");
+    }
+}
+
+/// Runs git without its optional writes: `git status` would otherwise
+/// refresh the index, which this script watches, and the next build would
+/// compile the whole app again.
 fn git(args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git").args(args).output().ok()?;
+    let out = std::process::Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args)
+        .output()
+        .ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
@@ -162,7 +186,7 @@ fn embed_rendered_icons() {
     let dir = std::path::Path::new("assets/rendered-icons");
     let index = dir.join("icons.txt");
     println!("cargo:rerun-if-changed={}", index.display());
-    for set in ["dark-outline", "light-outline"] {
+    for set in ["dark-outline", "light-outline", "mesh-stack"] {
         println!("cargo:rerun-if-changed={}", dir.join(set).display());
     }
     let text = std::fs::read_to_string(&index).expect("assets/rendered-icons/icons.txt");
@@ -185,14 +209,34 @@ fn embed_rendered_icons() {
     for (slug, icon) in &entries {
         out.push_str(&format!("    (Icon::{icon}, {slug:?}),\n"));
     }
-    out.push_str("];\n\nstatic FILES: &[(&str, &str, u32, &[u8])] = &[\n");
-    let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    for (slug, _) in &entries {
-        for set in ["dark-outline", "light-outline"] {
-            for px in RENDERED_PIXELS {
+    const LIST_PIXELS: [u32; 2] = [14, 28];
+    out.push_str(&format!(
+        "];\n#[cfg(test)] const LIST_PIXELS: [u32; 2] = {LIST_PIXELS:?};\n"
+    ));
+    out.push_str("\nstatic FILES: &[Picture] = &[\n");
+    // Keep the index sorted for binary search. Each 32 px entry includes
+    // both the 32 pt artwork and the separately composed 16 pt Retina art.
+    for set in ["dark-outline", "light-outline", "mesh-stack"] {
+        let folder = dir.join(set).canonicalize().expect("rendered icon folder");
+        for (slug, _) in &entries {
+            let asset = |suffix: &str| folder.join(format!("{slug}-{suffix}.png"));
+            if set == "mesh-stack" && !asset("16").exists() {
+                continue;
+            }
+            let mut sizes = RENDERED_PIXELS.to_vec();
+            if slug.starts_with("item-list-") || asset("14").exists() {
+                sizes.extend(LIST_PIXELS);
+                sizes.sort_unstable();
+            }
+            for px in sizes {
+                let retina = if px == 32 {
+                    format!("Some(include_bytes!({:?}))", asset("16@2x"))
+                } else {
+                    "None".into()
+                };
                 out.push_str(&format!(
-                    "    ({set:?}, {slug:?}, {px}, include_bytes!({:?})),\n",
-                    format!("{root}/assets/rendered-icons/{set}/{slug}-{px}.png")
+                    "    Picture {{ key: ({set:?}, {slug:?}, {px}), png: include_bytes!({:?}), retina: {retina} }},\n",
+                    asset(&px.to_string())
                 ));
             }
         }
@@ -201,4 +245,39 @@ fn embed_rendered_icons() {
     let path =
         std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("rendered_icons_table.rs");
     std::fs::write(path, out).unwrap();
+}
+
+/// The Tips window's tips (tips_window/tip.rs): every `*.json` in
+/// `assets/tips` with the picture of the same name, in file name order.
+fn embed_tips() {
+    let dir =
+        std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets/tips");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let entries = std::fs::read_dir(&dir).expect("assets/tips");
+    let mut texts: Vec<std::path::PathBuf> = entries
+        .map(|e| e.expect("assets/tips").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    texts.sort();
+    let mut out = String::from("&[\n");
+    for text in &texts {
+        let picture = text.with_extension("png");
+        assert!(
+            picture.exists(),
+            "assets/tips: no picture {}",
+            picture.display()
+        );
+        for file in [text, &picture] {
+            println!("cargo:rerun-if-changed={}", file.display());
+        }
+        let id = text.file_stem().unwrap().to_string_lossy();
+        out.push_str(&format!(
+            "    ({id:?}, include_str!({:?}), include_bytes!({:?})),\n",
+            text.display().to_string(),
+            picture.display().to_string()
+        ));
+    }
+    out.push(']');
+    let target = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("tips.rs");
+    std::fs::write(target, out).expect("write the list of tips");
 }

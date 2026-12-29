@@ -451,6 +451,7 @@ fn text(f: &mut ToolForm<P>) {
             get!(Text, |t| t.font.clone()),
             put!(Text, |t, s| t.font = s),
         )
+        .searchable()
         .otherwise(""),
     )
     .field(plain(
@@ -547,7 +548,12 @@ fn text(f: &mut ToolForm<P>) {
     );
 }
 
-fn tube(f: &mut ToolForm<P>, t: &TubeParameters, current: Option<usize>) {
+fn tube(
+    f: &mut ToolForm<P>,
+    t: &TubeParameters,
+    current: Option<usize>,
+    user: &[std::sync::Arc<operandi_core::CustomProfile>],
+) {
     // DPM-01/08/11: Mode first, as on the curve tools.
     f.push(crate::draw_tools::app_mode_row(
         |m| m.tube,
@@ -652,6 +658,79 @@ fn tube(f: &mut ToolForm<P>, t: &TubeParameters, current: Option<usize>) {
         put!(Tube, |t, b| t.by_length = b),
     ))
     .field(make_uvs("tub-uvs"));
+    tube_profile(f, t, user);
+}
+
+/// The Tube's profile and its switches (#1457, PR-11..13), greyed until
+/// one is picked (UIC-117).
+fn tube_profile(
+    f: &mut ToolForm<P>,
+    t: &TubeParameters,
+    user: &[std::sync::Arc<operandi_core::CustomProfile>],
+) {
+    let picked = t.profile.shape.is_some();
+    let why = "Pick a profile first";
+    let choices = crate::profile_library::profile_choices(user);
+    f.separator()
+        .field(
+            tf::choice(
+                "tub-profile",
+                "Profile",
+                &choices
+                    .iter()
+                    .map(|(shape, name)| (shape.clone(), name.as_str()))
+                    .collect::<Vec<_>>(),
+                get!(Tube, |t| t.profile.shape.clone()),
+                put!(Tube, |t, shape| t.profile.shape = shape),
+            )
+            .tip("Narrow the tube along its length with a profile from the library; None is a plain tube"),
+        )
+        .field(
+            tf::percent(
+                "tub_profile_scale",
+                "Scale",
+                " %",
+                get!(Tube, |t| t.profile.scale),
+                |p: &mut P, v| {
+                    if let ShapeParameters::Tube(t) = p {
+                        t.profile.scale = v / 100.;
+                    }
+                    Ok(())
+                },
+            )
+            .enabled_if(picked, why)
+            .tip("How far the profile pulls the tube in: 0 % is a plain tube, 100 % closes it to a point, below 0 % pushes it out"),
+        )
+        .field(
+            tf::check(
+                "tub-profile-repeat",
+                "Repeat",
+                get!(Tube, |t| t.profile.repeat),
+                put!(Tube, |t, b| t.profile.repeat = b),
+            )
+            .enabled_if(picked, why)
+            .tip("Use the whole profile between each two points; off, once over the whole tube"),
+        )
+        .field(
+            tf::check(
+                "tub-profile-reverse-inset",
+                "Reverse Inset",
+                get!(Tube, |t| t.profile.reverse_inset),
+                put!(Tube, |t, b| t.profile.reverse_inset = b),
+            )
+            .enabled_if(picked, why)
+            .tip("Flip the profile in and out: its widest place becomes the narrowest"),
+        )
+        .field(
+            tf::check(
+                "tub-profile-reverse-direction",
+                "Reverse Direction",
+                get!(Tube, |t| t.profile.reverse_direction),
+                put!(Tube, |t, b| t.profile.reverse_direction = b),
+            )
+            .enabled_if(picked, why)
+            .tip("Read the profile from the other end"),
+        );
 }
 
 /// Torus, Capsule, Arc, Tube and Text Tool Properties (NPR).
@@ -676,7 +755,16 @@ impl ToolFields for ShapeFields {
             ShapeParameters::Torus(_) => torus(&mut f, p),
             ShapeParameters::Capsule(_) => capsule(&mut f, p),
             ShapeParameters::Arc(_) => arc(&mut f),
-            ShapeParameters::Tube(t) => tube(&mut f, t, app.point_modes.tube_current),
+            ShapeParameters::Tube(t) => {
+                tube(
+                    &mut f,
+                    t,
+                    app.point_modes.tube_current,
+                    &app.profile_library.user,
+                );
+                // Each profile's curve beside its name.
+                crate::profile_library::add_picker_thumbs(&mut f, &app.profile_library.user);
+            }
             ShapeParameters::Text(_) => text(&mut f),
             ShapeParameters::Teapot(_) => teapot(&mut f),
         }
@@ -736,7 +824,7 @@ impl ToolFields for ShapeFields {
         // Spec: NPR-Q01, NPR-Q02
         f.note(match kind {
             ShapeKind::Torus | ShapeKind::Capsule => "Set the values here; drawing and handles in the viewport and Polygon Type aren't available yet.",
-            ShapeKind::Arc => "Set the values here, or drag in the viewport: the arrows move the arc, the squares set its Radius.",
+            ShapeKind::Arc => "Set the values here, or drag in the viewport: the arrows move the arc, Start turns it and sets its Radius, End sets its Angle.",
             ShapeKind::Text => "Type the text, then Drop to keep it as polygons. Drag in the viewport to move it. Dropped text can't be edited as text again yet.",
             // MT6-06: the shape's credit, as the data asks.
             ShapeKind::Teapot => "The Utah Teapot (1987 version, Frank Crow; University of Utah). Set the values here, or drag in the viewport: the arrows move it, the squares set its Size.",
@@ -876,6 +964,42 @@ mod tests {
         });
         a.run(Command::Drop);
         assert_eq!(counts(&a), (8, 6));
+    }
+
+    /// #1457: a profile picked in the panel shapes the tube, and its
+    /// switches wait for one.
+    #[test]
+    fn tube_profile_from_the_panel() {
+        use operandi_core::ProfileShape;
+        let mut a = app("Tube");
+        a.form_change::<ShapeFields>(|p| {
+            if let ShapeParameters::Tube(t) = p {
+                t.points = vec![DVec3::ZERO, DVec3::Y];
+                t.sides = 4;
+            }
+        });
+        let greyed = |a: &Operandi, key: &str| {
+            let p = ShapeFields::params(a).unwrap();
+            let mut form = ShapeFields::form(a, &p);
+            form.field_mut(key).unwrap().row.when == crate::form::When::Never
+        };
+        assert!(greyed(&a, "tub_profile_scale") && greyed(&a, "tub-profile-repeat"));
+        a.form_change::<ShapeFields>(|p| {
+            if let ShapeParameters::Tube(t) = p {
+                t.profile.shape = Some(ProfileShape::VGroove.into());
+            }
+        });
+        assert!(!greyed(&a, "tub_profile_scale") && !greyed(&a, "tub-profile-repeat"));
+        a.sync_form::<ShapeFields>(true);
+        let scale = |a: &Operandi| match &a.editor.session.shape.as_ref().unwrap().requested {
+            ShapeParameters::Tube(t) => t.profile.scale,
+            _ => panic!("tube"),
+        };
+        enter(&mut a, "tub_profile_scale", "100");
+        assert_eq!(scale(&a), 1.);
+        a.run(Command::Drop);
+        // Both ends close to a point: 9 rings of 4 between, no caps.
+        assert_eq!(counts(&a), (9 * 4 + 2, 8 * 4 + 2 * 4));
     }
 
     #[test]

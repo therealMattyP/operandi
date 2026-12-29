@@ -145,7 +145,7 @@ fn plate(points: &[(f64, f64)], faces: &[&[u32]]) -> Operandi {
             .map(|f| Face {
                 vertices: f.to_vec(),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 material_label: None,
                 part: None,
                 smooth: false,

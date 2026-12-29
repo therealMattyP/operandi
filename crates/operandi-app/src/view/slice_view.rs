@@ -8,16 +8,23 @@
 //! was when the tool started), so picking here reads that mesh, not the
 //! cut preview on screen.
 use crate::*;
-use operandi_core::{LoopSliceEdit, Mesh, PlaneCut, SlicePoint, SliceShow};
+use operandi_core::{EdgeSlice, LoopSliceEdit, Mesh, PlaneCut, SlicePoint, SliceShow};
 
 /// Marks the base item's id in the subdivision cache (`slice_base_item`).
 const SLICE_BASE: u64 = 1 << 62;
 
 /// Screen distance (points) at which a press grabs a point, handle or bar.
 pub(crate) const GRAB: f32 = 8.;
+/// PSN-05: Angle Snap turns a line only within this fraction of Angle
+/// (Angle / 4) of a multiple.
+const ANGLE_SNAP_REACH: f64 = 4.;
 
 /// Line width (points) of the current Loop Slice loop drawn on the model.
 const CURRENT_LOOP_WIDTH: f32 = 2.;
+
+/// Match the viewport's tool rollover marks, in screen points.
+const EDGE_SLICE_HOVER_POINT_RADIUS: f32 = 3.5;
+const EDGE_SLICE_HOVER_EDGE_WIDTH: f32 = 2.;
 
 /// Loop Slice's current loop on the model (PF-06), with what it was cut
 /// from: the options, Symmetry and the base item (id, points, polygons;
@@ -48,6 +55,13 @@ pub enum SliceDrag {
     EdgePoint {
         index: usize,
         ends: [(Pos2, f64); 2],
+    },
+    /// A new Multi Slice point is still being placed. Only a movable
+    /// edge point has projected ends.
+    MultiSlicePoint {
+        point: SlicePoint,
+        start: Pos2,
+        ends: Option<[(Pos2, f64); 2]>,
     },
     /// Polygon Slice: the current cut's start, end, or the whole line (from
     /// its place at the press, moved by the drag on the work plane).
@@ -85,11 +99,7 @@ impl Operandi {
     /// The work plane's normal for a new Polygon Slice cut: the fixed work
     /// plane, or the one facing the view.
     pub(crate) fn slice_workplane_normal(&self) -> DVec3 {
-        match self.actual_plane() {
-            1 => DVec3::X,
-            2 => DVec3::Z,
-            _ => DVec3::Y,
-        }
+        self.camera.plane_normal(self.actual_plane())
     }
 
     /// The session's base mesh and its world matrix.
@@ -216,6 +226,19 @@ impl Operandi {
             .map(|(_, v, _)| v)
     }
 
+    /// UIC-77: preview the same component that a press would place a point on.
+    fn edge_slice_component_at(&self, o: &EdgeSlice, pos: Pos2, r: Rect) -> Option<SlicePoint> {
+        let raycast = o.always_raycast
+            || self.display.settings.active.style != view_display::Style::Wireframe;
+        // An existing vertex wins over the edges that meet there (SL-Q17).
+        self.slice_pick_vertex(pos, r, raycast)
+            .map(|v| SlicePoint::Vertex { v })
+            .or_else(|| {
+                self.slice_pick_edge(pos, r, raycast)
+                    .map(|(a, b, t)| SlicePoint::Edge { a, b, t })
+            })
+    }
+
     fn slice_point_screen(&self, point: &SlicePoint, r: Rect) -> Option<Pos2> {
         self.camera
             .project(self.slice_point_world(point)?, r)
@@ -236,15 +259,8 @@ impl Operandi {
 
     /// The work-plane point under `p` for Polygon Slice.
     fn slice_plane_point(&self, p: Pos2, r: Rect, up: DVec3) -> Option<DVec3> {
-        let plane = if up == DVec3::X {
-            1
-        } else if up == DVec3::Z {
-            2
-        } else {
-            0
-        };
         self.camera
-            .plane_point(p, r, plane, self.editor.scene.workplane.center)
+            .normal_point(p, r, up, self.editor.scene.workplane.center)
     }
 
     /// Run a preview of `p`; on refusal the status says why. Returns whether
@@ -409,13 +425,32 @@ impl Operandi {
     ) {
         let o = &mut p.slice.loop_slice;
         match self.slice_pick_edge(pos, r, true) {
-            Some((a, b, _)) => {
+            Some((a, b, t)) => {
                 if !mods.shift {
                     o.rings.clear();
                 }
-                let e = (a.min(b), a.max(b));
-                if !o.rings.contains(&e) {
-                    o.rings.push(e);
+                // `t` runs from the lower point; the nearer end matters only
+                // for a loop round a point (LSC-D1).
+                let near_lower = t <= 0.5;
+                let near_a = near_lower == (a <= b);
+                let e = match self.slice_base_item() {
+                    Some((item, _)) => operandi_core::point_loop::picked_ring(
+                        &item.mesh,
+                        a,
+                        b,
+                        near_a,
+                        o.slice_ngon,
+                    ),
+                    None => (a.min(b), a.max(b)),
+                };
+                let key = (e.0.min(e.1), e.0.max(e.1));
+                match o
+                    .rings
+                    .iter()
+                    .position(|&(x, y)| (x.min(y), x.max(y)) == key)
+                {
+                    Some(i) => o.rings[i] = e,
+                    None => o.rings.push(e),
                 }
                 let previous = self.slice_params();
                 if !self.slice_publish(p.clone()) {
@@ -438,6 +473,21 @@ impl Operandi {
         r: Rect,
         mods: Modifiers,
     ) -> Option<SliceDrag> {
+        if mods.shift && !p.slice.edge_slice.points.is_empty() {
+            // ESS-01/03: Shift starts a new chain, Multi Slice on or off.
+            // The completed path is kept and frozen (ESS-04); the new one
+            // starts from its resulting mesh. UIC-161: the normal tool
+            // commands and remembered options.
+            if !self.run_ok(Command::Drop) || !self.run_ok(Command::Activate(Tool::EdgeSlice)) {
+                return None;
+            }
+            p = self.slice_params()?;
+            // ESS-05: the new chain's first point cuts nothing on its own.
+            p.slice.edge_slice.new_chain = true;
+            if !self.slice_publish(p.clone()) {
+                return None;
+            }
+        }
         let o = &p.slice.edge_slice;
         // A press on a placed point: the first one closes the loop; any
         // point can be dragged along its edge.
@@ -467,29 +517,38 @@ impl Operandi {
             self.status = "Edge Slice: the loop is closed; Drop (Q) keeps it".into();
             return None;
         }
-        let raycast = o.always_raycast
-            || self.display.settings.active.style != view_display::Style::Wireframe;
-        // A press on an existing point cuts through it (provisional,
-        // SL-Q17); it wins over the edges that meet there.
-        if let Some(v) = self.slice_pick_vertex(pos, r, raycast) {
-            if !self.multi_slice_join(&mut p, SlicePoint::Vertex { v }, r) {
-                return None;
-            }
-            p.slice.edge_slice.points.push(SlicePoint::Vertex { v });
-            self.slice_publish(p);
-            return None;
-        }
-        if let Some((a, b, t)) = self.slice_pick_edge(pos, r, raycast) {
+        if let Some(point) = self.edge_slice_component_at(o, pos, r) {
             let middle = mods.ctrl || o.split_middle;
-            let t = if middle { 0.5 } else { o.snapped(t) };
-            if !self.multi_slice_join(&mut p, SlicePoint::Edge { a, b, t }, r) {
-                return None;
+            let point = match point {
+                SlicePoint::Edge { a, b, t } => SlicePoint::Edge {
+                    a,
+                    b,
+                    t: if middle { 0.5 } else { o.snapped(t) },
+                },
+                point => point,
+            };
+            if o.multi_slice {
+                // UIC-161: the held gesture previews a line. The release
+                // publishes its final points as one tool change.
+                let ends = match point {
+                    SlicePoint::Edge { a, b, .. } if !middle => self.slice_edge_ends(a, b, r),
+                    _ => None,
+                };
+                self.show_slice_point(o.show, point, r);
+                return Some(SliceDrag::MultiSlicePoint {
+                    point,
+                    start: pos,
+                    ends,
+                });
             }
-            p.slice.edge_slice.points.push(SlicePoint::Edge { a, b, t });
+            p.slice.edge_slice.points.push(point);
             let index = p.slice.edge_slice.points.len() - 1;
             if !self.slice_publish(p) {
                 return None;
             }
+            let SlicePoint::Edge { a, b, .. } = point else {
+                return None;
+            };
             self.slice_readout(index, r);
             if middle {
                 return None;
@@ -525,11 +584,18 @@ impl Operandi {
         let Some((item, matrix)) = self.slice_base_item() else {
             return true;
         };
-        let project = |q: DVec3| -> Option<glam::DVec2> {
-            let (at, _) = self.camera.project(matrix.transform_point3(q), r)?;
-            Some(glam::DVec2::new(f64::from(at.x), f64::from(at.y)))
+        let project = |q: DVec3| -> Option<(glam::DVec2, f64)> {
+            let (at, depth) = self.camera.project(matrix.transform_point3(q), r)?;
+            Some((glam::DVec2::new(f64::from(at.x), f64::from(at.y)), depth))
         };
-        match operandi_core::multi_slice::multi_slice_route(&item.mesh, &project, &last, &new) {
+        let perspective = self.camera.view == View::Perspective;
+        match operandi_core::multi_slice::multi_slice_route(
+            &item.mesh,
+            &project,
+            perspective,
+            &last,
+            &new,
+        ) {
             Ok(route) => {
                 p.slice.edge_slice.points.extend(route);
                 true
@@ -616,7 +682,13 @@ impl Operandi {
             return;
         };
         let o = &p.slice.edge_slice;
-        let Some(&SlicePoint::Edge { a, b, t }) = o.points.get(index) else {
+        if let Some(&point) = o.points.get(index) {
+            self.show_slice_point(o.show, point, r);
+        }
+    }
+
+    fn show_slice_point(&mut self, show: SliceShow, point: SlicePoint, r: Rect) {
+        let SlicePoint::Edge { a, b, t } = point else {
             return;
         };
         let length = self.slice_base().map_or(0., |(mesh, matrix)| {
@@ -624,40 +696,128 @@ impl Operandi {
                 .transform_point3(mesh.vertices[a as usize])
                 .distance(matrix.transform_point3(mesh.vertices[b as usize]))
         });
-        let text = match o.show {
+        let text = match show {
             SliceShow::None => return,
             SliceShow::Position => format!("{:.1}%", t * 100.),
             SliceShow::Distance => format!("{:.3} m · {:.3} m", t * length, (1. - t) * length),
         };
         self.status = format!("Edge Slice: {text}");
-        if let Some(at) = self.slice_point_screen(&o.points[index], r) {
+        if let Some(at) = self.slice_point_screen(&point, r) {
             self.edge_insert_label = Some((at, text));
         }
     }
 
-    /// Angle Snap: with snapping on (or Ctrl), the line from `start` to
-    /// `end` turns to the nearest multiple of Angle in the work plane
-    /// (provisional, SL-Q10).
+    fn slice_edge_drag_t(&self, pos: Pos2, ends: [(Pos2, f64); 2], o: &EdgeSlice) -> f64 {
+        let [(qa, za), (qb, zb)] = ends;
+        let d = qb - qa;
+        let s = ((pos - qa).dot(d) / d.length_sq().max(1e-8)).clamp(0., 1.);
+        o.snapped(picking::span_world_parameter(&self.camera, s, za, zb))
+    }
+
+    fn multi_slice_endpoint(
+        &self,
+        drag: &SliceDrag,
+        pos: Pos2,
+        o: &EdgeSlice,
+    ) -> Option<SlicePoint> {
+        let SliceDrag::MultiSlicePoint { point, start, ends } = *drag else {
+            return None;
+        };
+        if pos != start
+            && let (SlicePoint::Edge { a, b, .. }, Some(ends)) = (point, ends)
+        {
+            return Some(SlicePoint::Edge {
+                a,
+                b,
+                t: self.slice_edge_drag_t(pos, ends, o),
+            });
+        }
+        Some(point)
+    }
+
+    /// The work plane's two in-plane axes for a cut drawn with normal
+    /// `up` (angles are measured from the first, PSN-05).
+    fn slice_plane_axes(up: DVec3) -> (DVec3, DVec3) {
+        if up == DVec3::X {
+            (DVec3::Y, DVec3::Z)
+        } else if up == DVec3::Z {
+            (DVec3::X, DVec3::Y)
+        } else {
+            (DVec3::X, DVec3::Z)
+        }
+    }
+
+    /// PSN-05 Angle Snap: with global snapping on and the tool's Angle Snap
+    /// on, the line from `start` to `end` turns about `start` to the
+    /// nearest multiple of Angle, keeping its length, but only when it is
+    /// already within Angle / 4 of it; further off it keeps its direction.
     fn slice_snap_angle(
         &self,
         o: &operandi_core::PolygonSlice,
         start: DVec3,
         end: DVec3,
         up: DVec3,
-        ctrl: bool,
     ) -> DVec3 {
-        if !o.angle_snap || !(self.snapping.enabled || ctrl) || o.angle <= 0. {
+        if !o.angle_snap || !self.snapping.enabled || o.angle <= 0. {
             return end;
         }
-        let (u, v) = if up == DVec3::X {
-            (DVec3::Y, DVec3::Z)
-        } else if up == DVec3::Z {
-            (DVec3::X, DVec3::Y)
+        let (u, v) = Self::slice_plane_axes(up);
+        let step = o.angle.to_radians();
+        let d = end - start;
+        let turned = operandi_core::angle_snap::round_in_plane(d, u, v, up, step);
+        let flat = |w: DVec3| w - up * w.dot(up);
+        let (a, b) = (flat(d), flat(turned));
+        if a.length() < 1e-12 || a.angle_between(b) > step / ANGLE_SNAP_REACH {
+            return end;
+        }
+        start + turned
+    }
+
+    /// PSN-07: Ctrl keeps the end on the work-plane axis line through
+    /// `start` nearer the drag's direction (snapping on or off).
+    fn slice_ctrl_line(start: DVec3, end: DVec3, up: DVec3) -> (DVec3, DVec3) {
+        let (u, v) = Self::slice_plane_axes(up);
+        let d = end - start;
+        let axis = if d.dot(u).abs() >= d.dot(v).abs() {
+            u
         } else {
-            (DVec3::X, DVec3::Z)
+            v
         };
-        start
-            + operandi_core::angle_snap::round_in_plane(end - start, u, v, up, o.angle.to_radians())
+        (start, axis)
+    }
+
+    /// PSN-01..07: where a Polygon Slice end goes for the work-plane point
+    /// `at`. `anchor` is the cut's other end (None: the press that starts
+    /// a cut). Snapping off: `at` itself (Ctrl still holds it to an axis
+    /// line). Snapping on: the nearest active target in range, with its
+    /// full 3D position (projected onto the Ctrl line); otherwise Angle
+    /// Snap may turn the line.
+    fn polygon_slice_point(
+        &mut self,
+        o: &operandi_core::PolygonSlice,
+        anchor: Option<DVec3>,
+        at: DVec3,
+        up: DVec3,
+        ctrl: bool,
+        r: Rect,
+    ) -> DVec3 {
+        let line = anchor
+            .filter(|_| ctrl)
+            .map(|start| Self::slice_ctrl_line(start, at, up));
+        let onto = |p: DVec3| match line {
+            Some((origin, dir)) => origin + dir * (p - origin).dot(dir),
+            None => p,
+        };
+        // PSN-05b: a target in range wins over Angle Snap; the line isn't
+        // turned.
+        if let Some(target) = self.snap_draw_point(at, &[], &[], line, r) {
+            return target;
+        }
+        match (anchor, line) {
+            (_, Some(_)) => onto(at),
+            (Some(start), None) => self.slice_snap_angle(o, start, at, up),
+            (None, None) => at,
+        }
     }
 
     fn polygon_slice_press(
@@ -667,7 +827,7 @@ impl Operandi {
         r: Rect,
         mods: Modifiers,
     ) -> Option<SliceDrag> {
-        let o = &mut p.slice.polygon_slice;
+        let o = &p.slice.polygon_slice;
         if !mods.shift
             && let Some(cut) = o.cuts.last().copied()
         {
@@ -686,10 +846,14 @@ impl Operandi {
             }
         }
         let up = self.slice_workplane_normal();
-        let Some(start) = self.slice_plane_point(pos, r, up) else {
+        let Some(at) = self.slice_plane_point(pos, r, up) else {
             self.status = "Polygon Slice: the view is edge-on to the work plane".into();
             return None;
         };
+        // PSN-02: the press point snaps too; a new search for this drag.
+        self.snap_session = Default::default();
+        let start = self.polygon_slice_point(o, None, at, up, false, r);
+        let o = &mut p.slice.polygon_slice;
         // A plain drag away from the line draws the current cut again;
         // Shift+drag starts another, keeping the earlier ones.
         let cut = PlaneCut {
@@ -769,14 +933,10 @@ impl Operandi {
             }
             SliceDrag::EdgePoint { index, ends } => {
                 let o = &mut p.slice.edge_slice;
-                let [(qa, za), (qb, zb)] = *ends;
-                let d = qb - qa;
-                let s = ((pos - qa).dot(d) / d.length_sq().max(1e-8)).clamp(0., 1.);
-                let t = picking::span_world_parameter(&self.camera, s, za, zb);
                 let t = if mods.ctrl || o.split_middle {
                     0.5
                 } else {
-                    o.snapped(t)
+                    self.slice_edge_drag_t(pos, *ends, o)
                 };
                 if let Some(SlicePoint::Edge { t: placed, .. }) = o.points.get_mut(*index) {
                     if *placed == t {
@@ -785,20 +945,31 @@ impl Operandi {
                     *placed = t;
                 }
             }
+            SliceDrag::MultiSlicePoint { .. } => {
+                let o = &p.slice.edge_slice;
+                if let Some(point) = self.multi_slice_endpoint(drag, pos, o) {
+                    self.show_slice_point(o.show, point, r);
+                }
+                return;
+            }
             SliceDrag::PlaneStart | SliceDrag::PlaneEnd | SliceDrag::PlaneLine { .. } => {
-                let o = &p.slice.polygon_slice;
+                let o = p.slice.polygon_slice.clone();
                 let Some(mut cut) = o.cuts.last().copied() else {
                     return;
                 };
                 let Some(at) = self.slice_plane_point(pos, r, cut.up) else {
                     return;
                 };
+                // PSN-02/04: a dragged end or start handle snaps; the other
+                // end stays. A whole-line drag doesn't (not measured, PSN-Q1).
                 match drag {
                     SliceDrag::PlaneStart => {
-                        cut.start = self.slice_snap_angle(o, cut.end, at, cut.up, mods.ctrl)
+                        cut.start =
+                            self.polygon_slice_point(&o, Some(cut.end), at, cut.up, mods.ctrl, r)
                     }
                     SliceDrag::PlaneEnd => {
-                        cut.end = self.slice_snap_angle(o, cut.start, at, cut.up, mods.ctrl)
+                        cut.end =
+                            self.polygon_slice_point(&o, Some(cut.start), at, cut.up, mods.ctrl, r)
                     }
                     SliceDrag::PlaneLine {
                         cut: from_cut,
@@ -824,8 +995,8 @@ impl Operandi {
         }
     }
 
-    /// The Slice drag ended: Fast Slice makes its cut now.
-    pub(crate) fn slice_release(&mut self, drag: &SliceDrag) {
+    /// The Slice drag ended: deferred cuts use the final pointer position.
+    pub(crate) fn slice_release(&mut self, drag: &SliceDrag, pos: Pos2, r: Rect) {
         if let SliceDrag::Contour { .. } = drag {
             self.contour_release();
             return;
@@ -833,6 +1004,15 @@ impl Operandi {
         if let SliceDrag::Path(d) = drag {
             self.path_slice_release(d);
             return;
+        }
+        if let SliceDrag::MultiSlicePoint { .. } = drag
+            && self.slice_tool() == Some(Tool::EdgeSlice)
+            && let Some(mut p) = self.slice_params()
+            && let Some(point) = self.multi_slice_endpoint(drag, pos, &p.slice.edge_slice)
+            && self.multi_slice_join(&mut p, point, r)
+        {
+            p.slice.edge_slice.points.push(point);
+            self.slice_publish(p);
         }
         if matches!(
             drag,
@@ -896,7 +1076,80 @@ impl Operandi {
         }
     }
 
-    pub(crate) fn draw_slice(&self, painter: &egui::Painter, r: Rect) {
+    fn draw_edge_slice_hover(&self, painter: &egui::Painter, r: Rect, target: SlicePoint) {
+        let color = theme::viewport::rollover();
+        match target {
+            SlicePoint::Vertex { .. } => {
+                if let Some(at) = self.slice_point_screen(&target, r) {
+                    painter.circle_filled(at, EDGE_SLICE_HOVER_POINT_RADIUS, color);
+                }
+            }
+            SlicePoint::Edge { a, b, .. } => {
+                let Some((item, matrix)) = self.slice_base_item() else {
+                    return;
+                };
+                let paths = crate::subdivision_view::edge_segments(
+                    &self.subdivision_cache,
+                    &item,
+                    matrix,
+                    &[(a.min(b), a.max(b))].into(),
+                );
+                let stroke = Stroke::new(EDGE_SLICE_HOVER_EDGE_WIDTH, color);
+                for (_, segments) in paths {
+                    for (a, b) in segments {
+                        if let (Some((a, _)), Some((b, _))) =
+                            (self.camera.project(a, r), self.camera.project(b, r))
+                        {
+                            painter.line_segment([a, b], stroke);
+                        }
+                    }
+                }
+            }
+            SlicePoint::Inside { .. } => {}
+        }
+    }
+
+    fn draw_multi_slice_guide(
+        &self,
+        painter: &egui::Painter,
+        r: Rect,
+        o: &EdgeSlice,
+        last: Option<Pos2>,
+        hover: Option<Pos2>,
+    ) {
+        if !o.multi_slice || o.closed {
+            return;
+        }
+        let color = theme::viewport::slice_point();
+        let target = if let Some(g) = &self.navigation
+            && let input::GestureKind::Slice(drag @ SliceDrag::MultiSlicePoint { .. }) = &g.kind
+        {
+            let at = self
+                .multi_slice_endpoint(drag, g.last, o)
+                .and_then(|p| self.slice_point_screen(&p, r));
+            if let Some(at) = at {
+                painter.circle_filled(at, 4., color);
+            }
+            at
+        } else {
+            hover.filter(|&h| r.contains(h) && !painter.ctx().input(|i| i.modifiers.shift))
+        };
+        if let (Some(last), Some(target)) = (last, target) {
+            painter.extend(egui::Shape::dashed_line(
+                &[last, target],
+                Stroke::new(1.0f32, color),
+                4.,
+                3.,
+            ));
+        }
+    }
+
+    pub(crate) fn draw_slice(
+        &self,
+        painter: &egui::Painter,
+        r: Rect,
+        component_hover: Option<Pos2>,
+    ) {
         let Some(tool) = self.slice_tool() else {
             return;
         };
@@ -948,6 +1201,14 @@ impl Operandi {
                     .iter()
                     .map(|pt| self.slice_point_screen(pt, r))
                     .collect();
+                // Placed points take the press first, including closing the loop.
+                if !o.closed
+                    && let Some(at) = component_hover
+                    && !screen.iter().flatten().any(|q| q.distance(at) <= GRAB)
+                    && let Some(target) = self.edge_slice_component_at(o, at, r)
+                {
+                    self.draw_edge_slice_hover(painter, r, target);
+                }
                 for w in screen.windows(2) {
                     if let (Some(a), Some(b)) = (w[0], w[1]) {
                         painter.line_segment([a, b], Stroke::new(1.5f32, point));
@@ -971,18 +1232,7 @@ impl Operandi {
                         painter.circle_filled(*q, if i == 0 && closing { 6. } else { 4. }, color);
                     }
                 }
-                if o.multi_slice
-                    && !o.closed
-                    && let (Some(Some(last)), Some(h)) = (screen.last(), hover)
-                    && r.contains(h)
-                {
-                    painter.extend(egui::Shape::dashed_line(
-                        &[*last, h],
-                        Stroke::new(1.0f32, point),
-                        4.,
-                        3.,
-                    ));
-                }
+                self.draw_multi_slice_guide(painter, r, o, screen.last().copied().flatten(), hover);
                 if let Some((at, text)) = &self.edge_insert_label {
                     painter.text(
                         *at + vec2(12., -14.),

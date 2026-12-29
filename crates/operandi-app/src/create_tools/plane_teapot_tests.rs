@@ -24,37 +24,47 @@ fn shift_click_on_text_adds_a_plane_item() {
     );
 }
 
-/// While Shift is held the Text button turns into a Plane: its Shift
-/// variant wears the studio's plane icon, not the Text icon.
+/// While Shift is held the Text button turns into a Plane and Ellipsoid
+/// into a Teapot: each Shift variant wears its own studio icon.
 #[test]
-fn the_text_buttons_shift_face_is_a_plane() {
+fn the_plane_and_teapot_shift_faces_wear_their_own_icons() {
     use crate::form::command_form::{Control, FormRef, Variant};
     let a = Operandi::empty();
-    fn find(controls: &[Control]) -> Option<&Control> {
+    fn find<'c>(controls: &'c [Control], command: &str) -> Option<&'c Control> {
         controls.iter().find_map(|c| {
-            if c.command.as_deref() == Some("Text") {
+            if c.command.as_deref() == Some(command) {
                 Some(c)
             } else {
                 match &c.form {
-                    Some(FormRef::Inline(f)) => find(&f.controls),
+                    Some(FormRef::Inline(f)) => find(&f.controls, command),
                     _ => None,
                 }
             }
         })
     }
     let form = a.forms.get(toolbox_form::CREATE_FORM).unwrap();
-    let text = find(&form.controls).expect("the Create tab's Text button");
-    match &text.variants.shift {
-        Some(Variant::Shown { line, icon, .. }) => {
-            assert_eq!(line, "Plane Item");
-            assert_eq!(icons::Icon::from_slug(icon), Some(icons::Icon::PrimPlane));
-            assert_eq!(
-                crate::rendered_icons::slug(icons::Icon::PrimPlane),
-                Some("prim-plane"),
-                "drawn from the studio render"
-            );
+    for (button, item, face, slug) in [
+        ("Text", "Plane Item", icons::Icon::PrimPlane, "prim-plane"),
+        (
+            "Ellipsoid",
+            "Teapot Item",
+            icons::Icon::PrimTeapot,
+            "prim-teapot",
+        ),
+    ] {
+        let control = find(&form.controls, button).expect("a Create tab button");
+        match &control.variants.shift {
+            Some(Variant::Shown { line, icon, .. }) => {
+                assert_eq!(line, item);
+                assert_eq!(icons::Icon::from_slug(icon), Some(face));
+                assert_eq!(
+                    crate::rendered_icons::slug(face),
+                    Some(slug),
+                    "drawn from the studio render"
+                );
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
     }
 }
 

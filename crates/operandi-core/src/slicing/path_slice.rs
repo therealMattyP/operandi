@@ -22,8 +22,8 @@ use crate::{Mesh, Result};
 use glam::{DMat4, DVec2, DVec3};
 use std::collections::{BTreeSet, HashMap};
 
-/// The cutter's Operation (PS-14). Union, Intersect, Subtract and Add are
-/// boolean types that wait for wave 4; Tunnel is not built yet either.
+/// The cutter's Operation (PS-14). Union, Intersect, Subtract and Add make
+/// a solid from the outline (`slice_solid.rs`); the rest cut it in here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SliceOperation {
     Core,
@@ -59,14 +59,11 @@ impl SliceOperation {
             Self::Add => "Add",
         }
     }
-    /// Built in this wave (the rest are greyed in the panel).
+    /// Cut in here by [`path_cut`]; the rest are `slice_solid`'s.
     pub fn is_built(self) -> bool {
-        matches!(
-            self,
-            Self::Slice | Self::Stencil | Self::Core | Self::Tunnel
-        )
+        !self.is_boolean()
     }
-    /// Boolean types: Negative/Positive Depth and Preview Geometry apply.
+    /// The solid operations: Negative and Positive Depth apply.
     pub fn is_boolean(self) -> bool {
         matches!(
             self,
@@ -111,11 +108,13 @@ pub struct PathCutter {
     /// Custom axis direction.
     pub vector: DVec3,
     pub front_face_only: bool,
-    /// Stencil's material.
+    /// Stencil's material, and the solid operations' new polygons'.
     pub material: String,
-    /// Boolean types only (wave 4): stored and shown greyed.
+    /// The solid operations: how far the solid reaches along the axis from
+    /// the outline, and against it (SSF-01). Either may be negative.
     pub negative_depth: f64,
     pub positive_depth: f64,
+    /// Not built: what it draws isn't known yet (SB-Q7).
     pub preview_geometry: bool,
     pub select_sliced_edges: bool,
     pub edge_set: String,
@@ -209,7 +208,7 @@ fn cross(a: DVec2, b: DVec2) -> f64 {
 }
 
 /// Even-odd point-in-polygon test in the flat view.
-fn inside_polygon(p: DVec2, ring: &[DVec2]) -> bool {
+pub(crate) fn inside_polygon(p: DVec2, ring: &[DVec2]) -> bool {
     let n = ring.len();
     let mut inside = false;
     for i in 0..n {
@@ -909,8 +908,8 @@ fn finish(
         SliceOperation::Stencil => {
             for &f in &inside {
                 let face = &mut r.mesh.faces[f as usize];
-                face.material = o.material.clone();
-                face.material_label = Some(o.material.clone());
+                face.material = o.material.as_str().into();
+                face.material_label = Some(o.material.as_str().into());
             }
             r.inside = inside;
         }
@@ -1155,7 +1154,7 @@ pub struct PrimitiveSlice {
     pub half_y: f64,
     pub corner_radius: f64,
     pub corner_segments: u32,
-    /// Not built (its meaning isn't specified): greyed.
+    /// Rectangle: how square its rounded corners are (SSF-03). 0 is round.
     pub exponent: f64,
     pub radius: f64,
     pub sides: u32,
@@ -1244,11 +1243,21 @@ impl PrimitiveSlice {
                         (DVec2::new(-hx + r, hy - r), 90.),
                         (DVec2::new(-hx + r, -hy + r), 180.),
                     ];
+                    // 1 leaves the arc's numbers exactly as they are.
+                    let power = 2. / (self.exponent.max(0.) + 2.);
+                    let bend = |v: f64| v.signum() * v.abs().powf(power);
                     let mut out = Vec::new();
                     for (c, start) in corners {
                         for s in 0..=segments {
                             let a = (start + 90. * s as f64 / segments as f64).to_radians();
-                            out.push(c + DVec2::new(a.cos(), a.sin()) * r);
+                            let mut arm = DVec2::new(a.cos(), a.sin());
+                            if power < 1. {
+                                // The ends' cos and sin are a hair off 0,
+                                // which a small power would blow up.
+                                let end = |v: f64| if v.abs() < 1e-9 { 0. } else { v };
+                                arm = DVec2::new(bend(end(arm.x)), bend(end(arm.y)));
+                            }
+                            out.push(c + arm * r);
                         }
                     }
                     out
@@ -1564,8 +1573,43 @@ mod tests {
         assert_eq!(r.selected.len(), 2);
     }
 
+    /// SSF-03: the middle point of a corner 0.3 m in radius, per Exponent.
     #[test]
-    fn unbuilt_operations_are_refused() {
+    fn exponent_squares_the_rounded_corners() {
+        for (exponent, want) in [
+            (0., 0.2121),
+            (1., 0.2381),
+            (2., 0.2523),
+            (4., 0.2673),
+            (10., 0.2832),
+        ] {
+            let mut o = PrimitiveSlice {
+                corner_radius: 0.3,
+                exponent,
+                ..Default::default()
+            };
+            let points = o.outline_2d();
+            assert_eq!(points.len(), 36);
+            // The second corner is the one at +X +Y; its 5th point is 45°.
+            let middle = points[9 + 4] - DVec2::splat(0.2);
+            assert!((middle.x - want).abs() < 5e-5 && (middle.y - want).abs() < 5e-5);
+            // The corner still starts and ends on the sides.
+            assert!((points[9] - DVec2::new(0.5, 0.2)).length() < 1e-9);
+            assert!((points[17] - DVec2::new(0.2, 0.5)).length() < 1e-9);
+            // Nothing to bend without a radius, or on an ellipse.
+            o.corner_radius = 0.;
+            assert_eq!(o.outline_2d().len(), 4);
+            o.shape = PrimitiveShape::Ellipse;
+            let round = PrimitiveSlice {
+                shape: PrimitiveShape::Ellipse,
+                ..Default::default()
+            };
+            assert_eq!(o.outline_2d(), round.outline_2d());
+        }
+    }
+
+    #[test]
+    fn solid_operations_are_not_path_cuts() {
         let mesh = grid(1);
         let o = PathCutter {
             operation: SliceOperation::Union,

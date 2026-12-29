@@ -25,6 +25,8 @@
 //       with their settings and outputs ("Listing renderers" there).
 //
 // docs/guide/src/kits/hydra.md describes the kit.
+#include "arnold.h"
+#include "delight.h"
 #include "helper.h"
 #include "stage.h"
 
@@ -127,6 +129,14 @@ int render_usd_file(int argc, char** argv) {
         std::cerr << "Couldn't open " << input << "\n";
         return 1;
     }
+    // A file is drawn as it is, unless the work-arounds are asked for.
+    if (delight_workarounds("")) delight_stage(request.stage);
+    if (arnold_workarounds("")) {
+        for (const UsdPrim& prim : request.stage->Traverse()) {
+            if (UsdShadeMaterial material{prim}) arnold_material(material);
+        }
+        arnold_settings("", &request.own_settings);
+    }
     if (!camera.empty()) {
         request.camera = SdfPath(camera);
         if (!request.camera.IsAbsolutePath() ||
@@ -195,11 +205,15 @@ int render_snapshot(int argc, char** argv) {
     say("status", "Building the USD stage");
     BuildOptions options;
     if (const char* cache = std::getenv("OPERANDI_KIT_CACHE")) options.cache_dir = cache;
-    // Only Storm draws textured materials through UsdPreviewSurface
-    // (BuildOptions); "" picks Storm (delegate_named).
+    // Only Storm has a picture limit (BuildOptions); "" picks Storm
+    // (delegate_named).
     if (const char* renderer = std::getenv("OPERANDI_KIT_RENDERER"); renderer && *renderer) {
-        options.preview_surface_for_textures = std::strcmp(renderer, "storm") == 0;
+        options.picture_limit =
+            std::strcmp(renderer, "storm") == 0 ? storm_picture_limit() : BuildOptions::no_limit;
     }
+    const char* chosen = std::getenv("OPERANDI_KIT_RENDERER");
+    options.for_3delight = delight_workarounds(chosen ? chosen : "");
+    options.for_arnold = arnold_workarounds(chosen ? chosen : "");
     BuiltScene scene;
     if (!build_stage(snapshot, options, &scene, &error)) {
         std::cerr << "Hydra: the snapshot couldn't be read: " << error << "\n";
@@ -256,6 +270,7 @@ int render_snapshot(int argc, char** argv) {
             }
         }
         if (delegate.name == "nsi") delight_quality(*render, &request.settings);
+        if (options.for_arnold) arnold_settings(options.cache_dir, &request.own_settings);
     }
     request.stage = scene.stage;
     request.camera = scene.camera;

@@ -21,22 +21,23 @@
 6. Press **Q** (or **Esc**), or click **Sphere** again, to drop the tool
    and keep the sphere.
 
-To draw it the same size in every direction instead, hold **Control** before
-you start the drag: the press is the centre and the pointer sets the
-size.
+To draw it the same size in every direction instead, hold **Control**
+(or **Control+Shift**) before you start the drag. The press is the centre,
+and dragging left or right sets the size. Up and down do nothing.
 
 ## Without a drag
 
 - **Shift**-click **Sphere** adds a 1 m sphere as a new mesh item at
   the scene's origin.
 - **Control**-click **Sphere** adds a 1 m sphere to the selected mesh, at
-  its origin.
+  its origin. With no mesh selected, it goes into the
+  mesh you selected last, or into a new **Mesh** item if there is none.
 
 ## Handles
 
 | Handle | Drag it to |
 |---|---|
-| Square on a side | Change the **Radius** along that axis; hold **Control** to move the sphere instead |
+| Square on a side | Change the **Radius** along that axis; hold **Ctrl** before you press to give all three axes the radius you drag to |
 | Arrows in the middle | Move the sphere |
 
 ## Properties
@@ -67,9 +68,10 @@ size.
 
 ## Tips
 
-- With the **Radius** link set to **Relative**, a radius can stay at zero
-  while the others keep changing. With **Proportional**, dragging past
-  zero grows the sphere again in its original proportions.
+- A **Radius** can go to 0 and below. At 0 that side is flat; below 0
+  the sphere is mirrored on that axis. With every **Radius** at 0 there
+  is nothing to make. Linked radii (any link mode) drag through 0 the
+  same way.
 - A **Quad Ball** is a cage for subdivision, so it's a little bigger
   than its **Radius**: subdivided, it comes out close to that size. At
   Level 0 it's a plain cube; higher levels sit closer to the **Radius**.

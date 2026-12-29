@@ -425,7 +425,7 @@ fn unmerge_renumbers_locked_elements_so_the_scene_reopens() {
 #[test]
 fn center_after_instance_and_hide_keeps_the_group_one_shape() {
     let mut a = Setup::Polygons.app();
-    for line in ["Edge Split", "poly.haul offset:0.2"] {
+    for line in ["edge.split caps:false", "poly.haul offset:0.2"] {
         a.execute(line);
     }
     a.run(Command::Mode(Mode::Edge));

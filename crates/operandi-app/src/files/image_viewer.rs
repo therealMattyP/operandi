@@ -950,7 +950,8 @@ pub struct ViewerPreferences {
     pub recent_frames_folder: Option<PathBuf>,
     /// Max Render Slots: renders kept (loaded images don't count).
     pub max_render_slots: u32,
-    /// Also save every render to ~/Pictures/Operandi Renders. Off: renders
+    /// Also save every render to the project's renders folder, or
+    /// ~/Pictures/Operandi Renders without a project. Off: renders
     /// stay in the cache and are saved with Save Image... (Jason).
     pub save_to_pictures: bool,
     /// Default View Colourspace: the transform a new window starts with.

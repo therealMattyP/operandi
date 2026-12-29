@@ -202,6 +202,88 @@ fn pf04_polygon_boundary_is_unchanged() {
     assert_eq!(e.scene.selection.edges.len(), 16);
 }
 
+// ---- Boundary Edges and mesh picks (shortcut audit, measured 2026-12-22)
+
+#[test]
+fn boundary_edges_from_every_component_mode() {
+    // Polygons: the outline of the picked ones; the polygons stay picked.
+    let mut e = g4();
+    faces(&mut e, Mode::Polygon, &[5, 6, 9, 10]);
+    op(&mut e, SelectionOperation::BoundaryEdges).unwrap();
+    assert_eq!(e.scene.selection.mode, Mode::Edge);
+    assert_eq!(e.scene.selection.edges.len(), 8);
+    assert_eq!(e.scene.selection.faces.len(), 4);
+    assert_eq!(e.scene.selection.vertices.len(), 8);
+    // Edges: every open border edge, in place of the picked one.
+    e.scene.selection.edges = vec![edge(6, 7)].into();
+    op(&mut e, SelectionOperation::BoundaryEdges).unwrap();
+    assert_eq!(e.scene.selection.edges.len(), 16);
+    assert!(!e.scene.selection.edges.contains(&edge(6, 7)));
+    // Points: the same, and the points stay picked.
+    e.scene.selection.mode = Mode::Vertex;
+    e.scene.selection.vertices = vec![6, 7].into();
+    op(&mut e, SelectionOperation::BoundaryEdges).unwrap();
+    assert_eq!(e.scene.selection.mode, Mode::Edge);
+    assert_eq!(e.scene.selection.edges.len(), 16);
+    // Border: 16 points; 6 and 7 are inside.
+    assert_eq!(e.scene.selection.vertices.len(), 18);
+}
+
+#[test]
+fn swapping_active_and_background_meshes() {
+    let mut e = Editor::default();
+    for _ in 0..3 {
+        e.dispatch(Command::NewMesh).unwrap();
+    }
+    e.dispatch(Command::AddItem(item_list::AddItemKind::GroupLocator))
+        .unwrap();
+    let locator = e.scene.selection.item.unwrap();
+    let meshes: Vec<u64> = e
+        .scene
+        .tree_order()
+        .into_iter()
+        .filter(|&id| e.scene.item(id).unwrap().is_mesh())
+        .collect();
+    let (a, b, c) = (meshes[0], meshes[1], meshes[2]);
+    let pick = |e: &mut Editor, ids: Vec<u64>| e.dispatch(Command::SelectItems(ids)).unwrap();
+    let swap = |e: &Editor| mesh_picks::swapped_with_background(&e.scene).map(|ids| sorted(&ids));
+    // An item that isn't a mesh stays selected; unselected ones stay out.
+    pick(&mut e, vec![a, locator]);
+    assert_eq!(swap(&e), Some(sorted(&[b, c, locator])));
+    pick(&mut e, vec![b, c]);
+    assert_eq!(swap(&e), Some(vec![a]));
+    // Nothing selected: every visible mesh; then there is no background.
+    pick(&mut e, vec![]);
+    assert_eq!(swap(&e), Some(sorted(&meshes)));
+    pick(&mut e, meshes.clone());
+    assert_eq!(swap(&e), None);
+    // A hidden mesh is never picked up, and goes when it was selected.
+    e.scene.item_mut(c).unwrap().visible = false;
+    pick(&mut e, vec![a]);
+    assert_eq!(swap(&e), Some(vec![b]));
+    pick(&mut e, vec![c]);
+    assert_eq!(swap(&e), Some(sorted(&[a, b])));
+    // The Nth mesh replaces the picked meshes only.
+    pick(&mut e, vec![a, locator]);
+    assert_eq!(mesh_picks::nth_mesh(&e.scene, 2).unwrap(), vec![b, locator]);
+    // In the order made, whatever the list shows, hidden ones too.
+    e.scene.item_mut(a).unwrap().parent = Some(c);
+    e.scene.item_mut(a).unwrap().visible = false;
+    assert_eq!(
+        e.scene
+            .tree_order()
+            .iter()
+            .filter(|id| meshes.contains(id))
+            .count(),
+        3
+    );
+    assert_ne!(e.scene.tree_order().iter().position(|&id| id == a), Some(0));
+    assert_eq!(mesh_picks::nth_mesh(&e.scene, 1).unwrap()[0], a);
+    assert_eq!(mesh_picks::nth_mesh(&e.scene, 3).unwrap()[0], c);
+    assert!(mesh_picks::nth_mesh(&e.scene, 0).is_err());
+    assert!(mesh_picks::nth_mesh(&e.scene, 4).is_err());
+}
+
 // ---- PF-05 Close Loop with polygons
 
 #[test]

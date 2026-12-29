@@ -77,7 +77,7 @@ or "is computed from".
 
 A few fields are marked `#[serde(skip)]`: they live on the scene for
 convenience but are never saved (the item index, the "last active mesh",
-paint pixels, MaterialX pins). A scene opened from a file rebuilds them.
+paint pixels). A scene opened from a file rebuilds them.
 
 ### Items and the hierarchy
 
@@ -286,6 +286,8 @@ rate, and a `FrameRate` is a fraction. Nothing drifts by rounding.
 - A `Curve` (`anim/anim_curve.rs`) is a list of `Key`s sorted by time,
   each with a value, in and out slope types, manual slopes and weights,
   plus the curve's stepped flag and before/after behaviour.
+- `audio`: the timeline's one sound (a link to a WAV) with its Start Time,
+  Scrub and Mute (`anim/timeline_audio.rs`).
 - `settings`, `markers`, `channel_sets` (the channel panel's lists of
   channels), `shadows` (graph editor shadow curves) and `rig` (rig pieces,
   pivots and IK; joints themselves are items).
@@ -310,20 +312,19 @@ Three layers, from what the user edits to what is kept:
    a parent and its order among siblings. Groups are masked to items,
    tags or selection sets. `Scene::materials` (`materials/material.rs`) is
    the simpler table of base settings by tag that the tree mirrors.
-3. **MaterialX graphs: the saved master copy** (`materialx/saved.rs`,
+3. **MaterialX graphs: a saved copy** (`materialx/saved.rs`,
    [MATERIALX_GRAPHS.md](MATERIALX_GRAPHS.md)). A save writes every
    distinct surface the polygons render with as a MaterialX graph, plus a
    table of **bindings**: which item, material tag, part tag and selection
-   sets use which graph. The Shader Tree's layers are saved beside them as
-   the layout of the view.
+   sets use which graph.
 
-On open, the graphs are the truth. Where the layers would now give a
-different surface than the saved graph (a file from a build whose sums
-differed, or a graph edited in another program), the saved graph is
-**pinned** to those polygons and renders and exports use it, until the
-user edits the layers that shade them. The pins are session data
-(`Scene::material_pins`, not saved as such). Older files without graphs
-open from their layers and gain graphs on their next save.
+The Shader Tree's layers are the material. The viewport, renders and
+exports read only them. On open the copy is compared with what the layers
+give now, and the user is told which materials may look different (a file
+from a build whose sums differed, or a copy edited in another program).
+The next save writes the copy again from the layers. A copy that can't be
+read never keeps a scene from opening. Older files have no copy and gain
+one on their next save.
 
 ## Selections
 
@@ -394,8 +395,10 @@ Command History panel shows.
   default value, so a simple scene stays small and readable.
 - `deny_unknown_fields` is on throughout: a file with a field this build
   doesn't know is refused cleanly instead of losing data.
-- **Versions.** Each new kind of saved data gets a version number
-  (`CURRENT_VERSION`, 66 today: channel sets). A save writes the **lowest**
+- **Versions.** Each new kind of saved data gets a version number, in the
+  order it lands on `main`
+  ([scene-features](../crates/operandi-core/scene-features/README.md);
+  versions up to 203 are constants in `persistence.rs`). A save writes the **lowest**
   version that can hold what the scene actually uses, so a scene that uses
   nothing new still opens in older builds. A file newer than the build
   reading it is refused.
@@ -435,8 +438,10 @@ in [USD_DIRECTION.md](USD_DIRECTION.md).
   undo, the command history, scripting and the MCP bridge in one go.
 - **Adding a saved field:** give it `#[serde(default, skip_serializing_if
   = …)]` so older files still load and scenes that don't use it don't
-  change, then add a native version for it in `persistence.rs` (and a
-  `has_vNN_…` check so only scenes that use it get the new number).
+  change, then add a `.feature` file for it
+  ([scene-features](../crates/operandi-core/scene-features/README.md)) with
+  a check, so only scenes that use it get the new version. Don't pick the
+  number: it is given when the feature lands.
 - **Computed data stays out of `Scene`.** If it can be rebuilt from the
   scene, keep it in a cache or the runtime, so it never lands in undo or
   the file.

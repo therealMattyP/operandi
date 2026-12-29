@@ -56,9 +56,7 @@ fn a_picture_on_a_mesh_textures_that_material_in_one_step() {
     let centre = top_view(&mut a);
     let tag = {
         let (item, faces) = a.drop_geometry(centre).expect("over the box");
-        a.editor.scene.item(item).unwrap().mesh.faces[faces[0]]
-            .material
-            .clone()
+        a.editor.scene.item(item).unwrap().mesh.faces[faces[0]].material
     };
     let undo = a.editor.history.undo.len();
     a.file_dropped(picture("brick.png"), Some(centre));
@@ -76,7 +74,7 @@ fn a_picture_on_a_mesh_textures_that_material_in_one_step() {
         };
         assert_eq!(
             g.tag,
-            operandi_core::shader_tree::TagMask::Name(tag.clone())
+            operandi_core::shader_tree::TagMask::Name(tag.to_string())
         );
     }
     assert_eq!(a.editor.history.undo.len(), undo + 1, "one undo step");
@@ -121,8 +119,8 @@ fn items_dragged_from_the_view_join_a_group() {
     a.run(Command::SelectItem(Some(mesh)));
     // An empty group to drop on.
     a.run(Command::SelectItems(vec![]));
-    a.new_group_from_selection(&ctx);
-    let group = a.picked_group(&ctx).expect("a group");
+    a.new_group_from_selection();
+    let group = a.picked_group().expect("a group");
     assert!(a.editor.scene.group_members(group).is_empty());
     a.run(Command::SelectItem(Some(mesh)));
     a.upper_frame.show_page(crate::groups_ui::GROUPS_PAGE);

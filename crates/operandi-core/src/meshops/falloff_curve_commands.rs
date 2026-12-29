@@ -157,6 +157,11 @@ pub struct ToolCurveStack {
 }
 
 impl ToolCurveStack {
+    pub(crate) fn has_kit_falloff(&self) -> bool {
+        let mut layers = std::iter::once(&self.first).chain(self.added.iter().map(|(f, _)| f));
+        layers.any(|f| matches!(f, Falloff::Kit(_)))
+    }
+
     pub(crate) fn validate(&self) -> crate::Result<()> {
         self.first.validate()?;
         for (field, _) in &self.added {

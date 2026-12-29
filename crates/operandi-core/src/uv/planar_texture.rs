@@ -19,12 +19,14 @@ use crate::shader_tree::{NodeId, NodeKind};
 use glam::DVec3;
 
 /// The locator-space component and sign that carry the image's U and V for
-/// Projection Axis `axis`, matching `texture_locator::planar`: X maps
-/// u = −Lz, v = Ly; Y maps u = Lx, v = −Lz; Z maps u = Lx, v = Ly.
-pub fn plane_axes(axis: u8) -> [(usize, f64); 2] {
-    match axis {
-        0 => [(2, -1.), (1, 1.)],
-        1 => [(0, 1.), (2, -1.)],
+/// `l`'s Projection Axis, as `shader_eval::Placement` lays Planar out: X maps
+/// u = Lz, v = Ly; Y maps u = Lx, v = Lz; Z maps u = Lx, v = Ly (LTL-15).
+/// Without `measured`, X and Y read −Lz.
+pub fn plane_axes(l: &crate::texture_locator::TextureLocator) -> [(usize, f64); 2] {
+    let depth = if l.measured { 1. } else { -1. };
+    match l.axis {
+        0 => [(2, depth), (1, 1.)],
+        1 => [(0, 1.), (2, depth)],
         _ => [(0, 1.), (1, 1.)],
     }
 }
@@ -174,18 +176,53 @@ mod tests {
     }
 
     #[test]
-    fn plane_axes_match_the_texture_maths() {
-        // The +U and +V unit points land at u = 1 and v = 1 for an image.
-        for axis in 0..3u8 {
-            let [(cu, su), (cv, sv)] = plane_axes(axis);
-            let mut u = DVec3::ZERO;
-            u[cu] = 0.5 * su;
-            let mut v = DVec3::ZERO;
-            v[cv] = 0.5 * sv;
-            let pu = crate::texture_locator::planar(axis, u, 0.5);
-            let pv = crate::texture_locator::planar(axis, v, 0.5);
-            assert!((pu[0] - 1.).abs() < 1e-12 && (pu[1] - 0.5).abs() < 1e-12);
-            assert!((pv[1] - 1.).abs() < 1e-12 && (pv[0] - 0.5).abs() < 1e-12);
+    fn plane_axes_match_the_picture() {
+        use crate::shader_eval::{Context, Placement, ShadingPoint};
+        use crate::shader_tree::{ImageSettings, NewLayer, NodeKind, Projection, TextureSource};
+        use crate::texture_locator::{LocatorFrame, TextureLocator};
+        let NodeKind::Texture(mut layer) = NewLayer::ImageMap.kind() else {
+            panic!("an Image Map is a texture");
+        };
+        layer.source = TextureSource::ImageMap {
+            image: Some(1),
+            settings: Box::new(ImageSettings::default()),
+        };
+        layer.locator = Some(5);
+        // The +U and +V unit points land at u = 1 and v = 1.
+        for (axis, measured) in [0, 1, 2].into_iter().flat_map(|a| [(a, true), (a, false)]) {
+            let settings = TextureLocator {
+                axis,
+                measured,
+                ..TextureLocator::new(Projection::Planar)
+            };
+            let axes = plane_axes(&settings);
+            let frames = [LocatorFrame::unplaced(5, settings)];
+            let ctx = Context {
+                item: 1,
+                ancestors: &[],
+                material: "",
+                part: None,
+                sets: &[],
+                locators: &frames,
+            };
+            let Placement::Coords { image, .. } = Placement::of_picture(&layer, &ctx) else {
+                panic!("Planar is one vector");
+            };
+            for (k, (c, sign)) in axes.into_iter().enumerate() {
+                let mut position = [0.; 3];
+                position[c] = 0.5 * sign;
+                let at = ShadingPoint {
+                    position,
+                    uv: [0.; 2],
+                    normal: [0., 0., 1.],
+                };
+                let got = image.eval_at(&at, &|_, _| [0.; 4]);
+                let want = [[1., 0.5], [0.5, 1.]][k];
+                assert!(
+                    (0..2).all(|i| (got[i] - want[i]).abs() < 1e-12),
+                    "axis {axis} measured {measured}: {got:?}"
+                );
+            }
         }
     }
 

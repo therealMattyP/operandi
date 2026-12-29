@@ -10,7 +10,7 @@ use operandi_physics as op;
 
 use crate::physics_adapter::{SolverSetup, pose, push_body, shape_from_points};
 use crate::physics_items::{BodyRole, ColliderChoice, PhysicsBody};
-use crate::replicator::{self, MAX_REPLICA_ID};
+use crate::replicator;
 use crate::{Item, Result, Scene};
 
 /// At most this many copies of one Instancer become bodies; the rest
@@ -57,10 +57,6 @@ pub(crate) fn add_replicas(
     let mut ids = Vec::with_capacity(made.len().min(MAX_REPLICA_BODIES));
     let mut unusable = 0usize;
     for copy in made.iter().take(MAX_REPLICA_BODIES) {
-        if copy.id > MAX_REPLICA_ID {
-            unusable += 1;
-            continue;
-        }
         let (scale, rotation, position) = copy.world.to_scale_rotation_translation();
         if !scale.is_finite() || scale.min_element() < MIN_SCALE || !rotation.is_finite() {
             unusable += 1;
@@ -91,7 +87,7 @@ pub(crate) fn add_replicas(
             .map(|p| (*p * scale).as_vec3().to_array())
             .collect();
         let (shape, offset) = shape_from_points(body.shape, moves, points, Vec::new())?;
-        let id = replicator::copy_id(item.id, copy.id as usize);
+        let id = replicator::copy_id(item.id, copy.slot as usize);
         push_body(
             id,
             body,
@@ -112,10 +108,11 @@ pub(crate) fn add_replicas(
     }
     if unusable > 0 {
         out.problems.push(format!(
-            "{}: {unusable} copies have no shape or no usable id and aren't simulated",
+            "{}: {unusable} copies have no shape or a scale of 0 and aren't simulated",
             item.name
         ));
     }
+    crate::physics_replica_links::add_links(scene, item, body, &ids, out)?;
     out.replicas.insert(item.id, ids);
     Ok(())
 }

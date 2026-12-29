@@ -7,6 +7,7 @@
 //! first point of a new curve waits in the tool until the second arrives.
 //! Dropping the tool removes a curve with too few points (DRW-Q08).
 use crate::form::Unit;
+use crate::patch_curves::PieceKey;
 use crate::tool_form::{self as tf, ToolFields, ToolForm};
 use crate::*;
 use operandi_core::CurveEdit;
@@ -72,6 +73,9 @@ pub struct PointModes {
     pub tube_current: Option<usize>,
     /// The path tools' Mode (path_tool_panel.rs).
     pub path: crate::path_tool_panel::PathMode,
+    /// The path tools' current point, whose Bank Angle and Weight the
+    /// panel shows; `None`: the last one.
+    pub path_current: Option<usize>,
 }
 impl Default for PointModes {
     fn default() -> Self {
@@ -83,6 +87,7 @@ impl Default for PointModes {
             tube: DrawMode::Add,
             tube_current: None,
             path: Default::default(),
+            path_current: None,
         }
     }
 }
@@ -224,8 +229,10 @@ pub struct DrawTool {
     pub stroke: Vec<DVec3>,
     /// Sketch: the last stroke, rebuilt in place when Type changes.
     pub last_stroke: Option<LastStroke>,
-    /// Draw Patch: boundary curves picked so far (polygon indices).
-    pub picks: Vec<u32>,
+    /// Draw Patch: the first click came, so the curves' squares show.
+    pub patch_zones: bool,
+    /// Draw Patch: curve pieces picked so far.
+    pub picks: Vec<PieceKey>,
     pub patch: PatchOptions,
     /// Draw Patch: the last patch, rebuilt in place when an option changes.
     pub last_patch: Option<LastPatch>,
@@ -233,7 +240,7 @@ pub struct DrawTool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LastPatch {
-    pub picks: Vec<u32>,
+    pub picks: Vec<PieceKey>,
     pub mark: u64,
     pub step_mark: Option<u64>,
 }
@@ -309,7 +316,7 @@ pub struct DrawDrag {
     pub new_point: bool,
 }
 
-const GRAB: f32 = 8.;
+pub(crate) const GRAB: f32 = 8.;
 /// A screen pixel of tolerance absorbs projection roundoff on overlapping grips.
 const GRIP_OVERLAP: f32 = 1.;
 /// Leave room between the anchor square and the displaced handle dot.
@@ -345,6 +352,7 @@ impl DrawTool {
             sketch: Default::default(),
             stroke: Vec::new(),
             last_stroke: None,
+            patch_zones: false,
             picks: Vec::new(),
             patch: Default::default(),
             last_patch: None,
@@ -434,9 +442,7 @@ impl Operandi {
         self.tool_properties_open = true;
         self.status = match kind {
             DrawKind::Sketch => "Sketch · drag in the viewport to draw a stroke".into(),
-            DrawKind::Patch => {
-                "Draw Patch · click the handles of three or four curves that share their ends, in order around, then the first again".into()
-            }
+            DrawKind::Patch => crate::patch_curves::START_HINT.into(),
             _ => format!(
                 "{} · click to add points, drag to move · right-click the first point closes · middle-click deletes · Shift-click starts a new curve",
                 kind.label()
@@ -819,7 +825,7 @@ impl Operandi {
     }
 
     fn plane_hit(&self, pos: Pos2, r: Rect, through: DVec3) -> Option<DVec3> {
-        self.work_point(pos, r, self.actual_plane(), through)
+        self.drawing_point(pos, r, through)
     }
 
     /// A press while a Draw tool is on (`button`: 0 left, 1 right, 2 middle).
@@ -949,7 +955,10 @@ impl Operandi {
         // A new point follows the current one; in a view without
         // perspective it keeps that point's depth (placement_center).
         let from = tool.current.and_then(|c| e.get(c * per + per / 2).copied());
-        let center = self.placement_center(from);
+        let center = match self.facing_normal() {
+            Some(_) => self.workplane_center(),
+            None => self.placement_center(from),
+        };
         // DSN-07: a placed point goes through snapping as a dragged one
         // does; with snapping off it still joins a mesh point under the
         // pointer.
@@ -1020,7 +1029,7 @@ impl Operandi {
         let mut delta = here - d.press;
         if d.constrained {
             if d.axis.is_none() && start.distance(pos) >= 4. {
-                let [a, b] = plane_axes(self.actual_plane());
+                let [a, b] = self.drawing_axes();
                 d.axis = Some(if delta.dot(a).abs() >= delta.dot(b).abs() {
                     a
                 } else {
@@ -1066,7 +1075,16 @@ impl Operandi {
                 if d.constrained && line.is_none() {
                     // Ctrl before the axis is chosen: nothing moves yet.
                     self.snap_marker = None;
-                } else if let Some(snapped) = self.snap_draw_point(wanted, &moving, &[], line, r) {
+                } else if let Some(snapped) = {
+                    // #1919: on a Ctrl line the snap aim still follows the
+                    // pointer; the target found lands on the line (DSN-12).
+                    let aim = if line.is_some() {
+                        from + pulled
+                    } else {
+                        wanted
+                    };
+                    self.snap_draw_point(aim, &moving, &[], line, r)
+                } {
                     if matches!(d.grab, DrawGrab::NewHandles(_)) {
                         pulled = snapped - from;
                     } else {
@@ -1174,6 +1192,16 @@ impl Operandi {
     }
 
     // ------------------------------------------------------------- panel
+
+    /// Whether a press at `at` would take a placed point or handle of the
+    /// curve being drawn or edited.
+    pub(crate) fn draw_point_hit(&self, at: Pos2, r: Rect) -> bool {
+        let Some(tool) = self.draw.as_ref().filter(|t| t.kind.edits_points()) else {
+            return false;
+        };
+        let grips = self.draw_grips(tool.kind, &self.editable(tool), r);
+        Self::draw_hit(&grips, at).is_some()
+    }
 
     // ------------------------------------------------------------- draw
 
@@ -1320,14 +1348,6 @@ impl Operandi {
 // ------------------------------------------------------------- Sketch
 
 impl Operandi {
-    fn plane_normal(&self) -> DVec3 {
-        match self.actual_plane() {
-            0 => DVec3::Y,
-            1 => DVec3::X,
-            _ => DVec3::Z,
-        }
-    }
-
     fn sketch_press(&mut self, pos: Pos2, r: Rect, button: u8) -> Option<input::GestureKind> {
         if button != 0 {
             return Some(input::GestureKind::Blocked);
@@ -1353,8 +1373,14 @@ impl Operandi {
         }))
     }
 
+    /// A stroke point: on the plane, but not rounded (WPT-17d).
+    fn stroke_point(&self, pos: Pos2, r: Rect, through: DVec3) -> Option<DVec3> {
+        self.camera
+            .normal_point(pos, r, self.drawing_normal(), through)
+    }
+
     fn sketch_move(&mut self, d: &DrawDrag, pos: Pos2, r: Rect) {
-        let Some(p) = self.plane_hit(pos, r, d.origin) else {
+        let Some(p) = self.stroke_point(pos, r, d.origin) else {
             return;
         };
         if let Some(t) = self.draw.as_mut()
@@ -1368,8 +1394,8 @@ impl Operandi {
     /// Spacing in world units: Precision pixels at the stroke's start
     /// (SKT-Q01 choice).
     fn sketch_spacing(&self, start: Pos2, r: Rect, precision: f64, through: DVec3) -> f64 {
-        let a = self.plane_hit(start, r, through);
-        let b = self.plane_hit(start + vec2(precision as f32, 0.), r, through);
+        let a = self.stroke_point(start, r, through);
+        let b = self.stroke_point(start + vec2(precision as f32, 0.), r, through);
         match (a, b) {
             (Some(a), Some(b)) if (b - a).length() > 1e-12 => (b - a).length(),
             _ => 0.1,
@@ -1392,7 +1418,7 @@ impl Operandi {
             self.status = "Sketch: drag further to draw a stroke".into();
             return;
         }
-        let normal = self.plane_normal();
+        let normal = self.drawing_normal();
         self.add_sketch(samples, spacing, normal, &tool.sketch);
     }
 
@@ -1468,383 +1494,8 @@ impl Operandi {
             }
             return;
         }
-        self.draw_patch_handles(tool, painter, r);
+        self.draw_patch_squares(tool, painter, r);
     }
-}
-
-// --------------------------------------------------------- Draw Patch
-
-/// Ends closer than this count as shared (PCH choice, kept for G7 PC-2: the
-/// reference needs merged points; Operandi's drawn curves have their own).
-const END_TOLERANCE: f64 = 1e-4;
-
-/// One open curve of the active mesh that Draw Patch can pick.
-#[derive(Clone)]
-struct PatchCurve {
-    face: u32,
-    /// Sampled world points, first to last.
-    samples: Vec<DVec3>,
-    /// The handle at the curve's middle (PC-2).
-    handle: DVec3,
-    /// The mesh points at the curve's two ends (local indices).
-    ends: [u32; 2],
-}
-
-impl Operandi {
-    /// Open line elements of the active mesh.
-    fn patch_candidates(&self) -> Vec<PatchCurve> {
-        let Some(item) = self.editor.scene.active().filter(|i| i.is_mesh()) else {
-            return Vec::new();
-        };
-        let m = &item.mesh;
-        (0..m.faces.len())
-            .filter_map(|f| match m.attributes.representations.get(f) {
-                Some(operandi_core::PolygonRepresentation::Polyline {
-                    closed: false,
-                    curve,
-                }) => {
-                    let ids = &m.faces[f].vertices;
-                    let control: Vec<DVec3> = ids
-                        .iter()
-                        .map(|&v| {
-                            self.editor
-                                .scene
-                                .world_point(item.id, m.vertices[v as usize])
-                        })
-                        .collect();
-                    let samples = curves::sample(&control, *curve, false, curves::FREEZE_STEPS);
-                    if samples.len() < 2 {
-                        return None;
-                    }
-                    let middle = operandi_core::patch::by_length(&samples, 3)[1];
-                    // The mesh point sitting at each end of the sampled curve.
-                    let at = |p: DVec3| -> u32 {
-                        let k = (0..control.len())
-                            .min_by(|&a, &b| {
-                                (control[a] - p)
-                                    .length()
-                                    .total_cmp(&(control[b] - p).length())
-                            })
-                            .unwrap_or(0);
-                        ids[k]
-                    };
-                    let ends = [at(samples[0]), at(*samples.last().unwrap())];
-                    Some(PatchCurve {
-                        face: f as u32,
-                        samples,
-                        handle: middle,
-                        ends,
-                    })
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn patch_press(&mut self, pos: Pos2, r: Rect, button: u8) -> Option<input::GestureKind> {
-        if button != 0 {
-            return Some(input::GestureKind::Blocked);
-        }
-        let candidates = self.patch_candidates();
-        let hit = candidates
-            .iter()
-            .filter_map(|c| {
-                let (q, _) = self.camera.project(c.handle, r)?;
-                (q.distance(pos) <= GRAB * 1.5).then_some((c.face, q.distance(pos)))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(f, _)| f);
-        let Some(face) = hit else {
-            self.status = "Draw Patch: click a curve's middle handle".into();
-            return Some(input::GestureKind::Blocked);
-        };
-        let tool = self.draw.clone()?;
-        match pick_patch_curve(&candidates, &tool.picks, face) {
-            Ok(PatchPick::Picked(picks)) => {
-                let closable =
-                    picks.len() >= 3 && touches(&candidates, picks[picks.len() - 1], picks[0]);
-                self.status = if closable {
-                    format!(
-                        "Draw Patch: {} curves picked · click the first curve again to close the loop",
-                        picks.len()
-                    )
-                } else {
-                    format!("Draw Patch: {} curves picked", picks.len())
-                };
-                if let Some(t) = self.draw.as_mut() {
-                    t.picks = picks;
-                    t.last_patch = None;
-                }
-            }
-            Ok(PatchPick::Close) => {
-                let picks = tool.picks.clone();
-                if self.add_patch(&candidates, &picks, &tool.patch)
-                    && let Some(t) = self.draw.as_mut()
-                {
-                    t.picks.clear();
-                    t.last_patch = Some(LastPatch {
-                        picks,
-                        mark: self.editor.history_mark(),
-                        step_mark: self.editor.history.undo.last().map(|s| s.mark),
-                    });
-                }
-            }
-            Err(why) => self.status = format!("Draw Patch: {why}"),
-        }
-        Some(input::GestureKind::Blocked)
-    }
-
-    /// Builds the patch on the picked loop as one undo step (PC-5).
-    fn add_patch(&mut self, candidates: &[PatchCurve], picks: &[u32], o: &PatchOptions) -> bool {
-        let Some(item) = self.editor.scene.active().map(|i| i.id) else {
-            return false;
-        };
-        let find = |f: u32| candidates.iter().find(|c| c.face == f);
-        let n = picks.len();
-        // Orient each curve to run on from the end of the one before.
-        let mut chain: Vec<Vec<DVec3>> = Vec::new();
-        let mut starts: Vec<u32> = Vec::new();
-        let mut finishes: Vec<u32> = Vec::new();
-        for (k, &f) in picks.iter().enumerate() {
-            let Some(c) = find(f) else {
-                self.status = "Draw Patch: a picked curve no longer exists".into();
-                return false;
-            };
-            let mut s = c.samples.clone();
-            let (mut start, mut finish) = (c.ends[0], c.ends[1]);
-            let reverse = if k == 0 {
-                let next = find(picks[1])
-                    .map(|c| c.samples.clone())
-                    .unwrap_or_default();
-                let next_ends = [next[0], *next.last().unwrap()];
-                !next_ends
-                    .iter()
-                    .any(|q| (*s.last().unwrap() - *q).length() <= END_TOLERANCE)
-            } else {
-                chain.last().is_some_and(|prev: &Vec<DVec3>| {
-                    (s[0] - *prev.last().unwrap()).length() > END_TOLERANCE
-                })
-            };
-            if reverse {
-                s.reverse();
-                (start, finish) = (finish, start);
-            }
-            chain.push(s);
-            starts.push(start);
-            finishes.push(finish);
-        }
-        let boundary: Vec<&[DVec3]> = chain.iter().map(|c| c.as_slice()).collect();
-        let mut grid = match operandi_core::patch::coons_patch(
-            &boundary,
-            o.parallel,
-            o.perpendicular,
-            o.type2,
-            o.type1,
-            o.make_uvs,
-        ) {
-            Ok(g) => g,
-            Err(e) => {
-                self.status = e;
-                return false;
-            }
-        };
-        // PCH-05 / PC-8 choice: face the viewer; Flip reverses.
-        let mesh = &mut grid.mesh;
-        let toward_viewer = self.camera.basis().0 - mesh.vertices[0];
-        let facing = mesh.normal(0).dot(toward_viewer) >= 0.;
-        if !o.freeze {
-            return self.add_live_patch(item, &chain, &starts, &finishes, facing == o.flip);
-        }
-        if facing == o.flip {
-            for f in &mut mesh.faces {
-                f.vertices.reverse();
-                if let Some(uv) = &mut f.uv {
-                    uv.reverse();
-                }
-            }
-        }
-        // PC-5: the corners are the curves' own points.
-        let weld: Vec<(u32, u32)> = grid.corners.iter().copied().zip(starts).collect();
-        debug_assert_eq!(weld.len(), n);
-        self.run_ok(Command::AddGeometry(Box::new(operandi_core::AddGeometry {
-            item: Some(item),
-            mesh: grid.mesh,
-            label: "Draw Patch".into(),
-            weld,
-            join: Vec::new(),
-        })))
-    }
-
-    /// PC-7 Freeze off: one live patch polygon on the loop's corners, which
-    /// are the curves' own points; each corner's two curve ends are joined
-    /// into one point so moving it moves both curves. `reverse` turns the
-    /// patch round (facing), keeping the first curve as its first side.
-    fn add_live_patch(
-        &mut self,
-        item: u64,
-        chain: &[Vec<DVec3>],
-        starts: &[u32],
-        finishes: &[u32],
-        reverse: bool,
-    ) -> bool {
-        let n = chain.len();
-        let order: Vec<usize> = match (reverse, n) {
-            (false, _) => (0..n).collect(),
-            (true, 3) => vec![1, 0, 2],
-            (true, _) => vec![1, 0, 3, 2],
-        };
-        let mut mesh = operandi_core::Mesh {
-            vertices: order.iter().map(|&k| chain[k][0]).collect(),
-            ..Default::default()
-        };
-        mesh.faces.push(operandi_core::Face {
-            vertices: (0..n as u32).collect(),
-            uv: None,
-            material: String::new(),
-            smooth: false,
-            part: None,
-            material_label: None,
-        });
-        mesh.attributes.representations = vec![operandi_core::PolygonRepresentation::Patch];
-        let weld = order
-            .iter()
-            .enumerate()
-            .map(|(new, &k)| (new as u32, starts[k]))
-            .collect();
-        let join = (0..n)
-            .map(|k| (finishes[k], starts[(k + 1) % n]))
-            .filter(|(a, b)| a != b)
-            .collect();
-        self.run_ok(Command::AddGeometry(Box::new(operandi_core::AddGeometry {
-            item: Some(item),
-            mesh,
-            label: "Draw Patch".into(),
-            weld,
-            join,
-        })))
-    }
-
-    /// Changing an option rebuilds the last patch in place while nothing
-    /// else has been done since: the live preview of PC-7 with Freeze on.
-    fn rebuild_patch(&mut self) {
-        let Some(tool) = self.draw.clone() else {
-            return;
-        };
-        let Some(last) = tool.last_patch.clone() else {
-            return;
-        };
-        if self.editor.recorded_since(last.mark)
-            || self
-                .editor
-                .history
-                .undo
-                .last()
-                .is_none_or(|s| Some(s.mark) != last.step_mark || s.label != "Draw Patch")
-        {
-            if let Some(t) = self.draw.as_mut() {
-                t.last_patch = None;
-            }
-            return;
-        }
-        self.run(Command::Undo);
-        self.editor.history.redo.clear();
-        let candidates = self.patch_candidates();
-        let ok = self.add_patch(&candidates, &last.picks, &tool.patch);
-        if let Some(t) = self.draw.as_mut() {
-            t.last_patch = ok.then_some(LastPatch {
-                picks: last.picks,
-                mark: self.editor.history_mark(),
-                step_mark: self.editor.history.undo.last().map(|s| s.mark),
-            });
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn rebuild_patch_for_test(&mut self) {
-        self.rebuild_patch();
-    }
-
-    fn draw_patch_handles(&self, tool: &DrawTool, painter: &egui::Painter, r: Rect) {
-        let accent = theme::viewport::handle_active();
-        for c in self.patch_candidates() {
-            let picked = tool.picks.contains(&c.face);
-            let latest = tool.picks.last() == Some(&c.face);
-            if picked {
-                let line: Vec<Pos2> = c
-                    .samples
-                    .iter()
-                    .filter_map(|p| self.camera.project(*p, r).map(|(q, _)| q))
-                    .collect();
-                painter.add(egui::Shape::line(line, Stroke::new(3f32, accent)));
-            }
-            if let Some((q, _)) = self.camera.project(c.handle, r) {
-                // PC-2: picked handles are filled, the latest pick larger.
-                painter.circle(
-                    q,
-                    if latest { 7.5 } else { 5. },
-                    if picked { accent } else { Color32::TRANSPARENT },
-                    Stroke::new(1.5f32, accent),
-                );
-            }
-        }
-    }
-}
-
-/// What a click on a curve's handle does (PC-2).
-#[derive(Debug, PartialEq)]
-enum PatchPick {
-    /// The curve joins the loop: the picks so far.
-    Picked(Vec<u32>),
-    /// The first curve again, closing a loop of three or four: build.
-    Close,
-}
-
-fn touches(candidates: &[PatchCurve], a: u32, b: u32) -> bool {
-    let ends = |f: u32| {
-        candidates
-            .iter()
-            .find(|c| c.face == f)
-            .map(|c| [c.samples[0], *c.samples.last().unwrap()])
-    };
-    match (ends(a), ends(b)) {
-        (Some(x), Some(y)) => x
-            .iter()
-            .any(|p| y.iter().any(|q| (*p - *q).length() <= END_TOLERANCE)),
-        _ => false,
-    }
-}
-
-fn pick_patch_curve(
-    candidates: &[PatchCurve],
-    picks: &[u32],
-    face: u32,
-) -> std::result::Result<PatchPick, &'static str> {
-    if picks.first() == Some(&face) {
-        if picks.len() < 3 {
-            return Err("a loop needs three or four curves; pick the next one");
-        }
-        if !touches(candidates, picks[picks.len() - 1], face) {
-            return Err("the last curve doesn't meet the first; pick the next one");
-        }
-        return Ok(PatchPick::Close);
-    }
-    if picks.contains(&face) {
-        return Err("that curve is already picked");
-    }
-    if picks.len() >= 4 {
-        return Err("click the first curve again to close the loop");
-    }
-    if let Some(&last) = picks.last()
-        && !touches(candidates, last, face)
-    {
-        return Err("pick the next curve that shares an end with the last one");
-    }
-    if picks.len() == 3 && !touches(candidates, face, picks[0]) {
-        return Err("the fourth curve has to close the loop back to the first");
-    }
-    let mut out = picks.to_vec();
-    out.push(face);
-    Ok(PatchPick::Picked(out))
 }
 
 /// The draw tools' Tool Properties (Curve, B-Spline, Bezier, Sketch and
@@ -1855,7 +1506,7 @@ pub(crate) struct DrawFields;
 #[derive(Clone, PartialEq)]
 pub(crate) struct DrawP {
     tool: DrawTool,
-    points: Vec<DVec3>,
+    pub(crate) points: Vec<DVec3>,
 }
 
 impl ToolFields for DrawFields {
@@ -1864,7 +1515,7 @@ impl ToolFields for DrawFields {
     fn params(app: &Operandi) -> Option<DrawP> {
         let tool = app.draw.clone()?;
         let points = if tool.kind.edits_points() {
-            app.editable(&tool)
+            app.panel_points(&app.editable(&tool))
         } else {
             Vec::new()
         };
@@ -1903,8 +1554,10 @@ impl ToolFields for DrawFields {
             return Ok(());
         }
         let label = tool.kind.label();
-        if d.points != app.editable(&tool) {
-            app.commit_curve(d.points.clone(), &format!("Move {label} Point"));
+        let world = app.editable(&tool);
+        if d.points != app.panel_points(&world) {
+            let points = app.world_points(&d.points, &world);
+            app.commit_curve(points, &format!("Move {label} Point"));
         }
         let Some(now) = app.draw.clone() else {
             return Ok(());
@@ -1962,7 +1615,8 @@ fn curve_form(d: &DrawP, f: &mut ToolForm<DrawP>) {
     );
     let per = if tool.kind == DrawKind::Bezier { 3 } else { 1 };
     let count = d.points.len() / per;
-    // PC-01: typing a count adds points at the origin or removes them from
+    // PC-01: typing a count adds points at the origin (the work
+    // plane's centre once it is fixed, WPT-17) or removes them from
     // the end (provisional); the point fields then edit each in turn.
     f.field(
         tf::count(

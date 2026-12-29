@@ -255,6 +255,9 @@ pub fn table() -> &'static [(Tool, Row)] {
 
 /// `tool`'s row, if the table has one.
 pub fn row(tool: Tool) -> Option<&'static Row> {
+    if let Tool::Kit(tool) = tool {
+        return tool.info().haul.as_ref();
+    }
     table().iter().find(|(t, _)| *t == tool).map(|(_, r)| r)
 }
 

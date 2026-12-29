@@ -20,7 +20,6 @@ impl Operandi {
         match tool {
             Tool::Mirror => {
                 f.section("Mirror Generator", false, mirror_rows(p));
-                f.section("Mirror Generator Snap", false, mirror_snap_rows());
                 f.section(
                     "Clone Effector",
                     false,
@@ -273,21 +272,6 @@ fn mirror_rows(p: &Parameters) -> Vec<tf::Item<Parameters>> {
         |p, a, v| p.duplicate.mirror.up[a] = v,
         free,
         why,
-    );
-    to_items(f)
-}
-
-/// Mirror Generator Snap (spec v1.5: its own section).
-fn mirror_snap_rows() -> Vec<tf::Item<Parameters>> {
-    let mut f = Form::new();
-    f.field(
-        check(
-            "mirror_snap_axis",
-            "Snap to World Axis",
-            |p| p.duplicate.mirror.snap_world_axis,
-            |p, on| p.duplicate.mirror.snap_world_axis = on,
-        )
-        .tip("With snapping on (X), the centre grip snaps the plane through the fixed work plane's centre or the world origin"),
     );
     to_items(f)
 }

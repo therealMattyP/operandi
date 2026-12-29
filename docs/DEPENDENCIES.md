@@ -56,6 +56,12 @@ XInput2 raw events. No new crate. The Windows and Linux pen support follows
 the approach of TextureCraft's pen input (github.com/storytold/texturecraft,
 MIT OR Apache-2.0); no code was copied.
 
+Mesh checks for agents (2026-12-19, `geometry/mesh_report.rs`,
+`geometry/near_miss.rs`, the MCP tool `mesh_check`) follow the approach of
+Bob's per-part checks and its warning for parts that almost touch (Bob,
+github.com/bndrwe/bob, MIT, Copyright (c) 2026 Andrew); no code was copied.
+No new crate.
+
 Keypad keys on Linux and Windows (2026-11-07): egui-winit 0.33.3 (MIT OR
 Apache-2.0, Emil Ernerfeldt and the egui contributors) is vendored in
 `vendor/egui-winit` with a small patch (`operandi.patch`, explained in
@@ -106,7 +112,10 @@ Cryptomatte manifests. No new crate.
 The Windows allocator (2026-12-05, branch windows-allocator) makes
 operandi-app depend on mimalloc 0.1.52 with libmimalloc-sys 0.1.49 (both
 MIT; Microsoft's mimalloc, built from the source the crate carries), on
-Windows only, default features off.
+Windows only, default features off. Since 2026-12-19 (branch windows-mimalloc-3-7)
+libmimalloc-sys is our copy in `vendor/libmimalloc-sys` (MIT), with
+mimalloc 3.7.2's source (MIT) in place of the 3.3.2 it ships, for a
+Windows thread start-up crash; see its OPERANDI-PATCH.md. No new crate.
 
 Mapped reads of big scene files (2026-12-06, branch read-mapped) make
 operandi-files depend directly on memmap2 0.9.12 (MIT OR Apache-2.0),
@@ -209,6 +218,7 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | atspi-connection | 0.9.0 | Apache-2.0 OR MIT | [source](https://github.com/odilia-app/atspi/) |
 | atspi-proxies | 0.9.0 | Apache-2.0 OR MIT | [source](https://github.com/odilia-app/atspi) |
 | autocfg | 1.5.1 | Apache-2.0 OR MIT | [source](https://github.com/cuviper/autocfg) |
+| bevy_mikktspace | 1.0.0 | Zlib AND (MIT OR Apache-2.0) | [source](https://github.com/bevyengine/bevy_mikktspace) |
 | bit-set | 0.8.0 | Apache-2.0 OR MIT | [source](https://github.com/contain-rs/bit-set) |
 | bit-vec | 0.8.0 | Apache-2.0 OR MIT | [source](https://github.com/contain-rs/bit-vec) |
 | bit_field | 0.10.3 | Apache-2.0 OR MIT | [source](https://github.com/phil-opp/rust-bit-field) |
@@ -241,10 +251,13 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | core-graphics-types | 0.1.3 | MIT OR Apache-2.0 | [source](https://github.com/servo/core-foundation-rs) |
 | core-graphics-types | 0.2.0 | MIT OR Apache-2.0 | [source](https://github.com/servo/core-foundation-rs) |
 | core_maths | 0.1.1 | MIT | [source](https://github.com/robertbastian/core_maths) |
+| coreaudio-rs | 0.14.2 | MIT OR Apache-2.0 | [source](https://github.com/RustAudio/coreaudio-rs) |
+| cpal | 0.18.2 | Apache-2.0 | [source](https://github.com/RustAudio/cpal) |
 | crc32fast | 1.5.3 | MIT OR Apache-2.0 | [source](https://github.com/srijs/rust-crc32fast) |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | [source](https://github.com/crossbeam-rs/crossbeam) |
 | crunchy | 0.2.4 | MIT | [source](https://github.com/eira-fransham/crunchy) |
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | [source](https://github.com/rust-windowing/cursor-icon) |
+| dasp_sample | 0.11.0 | MIT OR Apache-2.0 | [source](https://github.com/rustaudio/sample) |
 | dispatch | 0.2.0 | MIT | [source](http://github.com/SSheldon/rust-dispatch) |
 | dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT | [source](https://github.com/madsmtm/objc2) |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 | [source](https://github.com/yaahc/displaydoc) |
@@ -316,6 +329,7 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | hex | 0.4.3 | MIT OR Apache-2.0 | [source](https://github.com/KokaKiwi/rust-hex) |
 | hexf-parse | 0.2.1 | CC0-1.0 | [source](https://github.com/lifthrasiir/hexf) |
 | hidapi | 2.6.7 | MIT | [source](https://github.com/ruabmbua/hidapi-rs) |
+| hound | 3.5.1 | Apache-2.0 | [source](https://github.com/ruuda/hound) |
 | icu_collections | 2.3.0 | Unicode-3.0 | [source](https://github.com/unicode-org/icu4x) |
 | icu_locale_core | 2.3.0 | Unicode-3.0 | [source](https://github.com/unicode-org/icu4x) |
 | icu_normalizer | 2.3.0 | Unicode-3.0 | [source](https://github.com/unicode-org/icu4x) |
@@ -350,6 +364,7 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | litrs | 1.0.1 | MIT OR Apache-2.0 | [source](https://github.com/LukasKalbertodt/litrs) |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | [source](https://github.com/Amanieu/parking_lot) |
 | log | 0.4.34 | MIT OR Apache-2.0 | [source](https://github.com/rust-lang/log) |
+| mach2 | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | [source](https://github.com/JohnTitor/mach2) |
 | malloc_buf | 0.0.6 | MIT | [source](https://github.com/SSheldon/malloc_buf) |
 | md5 | 0.8.1 | Apache-2.0 OR MIT | [source](https://github.com/stainless-steel/md5) |
 | memchr | 2.8.3 | Unlicense OR MIT | [source](https://github.com/BurntSushi/memchr) |
@@ -375,8 +390,11 @@ compatibility warning; the current build passes. Milestone 1 had no authored uns
 | objc2 | 0.6.5 | MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-app-kit | 0.2.2 | MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-app-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | [source](https://github.com/madsmtm/objc2) |
+| objc2-audio-toolbox | 0.3.2 | Zlib OR Apache-2.0 OR MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-cloud-kit | 0.2.2 | MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-contacts | 0.2.2 | MIT | [source](https://github.com/madsmtm/objc2) |
+| objc2-core-audio | 0.3.2 | Zlib OR Apache-2.0 OR MIT | [source](https://github.com/madsmtm/objc2) |
+| objc2-core-audio-types | 0.3.2 | Zlib OR Apache-2.0 OR MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-core-data | 0.2.2 | MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | [source](https://github.com/madsmtm/objc2) |
 | objc2-core-graphics | 0.3.2 | Zlib OR Apache-2.0 OR MIT | [source](https://github.com/madsmtm/objc2) |
@@ -641,6 +659,9 @@ Only bundled admitted SVG paths/gradients are rendered; no fonts, external
 images, runtime network loading or system-font scanning is needed. This keeps
 editable SVG artwork intact and avoids a bespoke, incomplete SVG interpreter.
 
+Icon Studio also uses tiny-skia 0.12.0 (BSD-3-Clause, listed below) directly
+to rasterize main edges over its Cycles renders.
+
 ## SVG import — 2026-12-01
 
 Core's SVG import (`interchange/svg_read.rs`, issue #267) reads files with
@@ -763,6 +784,20 @@ Exact versions are in Cargo.lock.
 FBX, Alembic and PLY (2026-11-11, branch fbx-abc-ply). Licences checked
 upstream that day; all are permissive and compatible with GPL v3.
 
+- The timeline's sound (`anim/timeline_audio.rs`): `hound` 3.5.1
+  (Apache-2.0, Ruud van Asseldonk; github.com/ruuda/hound), to read WAV
+  files. No dependencies of its own. License text:
+  `docs/licenses/hound-3.5.1`.
+- Playing it (`operandi-app` `anim/sound/`): on macOS and Windows `cpal`
+  0.18.2 (Apache-2.0, the CPAL contributors; github.com/RustAudio/cpal)
+  without its optional features, for the system's default sound output. New
+  with it on macOS: `coreaudio-rs`, `dasp_sample`, `mach2` and three `objc2`
+  system bindings; on Windows only `dasp_sample`. Cargo.lock also lists
+  `alsa`, `alsa-sys`, `num-derive` and `objc2-avf-audio`, which only other
+  systems' builds of cpal use; Operandi never builds them. On Linux the
+  system's own ALSA library (LGPL-2.1-or-later) is loaded when a sound first
+  plays, through libloading 0.8.9, already in the tree; it isn't bundled, and
+  Operandi builds and starts without it.
 - FBX import: `ufbx` 0.11.5 (MIT OR Unlicense, Samuli Raivio;
   github.com/ufbx/ufbx and github.com/ufbx/ufbx-rust). The crate bundles
   ufbx.c and compiles it with `cc`, already in the tree. ufbx only reads,
@@ -866,7 +901,7 @@ at commit `3eb35f85996baa6c1b2e19bf297b22745c85e321` (2026-10-26, 5.3.0
 alpha), pinned in `scripts/build-cycles.sh`, with Operandi's changes in
 `crates/operandi-cycles/cycles/patches/` (each file says what it changes
 and why; Apache-2.0 §4(b): changed files carry an "Operandi:" comment).
-These include caustics-only lights and the viewport memory reservation after GPU kernels load.
+These include caustics-only lights, the viewport memory reservation after GPU kernels load, and Metal kernels shared safely between renders.
 `crates/operandi-cycles`
 links it only when built with `--features cycles`; default builds contain
 none of it. Its licence, contributor list and the licences of the parts
@@ -903,7 +938,10 @@ textures; the Perlin part is BSD-3-Clause, from Open Shading Language via
 Cycles' `noise.h`), `shader_func.rs` (Math, Vector Math, colour blends,
 Map Range, Mapping, Fresnel...) and their WGSL twin `shader_func.wgsl`,
 and `cycles_voronoi.rs`/`.wgsl` (the Voronoi texture, MIT after Inigo
-Quilez, plus Apache-2.0 hashes).
+Quilez, plus Apache-2.0 hashes). `materialx/from_cycles/textures.rs` writes
+the Brick texture's sums (`brick.h`, Apache-2.0) as MaterialX nodes, and
+the test evaluator `materialx/graph_eval.rs` follows MaterialX 1.39.4's
+own noise and `rotate3d` shader code (Apache-2.0).
 Apache-2.0, BSD-3-Clause and MIT are compatible with GPL v3; each file carries
 the SPDX notices, and `docs/licenses/cycles/README.md` lists what came
 from where. No new crate.
@@ -952,15 +990,20 @@ dev-dependency of operandi-cycles for its example renderer.
 | fmt | 12.1.0 | MIT | inside OpenImageIO | [source](https://github.com/fmtlib/fmt) |
 | robin-map | 1.3.0 | MIT | inside OpenImageIO | [source](https://github.com/Tessil/robin-map) |
 | libdeflate | 1.18 | MIT | inside OpenImageIO, OpenEXRCore | [source](https://github.com/ebiggers/libdeflate) |
-| zlib | 1.3.1 | Zlib | inside OpenImageIO, OpenColorIO | [source](https://zlib.net) |
+| zlib | 1.3.1 | Zlib | inside OpenImageIO, OpenColorIO, libopenvdb | [source](https://zlib.net) |
 | zstd | 1.5.7 | BSD-3-Clause | inside OpenImageIO, OpenColorIO, liboperandi_cycles | [source](https://github.com/facebook/zstd) |
 | yaml-cpp | 0.8.0 | MIT | inside OpenColorIO | [source](https://github.com/jbeder/yaml-cpp) |
 | Expat | 2.7.5 | MIT | inside OpenColorIO | [source](https://github.com/libexpat/libexpat) |
 | minizip-ng | 4.2.2 | Zlib | inside OpenColorIO | [source](https://github.com/zlib-ng/minizip-ng) |
 | pystring | 1.1.3 | BSD-3-Clause | inside OpenColorIO | [source](https://github.com/imageworks/pystring) |
+| OpenVDB (with NanoVDB) | 13.0.0 | Apache-2.0 | libopenvdb (the same file the USD build ships); NanoVDB's headers inside liboperandi_cycles and Cycles' kernels | [source](https://github.com/AcademySoftwareFoundation/openvdb) |
+| c-blosc | 1.21.1 | BSD-3-Clause (with FastLZ and Bitshuffle, MIT; its LZ4, BSD-2-Clause) | inside libopenvdb | [source](https://github.com/Blosc/c-blosc) |
 
 Versions come from the pack's `deps.md`; "inside" entries were confirmed by
-the version strings in the built libraries (2026-11-05). OpenImageIO's own
+the version strings in the built libraries (2026-11-05). OpenVDB was added
+for smoke, fire and VDB Volumes in renders (physics stage 7, 2026-12-22);
+its version, and those of the c-blosc and zlib built into it, were checked
+on the first Mac build (2026-12-24). OpenImageIO's own
 list of code it borrows is in `docs/licenses/native/openimageio-3.1.16.0/THIRD-PARTY.md`.
 Re-check this table whenever `build-cycles.sh` changes its pinned commit.
 
@@ -977,10 +1020,13 @@ TOST-1.0 is compatible with Operandi's GPL-3.0-or-later as Apache-2.0 is
 (checked upstream at the v26.08 tag, 2026-11-11; text in
 `docs/licenses/native/openusd-26.08/`, which also lists the code OpenUSD
 bundles, with Pixar's `NOTICE.txt` beside it). Both travel in every app
-bundle's `Contents/Resources/licenses/native/openusd-26.08/`; Operandi uses
-no Pixar or OpenUSD branding. `crates/operandi-usd` links it only with
-`--features usd`, which macOS QA builds turn on by default since USD import
-(2026-11-18); plain `cargo` builds contain none of it.
+bundle's `Contents/Resources/licenses/native/openusd-26.08/` (the Linux
+AppImage's `usr/share/licenses/operandi/native/openusd-26.08/`, the Windows
+zip's `licenses/native/openusd-26.08/`); Operandi uses no Pixar or OpenUSD
+branding. `crates/operandi-usd` links it only with `--features usd`, which
+macOS QA builds turn on by default since USD import (2026-11-18) and Linux
+and Windows release builds since 2026-12-19; plain `cargo` builds contain
+none of it.
 
 The bridge also ships two resource-only OpenUSD plugins from the same
 pack, `usdShaders` (the UsdPreviewSurface shader definitions) and
@@ -1016,7 +1062,7 @@ Imath, OpenEXR, OpenImageIO, OpenColorIO, OpenJPH) are the same files.
 | OpenUSD | 26.08 | TOST-1.0 | libusd_ms | [source](https://github.com/PixarAnimationStudios/OpenUSD) |
 | OpenSubdiv | 3.7.0 | TOST-1.0 | libosdCPU, libosdGPU | [source](https://github.com/PixarAnimationStudios/OpenSubdiv) |
 | MaterialX | 1.39.4 | Apache-2.0 | libMaterialX* | [source](https://github.com/AcademySoftwareFoundation/MaterialX) |
-| OpenVDB | 13.0.0 | Apache-2.0 | libopenvdb | [source](https://github.com/AcademySoftwareFoundation/openvdb) |
+| OpenVDB | 13.0.0 | Apache-2.0 | libopenvdb (with c-blosc and zlib, listed under Cycles) | [source](https://github.com/AcademySoftwareFoundation/openvdb) |
 | CPython | 3.13.13 | PSF-2.0 | inside liboperandi_usd (symbols only) | [source](https://github.com/python/cpython) |
 
 ## Hydra renderer kit (2026-11-29, `kits/hydra`)
@@ -1132,7 +1178,7 @@ which the app bundles copy to `Resources/licenses`).
 
 | Source | Version | Licence | Files |
 |---|---|---|---|
-| MaterialX standard library | 1.39.4 | Apache-2.0 | `standard_surface.mtlx`, `gltf_pbr.mtlx`, `usd_preview_surface.mtlx`, `standard_surface_to_open_pbr.mtlx`; `stdlib_defs.mtlx` (2026-11-20: standard nodedef names for USD networks, and tests' check of the tree library), `stdlib_ng.mtlx` (2026-11-20: MaterialX's nodegraph implementations, so imported materials using those nodes render) |
+| MaterialX standard library | 1.39.4 | Apache-2.0 | `standard_surface.mtlx`, `gltf_pbr.mtlx`, `usd_preview_surface.mtlx`, `standard_surface_to_open_pbr.mtlx`; `stdlib_defs.mtlx` (2026-11-20: standard nodedef names for USD networks, and tests' check of the tree library), `stdlib_ng.mtlx` (2026-11-20: MaterialX's nodegraph implementations, so imported materials using those nodes render), `nprlib_defs.mtlx` (2026-12-27: the `viewdirection` node of Fresnel and Layer Weight) |
 | MaterialX example materials | 1.39.4 | Apache-2.0 | `fixtures/materialx-examples/` (test fixtures only, the `.mtlx` files of `resources/Materials/Examples`, unmodified) |
 | OpenPBR Surface reference | 1.1.2 (commit 51b14a8a) | Apache-2.0 | `open_pbr_surface.mtlx` |
 | roxmltree (crate) | 0.21.1 | MIT OR Apache-2.0 | XML reading (already in the tree through the app; now also a core dependency) |
@@ -1397,7 +1443,8 @@ its source and keeps its notice.
 - Auto Part by Distance (`polygons/auto_part.rs`): AutoPartByDistance at
   b99d7e4, MPL-2.0.
 - Random falloff (`deformers/falloff_random.rs`): RandomFalloff at 25cc815,
-  MPL-2.0.
+  MPL-2.0. The example kit `examples/kits/random_falloff` is the same port
+  in Python, also MPL-2.0.
 - Heat Weight (`deformers/heat_weight.rs`) and the Geodesic Weight Advanced
   Solver (`geometry/heat_geodesic.rs`): only the idea of the heat_weight kit
   (weights from geodesic distance); the solver is written from the paper
@@ -1525,6 +1572,23 @@ Operandi's own `run(mesh, channels)` API. The MCP tools (`pymeshop_*`,
 MIT text is in `LICENSES/MIT-pyMop.txt` and at the top of
 `meshop_runtime.py`. No new crate.
 
+## Python Mesh Op presets and particles from pyMop (2026-12-24, `operandi-core/src/meshops/python_presets/`)
+
+Eight shipped presets are rewritten from pyMop's presets of the same
+names (`py_nodes/py_mop_presets` and `py_nodes/py_mop/presets` in
+https://github.com/Pixel-Fondue/modini; Copyright (c) 2020 ShawnFrueh;
+MIT): Detriangulate, Gradient Channel, Icosahedron, Particle to Vert,
+Plexus, Recaman's Sequence, ReOrient Mesh and Spin Edge. Each keeps the
+original's idea and, where it has one, its algorithm (Icosahedron's
+golden rectangles, Plexus's shuffled nearest links, Recaman's
+half-circles, Spin Edge's rotated outline), written for Operandi's
+`run(mesh, channels)` API; none of the Modo mesh API, storage objects or
+visitors is used. The particles a script reads (`particles`, also
+`particle_list`, `operandi-core/src/meshops/meshop_python_particles.rs`
+and `Particles` in `operandi-python/src/meshop_runtime.py`) follow the
+idea of pyMop's `particle_list`, with Operandi's own data. The MIT text
+is in `LICENSES/MIT-pyMop.txt`. No new crate.
+
 ## Convert to Instancer from h3d_propagate_tools (2026-11-30, `operandi-core/src/duplication/best_fit.rs`)
 
 `best_fit.rs` (the best-fit rigid transform with one uniform scale, the
@@ -1550,7 +1614,8 @@ feature after the feature freeze.
 - **parry3d 0.31.1** (Apache-2.0): Rapier's collision library; used directly
   from stage 1 (convex hulls and decomposition).
 - **postcard 1.2.0** (MIT OR Apache-2.0): the binary form of a solver
-  checkpoint.
+  checkpoint, and of a worker kit's calls into Operandi
+  (`operandi-python/src/kit_wire.rs`).
 - **zstd 0.13.6**, zstd-safe 7.4.2 (BSD-3-Clause), zstd-sys 2.2.0+zstd.1.6.0
   (BSD-3-Clause AND BSD-2-Clause; builds the zstd C library with `cc`,
   already in the tree): `.opsim` chunk compression.
@@ -1598,6 +1663,20 @@ from its `joint.cpp` and `spring.cpp`; hinge and slider rows, limits,
 motors, spring damping, joints to the world and break torque are
 Operandi's own.
 
+## Position-based MPM (2026-12-12, `crates/operandi-physics`, branch physics-pb-mpm)
+
+No new crate. **pbmpm** (github.com/electronicarts/pbmpm, commit
+`61749b6c2d2631ed243f86882752ba43196f2de7`; Copyright (c) 2024 Electronic
+Arts Inc.; BSD-3-Clause, GPL-compatible, text in
+`LICENSES/BSD-3-Clause-pbmpm.txt`, named in NOTICE and at the top of
+`mpm_pb.rs`): EA SEED's reference for Chris Lewin's "A Position-Based
+Material Point Method" (SIGGRAPH 2024 Talks). `mpm_pb.rs` adapts its 2D
+WGSL shader (`g2p2g.wgsl`: the liquid, elastic and sand constraints, the
+volume integration, the Drucker-Prager projection) to 3D and to this
+crate's materials; the substep loop in `mpm_world.rs` follows its
+iteration order and grid-volume correction. Snow's plasticity, soil's
+cohesion and the substep limits are Operandi's own.
+
 ## Physics stage 7, particles on the graphics card (2026-12-07, `crates/operandi-physics`, branch physics-gpu)
 
 No new crate. The physics crate's `gpu` feature (on with core's `physics`
@@ -1609,9 +1688,39 @@ inside-box and capsule projections follow parry3d's (Apache-2.0) behaviour,
 written fresh.
 
 
+## Physics cache spill file (2026-12-19, `crates/operandi-physics/src/spill.rs`)
+
+The physics crate uses the already locked tempfile 3.27.0 (MIT OR
+Apache-2.0) for the spill file of a simulation cache past its memory
+budget: a file without a name, which the system removes when it is closed
+or the app ends.
+
+
 ## API 4 kit workers
 
 The kit worker uses the already locked libloading 0.8.9 (ISC) to open the
 reviewed library inside its child process. Core uses tempfile 3.27.0
 (MIT OR Apache-2.0) for private staging and zip 9.9.0 (MIT) for
 bounded inspection and decompression of API 4 packages and wheels.
+
+## Built-in updater (2026-12-19, `crates/operandi-app/src/files/update_install.rs`)
+
+The app names **sha2 0.10.9** (MIT OR Apache-2.0, RustCrypto) to check a
+downloaded update against the SHA-256 GitHub publishes for it before it is
+installed. It brings **digest 0.10.7**, **block-buffer 0.10.4**,
+**crypto-common 0.1.7**, **generic-array 0.14.7** and **cpufeatures
+0.2.17**, all MIT OR Apache-2.0; typenum and version_check were already in
+the tree. Downloading, unzipping and the Mac signature check use the
+system's own tools (`curl`, `ditto`, `hdiutil`, `codesign`, Windows'
+`tar.exe` and PowerShell), as the update check already does with `curl`.
+
+The Windows program icon (2026-12-22, branch windows-exe-icon) makes
+operandi-app's build script depend on **embed-resource 3.0.12** (MIT) on
+Windows hosts only, to compile `crates/operandi-app/windows/operandi.rc`
+(the icon Explorer shows for Operandi.exe) with the Windows SDK's rc.exe.
+It brings **vswhom 0.1.0** and **vswhom-sys 0.1.3** (MIT), **winreg
+0.56.0** (MIT), and **toml 1.2.3**, **serde_spanned 1.1.3** and
+**toml_writer 1.2.0** (MIT OR Apache-2.0); toml_datetime and toml_parser,
+already in the tree, move up a patch version. Nothing from it ships in the
+app; the icon is `assets/branding/operandi-dock-icon.png` cropped to its
+tile.

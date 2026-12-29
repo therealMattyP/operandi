@@ -8,7 +8,7 @@
 //!   session is one undo step named after it, as for any drop (MN-02.4).
 //! - A tap (released unused) leaves the tool on, as before (MN-02.3).
 //! - A key whose tool was already on starts no hold (MN-02.5); egui's key
-//!   repeats never reach the bindings (MN-02.6). Pen strokes are pointer
+//!   repeats never run tool bindings (MN-02.6). Pen strokes are pointer
 //!   drags, so the pen works the same (MN-02.7).
 //! - Input > Keys > Key Toggles turns it off (MN-02.8, default on).
 //!

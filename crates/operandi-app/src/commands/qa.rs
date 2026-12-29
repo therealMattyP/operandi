@@ -102,7 +102,7 @@ fn start_like_the_app(
     app.start_layouts();
     app.load_palettes();
     app.load_form_groups();
-    app.finish_layout_migration(ctx);
+    app.finish_layouts_at_launch(ctx);
     // On macOS Operandi::new puts File…Help in the system menu bar
     // (native_menu::install) and the window's top row leaves them out.
     // Offscreen there is no AppKit menu to install, so follow the same rule
@@ -192,11 +192,15 @@ fn qa_display(app: &mut Operandi, ctx: &Context) -> Result<()> {
         app.display.settings.drawing.uv_seams = true;
     }
     if std::env::var("OPERANDI_QA_GROUND_AXES").as_deref() == Ok("Off") {
-        app.ground_axes = false;
+        app.display.settings.drawing.ground_axes = false;
     }
     match std::env::var("OPERANDI_QA_PLANE_DISPLAY").as_deref() {
-        Ok("Off") => app.viewport_preferences.workplane_display = false,
-        Ok("On") => app.viewport_preferences.workplane_display = true,
+        Ok("Off") => {
+            app.display.settings.drawing.work_plane = view_display::WorkPlaneShow::Never;
+        }
+        Ok("On") => {
+            app.display.settings.drawing.work_plane = view_display::WorkPlaneShow::Always;
+        }
         _ => {}
     }
     if let Ok(opacity) = std::env::var("OPERANDI_QA_WORKPLANE_OPACITY") {
@@ -1348,7 +1352,7 @@ fn qa_record(
         .iter()
         .map(|(k, r)| (k.clone(), [r.left(), r.top(), r.width(), r.height()]))
         .collect();
-    let record = serde_json::json!({"smooth_shift_parameters":app.editor.session.live.as_ref().filter(|l|l.tool.is_smooth_shift()).map(|l|{let p=l.params.smooth_shift;serde_json::json!({"offset":p.offset,"scale":p.scale,"angle":p.angle,"thicken":p.thicken,"sharp":p.sharp,"angle_weight":p.angle_weight,"both_sides":p.both_sides,"interactive":l.applied})}),"spike_strength":app.editor.session.spike.as_ref().map(|s|s.requested),"ellipsoid":app.editor.session.ellipsoid.as_ref().map(|s|serde_json::json!({"position":s.requested.position,"radius":s.requested.radius,"top":s.requested.bulge_top,"side":s.requested.bulge_side,"preview_counts":s.preview.as_ref().map(|m|[m.vertices.len(),m.edges().len(),m.faces.len()]),"error":s.error})),"action_context":{"center":app.editor.action_context.center.label(),"axis":app.editor.action_context.axis.label()},"action_frame":app.editor.session.live.as_ref().and_then(|l|l.action_frame).map(|f|serde_json::json!({"center":f.center,"basis":f.basis})),"polygon_parameters":app.editor.session.live.as_ref().map(|l|serde_json::json!({"shift":l.params.shift,"inset":l.params.inset,"extent":l.params.extent,"sides":l.params.extrude_sides,"grouped":l.params.group_polygons})),"ground_axes":app.ground_axes,"ground_grid":app.display.settings.drawing.grid,"workplane_display":app.viewport_preferences.workplane_display,"workplane_opacity":app.viewport_preferences.workplane_opacity,"mesh_counts":app.editor.scene.active().map(|i|[i.mesh.vertices.len(),i.mesh.edges().len(),i.mesh.faces.len()]),"primitive_parameters":app.editor.session.live.as_ref().map(|l|serde_json::json!({"position":l.params.position,"size":l.params.size,"radius":l.params.radial.map(|r|r.radius)})),"gesture_captured":app.navigation.is_some(),"status":app.status,"camera":{"yaw":app.camera.yaw,"pitch":app.camera.pitch,"distance":app.camera.distance,"target":app.camera.target},"actual_plane":app.actual_plane(),"grid_step":grid::spacing(&app.camera,r,app.actual_plane(),app.editor.scene.workplane.center),"handles":app.handles(r).iter().map(|h|serde_json::json!({"id":h.0,"origin":[h.1.x,h.1.y],"end":[h.2.x,h.2.y],"label":h.3})).collect::<Vec<_>>(),"typography":typography::diagnostics(ctx),"selected_edges":selected_edges,"msaa_samples":app.viewport_gpu.as_ref().map(|g|g.sample_count()),"toolbox":toolbox,"capture":size,"logical_content":[ctx.content_rect().width(),ctx.content_rect().height()],"viewport":[r.left(),r.top(),r.width(),r.height()],"scale":ctx.pixels_per_point(),"native_scale":null,"gpu":app.gpu,"selection":app.editor.scene.selection.faces,"history":app.editor.history.undo.len(),"live":app.editor.session.live.as_ref().map(|l|l.tool.label()),"method":"offscreen egui/wgpu; synthetic pointer events; no physical display claim"});
+    let record = serde_json::json!({"smooth_shift_parameters":app.editor.session.live.as_ref().filter(|l|l.tool.is_smooth_shift()).map(|l|{let p=l.params.smooth_shift;serde_json::json!({"offset":p.offset,"scale":p.scale,"angle":p.angle,"thicken":p.thicken,"sharp":p.sharp,"angle_weight":p.angle_weight,"both_sides":p.both_sides,"interactive":l.applied})}),"spike_strength":app.editor.session.spike.as_ref().map(|s|s.requested),"ellipsoid":app.editor.session.ellipsoid.as_ref().map(|s|serde_json::json!({"position":s.requested.position,"radius":s.requested.radius,"top":s.requested.bulge_top,"side":s.requested.bulge_side,"preview_counts":s.preview.as_ref().map(|m|[m.vertices.len(),m.edges().len(),m.faces.len()]),"error":s.error})),"action_context":{"center":app.editor.action_context.center.label(),"axis":app.editor.action_context.axis.label()},"action_frame":app.editor.session.live.as_ref().and_then(|l|l.action_frame).map(|f|serde_json::json!({"center":f.center,"basis":f.basis})),"polygon_parameters":app.editor.session.live.as_ref().map(|l|serde_json::json!({"shift":l.params.shift,"inset":l.params.inset,"extent":l.params.extent,"sides":l.params.extrude_sides,"grouped":l.params.group_polygons})),"ground_axes":app.display.settings.drawing.ground_axes,"ground_grid":app.display.settings.drawing.grid,"workplane_display":app.display.settings.drawing.work_plane,"workplane_opacity":app.viewport_preferences.workplane_opacity,"mesh_counts":app.editor.scene.active().map(|i|[i.mesh.vertices.len(),i.mesh.edges().len(),i.mesh.faces.len()]),"primitive_parameters":app.editor.session.live.as_ref().map(|l|serde_json::json!({"position":l.params.position,"size":l.params.size,"radius":l.params.radial.map(|r|r.radius)})),"gesture_captured":app.navigation.is_some(),"status":app.status,"camera":{"yaw":app.camera.yaw,"pitch":app.camera.pitch,"distance":app.camera.distance,"target":app.camera.target},"actual_plane":app.actual_plane(),"grid_step":grid::spacing(&app.camera,r,app.actual_plane(),app.editor.scene.workplane.center),"handles":app.handles(r).iter().map(|h|serde_json::json!({"id":h.0,"origin":[h.1.x,h.1.y],"end":[h.2.x,h.2.y],"label":h.3})).collect::<Vec<_>>(),"typography":typography::diagnostics(ctx),"selected_edges":selected_edges,"msaa_samples":app.viewport_gpu.as_ref().map(|g|g.sample_count()),"toolbox":toolbox,"capture":size,"logical_content":[ctx.content_rect().width(),ctx.content_rect().height()],"viewport":[r.left(),r.top(),r.width(),r.height()],"scale":ctx.pixels_per_point(),"native_scale":null,"gpu":app.gpu,"selection":app.editor.scene.selection.faces,"history":app.editor.history.undo.len(),"live":app.editor.session.live.as_ref().map(|l|l.tool.label()),"method":"offscreen egui/wgpu; synthetic pointer events; no physical display claim"});
     record
 }
 

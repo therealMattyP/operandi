@@ -1,6 +1,7 @@
 //! Transform stack commands (#1074, ITS-30..33), one section of `COMMANDS`.
 use super::*;
 
+use crate::camera_props::TransformReset;
 use crate::command_exec::{opt_str, opt_u64, req_str, req_u32, vec3};
 use crate::scene_items::transform_stack::StackKind;
 use crate::scene_items::transform_stack_commands::StackEdit;
@@ -50,6 +51,16 @@ fn script_command(e: &mut Editor, name: &str, a: &Map<String, Value>) -> Result<
         other => return Err(format!("{other} isn't a transform stack command")),
     };
     Ok(Some(Command::TransformStackEdit { item, edit }))
+}
+
+/// `operandi.transform.zero` on the selected items.
+fn zero_command(e: &mut Editor, _: &str, a: &Map<String, Value>) -> Result<Option<Command>> {
+    let word = opt_str(a, "type")?.unwrap_or("all");
+    let part = TransformReset::parse(word)
+        .filter(|p| *p != TransformReset::Shear)
+        .ok_or_else(|| format!("type is translation, rotation, scale or all, not {word}"))?;
+    let items = e.scene.selected_items();
+    Ok(Some(Command::ZeroTransform { items, part }))
 }
 
 const ENTRY_ARG: JsonArg = jreq(
@@ -122,4 +133,17 @@ pub(super) const COMMANDS: &[Entry] = &[
             script_command,
         )
         .example("operandi.transform.setEntry entry:0 value:[1,0,0]"),
+    script("operandi.transform.zero", Items, "Moves the selected items' translation, rotation, scale or all three into new transform entries, so their own values read zero; nothing moves.")
+        .operandi()
+        .undo()
+        .on_editor(
+            "Move part of every selected item's transform into a new entry of its transform stack, named Position Zero, Rotation Zero or Scale Zero, and set the item's own value to 0 (100% for scale), so nothing moves on screen. Locked items are skipped. One undo step, none when nothing changes.",
+            &[jopt(
+                "type",
+                "string",
+                "translation, rotation, scale or all; default all.",
+            )],
+            zero_command,
+        )
+        .example("operandi.transform.zero rotation"),
 ];

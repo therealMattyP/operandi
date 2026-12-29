@@ -1,0 +1,51 @@
+# The kit from the tutorial "Your own mesh operation"
+# (docs/guide/src/kits/mesh-operation-tutorial.md).
+#   operandi.kit.install path:{examples/kits/mesh_toys}
+#   operandi.kit.enable id:mesh_toys
+
+[kit]
+id = "mesh_toys"
+name = "Mesh Toys"
+version = "1.0.0"
+api_version = 2
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Tutorial kit: two Mesh Stack operations, Ripple and Spikes."
+
+[python]
+
+[[meshop]]
+name = "ripple"
+label = "Ripple"
+folder = "Mesh Toys"
+time = true
+
+[[meshop.field]]
+key = "height"
+label = "Height"
+kind = "distance"
+default = 0.1
+
+[[meshop.field]]
+key = "length"
+label = "Wave Length"
+kind = "distance"
+default = 0.5
+
+[[meshop.field]]
+key = "speed"
+label = "Speed"
+kind = "number"
+default = 1.0
+
+[[meshop]]
+name = "spikes"
+label = "Spikes"
+folder = "Mesh Toys"
+selection = true
+
+[[meshop.field]]
+key = "height"
+label = "Height"
+kind = "distance"
+default = 0.2

@@ -169,9 +169,7 @@ impl Operandi {
             .iter()
             .take(OVERLAY_ROWS)
             .map(|t| {
-                let item = scene
-                    .item(t.key.item)
-                    .map_or_else(|| t.key.item.to_string(), |i| i.name.clone());
+                let item = crate::anim::channel_panel_ui::owner_name(scene, t.key.item);
                 let name = crate::anim::channels_list_ui::display_name(scene, &t.key);
                 let value = crate::anim::channels_list_values::number_text(scene, &t.key)
                     .unwrap_or_default();

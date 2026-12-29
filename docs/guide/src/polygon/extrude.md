@@ -13,8 +13,10 @@
 3. Drag anywhere in the view: the first drag makes the extrusion and moves it
    with the pointer (a click alone makes it in place). Then drag the handles,
    or type **Extent** and click **Apply**.
-4. **Shift**-click in the view away from the handles to extrude again from
-   the new caps (**Continue on Caps**).
+4. **Shift**-click or **Shift**-drag, in the view or on a handle, to keep
+   this extrusion and start a new one from its caps (**Continue on Caps**).
+   The new one starts at zero and the drag moves it, so you can stack
+   extrusions without leaving the tool.
 5. Middle-click to extrude again from the new caps by the same amount;
    a middle drag then moves the new extrusion. Before anything is
    extruded, a middle drag works like a left drag and a middle click does
@@ -38,6 +40,22 @@ selected polygons' own points (for example a polygon moved sideways by its
 own width), Extrude reuses that point instead of making a second one in the
 same place. The side polygons all stay: one that folds onto itself becomes a
 flat triangle, and one that lands on another polygon lies on top of it.
+
+## Curves
+
+Extrude turns a selected open curve into a strip of polygons: the curve is
+cut into straight pieces along its smooth shape, and each piece is moved by
+**Extent** to make one row of quads per **Sides**. The curve itself is
+removed. With nothing selected, Extrude does this to every open curve in the
+mesh as well as extruding the polygons.
+
+- Each span of the curve gets 7 pieces, with more where it bends sharply. A
+  curve that is a straight line becomes one piece, and a polyline keeps its
+  own points.
+- With nothing selected beforehand the new strips are selected afterwards.
+  A selected curve alone leaves nothing selected.
+- Closed curves, and curves with a falloff or Symmetry on, aren't swept yet:
+  picked, Extrude says so; with nothing selected they stay as they are.
 
 ## Related
 

@@ -1,9 +1,8 @@
 # Publishes the User Guide (docs/guide) to operandi3d.org/guide/.
 #
-#   push to main (guide or its scripts changed)  -> guide/test/
-#   release tag vX.Y.Z                           -> guide/X.Y.Z/, and
-#                                                   guide/latest/ when it is
-#                                                   the newest release
+#   push to main (guide or its scripts changed)  -> guide/test/ and
+#                                                   guide/latest/
+#   release tag vX.Y.Z                           -> guide/X.Y.Z/
 #   started by hand (Actions tab)                -> as for the ref picked
 #
 # The site is the operandi3d/website repo: Cloudflare serves its public/
@@ -58,16 +57,16 @@ jobs:
         shell: bash
         run: |
           # A tag vX.Y.Z goes to its own folder; anything else is the test
-          # guide. Pre-release tags (v0.2.0-beta.1) get their own folder
-          # but never become latest.
+          # guide. latest/ (the website's Guide link, and what search engines
+          # index) follows main: it stood still at the last release tag and
+          # fell a month behind the app (2026-12-26).
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="${GITHUB_REF#refs/tags/v}"
-            echo "folder=$version" >> "$GITHUB_OUTPUT"
-            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "release=$version" >> "$GITHUB_OUTPUT"
-            fi
+            echo "folder=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
           else
             echo "folder=test" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "latest=yes" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Install mdBook
@@ -98,7 +97,7 @@ jobs:
         shell: bash
         env:
           FOLDER: ${{ steps.where.outputs.folder }}
-          RELEASE: ${{ steps.where.outputs.release }}
+          LATEST: ${{ steps.where.outputs.latest }}
         run: |
           set -eu
           guide=website/public/guide
@@ -106,19 +105,15 @@ jobs:
           rm -rf "${guide:?}/$FOLDER"
           cp -R "$RUNNER_TEMP/guide" "$guide/$FOLDER"
 
-          # latest/: a copy of the newest release's guide (served from its
-          # own folder, so built again with that site URL).
-          if [ -n "$RELEASE" ]; then
-            newest=$(ls "$guide" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-            if [ "$newest" = "$RELEASE" ]; then
-              MDBOOK_OUTPUT__HTML__SITE_URL=/guide/latest/ scripts/guide-build.sh
-              rm -rf "$guide/latest"
-              cp -R docs/guide/book "$guide/latest"
-            fi
+          # latest/: the same guide, built again with its own site URL.
+          if [ -n "$LATEST" ]; then
+            MDBOOK_OUTPUT__HTML__SITE_URL=/guide/latest/ scripts/guide-build.sh
+            rm -rf "$guide/latest"
+            cp -R docs/guide/book "$guide/latest"
           fi
 
-          # /guide/ itself goes to latest/, or to test/ before the first
-          # release has a guide.
+          # /guide/ itself goes to latest/, or to test/ if there is no
+          # latest/ yet.
           target=test/
           [ -d "$guide/latest" ] && target=latest/
           cat > "$guide/index.html" <<EOF
@@ -138,7 +133,7 @@ jobs:
         shell: bash
         env:
           FOLDER: ${{ steps.where.outputs.folder }}
-          RELEASE: ${{ steps.where.outputs.release }}
+          LATEST: ${{ steps.where.outputs.latest }}
         run: |
           set -eu
           cd website
@@ -162,7 +157,7 @@ jobs:
           # taken from our commit. (A rebase would conflict: that bot
           # rewrites the same guide pages.) Up to five tries.
           paths=("public/guide/$FOLDER" public/guide/index.html public/guide/404.html)
-          [ -n "$RELEASE" ] && [ -d public/guide/latest ] && paths+=(public/guide/latest)
+          [ -n "$LATEST" ] && paths+=(public/guide/latest)
           for attempt in 1 2 3 4 5; do
             if git push; then
               exit 0

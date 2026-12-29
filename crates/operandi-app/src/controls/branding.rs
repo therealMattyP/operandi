@@ -44,52 +44,6 @@ pub fn logo(ui: &mut Ui, size: Vec2) {
         ui.add(Image::new(&logo).fit_to_exact_size(size));
     }
 }
-/// The logo (symbol and name) at the top bar's left end. It is the bar's
-/// collapse control (UIC-16, Jason 2026-11-18: the logo is the control,
-/// no separate button), so it highlights on hover, shows the pointing
-/// hand and says "Collapse bar"; the caller runs the collapse on a click.
-pub fn identity(ui: &mut Ui) -> Response {
-    let name = RichText::new("OPERANDI").strong();
-    let galley = WidgetText::from(name).into_galley(
-        ui,
-        Some(TextWrapMode::Extend),
-        f32::INFINITY,
-        TextStyle::Button,
-    );
-    let symbol = vec2(20., 20.);
-    let gap = 4.;
-    let pad = vec2(3., 1.);
-    let size = vec2(
-        pad.x * 2. + symbol.x + gap + galley.size().x,
-        pad.y * 2. + symbol.y.max(galley.size().y),
-    );
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        if response.hovered() || response.has_focus() {
-            painter.rect_filled(rect, 3., crate::theme::hover());
-        }
-        let inner = rect.shrink2(pad);
-        let symbol_rect =
-            Rect::from_min_size(pos2(inner.left(), inner.center().y - symbol.y / 2.), symbol);
-        if let Some(texture) = texture(ui.ctx(), false) {
-            Image::new(&texture).paint_at(ui, symbol_rect);
-        }
-        let text_pos = pos2(
-            symbol_rect.right() + gap,
-            inner.center().y - galley.size().y / 2.,
-        );
-        painter.galley(text_pos, galley, crate::theme::text());
-    }
-    response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_ui(|ui| {
-            ui.label("Collapse bar");
-            if let Some(logo) = texture(ui.ctx(), true) {
-                ui.add(Image::new(&logo).fit_to_exact_size(vec2(256., 192.)));
-            }
-        })
-}
 
 #[cfg(test)]
 mod tests {

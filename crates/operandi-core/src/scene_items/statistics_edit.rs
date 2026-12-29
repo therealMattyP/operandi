@@ -12,7 +12,9 @@
 //! - `operandi.statistics.hide row: [action:hide|unhide]` (Q11).
 //! - `operandi.statistics.rename row: name:`, `.delete row:`,
 //!   `.paste row: from:` (sets: add members, Q8; maps: overwrite values),
-//!   `.clear row:` (vertex maps: every value zero, map kept) — §7.
+//!   `.clear row:` (vertex maps: every value removed, map kept, MRF-31) — §7.
+//! - `operandi.statistics.move row: index:` moves a vertex map in its
+//!   kind's order (vertex_map_order.rs, VMO-04).
 //! - `operandi.statistics.count row:` answers "n (m selected)" (UIC-163).
 //!
 //! Rows are named as `statistics::Row` prints them (`polygons.vertices:3`,
@@ -81,6 +83,13 @@ pub fn run_command(
             rename(e, &row, to)?;
         }
         "operandi.statistics.delete" => delete(e, &row)?,
+        "operandi.statistics.move" => {
+            let index = a
+                .get("index")
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()))
+                .ok_or("Missing index: (the map's new place, 0 = first)")?;
+            crate::scene_items::vertex_map_order::move_command(e, &row, index as usize)?;
+        }
         "operandi.statistics.clear" => clear_map(e, &row)?,
         "operandi.statistics.paste" => {
             let from = row_arg(a, "from")?;
@@ -366,7 +375,7 @@ pub fn hide_row(e: &mut Editor, row: &Row, hide: bool) -> Result<()> {
 /// The mesh items a named row's rename or delete reaches: every mesh for
 /// parts and materials (scene-wide names, with the Shader Tree's masks),
 /// the counted meshes for per-mesh sets, maps and smoothing groups.
-fn named_targets(e: &Editor, row: &Row) -> Vec<u64> {
+pub(crate) fn named_targets(e: &Editor, row: &Row) -> Vec<u64> {
     match row {
         Row::Part(_) | Row::Material(_) => e
             .scene
@@ -411,11 +420,19 @@ pub fn rename(e: &mut Editor, row: &Row, to: &str) -> Result<()> {
             let Some(item) = e.scene.item_mut(id) else {
                 continue;
             };
-            rename_on_mesh(&mut item.mesh, row, &from, &to)?;
+            // Refused on one mesh, it changes none.
+            if let Err(err) = rename_on_mesh(&mut item.mesh, row, &from, &to) {
+                e.scene = before;
+                return Err(err);
+            }
         }
         rename_in_shader_tree(&mut e.scene, row, &from, &to);
     }
-    finish(e, before, format!("Rename {row} (Statistics)"))
+    finish(e, before, format!("Rename {row} (Statistics)"))?;
+    if let Row::VertexMap(kind, from) = row {
+        e.unpick_renamed(*kind, from);
+    }
+    Ok(())
 }
 
 fn rename_key<V>(
@@ -444,7 +461,7 @@ fn rename_on_mesh(mesh: &mut crate::MeshSlot, row: &Row, from: &str, to: &str) -
             }
             for f in mesh.faces.iter_mut() {
                 if f.part.as_deref() == Some(from) {
-                    f.part = Some(to.to_owned());
+                    f.part = Some(to.into());
                 }
             }
         }
@@ -462,7 +479,7 @@ fn rename_on_mesh(mesh: &mut crate::MeshSlot, row: &Row, from: &str, to: &str) -
             }
             for f in mesh.faces.iter_mut() {
                 if crate::statistics::material_name(&f.material) == from {
-                    f.material = to.to_owned();
+                    f.material = to.into();
                 }
             }
         }
@@ -500,6 +517,10 @@ fn rename_on_mesh(mesh: &mut crate::MeshSlot, row: &Row, from: &str, to: &str) -
                 MapKind::Color => {
                     rename_key(&mut a.point_colors, from, to)?;
                     rename_key(&mut a.corner_colors, from, to)?;
+                    a.rgba_colors.remove(to);
+                    if a.rgba_colors.remove(from) {
+                        a.rgba_colors.insert(to.to_owned());
+                    }
                 }
                 MapKind::Uv => {
                     rename_key(&mut m.uv_maps, from, to)?;
@@ -510,7 +531,12 @@ fn rename_on_mesh(mesh: &mut crate::MeshSlot, row: &Row, from: &str, to: &str) -
                         a.current_uv_map = Some(to.to_owned());
                     }
                 }
-                MapKind::Morph => rename_key(&mut a.relative_morphs, from, to)?,
+                MapKind::Morph => {
+                    rename_key(&mut a.relative_morphs, from, to)?;
+                    if a.absolute_morphs.remove(from) {
+                        a.absolute_morphs.insert(to.to_owned());
+                    }
+                }
                 MapKind::Normal => {
                     rename_key(&mut a.corner_normals, from, to)?;
                     for n in a.normal_map_order.iter_mut() {
@@ -528,6 +554,7 @@ fn rename_on_mesh(mesh: &mut crate::MeshSlot, row: &Row, from: &str, to: &str) -
             {
                 rename_key(&mut a.typed_maps, from, to)?;
             }
+            crate::scene_items::vertex_map_order::rename(&mut m.attributes, *kind, from, to);
         }
         _ => return Err("Only named rows can be renamed".into()),
     }
@@ -561,7 +588,7 @@ fn rename_in_shader_tree(scene: &mut crate::Scene, row: &Row, from: &str, to: &s
 }
 
 /// Validates and records an edit, or puts the scene back.
-fn finish(e: &mut Editor, before: crate::Scene, label: String) -> Result<()> {
+pub(crate) fn finish(e: &mut Editor, before: crate::Scene, label: String) -> Result<()> {
     if e.scene == before {
         return Err("Nothing to change".into());
     }
@@ -652,6 +679,7 @@ pub fn delete(e: &mut Editor, row: &Row) -> Result<()> {
                     MapKind::Color => {
                         m.attributes.point_colors.remove(&name);
                         m.attributes.corner_colors.remove(&name);
+                        m.attributes.rgba_colors.remove(&name);
                     }
                     MapKind::Uv => {
                         m.uv_maps.remove(&name);
@@ -663,7 +691,9 @@ pub fn delete(e: &mut Editor, row: &Row) -> Result<()> {
                         }
                     }
                     MapKind::Morph => {
-                        m.attributes.relative_morphs.remove(&name);
+                        let a = &mut *m.attributes;
+                        a.relative_morphs.remove(&name);
+                        a.absolute_morphs.remove(&name);
                     }
                     MapKind::Normal => {
                         let a = &mut *m.attributes;
@@ -679,14 +709,21 @@ pub fn delete(e: &mut Editor, row: &Row) -> Result<()> {
                 {
                     m.attributes.typed_maps.remove(&name);
                 }
+                crate::scene_items::vertex_map_order::forget(&mut m.attributes, *kind, &name);
             }
             _ => {}
         }
     }
-    finish(e, before, format!("Delete {row} (Statistics)"))
+    finish(e, before, format!("Delete {row} (Statistics)"))?;
+    if let Row::VertexMap(kind, name) = row {
+        e.unpick_deleted(*kind, name);
+    }
+    Ok(())
 }
 
-/// Clear (vertex maps): every value becomes zero, the map stays.
+/// Clear (vertex maps, MRF-31): every value is removed, the map stays
+/// (empty). Until 2026-12-22 this set values to zero, which kept them and,
+/// for an absolute morph, would have moved every point to the origin.
 pub fn clear_map(e: &mut Editor, row: &Row) -> Result<()> {
     e.require_idle()?;
     let Row::VertexMap(kind, name) = row else {
@@ -698,59 +735,63 @@ pub fn clear_map(e: &mut Editor, row: &Row) -> Result<()> {
             continue;
         };
         let m: &mut crate::Mesh = &mut item.mesh;
-        match kind {
-            MapKind::Weight => {
-                if let Some(w) = m.attributes.point_weights.get_mut(name) {
-                    w.values_mut().for_each(|v| *v = 0.);
-                }
-                if let Some(w) = m.attributes.corner_weights.get_mut(name) {
-                    w.iter_mut().flatten().flatten().for_each(|v| *v = 0.);
-                }
-            }
-            MapKind::Color => {
-                if let Some(c) = m.attributes.point_colors.get_mut(name) {
-                    c.values_mut().for_each(|v| *v = glam::DVec4::ZERO);
-                }
-                if let Some(c) = m.attributes.corner_colors.get_mut(name) {
-                    c.iter_mut()
-                        .flatten()
-                        .flatten()
-                        .for_each(|v| *v = glam::DVec4::ZERO);
-                }
-            }
-            MapKind::Uv => {
-                if let Some(uv) = m.uv_maps.get_mut(name) {
-                    uv.iter_mut()
-                        .flatten()
-                        .flatten()
-                        .for_each(|v| *v = glam::DVec2::ZERO);
-                }
-                if let Some(uv) = m.attributes.point_uvs.get_mut(name) {
-                    uv.values_mut().for_each(|v| *v = glam::DVec2::ZERO);
-                }
-            }
-            MapKind::Morph => {
-                if let Some(d) = m.attributes.relative_morphs.get_mut(name) {
-                    d.values_mut().for_each(|v| *v = glam::DVec3::ZERO);
-                }
-            }
-            MapKind::Normal | MapKind::Other => {
-                return Err("Clear works on weight, UV, morph and colour maps".into());
-            }
-        }
-        if let Some(t) = m.attributes.typed_maps.get_mut(name)
-            && MapKind::of_typed(&t.kind) == *kind
-        {
-            t.points.values_mut().flatten().for_each(|v| *v = 0.);
-            t.corners
-                .iter_mut()
-                .flatten()
-                .flatten()
-                .flatten()
-                .for_each(|v| *v = 0.);
+        if let Err(err) = clear_values(m, *kind, name) {
+            e.scene = before;
+            return Err(err);
         }
     }
     finish(e, before, format!("Clear {row} (Statistics)"))
+}
+
+/// Removes every value of `mesh`'s map `name` of `kind`; the map stays.
+fn clear_values(m: &mut crate::Mesh, kind: MapKind, name: &str) -> Result<()> {
+    fn none_corners<V>(rows: Option<&mut Vec<Vec<Option<V>>>>) {
+        rows.into_iter().flatten().flatten().for_each(|v| *v = None);
+    }
+    match kind {
+        MapKind::Weight => {
+            let a = &mut *m.attributes;
+            if let Some(w) = a.point_weights.get_mut(name) {
+                w.clear();
+            }
+            none_corners(a.corner_weights.get_mut(name));
+        }
+        MapKind::Color => {
+            let a = &mut *m.attributes;
+            if let Some(c) = a.point_colors.get_mut(name) {
+                c.clear();
+            }
+            none_corners(a.corner_colors.get_mut(name));
+        }
+        MapKind::Uv => {
+            none_corners(m.uv_maps.get_mut(name));
+            if let Some(uv) = m.attributes.point_uvs.get_mut(name) {
+                uv.clear();
+            }
+        }
+        MapKind::Morph => {
+            if let Some(d) = m.attributes.relative_morphs.get_mut(name) {
+                d.clear();
+            }
+        }
+        MapKind::Normal | MapKind::Other => {
+            return Err("Clear works on weight, UV, morph and colour maps".into());
+        }
+    }
+    if m.attributes
+        .typed_maps
+        .get(name)
+        .is_some_and(|t| MapKind::of_typed(&t.kind) == kind)
+    {
+        let t = m
+            .attributes
+            .typed_maps
+            .get_mut(name)
+            .expect("checked above");
+        t.points.clear();
+        t.corners.iter_mut().flatten().for_each(|v| *v = None);
+    }
+    Ok(())
 }
 
 /// Paste: a copied selection set's members join this set (Q8); a copied
@@ -832,6 +873,16 @@ fn paste_map(m: &mut crate::Mesh, kind: MapKind, src: &str, to: &str) -> Result<
             }
         }
     }
+    // CLR-31: an RGB and an RGBA map aren't the same type.
+    if kind == MapKind::Color
+        && let (Some(from), Some(into)) = (
+            crate::color_maps::kind_of(m, src),
+            crate::color_maps::kind_of(m, to),
+        )
+        && from != into
+    {
+        return Err("Paste needs two colour maps of the same kind (RGB or RGBA)".into());
+    }
     let a = &mut *m.attributes;
     match kind {
         MapKind::Weight => {
@@ -841,6 +892,16 @@ fn paste_map(m: &mut crate::Mesh, kind: MapKind, src: &str, to: &str) -> Result<
         MapKind::Color => {
             points(&mut a.point_colors, src, to);
             corners(&mut a.corner_colors, src, to);
+        }
+        // MRF-32: a relative and an absolute morph aren't the same type.
+        MapKind::Morph
+            if a.absolute_morphs.contains(src) != a.absolute_morphs.contains(to)
+                && a.relative_morphs.contains_key(src)
+                && a.relative_morphs.contains_key(to) =>
+        {
+            return Err(
+                "Paste needs two morph maps of the same kind (relative or absolute)".into(),
+            );
         }
         MapKind::Morph => points(&mut a.relative_morphs, src, to),
         MapKind::Uv => {

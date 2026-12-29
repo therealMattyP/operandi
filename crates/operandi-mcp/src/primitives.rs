@@ -5,7 +5,8 @@
 use glam::DVec3;
 use operandi_core::{
     ArcParameters, CapsuleEnds, CapsuleParameters, Command, ConeCap, ConeParameters, Editor,
-    EllipsoidParameters, ShapeKind, ShapeParameters, Tool, TorusParameters, TubeParameters,
+    EllipsoidParameters, ProfileShape, ShapeKind, ShapeParameters, Tool, TorusParameters,
+    TubeParameters,
 };
 use serde_json::{Map, Value, json};
 
@@ -35,7 +36,7 @@ pub const SHAPE_PARAMS: [(&str, &str); 9] = [
     ),
     (
         "cylinder",
-        "position; radius [x,y,z] HALF extents m (Y = half the height), or one number (default 0.5, 0.75, 0.5); sides (around Y, default 24); segments (rows along the height, default 1); make_uvs",
+        "position; radius [x,y,z] HALF extents m (Y = half the height), or one number (default 0.5, 0.75, 0.5; with another axis the numbers stay in x, y, z); axis (default y); sides (around the axis, default 24); segments (rows along the axis, default 1); make_uvs",
     ),
     (
         "cone",
@@ -59,7 +60,7 @@ pub const SHAPE_PARAMS: [(&str, &str); 9] = [
     ),
     (
         "tube",
-        "points [[x,y,z], ...] (required; at least 2, 3 when closed); radius m; sides; segments; caps (bool); closed; by_length; twist radians; make_uvs",
+        "points [[x,y,z], ...] (required; at least 2, 3 when closed); radius m; sides; segments; caps (bool); closed; by_length; twist radians; make_uvs; profile (a built-in profile, such as \"round\" or \"v-groove\") with profile_scale (1 = 100 %, default 0.5), profile_repeat (default true), reverse_inset, reverse_direction",
     ),
 ];
 
@@ -78,7 +79,7 @@ pub fn definition() -> Value {
             .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
             .unwrap_or_default()
     }));
-    json!({
+    let mut definition = json!({
         "name": "primitive_add",
         "description": format!("Add a primitive to the active mesh (one undo step). position is the centre in world space (default the world origin; the active mesh's transform is allowed for). Settings not given take the tool's Reset values, so a call does the same thing whatever the app used last. Units: metres, radians. shape is required (any case). Per shape — {}. A setting the shape doesn't take is an error.", per_shape.join(" | ")),
         "inputSchema": {"type": "object", "properties": {
@@ -109,7 +110,40 @@ pub fn definition() -> Value {
                 "twist": {"type": "number", "description": "tube: radians from the first ring to the last"}
             }, "additionalProperties": false}
         }, "required": ["shape"], "additionalProperties": false}
-    })
+    });
+    // Apart from the literal above, which is as deep as `json!` goes.
+    let params = &mut definition["inputSchema"]["properties"]["params"]["properties"];
+    let (number, flag, text) = (
+        json!({"type": "number"}),
+        json!({"type": "boolean"}),
+        json!({"type": "string"}),
+    );
+    for (name, schema, help) in [
+        (
+            "profile",
+            &text,
+            "tube: a built-in profile that narrows it along its length",
+        ),
+        (
+            "profile_scale",
+            &number,
+            "tube: how far the profile pulls in; 1 = 100 %, below 0 pushes out",
+        ),
+        (
+            "profile_repeat",
+            &flag,
+            "tube: the whole profile between each two points",
+        ),
+        ("reverse_inset", &flag, "tube: flip the profile in and out"),
+        (
+            "reverse_direction",
+            &flag,
+            "tube: read the profile from the other end",
+        ),
+    ] {
+        params[name] = described(schema, help);
+    }
+    definition
 }
 
 fn described(schema: &Value, description: &str) -> Value {
@@ -141,154 +175,12 @@ pub fn primitive_add(e: &mut Editor, args: &Map<String, Value>) -> Result<()> {
         "cube" | "sphere" | "cylinder" => {
             return interactive_primitive(e, shape, &mut fields, p);
         }
-        "cone" => {
-            let mut c = ConeParameters::default();
-            fields.vec3("position", &mut c.position)?;
-            fields.vec3("size", &mut c.size)?;
-            // Same meaning as size (half extents), as for the sphere.
-            fields.radius("radius", &mut c.size)?;
-            fields.axis(&mut c.axis)?;
-            fields.count("sides", &mut c.sides)?;
-            fields.count("segments", &mut c.segments)?;
-            let cap = |v: &serde_json::Value| -> Result<ConeCap> {
-                Ok(match v.as_str() {
-                    Some("none") => ConeCap::None,
-                    Some("single") => ConeCap::Single,
-                    Some("quad_grid") => ConeCap::QuadGrid,
-                    Some("radial") => ConeCap::Radial,
-                    _ => {
-                        return Err(
-                            "Cone caps are \"none\", \"single\", \"quad_grid\" or \"radial\""
-                                .into(),
-                        );
-                    }
-                })
-            };
-            // `caps` sets the bottom cap, as before; `top_cap` the top.
-            if let Some(v) = fields.take("caps") {
-                c.bottom_cap = cap(v)?;
-            }
-            if let Some(v) = fields.take("bottom_cap") {
-                c.bottom_cap = cap(v)?;
-            }
-            if let Some(v) = fields.take("top_cap") {
-                c.top_cap = cap(v)?;
-            }
-            fields.flag("make_uvs", &mut c.make_uvs)?;
-            (Command::ArmCone, Command::ConfigureCone(c))
-        }
-        "ellipsoid" => {
-            let mut s = EllipsoidParameters::default();
-            fields.vec3("position", &mut s.position)?;
-            fields.radius("radius", &mut s.radius)?;
-            fields.count("sides", &mut s.sides)?;
-            fields.count("segments", &mut s.segments)?;
-            fields.number("bulge_top", &mut s.bulge_top)?;
-            fields.number("bulge_side", &mut s.bulge_side)?;
-            fields.axis(&mut s.axis)?;
-            fields.flag("make_uvs", &mut s.make_uvs)?;
-            (Command::ArmEllipsoid, Command::ConfigureEllipsoid(s))
-        }
-        "torus" => {
-            let mut t = TorusParameters::default();
-            fields.vec3("position", &mut t.position)?;
-            fields.axis(&mut t.axis)?;
-            let mut radius = None;
-            if let Some(v) = fields.take("radius") {
-                radius = Some(vec3_or_number(v)?);
-            }
-            if let Some(r) = radius {
-                for a in 0..3 {
-                    t.set_radius(a, r[a]);
-                }
-            }
-            fields.number("cross_section", &mut t.cross_section)?;
-            fields.number("height", &mut t.height)?;
-            fields.number("ring_radius", &mut t.ring_radius)?;
-            let mut hole = None;
-            fields.number_opt("hole_size", &mut hole)?;
-            if let Some(h) = hole {
-                t.set_hole(h);
-            }
-            fields.count("sides", &mut t.sides)?;
-            fields.count("segments", &mut t.segments)?;
-            fields.number("bulge_top", &mut t.bulge_top)?;
-            fields.number("bulge_side", &mut t.bulge_side)?;
-            fields.flag("make_uvs", &mut t.make_uvs)?;
-            shape_commands(ShapeParameters::Torus(t))
-        }
-        "capsule" => {
-            let mut c = CapsuleParameters::default();
-            fields.vec3("position", &mut c.position)?;
-            fields.radius("radius", &mut c.radius)?;
-            fields.count("sides", &mut c.sides)?;
-            fields.count("segments", &mut c.segments)?;
-            fields.count("end_segments", &mut c.end_segments)?;
-            fields.number("end_size", &mut c.end_size)?;
-            if let Some(v) = fields.take("ends") {
-                c.ends = match v.as_str() {
-                    Some("polar") => CapsuleEnds::Polar,
-                    Some("quad_grid") => CapsuleEnds::QuadGrid,
-                    _ => return Err("Capsule ends is \"polar\" or \"quad_grid\"".into()),
-                };
-            }
-            fields.number("bulge", &mut c.bulge)?;
-            fields.axis(&mut c.axis)?;
-            fields.flag("make_uvs", &mut c.make_uvs)?;
-            shape_commands(ShapeParameters::Capsule(c))
-        }
-        "arc" => {
-            let mut a = ArcParameters::default();
-            let mut point = None;
-            fields.vec3_opt("center", &mut point)?;
-            if let Some(c) = point.take() {
-                a.set_center(c);
-            }
-            fields.number("radius", &mut a.radius)?;
-            fields.vec3_opt("start", &mut point)?;
-            if let Some(s) = point.take() {
-                a.set_start(s);
-            }
-            fields.vec3_opt("end", &mut point)?;
-            if let Some(end) = point.take() {
-                a.set_end(end);
-            }
-            let mut angle = None;
-            fields.number_opt("angle", &mut angle)?;
-            if let Some(angle) = angle {
-                // Radians here; the tool keeps degrees.
-                a.set_angle(angle.to_degrees());
-            }
-            fields.count("segments", &mut a.segments)?;
-            fields.flag("reverse", &mut a.reverse)?;
-            shape_commands(ShapeParameters::Arc(a))
-        }
-        "tube" => {
-            let mut t = TubeParameters::default();
-            let points = fields
-                .take("points")
-                .ok_or("Tube needs points: [[x, y, z], ...]")?;
-            t.points = points
-                .as_array()
-                .ok_or("points is a list of [x, y, z]")?
-                .iter()
-                .map(vec3)
-                .collect::<Result<_>>()?;
-            fields.count("sides", &mut t.sides)?;
-            fields.count("segments", &mut t.segments)?;
-            fields.number("radius", &mut t.radius)?;
-            fields.flag("caps", &mut t.caps)?;
-            fields.flag("closed", &mut t.closed)?;
-            fields.flag("by_length", &mut t.by_length)?;
-            let mut twist = None;
-            fields.number_opt("twist", &mut twist)?;
-            if let Some(twist) = twist {
-                // Radians here; the tool keeps degrees.
-                t.twist = twist.to_degrees();
-            }
-            fields.flag("make_uvs", &mut t.make_uvs)?;
-            shape_commands(ShapeParameters::Tube(t))
-        }
+        "cone" => cone(&mut fields)?,
+        "ellipsoid" => ellipsoid(&mut fields)?,
+        "torus" => torus(&mut fields)?,
+        "capsule" => capsule(&mut fields)?,
+        "arc" => arc(&mut fields)?,
+        "tube" => tube(&mut fields)?,
         other => {
             return Err(format!(
                 "Unknown shape {other}; use one of {}",
@@ -349,6 +241,7 @@ fn interactive_primitive(
     p.radial = reset.radial;
     p.make_uvs = reset.make_uvs;
     p.cylinder_caps = reset.cylinder_caps;
+    p.radial_axis = reset.radial_axis;
     fields.vec3("position", &mut p.position)?;
     fields.flag("make_uvs", &mut p.make_uvs)?;
     if tool == Tool::Box {
@@ -368,6 +261,9 @@ fn interactive_primitive(
         fields.radius("radius", &mut r.radius)?;
         fields.count("sides", &mut r.sides)?;
         fields.count("segments", &mut r.segments)?;
+        if tool == Tool::Cylinder {
+            fields.axis(&mut p.radial_axis)?;
+        }
     }
     if let Some(unused) = given.keys().find(|k| !fields.used.contains(&k.as_str())) {
         return Err(format!(
@@ -387,6 +283,178 @@ fn whole(key: &str, v: &Value) -> Result<u32> {
     v.as_u64()
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| format!("{key} must be a whole number"))
+}
+
+/// Cone's settings (`SHAPE_PARAMS`) as its two commands.
+fn cone(fields: &mut Fields) -> Result<(Command, Command)> {
+    let mut c = ConeParameters::default();
+    fields.vec3("position", &mut c.position)?;
+    fields.vec3("size", &mut c.size)?;
+    // Same meaning as size (half extents), as for the sphere.
+    fields.radius("radius", &mut c.size)?;
+    fields.axis(&mut c.axis)?;
+    fields.count("sides", &mut c.sides)?;
+    fields.count("segments", &mut c.segments)?;
+    let cap = |v: &serde_json::Value| -> Result<ConeCap> {
+        Ok(match v.as_str() {
+            Some("none") => ConeCap::None,
+            Some("single") => ConeCap::Single,
+            Some("quad_grid") => ConeCap::QuadGrid,
+            Some("radial") => ConeCap::Radial,
+            _ => {
+                return Err(
+                    "Cone caps are \"none\", \"single\", \"quad_grid\" or \"radial\"".into(),
+                );
+            }
+        })
+    };
+    // `caps` sets the bottom cap, as before; `top_cap` the top.
+    if let Some(v) = fields.take("caps") {
+        c.bottom_cap = cap(v)?;
+    }
+    if let Some(v) = fields.take("bottom_cap") {
+        c.bottom_cap = cap(v)?;
+    }
+    if let Some(v) = fields.take("top_cap") {
+        c.top_cap = cap(v)?;
+    }
+    fields.flag("make_uvs", &mut c.make_uvs)?;
+    Ok((Command::ArmCone, Command::ConfigureCone(c)))
+}
+
+/// Ellipsoid's settings (`SHAPE_PARAMS`) as its two commands.
+fn ellipsoid(fields: &mut Fields) -> Result<(Command, Command)> {
+    let mut s = EllipsoidParameters::default();
+    fields.vec3("position", &mut s.position)?;
+    fields.radius("radius", &mut s.radius)?;
+    fields.count("sides", &mut s.sides)?;
+    fields.count("segments", &mut s.segments)?;
+    fields.number("bulge_top", &mut s.bulge_top)?;
+    fields.number("bulge_side", &mut s.bulge_side)?;
+    fields.axis(&mut s.axis)?;
+    fields.flag("make_uvs", &mut s.make_uvs)?;
+    Ok((Command::ArmEllipsoid, Command::ConfigureEllipsoid(s)))
+}
+
+/// Torus's settings (`SHAPE_PARAMS`) as its two commands.
+fn torus(fields: &mut Fields) -> Result<(Command, Command)> {
+    let mut t = TorusParameters::default();
+    fields.vec3("position", &mut t.position)?;
+    fields.axis(&mut t.axis)?;
+    let mut radius = None;
+    if let Some(v) = fields.take("radius") {
+        radius = Some(vec3_or_number(v)?);
+    }
+    if let Some(r) = radius {
+        for a in 0..3 {
+            t.set_radius(a, r[a]);
+        }
+    }
+    fields.number("cross_section", &mut t.cross_section)?;
+    fields.number("height", &mut t.height)?;
+    fields.number("ring_radius", &mut t.ring_radius)?;
+    let mut hole = None;
+    fields.number_opt("hole_size", &mut hole)?;
+    if let Some(h) = hole {
+        t.set_hole(h);
+    }
+    fields.count("sides", &mut t.sides)?;
+    fields.count("segments", &mut t.segments)?;
+    fields.number("bulge_top", &mut t.bulge_top)?;
+    fields.number("bulge_side", &mut t.bulge_side)?;
+    fields.flag("make_uvs", &mut t.make_uvs)?;
+    Ok(shape_commands(ShapeParameters::Torus(t)))
+}
+
+/// Capsule's settings (`SHAPE_PARAMS`) as its two commands.
+fn capsule(fields: &mut Fields) -> Result<(Command, Command)> {
+    let mut c = CapsuleParameters::default();
+    fields.vec3("position", &mut c.position)?;
+    fields.radius("radius", &mut c.radius)?;
+    fields.count("sides", &mut c.sides)?;
+    fields.count("segments", &mut c.segments)?;
+    fields.count("end_segments", &mut c.end_segments)?;
+    fields.number("end_size", &mut c.end_size)?;
+    if let Some(v) = fields.take("ends") {
+        c.ends = match v.as_str() {
+            Some("polar") => CapsuleEnds::Polar,
+            Some("quad_grid") => CapsuleEnds::QuadGrid,
+            _ => return Err("Capsule ends is \"polar\" or \"quad_grid\"".into()),
+        };
+    }
+    fields.number("bulge", &mut c.bulge)?;
+    fields.axis(&mut c.axis)?;
+    fields.flag("make_uvs", &mut c.make_uvs)?;
+    Ok(shape_commands(ShapeParameters::Capsule(c)))
+}
+
+/// Arc's settings (`SHAPE_PARAMS`) as its two commands.
+fn arc(fields: &mut Fields) -> Result<(Command, Command)> {
+    let mut a = ArcParameters::default();
+    let mut point = None;
+    fields.vec3_opt("center", &mut point)?;
+    if let Some(c) = point.take() {
+        a.set_center(c);
+    }
+    fields.number("radius", &mut a.radius)?;
+    fields.vec3_opt("start", &mut point)?;
+    if let Some(s) = point.take() {
+        a.set_start(s);
+    }
+    fields.vec3_opt("end", &mut point)?;
+    if let Some(end) = point.take() {
+        a.set_end(end);
+    }
+    let mut angle = None;
+    fields.number_opt("angle", &mut angle)?;
+    if let Some(angle) = angle {
+        // Radians here; the tool keeps degrees.
+        a.set_angle(angle.to_degrees());
+    }
+    fields.count("segments", &mut a.segments)?;
+    fields.flag("reverse", &mut a.reverse)?;
+    Ok(shape_commands(ShapeParameters::Arc(a)))
+}
+
+/// Tube's settings (`SHAPE_PARAMS`) as its two commands.
+fn tube(fields: &mut Fields) -> Result<(Command, Command)> {
+    let mut t = TubeParameters::default();
+    let points = fields
+        .take("points")
+        .ok_or("Tube needs points: [[x, y, z], ...]")?;
+    t.points = points
+        .as_array()
+        .ok_or("points is a list of [x, y, z]")?
+        .iter()
+        .map(vec3)
+        .collect::<Result<_>>()?;
+    fields.count("sides", &mut t.sides)?;
+    fields.count("segments", &mut t.segments)?;
+    fields.number("radius", &mut t.radius)?;
+    fields.flag("caps", &mut t.caps)?;
+    fields.flag("closed", &mut t.closed)?;
+    fields.flag("by_length", &mut t.by_length)?;
+    let mut twist = None;
+    fields.number_opt("twist", &mut twist)?;
+    if let Some(twist) = twist {
+        // Radians here; the tool keeps degrees.
+        t.twist = twist.to_degrees();
+    }
+    fields.flag("make_uvs", &mut t.make_uvs)?;
+    if let Some(profile) = fields.take("profile") {
+        let shape = (profile.as_str())
+            .and_then(ProfileShape::from_slug)
+            .ok_or_else(|| {
+                let names = ProfileShape::ALL.map(ProfileShape::slug).join(", ");
+                format!("Unknown profile {profile}; use one of {names}")
+            })?;
+        t.profile.shape = Some(shape.into());
+    }
+    fields.number("profile_scale", &mut t.profile.scale)?;
+    fields.flag("profile_repeat", &mut t.profile.repeat)?;
+    fields.flag("reverse_inset", &mut t.profile.reverse_inset)?;
+    fields.flag("reverse_direction", &mut t.profile.reverse_direction)?;
+    Ok(shape_commands(ShapeParameters::Tube(t)))
 }
 
 fn shape_commands(p: ShapeParameters) -> (Command, Command) {

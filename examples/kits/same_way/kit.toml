@@ -1,0 +1,39 @@
+[kit]
+id = "same_way"
+name = "Same Way"
+version = "1.0.0"
+api_version = 4
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Example kit: a selection step for the Mesh Stack, and a tool that selects by the same rule with a click."
+
+[runtime]
+python = "same_way.py"
+
+[[selection_op]]
+id = "edges"
+label = "Select Edges Running the Same Way"
+hint = "Picks every edge that runs the same way as one the selections below it pick"
+callback = "step"
+picks = "edges"
+
+[[selection_op.field]]
+key = "angle"
+label = "Within"
+kind = "angle"
+default = 5.0
+hint = "How far an edge may turn away and still count"
+
+[[tool]]
+id = "click"
+label = "Select Edges Running the Same Way"
+hint = "Click an edge to select every edge that runs the same way, Shift+click to add another way"
+events = "click"
+mesh = true
+
+[[tool.field]]
+key = "angle"
+label = "Within"
+kind = "angle"
+default = 5.0
+hint = "How far an edge may turn away and still count"

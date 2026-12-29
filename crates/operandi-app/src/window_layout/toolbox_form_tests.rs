@@ -104,6 +104,40 @@ fn uv_button_label(a: &Operandi, control: &cf::Control) -> String {
     control.label.clone()
 }
 
+/// Greg, 2026-12-17: Ctrl-click on the Align buttons opens their options,
+/// but nothing hinted at it. Held Ctrl now shows "Align Up…" and an "Opt"
+/// corner tag (MB-Q8).
+#[test]
+fn uv_align_buttons_show_their_ctrl_options() {
+    let a = Operandi::empty();
+    let items = cf::plan(
+        &a.forms,
+        toolbox_form::UV_FORM,
+        Proficiency::Advanced,
+        &|_| true,
+    );
+    let mut seen = 0;
+    for item in items {
+        let Item::Row(controls, _, _) = item else {
+            continue;
+        };
+        for c in controls.iter().filter(|c| c.label.starts_with("Align ")) {
+            match c.variants.ctrl.as_ref() {
+                Some(cf::Variant::Shown {
+                    line, label, tag, ..
+                }) => {
+                    assert!(line.ends_with(" options"), "{line}");
+                    assert_eq!(label, &format!("{}…", c.label));
+                    assert_eq!(tag, "Opt");
+                    seen += 1;
+                }
+                other => panic!("{}: {other:?}", c.label),
+            }
+        }
+    }
+    assert_eq!(seen, 4);
+}
+
 #[test]
 fn uv_tab_layout_uses_spec_order_and_registered_commands() {
     // UVT-300 / UIC-210: exercise the form plan used to draw the toolbox.
@@ -149,14 +183,17 @@ fn uv_tab_layout_uses_spec_order_and_registered_commands() {
             "Project",
             "Project from View",
             "Unwrap",
-            "Cut Map…: UV Seam..., Add Seam, Clear Seam, Select Seam, Delete Map, Unwrap Tool, Unwrap & Relax, Seam Marker",
+            "Seams…: UV Seam..., Add Seam, Clear Seam, Select Seam, Delete Seam Map, Seam Marker",
             "Relax | Rectangle | Peeler",
             "[Tools]",
             "Box Transform | Move / Rotate / Scale | Smooth / Jitter / Shear / Taper / Pole",
             "Element Move",
             "[Align]",
-            "Align Up | Align Down | Align Left | Align Right",
-            "Quick Auto | Quick U | Quick V",
+            "Align Up | Align Down",
+            "Align Left | Align Right",
+            "Quick Auto | Quick U",
+            "Quick V",
+            "Straighten",
             "Island Align: U Min, U Center, U Max, V Min, V Center, V Max",
             "[Align and Pack]",
             "Orient Pieces",
@@ -167,9 +204,11 @@ fn uv_tab_layout_uses_spec_order_and_registered_commands() {
             "Align: Radial, Linear",
             "[Split and Sew]",
             "Split and Sew Tool",
-            "Split | Sew | Move and Sew",
+            "Split | Sew",
+            "Move and Sew",
             "[Symmetry]",
-            "Sym Off | Sym U | Sym V",
+            "Sym Off | Sym U",
+            "Sym V",
             "Symmetrize... | Center",
             "[Utilities]",
             "Select Error UVs…",
@@ -232,6 +271,12 @@ fn shipped_forms_read_and_every_line_is_a_command() {
                         widgets.contains(&w.as_str()),
                         "{id}: widget {w} isn't listed"
                     );
+                    continue;
+                }
+                // The Layouts pie has no file: it is made from the starred
+                // layouts as the app runs (`pie_named`).
+                Item::Missing(m) if m == crate::pie_menu::LAYOUTS => {
+                    assert!(a.pie_named(&m).is_some(), "{id}: no pie {m}");
                     continue;
                 }
                 Item::Missing(m) => panic!("{id}: no form {m}"),
@@ -594,11 +639,11 @@ fn uv_cut_map_popover_lists_seam_actions_and_closes_on_leave() {
     let mut a = uv_app(&ctx);
     let seam = "operandi.uv.seam action:add";
     assert!(!a.form_rects.contains_key(seam));
-    click_line(&mut a, &ctx, "menu:Cut Map…", Modifiers::NONE);
+    click_line(&mut a, &ctx, "menu:Seams…", Modifiers::NONE);
     draw(&mut a, &ctx, SIZE, vec![]);
     assert!(a.form_rects.contains_key(seam));
 
-    let far = button_by_line(&a, "menu:Cut Map…").center() + vec2(500., 300.);
+    let far = button_by_line(&a, "menu:Seams…").center() + vec2(500., 300.);
     draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(far)]);
     draw(&mut a, &ctx, SIZE, vec![]);
     assert!(!a.form_rects.contains_key(seam));
@@ -628,6 +673,48 @@ fn uv_tab_section_folds_under_its_old_key() {
         "folded: no Create buttons"
     );
     assert!(a.form_rects.contains_key("Box Transform"));
+}
+
+#[test]
+fn texel_density_sampling_dialog_remembers_density_for_apply() {
+    let ctx = Context::default();
+    let mut a = uv_app(&ctx);
+    let mesh = &mut *a.editor.scene.active_mut().unwrap().mesh;
+    for uv in mesh.uv_maps.get_mut("Texture").unwrap()[0]
+        .iter_mut()
+        .flatten()
+    {
+        *uv = *uv * 0.5 + DVec2::splat(2.);
+    }
+    let before = a.editor.scene.active().unwrap().mesh.uv_maps["Texture"].clone();
+    a.editor.scene.selection.faces = vec![0].into();
+    let steps = a.editor.history.undo.len();
+
+    a.execute("operandi.uv.dialog texel");
+    let Some(uv_dialogs::UvDialog::Op(form, kind)) = a.uv_dialog.take() else {
+        panic!("Texel Density dialog: {}", a.status);
+    };
+    let mut values = form.values;
+    values.set("action", form::Value::Choice(3));
+    a.uv_op_dialog_ok(&kind, &values).unwrap();
+    assert_eq!(a.editor.history.undo.len(), steps);
+    assert_eq!(
+        a.editor.scene.active().unwrap().mesh.uv_maps["Texture"],
+        before
+    );
+
+    a.editor.scene.selection.faces = vec![1].into();
+    a.execute("operandi.uv.dialog texel");
+    let Some(uv_dialogs::UvDialog::Op(form, kind)) = a.uv_dialog.take() else {
+        panic!("Texel Density dialog: {}", a.status);
+    };
+    assert!((form.values.number("density") - 256.).abs() < 1e-9);
+    assert_eq!(form.values.choice("action"), 0);
+    a.uv_op_dialog_ok(&kind, &form.values).unwrap();
+    let after = &a.editor.scene.active().unwrap().mesh.uv_maps["Texture"];
+    assert_eq!(after[0], before[0]);
+    assert!((after[1][0].unwrap().distance(after[1][1].unwrap()) - 0.25).abs() < 1e-9);
+    assert_eq!(a.editor.history.undo.len(), steps + 1);
 }
 
 #[test]
@@ -722,6 +809,44 @@ fn box_app(ctx: &Context, category: toolbox::Category, mode: Mode) -> Operandi {
     a
 }
 
+/// UIC-22: cover the compact commands and the conditional Drop Weld row too.
+#[test]
+fn vertex_tab_uses_its_studio_icons() {
+    let forms = toolbox_form::shipped_store(None);
+    let form = forms.get(toolbox_form::VERTEX_FORM).unwrap();
+    let mut by_command = std::collections::BTreeMap::new();
+    let mut controls: Vec<_> = form.controls.iter().collect();
+    while let Some(control) = controls.pop() {
+        if let Some(cf::FormRef::Inline(child)) = &control.form {
+            controls.extend(&child.controls);
+        }
+        let Some(line) = control.command.as_deref() else {
+            continue;
+        };
+        let slug = toolbox_form::control_icon(control, line)
+            .or_else(|| {
+                control
+                    .compact_icon
+                    .as_deref()
+                    .and_then(icons::Icon::from_slug)
+            })
+            .and_then(crate::controls::rendered_icons::slug)
+            .unwrap_or_else(|| panic!("missing Vertex icon for {line}"));
+        by_command.insert(line, slug);
+    }
+    assert_eq!(by_command["Create"], "vertex-create");
+    assert_eq!(by_command["New Vertex"], "vertex-new");
+    assert_eq!(by_command["Merge Tool"], "vertex-merge-tool");
+    assert_eq!(by_command["Vertex Merge"], "vertex-merge");
+    assert_eq!(by_command["Drop"], "vertex-drop-weld");
+    let rows = include_str!("../../../../tools/icon-studio/vertex-studios.txt");
+    assert_eq!(by_command.len(), rows.lines().count());
+    for row in rows.lines() {
+        let (slug, _) = row.split_once(' ').unwrap();
+        assert!(by_command.values().any(|&s| s == slug), "{slug}");
+    }
+}
+
 /// Batch 4: the Vertex tab from its form. Weld lights from its command
 /// and Drop Weld shows only while Weld is on (LAY-85, `Drop Weld`'s
 /// answer); Show Vertices is a checkbox ticked from its command; New
@@ -780,6 +905,45 @@ fn vertex_tab_weld_show_vertices_and_greyed_rows() {
         !a.form_rects.contains_key("Vertex Split"),
         "folded: no rows"
     );
+}
+
+/// UIC-22, UIC-23. Compact commands and regular buttons use the same
+/// satin artwork on both themes, including the two Edge-specific variants.
+#[test]
+fn edge_tab_uses_its_studio_icons() {
+    use crate::controls::rendered_icons::{self, IconSet, PIXELS};
+
+    let forms = toolbox_form::shipped_store(None);
+    let form = forms.get(toolbox_form::EDGE_FORM).unwrap();
+    let mut expected: std::collections::BTreeSet<_> =
+        include_str!("../../../../tools/icon-studio/edge-studios.txt")
+            .lines()
+            .map(|row| row.strip_suffix(" satin-silver").unwrap())
+            .collect();
+    for control in &form.controls {
+        let Some(line) = control.command.as_deref() else {
+            continue;
+        };
+        let icon = toolbox_form::control_icon(control, line)
+            .or_else(|| {
+                control
+                    .compact_icon
+                    .as_deref()
+                    .and_then(icons::Icon::from_slug)
+            })
+            .unwrap_or_else(|| panic!("no icon for {line}"));
+        let slug = rendered_icons::slug(icon).unwrap();
+        assert!(expected.remove(slug), "{line} uses {slug}");
+        for px in PIXELS {
+            let image = |set| rendered_icons::rasterize(icon, set, px).unwrap().unwrap();
+            assert_eq!(
+                image(IconSet::DarkOutline).pixels,
+                image(IconSet::LightOutline).pixels,
+                "{slug} at {px}px"
+            );
+        }
+    }
+    assert!(expected.is_empty(), "unused Edge icons {expected:?}");
 }
 
 /// Batch 4: the Edge tab's Add Loop / Add Point rows run their commands,
@@ -857,6 +1021,36 @@ fn click_tall(a: &mut Operandi, ctx: &Context, line: &str, mods: Modifiers) {
         vec![pointer(at, true, mods), pointer(at, false, mods)],
         mods,
     );
+}
+
+/// UIC-22: resolve the shipped form, including commands with compact-only art.
+/// Smart Inset used to borrow Scale Offset, and Pen also has a Create variant.
+#[test]
+fn polygon_tab_uses_its_studio_icons() {
+    let forms = toolbox_form::shipped_store(None);
+    let form = forms.get(toolbox_form::POLYGON_FORM).unwrap();
+    let mut icons_by_command = std::collections::BTreeMap::new();
+    for control in &form.controls {
+        let Some(line) = control.command.as_deref() else {
+            continue;
+        };
+        let icon = toolbox_form::control_icon(control, line).or_else(|| {
+            control
+                .compact_icon
+                .as_deref()
+                .and_then(icons::Icon::from_slug)
+        });
+        if let Some(slug) = icon.and_then(crate::controls::rendered_icons::slug) {
+            icons_by_command.insert(line, slug);
+        }
+    }
+    assert_eq!(icons_by_command["Polygon Pen"], "poly-pen");
+    assert_eq!(icons_by_command["Smart Inset"], "poly-smart-inset");
+    assert_eq!(icons_by_command["Sketch Extrude"], "curve-sketch-extrude");
+    for row in include_str!("../../../../tools/icon-studio/polygon-studios.txt").lines() {
+        let (slug, _) = row.split_once(' ').unwrap();
+        assert!(icons_by_command.values().any(|&s| s == slug), "{slug}");
+    }
 }
 
 /// Batch 5: the Polygon tab from its form. Each session and dialog row
@@ -1287,6 +1481,56 @@ fn create_tab_cells_light_and_merge_explains() {
     );
 }
 
+/// UIC-22, UIC-223: the Duplicate tab's Instances rows have their own
+/// icons, grey with the reason until they apply, and run their commands.
+#[test]
+fn duplicate_tab_instance_rows_grey_and_run() {
+    const ROWS: [(&str, &str); 4] = [
+        ("select.itemSourceSelected", "select-instance-source"),
+        ("select.itemInstances", "select-instances"),
+        ("item.instanceSource", "change-instance-source"),
+        ("item.instanceToMesh", "instance-to-mesh"),
+    ];
+    let ctx = Context::default();
+    let mut a = box_app(&ctx, toolbox::Category::Duplicate, Mode::Item);
+    let form = a.forms.get(toolbox_form::DUPLICATE_FORM).unwrap();
+    for (line, slug) in ROWS {
+        let row = form
+            .controls
+            .iter()
+            .find(|c| c.command.as_deref() == Some(line))
+            .unwrap_or_else(|| panic!("no {line} row"));
+        let icon = toolbox_form::control_icon(row, line).expect("icon");
+        assert_eq!(crate::controls::rendered_icons::slug(icon), Some(slug));
+    }
+    let why = |a: &Operandi, line: &str| a.line_state(line).unwrap().unavailable;
+    let source = a.editor.scene.items[0].id;
+    a.run(Command::NewMesh);
+    let copy = a.editor.scene.selection.item.unwrap();
+    a.editor.scene.item_mut(copy).unwrap().instance_of = Some(source);
+    a.run(Command::NewMesh);
+    let other = a.editor.scene.selection.item.unwrap();
+    for (line, _) in ROWS {
+        assert!(why(&a, line).is_some(), "{line} with a plain mesh");
+    }
+
+    a.run(Command::SelectItem(Some(source)));
+    draw(&mut a, &ctx, TALL, vec![]);
+    click_tall(&mut a, &ctx, "select.itemInstances", Modifiers::NONE);
+    assert_eq!(a.editor.scene.selected_items(), vec![copy]);
+    click_tall(&mut a, &ctx, "select.itemSourceSelected", Modifiers::NONE);
+    assert_eq!(a.editor.scene.selected_items(), vec![source]);
+    // The first id is the item picked last: the new source.
+    a.run(Command::SelectItems(vec![other, copy]));
+    click_tall(&mut a, &ctx, "item.instanceSource", Modifiers::NONE);
+    assert_eq!(a.editor.scene.instance_source(copy), Some(other));
+    a.run(Command::SelectItem(Some(copy)));
+    click_tall(&mut a, &ctx, "item.instanceToMesh", Modifiers::NONE);
+    assert_eq!(a.editor.scene.item(copy).unwrap().instance_of, None);
+    a.execute("undo");
+    assert_eq!(a.editor.scene.instance_source(copy), Some(other));
+}
+
 // UIC-160/223: the Create buttons use the ordinary command and show its active state.
 #[test]
 fn create_tab_primitives_start_with_automatic_action_center() {
@@ -1397,4 +1641,42 @@ fn held_options_close_when_the_pointer_leaves_them() {
         "Soft Move",
         |b| b.center() + vec2(2., 0.)
     ));
+}
+
+#[test]
+fn brush_vertex_maps_use_dedicated_art_in_both_themes() {
+    use crate::controls::rendered_icons::{self, IconSet, PIXELS};
+
+    let forms = toolbox_form::shipped_store(None);
+    let form = forms.get(toolbox_form::VERTEX_MAPS_FORM).unwrap();
+    for (command, slug) in [
+        ("Vertex Map Erase", "brush-erase"),
+        ("sculpt.liveWeightEdit", "brush-live-deformers"),
+        ("Vertex Map Paint", "brush-paint"),
+        ("Vertex Map Scale Down", "brush-scale-down"),
+        ("Vertex Map Set Value", "brush-set-value"),
+        ("Vertex Map Smooth", "brush-smooth"),
+    ] {
+        let control = form
+            .controls
+            .iter()
+            .find(|c| c.command.as_deref() == Some(command))
+            .unwrap();
+        let name = if command == "sculpt.liveWeightEdit" {
+            assert!(control.icon.is_none());
+            control.compact_icon.as_deref()
+        } else {
+            control.icon.as_deref()
+        };
+        assert_eq!(name, Some(slug));
+        let icon = icons::Icon::from_slug(slug).unwrap();
+        for px in PIXELS {
+            let image = |set| rendered_icons::rasterize(icon, set, px).unwrap().unwrap();
+            assert_eq!(
+                image(IconSet::DarkOutline).pixels,
+                image(IconSet::LightOutline).pixels,
+                "{slug} at {px}px"
+            );
+        }
+    }
 }

@@ -4,7 +4,7 @@ use super::dots::{Edge, Fan, Orientation, facing, fan_ports};
 use super::geometry::ScreenGeometry;
 use super::geometry_tests::{at, node, port, wire};
 use super::gesture::CanvasState;
-use super::model::{BoxId, CanvasModel, Display, PortRef, Side};
+use super::model::{BoxId, CanvasModel, Display, Port, PortRef, Side};
 use super::style::CanvasStyle;
 use eframe::egui::{Pos2, pos2};
 
@@ -115,14 +115,14 @@ fn ng130_wires_leave_and_arrive_straight_out_of_their_dots_edges() {
     let model = compact_trio();
     let style = CanvasStyle::default();
     let geo = ScreenGeometry::new(&model, &style, &at(1.));
-    let down = geo.wire_curve("b").unwrap();
+    let down = geo.wire_curve("b").unwrap()[0];
     assert_eq!(down[0], pos2(50., 30.));
     assert_eq!(down[3], pos2(50., 300.));
     assert_eq!(down[1].x, 50., "leaves downward from the bottom edge");
     assert!(down[1].y > 30.);
     assert_eq!(down[2].x, 50., "arrives downward into the top edge");
     assert!(down[2].y < 300.);
-    let across = geo.wire_curve("r").unwrap();
+    let across = geo.wire_curve("r").unwrap()[0];
     assert_eq!(across[0], pos2(100., 15.));
     assert_eq!(across[1].y, 15.);
 }
@@ -176,7 +176,14 @@ fn ng78_while_a_wire_is_drawn_other_compact_boxes_fan_the_ports_that_take_it() {
     let model = compact_trio();
     let from = PortRef::new("src", "spare", Side::Output);
     let only_right = |_: &PortRef, to: &PortRef| to.node.0 == "right";
-    let fan = fan_ports(&model, &Fan::Accepting(from.clone()), &only_right);
+    let fan = fan_ports(
+        &model,
+        &Fan::Accepting {
+            from: from.clone(),
+            near: None,
+        },
+        &only_right,
+    );
     assert_eq!(fan.get(&BoxId::new("src")), Some(&vec![from]));
     assert_eq!(
         fan.get(&BoxId::new("right")),
@@ -233,4 +240,174 @@ fn a_declared_port_with_no_wire_still_shows_hollow_on_its_default_edge() {
     assert!(!spare[0].2, "the box's own dot, not a fan dot");
     let d = geo.dots().iter().find(|d| d.port.port == "spare").unwrap();
     assert!(!d.wired, "hollow");
+}
+
+/// A frame round `m` (carrying it) with one input and one output port,
+/// each in two halves, its title band 22 high.
+fn framed() -> CanvasModel {
+    let mut frame = node(
+        "g",
+        [0., 0., 300., 222.],
+        vec![
+            port("in:x", Side::Input, 0.),
+            port("in:x", Side::Output, 0.),
+            port("out:y", Side::Output, 0.),
+            port("out:y", Side::Input, 0.),
+        ],
+    );
+    frame.display = Display::Frame;
+    frame.header_h = 22.;
+    let mut m = CanvasModel {
+        boxes: vec![frame, node("m", [100., 100., 100., 30.], vec![])],
+        ..CanvasModel::default()
+    };
+    m.carries.insert(BoxId::new("g"), vec![BoxId::new("m")]);
+    m
+}
+
+#[test]
+fn a_frames_ports_sit_at_the_middle_of_their_edge() {
+    let model = framed();
+    let style = CanvasStyle::default();
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    // Body from y 22 to 222: middle 122.
+    let ins = dots_of(&geo, "g", "in:x");
+    assert!(ins.iter().all(|(p, ..)| *p == pos2(0., 122.)), "{ins:?}");
+    let outs = dots_of(&geo, "g", "out:y");
+    assert!(
+        outs.iter().all(|(p, ..)| *p == pos2(300., 122.)),
+        "{outs:?}"
+    );
+}
+
+#[test]
+fn a_frame_refits_round_its_members_while_one_is_dragged() {
+    let model = framed();
+    let style = CanvasStyle::default();
+    let geo =
+        ScreenGeometry::new(&model, &style, &at(1.)).with_moved(&BoxId::new("m"), [100., 300.]);
+    let (_, frame) = geo.boxes().next().expect("the frame");
+    // Same room round the member as before: 100 left, 100 above, 92 below.
+    assert_eq!(frame.min, pos2(0., 200.));
+    assert_eq!(frame.max, pos2(300., 422.));
+}
+
+#[test]
+fn a_click_inside_a_frame_misses_it_its_title_band_hits_it() {
+    let model = framed();
+    let style = CanvasStyle::default();
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    assert_eq!(geo.box_at(pos2(150., 10.)), Some(BoxId::new("g")));
+    assert_eq!(geo.box_at(pos2(30., 200.)), None);
+}
+
+#[test]
+fn a_compact_nodes_dots_follow_where_their_wires_go() {
+    // `src`'s first port goes to the lower target, its second to the
+    // upper one: the dots swap so the wires don't cross.
+    let mut model = CanvasModel {
+        boxes: vec![
+            node(
+                "src",
+                [0., 0., 100., 60.],
+                vec![port("a", Side::Output, 0.), port("b", Side::Output, 0.)],
+            ),
+            node(
+                "low",
+                [300., 100., 100., 30.],
+                vec![port("in", Side::Input, 0.)],
+            ),
+            node(
+                "high",
+                [300., -100., 100., 30.],
+                vec![port("in", Side::Input, 0.)],
+            ),
+        ],
+        wires: vec![
+            wire("1", ("src", "a"), ("low", "in")),
+            wire("2", ("src", "b"), ("high", "in")),
+        ],
+        ..CanvasModel::default()
+    };
+    for b in &mut model.boxes {
+        b.display = Display::Compact;
+    }
+    let style = CanvasStyle::default();
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    let (a, b) = (
+        dots_of(&geo, "src", "a")[0].0,
+        dots_of(&geo, "src", "b")[0].0,
+    );
+    assert!(b.y < a.y, "a {a:?} b {b:?}");
+}
+
+#[test]
+fn ng77_a_box_with_fixed_sides_keeps_its_dots_on_the_flows_edges() {
+    // A stack's nodes in a frame keep the flow's sides (the mockup's
+    // Fixed sides): flowing right, the input on the left edge even when
+    // its source is below, and the output on the right.
+    let mut model = compact_trio();
+    let style = CanvasStyle::default();
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    assert_eq!(dots_of(&geo, "below", "in")[0].1, Edge::Top, "free");
+    model.fixed_sides.insert(BoxId::new("below"));
+    model.fixed_sides.insert(BoxId::new("src"));
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    let edges = |n, p| -> Vec<Edge> { dots_of(&geo, n, p).iter().map(|d| d.1).collect() };
+    assert_eq!(edges("below", "in"), [Edge::Left]);
+    assert_eq!(edges("src", "out"), [Edge::Right]);
+}
+
+/// `compact_trio` with IN and OUT "+" buttons on every box.
+fn trio_with_plus() -> CanvasModel {
+    let mut model = compact_trio();
+    for b in &mut model.boxes {
+        for side in [Side::Input, Side::Output] {
+            b.ports.push(Port {
+                name: "+".into(),
+                side,
+                button: true,
+                declared: false,
+                ..Port::default()
+            });
+        }
+    }
+    model
+}
+
+#[test]
+fn ng178d_a_dragged_wire_keeps_the_nearest_boxs_plus_buttons_up() {
+    let model = trio_with_plus();
+    let style = CanvasStyle {
+        port_fan: true,
+        ..Default::default()
+    };
+    let geo = ScreenGeometry::new(&model, &style, &at(1.));
+    let mut state = CanvasState::default();
+    let from = PortRef::new("src", "out", Side::Output);
+    let mut near = |p| match state.accepting(&geo, from.clone(), Some(p)) {
+        Fan::Accepting { near, .. } => near.map(|id| id.0),
+        other => panic!("{other:?}"),
+    };
+    let below = geo.rect(&BoxId::new("below")).unwrap();
+    let right = geo.rect(&BoxId::new("right")).unwrap();
+    // Past the outline but within reach of the buttons, then too far.
+    let under = pos2(below.center().x, below.bottom() + 40.);
+    assert_eq!(near(under).as_deref(), Some("below"));
+    assert_eq!(near(pos2(under.x, below.bottom() + 50.)), None);
+    assert_eq!(near(right.center()).as_deref(), Some("right"));
+    // The wire's own box never takes its wire.
+    let src = geo.rect(&BoxId::new("src")).unwrap();
+    assert_ne!(near(src.center()).as_deref(), Some("src"));
+    // Only the near box's "+" fans, and only the side that takes the wire.
+    let fan = Fan::Accepting {
+        from: from.clone(),
+        near: Some(BoxId::new("below")),
+    };
+    let fan = fan_ports(&model, &fan, &|_, _| true);
+    let plus = |id: &str| {
+        let ports = fan.get(&BoxId::new(id)).cloned().unwrap_or_default();
+        ports.into_iter().filter(|p| p.port == "+").count()
+    };
+    assert_eq!((plus("below"), plus("right"), plus("src")), (1, 0, 0));
 }

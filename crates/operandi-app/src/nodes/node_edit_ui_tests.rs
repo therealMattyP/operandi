@@ -205,6 +205,16 @@ fn every_board_gesture_line_builds_the_same_edit() {
             node: "Mix".into(),
             input: "fg".into(),
         }),
+        NodeEdit::Cut(vec![
+            Target::Free {
+                node: "Mix".into(),
+                input: "fg.r".into(),
+            },
+            Target::Layer {
+                layer: MATERIAL,
+                channel: "diffuse_color".into(),
+            },
+        ]),
         NodeEdit::Delete(vec!["Noise".into(), layer_name(MATERIAL)]),
         NodeEdit::Hide(vec!["Noise".into()]),
         NodeEdit::Show(vec!["Noise".into()]),
@@ -218,6 +228,22 @@ fn every_board_gesture_line_builds_the_same_edit() {
             input: "amplitude".into(),
             value: "0.5,1,1".into(),
             continuing: false,
+        },
+        NodeEdit::SetOperation {
+            node: "Math".into(),
+            op: "max".into(),
+        },
+        NodeEdit::SetSplit {
+            port: "Noise.out".into(),
+            split: true,
+        },
+        NodeEdit::Connect {
+            from: "Noise".into(),
+            output: "out.g".into(),
+            to: Target::Free {
+                node: "Mix".into(),
+                input: "fg.r".into(),
+            },
         },
     ];
     for edit in edits {
@@ -422,4 +448,81 @@ fn ne_01_dragging_a_value_on_a_layer_box_is_its_properties_edit_in_one_step() {
     }
     app.editor.dispatch(operandi_core::Command::Undo).unwrap();
     assert_eq!(rough(&app), start);
+}
+
+/// NG-271: a Math node's panel has the Operation menu; clicking an entry
+/// saves the node as that operation's MaterialX node in one undo step.
+#[test]
+fn ng271_the_math_panel_picks_an_operation() {
+    use crate::tests::{draw, pointer};
+    use eframe::egui::{self, Event, Modifiers, vec2};
+    let (mut app, group) = app_with_group();
+    app.apply_board_actions(
+        group,
+        vec![BoardAction::Edit(NodeEdit::Add {
+            category: "add".into(),
+            ty: "float".into(),
+            at: [0., 0.],
+        })],
+    );
+    app.graph_window.board.selected = Some("Math".into());
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let size = vec2(1440., 900.);
+    let click = |app: &mut crate::Operandi, at| {
+        draw(app, &ctx, size, vec![Event::PointerMoved(at)]);
+        draw(
+            app,
+            &ctx,
+            size,
+            vec![
+                pointer(at, true, Modifiers::NONE),
+                pointer(at, false, Modifiers::NONE),
+            ],
+        );
+        draw(app, &ctx, size, vec![])
+    };
+    let mut out = draw(&mut app, &ctx, size, vec![]);
+    for _ in 0..2 {
+        out = draw(&mut app, &ctx, size, vec![]);
+    }
+    let all = texts(&out);
+    let (_, label) = all
+        .iter()
+        .find(|(t, _)| t == "Operation")
+        .expect("the Math node's Operation row")
+        .clone();
+    let (_, menu) = all
+        .iter()
+        .find(|(t, p)| t == "Add" && (p.y - label.y).abs() < 4. && p.x > label.x)
+        .expect("the menu shows the current operation")
+        .clone();
+    let out = click(&mut app, menu);
+    let minimum = find_text(&out, "Minimum").expect("the menu lists the operations");
+    click(&mut app, minimum);
+    let g = app.editor.scene.shader_tree.group_nodes(group).unwrap();
+    assert_eq!(g.node("Math").unwrap().category, "min", "{}", app.status);
+    let labels: Vec<String> = app
+        .editor
+        .history
+        .undo
+        .iter()
+        .map(|u| u.label.clone())
+        .filter(|l| l != "Selection")
+        .collect();
+    assert_eq!(
+        labels.last().map(String::as_str),
+        Some("Edit Math Operation")
+    );
+    assert_eq!(
+        app.editor
+            .scene
+            .shader_tree
+            .board(group)
+            .unwrap()
+            .get("Math")
+            .unwrap()
+            .title,
+        "Math (min)"
+    );
 }

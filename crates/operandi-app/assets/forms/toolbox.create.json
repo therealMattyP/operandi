@@ -17,19 +17,19 @@
             "command": "Cube",
             "label": "Cube",
             "icon": "cube",
-            "tooltip": "Cube{binding} · draw it in the viewport; click again to drop\n{variants} · Draw a live Cube · Ctrl before drawing: start is center, cursor is outer extent (1 m drag = 2 m size)",
+            "tooltip": "Cube{binding} · draw it in the viewport; click again to drop\n{variants} · Draw a live Cube · Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways",
             "variants": {
               "shift": {
                 "line": "Cube New Unit",
                 "label": "Cube Item",
                 "tag": "Item",
-                "tooltip": "Cube Item{binding:Cube} · add a 1 m primitive as a new mesh item at the scene origin, no drag\n{variants} · Draw a live Cube · Ctrl before drawing: start is center, cursor is outer extent (1 m drag = 2 m size)"
+                "tooltip": "Cube Item{binding:Cube} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants} · Draw a live Cube · Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
               },
               "ctrl": {
                 "line": "Cube Unit",
                 "label": "Unit Cube",
                 "tag": "Unit",
-                "tooltip": "Unit Cube{binding:Cube} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants} · Draw a live Cube · Ctrl before drawing: start is center, cursor is outer extent (1 m drag = 2 m size)"
+                "tooltip": "Unit Cube{binding:Cube} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants} · Draw a live Cube · Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
               }
             }
           },
@@ -37,19 +37,19 @@
             "command": "Sphere",
             "label": "Sphere",
             "icon": "sphere",
-            "tooltip": "Sphere{binding} · draw it in the viewport; click again to drop\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl before drawing: start is center, cursor sets equal radii (1 m drag = 2 m diameter)",
+            "tooltip": "Sphere{binding} · draw it in the viewport; click again to drop\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways",
             "variants": {
               "shift": {
                 "line": "Sphere New Unit",
                 "label": "Sphere Item",
                 "tag": "Item",
-                "tooltip": "Sphere Item{binding:Sphere} · add a 1 m primitive as a new mesh item at the scene origin, no drag\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl before drawing: start is center, cursor sets equal radii (1 m drag = 2 m diameter)"
+                "tooltip": "Sphere Item{binding:Sphere} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
               },
               "ctrl": {
                 "line": "Sphere Unit",
                 "label": "Unit Sphere",
                 "tag": "Unit",
-                "tooltip": "Unit Sphere{binding:Sphere} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl before drawing: start is center, cursor sets equal radii (1 m drag = 2 m diameter)"
+                "tooltip": "Unit Sphere{binding:Sphere} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
               }
             }
           },
@@ -60,10 +60,11 @@
             "tooltip": "Ellipsoid{binding} · draw it in the viewport; click again to drop\n{variants}",
             "variants": {
               "shift": {
-                "line": "Ellipsoid New Unit",
-                "label": "Ellipsoid Item",
+                "line": "Teapot Item",
+                "label": "Teapot Item",
+                "icon": "prim-teapot",
                 "tag": "Item",
-                "tooltip": "Ellipsoid Item{binding:Ellipsoid} · add a 1 m primitive as a new mesh item at the scene origin, no drag\n{variants}"
+                "tooltip": "Teapot Item · add a 1 m teapot as a new mesh item at the work plane's center, no drag\n{variants}"
               },
               "ctrl": {
                 "line": "Ellipsoid Unit",
@@ -83,7 +84,7 @@
                 "line": "Cone New Unit",
                 "label": "Cone Item",
                 "tag": "Item",
-                "tooltip": "Cone Item{binding:Cone} · add a 1 m primitive as a new mesh item at the scene origin, no drag\n{variants}"
+                "tooltip": "Cone Item{binding:Cone} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
               },
               "ctrl": {
                 "line": "Cone Unit",
@@ -105,19 +106,19 @@
             "command": "Cylinder",
             "label": "Cylinder",
             "icon": "cylinder",
-            "tooltip": "Cylinder{binding} · draw it in the viewport; click again to drop\n{variants} · Face Cylinder · Ctrl before drawing: start is center, cursor sets radius; diameter and height = twice drag",
+            "tooltip": "Cylinder{binding} · draw it in the viewport; click again to drop\n{variants} · Face Cylinder · Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways",
             "variants": {
               "shift": {
                 "line": "Cylinder New Unit",
                 "label": "Cylinder Item",
                 "tag": "Item",
-                "tooltip": "Cylinder Item{binding:Cylinder} · add a 1 m primitive as a new mesh item at the scene origin, no drag\n{variants} · Face Cylinder · Ctrl before drawing: start is center, cursor sets radius; diameter and height = twice drag"
+                "tooltip": "Cylinder Item{binding:Cylinder} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants} · Face Cylinder · Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
               },
               "ctrl": {
                 "line": "Cylinder Unit",
                 "label": "Unit Cylinder",
                 "tag": "Unit",
-                "tooltip": "Unit Cylinder{binding:Cylinder} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants} · Face Cylinder · Ctrl before drawing: start is center, cursor sets radius; diameter and height = twice drag"
+                "tooltip": "Unit Cylinder{binding:Cylinder} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants} · Face Cylinder · Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
               }
             }
           },
@@ -131,7 +132,7 @@
                 "line": "Torus New Unit",
                 "label": "Torus Item",
                 "tag": "Item",
-                "tooltip": "Torus Item{binding:Torus} · add a 1 m primitive as a new mesh item at the scene origin, no drag\n{variants}"
+                "tooltip": "Torus Item{binding:Torus} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
               },
               "ctrl": {
                 "line": "Torus Unit",
@@ -151,7 +152,7 @@
                 "line": "Capsule New Unit",
                 "label": "Capsule Item",
                 "tag": "Item",
-                "tooltip": "Capsule Item{binding:Capsule} · add a 1 m primitive as a new mesh item at the scene origin, no drag\n{variants}"
+                "tooltip": "Capsule Item{binding:Capsule} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
               },
               "ctrl": {
                 "line": "Capsule Unit",
@@ -172,7 +173,7 @@
                 "label": "Plane Item",
                 "icon": "prim-plane",
                 "tag": "Item",
-                "tooltip": "Plane Item · add a 1 m square plane facing up as a new mesh item at the scene origin, no drag\n{variants}"
+                "tooltip": "Plane Item · add a 1 m square plane facing up as a new mesh item at the work plane's center, no drag\n{variants}"
               }
             }
           }

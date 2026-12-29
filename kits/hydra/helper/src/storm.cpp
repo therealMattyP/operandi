@@ -203,6 +203,18 @@ public:
         _taskControllerSceneIndex->SetEnableShadows(on);
         return true;
     }
+    // Keep normals' signs: Storm stores Neye in unsigned 8 bits unless
+    // told otherwise, which cuts every negative component to 0 (a sphere's
+    // left and lower halves lose their direction).
+    bool signed_normals() {
+        if (!_taskControllerSceneIndex) return false;
+        HdAovDescriptor d = _taskControllerSceneIndex->GetRenderOutputSettings(HdAovTokens->Neye);
+        if (d.format == HdFormatInvalid) return false;
+        d.format = HdFormatFloat16Vec4;
+        d.clearValue = VtValue(GfVec4f(0.0f));
+        _taskControllerSceneIndex->SetRenderOutputSettings(HdAovTokens->Neye, d);
+        return true;
+    }
     // Draw every output single-sampled from now on (Metal won't mix
     // sample counts in one pass). Storm's outputs are multisampled, and
     // on Metal its integer id outputs (primId, instanceId) don't resolve:
@@ -349,6 +361,7 @@ bool draw_with_hydra(const RenderRequest& r, RenderResult* out, std::string* err
             engine.SetRendererAov(HdAovTokens->color);
         } else {
             engine.SetRendererAovs(aovs);
+            if (storm && std::find(aovs.begin(), aovs.end(), HdAovTokens->Neye) != aovs.end()) engine.signed_normals();
         }
         engine.SetRenderBufferSize(GfVec2i(r.width, r.height));
         engine.SetFraming(CameraUtilFraming(GfRect2i(GfVec2i(0, 0), r.width, r.height)));
@@ -367,6 +380,9 @@ bool draw_with_hydra(const RenderRequest& r, RenderResult* out, std::string* err
         }
         if (storm_shadows && r.shadows_beyond_distant) {
             out->notes.push_back("Storm draws shadows only from directional lights");
+        }
+        for (const auto& [key, value] : r.own_settings) {
+            engine.SetRendererSetting(TfToken(key), value);
         }
         // Settings from the Render item, typed as the delegate declares.
         const UsdImagingGLRendererSettingsList declared = engine.GetRendererSettingsList();

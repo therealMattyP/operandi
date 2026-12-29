@@ -11,7 +11,7 @@
 //!   code, evaluate: one undo step; answers with the outcome.
 //! - `pymeshop_channels`: add, change or remove user channels.
 //! - `pymeshop_presets`: the shipped example scripts.
-use crate::bridge::{Bridge, Result, op_status};
+use crate::bridge::{Result, op_status};
 use operandi_core::command_exec::{opt_bool, req_str};
 use operandi_core::mesh_stack::{OpKind, OpStatus};
 use operandi_core::mesh_stack_editor::OpRef;
@@ -20,10 +20,11 @@ use operandi_core::{Command, Editor};
 use serde_json::{Map, Value, json};
 
 /// Notes for agents writing scripts (pymeshop_help): (name, text).
-pub const NOTES: [(&str, &str); 3] = [
+pub const NOTES: [(&str, &str); 4] = [
     ("api", include_str!("pymeshop_notes/api.md")),
     ("channels", include_str!("pymeshop_notes/channels.md")),
     ("lessons", include_str!("pymeshop_notes/lessons.md")),
+    ("motion", include_str!("pymeshop_notes/motion.md")),
 ];
 
 /// The sandbox's rules, for agents.
@@ -94,7 +95,7 @@ pub fn definitions() -> Vec<Value> {
         ),
         def(
             "pymeshop_help",
-            "Notes for writing Python Mesh Op scripts: without arguments the scripting contract (the Mesh object, maps, inputs, selection, falloff, the sandbox) and the list of notes; note gives one note in full (api, channels, lessons); query gives the paragraphs of every note that mention all its words.",
+            "Notes for writing Python Mesh Op scripts: without arguments the scripting contract (the Mesh object, maps, inputs, selection, falloff, the sandbox) and the list of notes; note gives one note in full (api, channels, lessons, motion: history and state for secondary motion); query gives the paragraphs of every note that mention all its words.",
             json!({"type": "object", "properties": {
                 "note": {"type": "string"},
                 "query": {"type": "string"}
@@ -115,25 +116,33 @@ fn def(name: &str, description: &str, schema: Value) -> Value {
 }
 
 /// Runs one `pymeshop_*` tool.
-pub fn call(b: &mut Bridge, name: &str, args: &Map<String, Value>) -> Result<Value> {
+pub fn call(e: &mut Editor, name: &str, args: &Map<String, Value>) -> Result<Value> {
     operandi_python::install_meshop_engine();
     match name {
-        "pymeshop_list" => list(&b.editor),
+        "pymeshop_list" => list(e),
         "pymeshop_get" => {
-            let r = resolve(&b.editor, args, false)?.ok_or("no Python Mesh Op")?;
-            let mut out = describe(&b.editor, r);
+            let r = resolve(e, args, false)?.ok_or("no Python Mesh Op")?;
+            let mut out = describe(e, r);
             if opt_bool(args, "include_help")?.unwrap_or(false) {
                 out["help"] = json!(api_help());
             }
             Ok(out)
         }
-        "pymeshop_validate" => validate(&b.editor, args),
-        "pymeshop_set_code" => set_code(b, args),
-        "pymeshop_channels" => channels(b, args),
+        "pymeshop_validate" => validate(e, args),
+        "pymeshop_set_code" => set_code(e, args),
+        "pymeshop_channels" => channels(e, args),
         "pymeshop_presets" => presets(args),
         "pymeshop_help" => help(args),
         _ => Err(format!("Unknown tool {name}")),
     }
+}
+
+/// Runs `f` on a copy, kept only when it works.
+fn staged(e: &mut Editor, f: impl FnOnce(&mut Editor) -> Result<()>) -> Result<()> {
+    let mut copy = e.clone();
+    f(&mut copy)?;
+    *e = copy;
+    Ok(())
 }
 
 // ---- finding ops ----
@@ -204,7 +213,7 @@ fn op_values(e: &Editor, r: OpRef) -> Result<PyOpValues> {
         .and_then(|i| i.mesh_stack.as_ref())
         .and_then(|s| s.ops.iter().find(|o| o.id == r.op))
         .ok_or("The mesh operation is gone")?;
-    match &op.kind {
+    match op.kind.revived().as_ref() {
         OpKind::Op { values, .. } => PyOpValues::read(values),
         OpKind::Placeholder { reason, .. } => Err(reason.clone()),
     }
@@ -245,7 +254,12 @@ fn outcome(e: &Editor, r: OpRef) -> Value {
         "ok": matches!(status, Some(OpStatus::Ok | OpStatus::Noted(_))),
     });
     match &status {
-        Some(OpStatus::Failed(why)) => out["error"] = json!(why),
+        Some(OpStatus::Failed(why)) => {
+            out["error"] = json!(why);
+            if let Some(line) = operandi_core::meshop_python_log::error_line(why) {
+                out["error_line"] = json!(line);
+            }
+        }
         Some(OpStatus::Noted(notes)) => {
             let printed: Vec<&str> = notes
                 .iter()
@@ -283,7 +297,39 @@ fn describe(e: &Editor, r: OpRef) -> Value {
         Err(why) => out["unreadable"] = json!(why),
     }
     merge(&mut out, outcome(e, r));
+    if let Some(log) = e.mesh_stack.script_log(r.item, r.op) {
+        out["log"] = log_json(&log);
+    }
     out
+}
+
+/// The newest entries of the op's run log (the editor's Log section).
+fn log_json(log: &operandi_core::meshop_python_log::ScriptLog) -> Value {
+    const SHOWN: usize = 20;
+    let entries: Vec<Value> = log
+        .entries()
+        .rev()
+        .take(SHOWN)
+        .rev()
+        .map(|entry| {
+            let mut one = json!({
+                "run": entry.run,
+                "kind": match entry.kind {
+                    operandi_core::meshop_python_log::LogKind::Printed => "printed",
+                    operandi_core::meshop_python_log::LogKind::Error => "error",
+                },
+                "text": entry.text,
+            });
+            if let Some(line) = entry.line {
+                one["line"] = json!(line);
+            }
+            if entry.repeats > 0 {
+                one["repeats"] = json!(entry.repeats);
+            }
+            one
+        })
+        .collect();
+    json!({"runs": log.runs, "entries": entries, "more": log.entries().len().saturating_sub(SHOWN)})
 }
 
 fn merge(into: &mut Value, from: Value) {
@@ -387,7 +433,7 @@ fn add_op(e: &mut Editor, item: u64) -> Result<OpRef> {
         .ok_or_else(|| "The Python Mesh Op wasn't added".into())
 }
 
-fn set_code(b: &mut Bridge, args: &Map<String, Value>) -> Result<Value> {
+fn set_code(editor: &mut Editor, args: &Map<String, Value>) -> Result<Value> {
     let code = match (
         args.get("code").and_then(Value::as_str),
         args.get("preset").and_then(Value::as_str),
@@ -447,7 +493,7 @@ fn set_code(b: &mut Bridge, args: &Map<String, Value>) -> Result<Value> {
     let mut target = None;
     let mut added = Vec::new();
     let mut created = false;
-    b.staged(|e| {
+    staged(editor, |e| {
         let mark = e.history_mark();
         let r = match resolve(e, args, true)? {
             Some(r) => r,
@@ -496,13 +542,13 @@ fn set_code(b: &mut Bridge, args: &Map<String, Value>) -> Result<Value> {
     let mut out = json!({
         "op": address(r),
         "created": created,
-        "approved": op_values(&b.editor, r).is_ok_and(|v| v.approved()),
+        "approved": op_values(editor, r).is_ok_and(|v| v.approved()),
         "channels_added": added,
         "issues": issues,
         "checked": checked,
-        "undo": b.editor.history.undo.len(),
+        "undo": editor.history.undo.len(),
     });
-    merge(&mut out, outcome(&b.editor, r));
+    merge(&mut out, outcome(editor, r));
     out["next"] = json!(if out["ok"] == json!(true) {
         "Look at it with viewport_capture; change channels with pymeshop_channels."
     } else {
@@ -511,17 +557,22 @@ fn set_code(b: &mut Bridge, args: &Map<String, Value>) -> Result<Value> {
     Ok(out)
 }
 
-fn channels(b: &mut Bridge, args: &Map<String, Value>) -> Result<Value> {
-    let r = resolve(&b.editor, args, false)?.ok_or("no Python Mesh Op")?;
-    let mut v = op_values(&b.editor, r)?;
+/// The list `args` gives for `key` (none when left out); anything else is
+/// an error, so a wrong shape isn't silently ignored.
+fn rows<'a>(args: &'a Map<String, Value>, key: &str, shape: &str) -> Result<&'a [Value]> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(&[]),
+        Some(Value::Array(list)) => Ok(list),
+        Some(_) => Err(format!("{key} is {shape}")),
+    }
+}
+
+fn channels(editor: &mut Editor, args: &Map<String, Value>) -> Result<Value> {
+    let r = resolve(editor, args, false)?.ok_or("no Python Mesh Op")?;
+    let mut v = op_values(editor, r)?;
     let mut changed = Vec::new();
     let mut removed = Vec::new();
-    for row in args
-        .get("set")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for row in rows(args, "set", "a list of {name, type, value, label}")? {
         let row = row.as_object().ok_or("each set row is an object")?;
         let name = req_str(row, "name")?;
         py::check_name(name)?;
@@ -560,12 +611,7 @@ fn channels(b: &mut Bridge, args: &Map<String, Value>) -> Result<Value> {
         }
         changed.push(name.to_owned());
     }
-    for name in args
-        .get("remove")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for name in rows(args, "remove", "a list of channel names")? {
         let name = name.as_str().ok_or("remove takes channel names")?;
         let before = v.channels.len();
         v.channels.retain(|c| c.name != name);
@@ -593,14 +639,14 @@ fn channels(b: &mut Bridge, args: &Map<String, Value>) -> Result<Value> {
     }
     // Re-read: names unique, values of their type.
     let v = PyOpValues::read(&v.to_value())?;
-    b.staged(|e| write(e, r, &v))?;
+    staged(editor, |e| write(e, r, &v))?;
     let mut out = json!({
         "op": address(r),
         "changed": changed,
         "removed": removed,
         "channels": v.channels,
     });
-    merge(&mut out, outcome(&b.editor, r));
+    merge(&mut out, outcome(editor, r));
     Ok(out)
 }
 
@@ -629,7 +675,7 @@ fn help(args: &Map<String, Value>) -> Result<Value> {
         let (n, text) = NOTES
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
-            .ok_or_else(|| format!("No note “{name}” (notes: api, channels, lessons)"))?;
+            .ok_or_else(|| format!("No note “{name}” (notes: api, channels, lessons, motion)"))?;
         return Ok(json!({"note": n, "text": text}));
     }
     if let Some(query) = args.get("query").and_then(Value::as_str) {

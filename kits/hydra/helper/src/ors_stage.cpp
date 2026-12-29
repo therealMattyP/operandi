@@ -15,6 +15,8 @@
 //   /Prototypes/P<i>             (class) meshes that have copies
 #include "stage.h"
 
+#include "arnold.h"
+#include "delight.h"
 #include "helper.h"
 
 #include <pxr/base/gf/rotation.h>
@@ -39,12 +41,14 @@
 #include <pxr/usd/usdMtlx/materialXConfigAPI.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
+#include <pxr/usd/usdShade/nodeGraph.h>
 #include <pxr/usd/usdShade/shader.h>
 
 #include <MaterialXCore/Generated.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -55,6 +59,24 @@ PXR_NAMESPACE_USING_DIRECTIVE
 namespace fs = std::filesystem;
 
 namespace operandi_hydra {
+
+size_t storm_picture_limit() {
+    if (const char* v = std::getenv("OPERANDI_HYDRA_MATERIALX_IMAGES"); v && *v) {
+        return *v == '0' ? 0 : BuildOptions::no_limit;
+    }
+    // Storm's own: up to four for a dome light and the light on every
+    // object, and with shadows a fixed row of shadow maps
+    // (HdStSimpleLightingShader::GetMaxShadows), used or not. Shadows can
+    // come on in a live view with the materials as they are, so the row
+    // always counts, but for Metal, where shadows are off.
+    constexpr size_t dome = 4;
+#ifdef __APPLE__
+    return 64 - dome;
+#else
+    constexpr size_t shadow_maps = 16;
+    return 32 - shadow_maps - dome;
+#endif
+}
 
 namespace {
 
@@ -438,6 +460,207 @@ void build_world(const JsObject& json, const BuildOptions& options, BuiltScene* 
 
 // ---------------------------------------------------------------- materials
 
+// The primvar a mesh's UV set is written as.
+std::string primvar_for_uv(const std::string& uv) {
+    return uv == "default" ? "st" : "uv_" + TfMakeValidIdentifier(uv);
+}
+// The primvar a mesh's corner attribute (a vertex map) is written as.
+std::string primvar_for_attribute(const std::string& name) {
+    return "attr_" + TfMakeValidIdentifier(name);
+}
+
+SdfValueTypeName mtlx_type(const std::string& type) {
+    static const std::map<std::string, SdfValueTypeName> types = {
+        {"float", SdfValueTypeNames->Float},     {"integer", SdfValueTypeNames->Int},
+        {"boolean", SdfValueTypeNames->Bool},    {"color3", SdfValueTypeNames->Color3f},
+        {"color4", SdfValueTypeNames->Color4f},  {"vector2", SdfValueTypeNames->Float2},
+        {"vector3", SdfValueTypeNames->Float3},  {"vector4", SdfValueTypeNames->Float4},
+        {"filename", SdfValueTypeNames->Asset},  {"string", SdfValueTypeNames->String},
+        {"matrix33", SdfValueTypeNames->Matrix3d}, {"matrix44", SdfValueTypeNames->Matrix4d}};
+    auto it = types.find(type);
+    return it == types.end() ? SdfValueTypeNames->Token : it->second;
+}
+
+// MaterialX's text for a value ("1, 0.5, 0") as USD holds it; empty when
+// it isn't one.
+VtValue mtlx_value(const std::string& type, const std::string& text) {
+    if (type == "filename") return VtValue(SdfAssetPath(text));
+    if (type == "string") return VtValue(text);
+    if (type == "boolean") return VtValue(TfStringTrim(text) == "true");
+    if (type == "integer") return VtValue(int(TfStringToLong(TfStringTrim(text))));
+    std::vector<double> n;
+    for (const std::string& part : TfStringSplit(text, ",")) {
+        n.push_back(TfStringToDouble(TfStringTrim(part)));
+    }
+    auto f = [&](size_t i) { return float(n[i]); };
+    if (type == "float" && n.size() == 1) return VtValue(f(0));
+    if (type == "vector2" && n.size() == 2) return VtValue(GfVec2f(f(0), f(1)));
+    if ((type == "vector3" || type == "color3") && n.size() == 3) {
+        return VtValue(GfVec3f(f(0), f(1), f(2)));
+    }
+    if ((type == "vector4" || type == "color4") && n.size() == 4) {
+        return VtValue(GfVec4f(f(0), f(1), f(2), f(3)));
+    }
+    if (type == "matrix33" && n.size() == 9) {
+        return VtValue(GfMatrix3d(n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8]));
+    }
+    if (type == "matrix44" && n.size() == 16) {
+        return VtValue(GfMatrix4d(n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9],
+                                  n[10], n[11], n[12], n[13], n[14], n[15]));
+    }
+    return VtValue();
+}
+
+// Writes a snapshot material's `network` (docs/guide/src/kits/ors.md) as
+// UsdShade prims under a node graph at `root`.
+struct NetworkWriter {
+    UsdStageRefPtr stage;
+    SdfPath root;
+    // By "<graph>/<node>", "/<node>" outside every graph.
+    std::map<std::string, UsdShadeShader> shaders;
+    std::map<std::string, UsdShadeNodeGraph> graphs;
+    size_t pictures = 0;
+
+    bool write(const JsObject& json, std::string* why) {
+        const JsArray* nodes = array_at(json, "nodes");
+        if (!nodes) {
+            *why = "its network has no nodes";
+            return false;
+        }
+        UsdShadeNodeGraph::Define(stage, root);
+        static const JsArray none;
+        const JsArray* listed = array_at(json, "graphs");
+        const JsArray& node_graphs = listed ? *listed : none;
+        // Every prim and output first, then the inputs that wire them.
+        for (const JsValue& v : node_graphs) {
+            if (!v.IsObject()) continue;
+            const JsObject& g = v.GetJsObject();
+            const std::string name = string_at(g, "name");
+            UsdShadeNodeGraph graph = UsdShadeNodeGraph::Define(stage, child(root, name));
+            each(g, "outputs", [&](const JsObject& o) {
+                graph.CreateOutput(TfToken(string_at(o, "name")), mtlx_type(string_at(o, "type")));
+            });
+            graphs[name] = graph;
+        }
+        for (const JsValue& v : *nodes) {
+            if (!v.IsObject()) continue;
+            const JsObject& n = v.GetJsObject();
+            const std::string name = string_at(n, "name"), scope = string_at(n, "graph", "");
+            SdfPath parent = root;
+            if (!scope.empty()) {
+                auto g = graphs.find(scope);
+                if (g == graphs.end()) {
+                    *why = "node " + name + " is in a missing node graph";
+                    return false;
+                }
+                parent = g->second.GetPath();
+            }
+            UsdShadeShader shader = UsdShadeShader::Define(stage, child(parent, name));
+            shader.CreateIdAttr().Set(TfToken(string_at(n, "id")));
+            if (array_at(n, "outputs")) {
+                each(n, "outputs", [&](const JsObject& o) {
+                    shader.CreateOutput(TfToken(string_at(o, "name")),
+                                        mtlx_type(string_at(o, "type")));
+                });
+            } else {
+                shader.CreateOutput(TfToken("out"), mtlx_type(string_at(n, "type")));
+            }
+            shaders[scope + "/" + name] = shader;
+        }
+        for (const JsValue& v : *nodes) {
+            if (!v.IsObject()) continue;
+            const JsObject& n = v.GetJsObject();
+            const std::string scope = string_at(n, "graph", "");
+            UsdShadeShader shader = shaders[scope + "/" + string_at(n, "name")];
+            const std::string id = string_at(n, "id");
+            each(n, "inputs", [&](const JsObject& in) {
+                const std::string name = string_at(in, "name"), type = string_at(in, "type");
+                UsdShadeInput input = shader.CreateInput(TfToken(name), mtlx_type(type));
+                // Mesh data goes by the primvar it was written as.
+                if (name == "geomprop" && TfStringStartsWith(id, "ND_geompropvalue") &&
+                    has(in, "value")) {
+                    const std::string value = string_at(in, "value");
+                    input.Set(TfStringEndsWith(id, "vector2") ? primvar_for_uv(value)
+                                                              : primvar_for_attribute(value));
+                    return;
+                }
+                set(input, in, scope);
+            });
+        }
+        for (const JsValue& v : node_graphs) {
+            if (!v.IsObject()) continue;
+            const JsObject& g = v.GetJsObject();
+            const std::string name = string_at(g, "name");
+            UsdShadeNodeGraph graph = graphs[name];
+            each(g, "inputs", [&](const JsObject& in) {
+                UsdShadeInput input = graph.CreateInput(TfToken(string_at(in, "name")),
+                                                        mtlx_type(string_at(in, "type")));
+                set(input, in, "");
+            });
+            each(g, "outputs", [&](const JsObject& o) {
+                const UsdShadeConnectionSourceInfo from = source(o, name);
+                if (from) graph.GetOutput(TfToken(string_at(o, "name"))).ConnectToSource(from);
+            });
+        }
+        return true;
+    }
+
+private:
+    template <typename F>
+    static void each(const JsObject& o, const char* key, F&& f) {
+        const JsArray* list = array_at(o, key);
+        if (!list) return;
+        for (const JsValue& v : *list) {
+            if (v.IsObject()) f(v.GetJsObject());
+        }
+    }
+
+    // A free prim path for `name` under `parent`.
+    SdfPath child(const SdfPath& parent, const std::string& name) const {
+        const std::string clean = TfMakeValidIdentifier(name);
+        SdfPath path = parent.AppendChild(TfToken(clean));
+        for (int k = 1; stage->GetPrimAtPath(path); ++k) {
+            path = parent.AppendChild(TfToken(clean + "_" + std::to_string(k)));
+        }
+        return path;
+    }
+
+    // What `in`, read in node graph `scope`, is wired to: another node's
+    // output, a node graph's, or the graph's own input. Invalid for a
+    // plain value.
+    UsdShadeConnectionSourceInfo source(const JsObject& in, const std::string& scope) {
+        const TfToken output(string_at(in, "output", "out"));
+        if (has(in, "connect")) {
+            auto it = shaders.find(scope + "/" + string_at(in, "connect"));
+            if (it != shaders.end()) return UsdShadeConnectionSourceInfo(it->second.GetOutput(output));
+        } else if (has(in, "graph")) {
+            auto it = graphs.find(string_at(in, "graph"));
+            if (it != graphs.end()) return UsdShadeConnectionSourceInfo(it->second.GetOutput(output));
+        } else if (has(in, "interface")) {
+            auto it = graphs.find(scope);
+            if (it != graphs.end()) {
+                return UsdShadeConnectionSourceInfo(
+                    it->second.CreateInput(TfToken(string_at(in, "interface")),
+                                           mtlx_type(string_at(in, "type"))));
+            }
+        }
+        return UsdShadeConnectionSourceInfo();
+    }
+
+    void set(UsdShadeInput& input, const JsObject& in, const std::string& scope) {
+        if (const UsdShadeConnectionSourceInfo from = source(in, scope)) {
+            input.ConnectToSource(from);
+        } else if (has(in, "value")) {
+            const std::string type = string_at(in, "type"), text = string_at(in, "value");
+            const VtValue value = mtlx_value(type, text);
+            if (!value.IsEmpty()) input.Set(value);
+            if (type == "filename" && !text.empty()) ++pictures;
+        }
+        const std::string space = string_at(in, "colorspace", "");
+        if (!space.empty()) input.GetAttr().SetColorSpace(TfToken(space));
+    }
+};
+
 // One material's networks: the MaterialX (OpenPBR) one and the
 // UsdPreviewSurface one, built side by side from the flat form.
 class MaterialBuilder {
@@ -462,15 +685,42 @@ public:
 
     UsdShadeMaterial material() const { return material_; }
 
-    // Whether any parameter reads an image.
-    bool textured() const { return textured_; }
+    // The whole material as MaterialX standard nodes (the snapshot's
+    // `network`: nodes, node graphs and the surface node), in place of the
+    // OpenPBR network built from the flat form. The UsdPreviewSurface twin
+    // stays the flat form's. False with `why` set when it can't be read;
+    // the flat network is then left as it was.
+    bool network(const JsObject& json, std::string* why) {
+        const SdfPath root = path_.AppendChild(TfToken("Network"));
+        NetworkWriter w{stage_, root, {}, {}};
+        if (!w.write(json, why)) {
+            stage_->RemovePrim(root);
+            return false;
+        }
+        const std::string terminal = string_at(json, "terminal");
+        auto surface = w.shaders.find("/" + terminal);
+        if (surface == w.shaders.end()) {
+            *why = "its surface node is missing";
+            stage_->RemovePrim(root);
+            return false;
+        }
+        // Wires leave a node graph through its own output.
+        UsdShadeNodeGraph graph(stage_->GetPrimAtPath(root));
+        UsdShadeOutput out = graph.CreateOutput(TfToken("surface"), SdfValueTypeNames->Token);
+        out.ConnectToSource(surface->second.CreateOutput(TfToken("out"), SdfValueTypeNames->Token));
+        material_.CreateSurfaceOutput(TfToken("mtlx")).ConnectToSource(out);
+        for (const SdfPath& p : flat_mtlx_) stage_->RemovePrim(p);
+        flat_mtlx_.clear();
+        pictures_ = w.pictures;
+        return true;
+    }
+
+    // How many pictures the MaterialX network reads.
+    size_t pictures() const { return pictures_; }
 
     // Leave the MaterialX network out of Storm's choice, so Storm draws
-    // the UsdPreviewSurface twin. Storm prefers a material's MaterialX
-    // output, but in this OpenUSD build its MaterialX image reads sample
-    // black on Metal (constant OpenPBR materials draw fine), while
-    // UsdUVTexture reads the same files correctly. Provisional: drop
-    // this once Storm's MaterialX textures draw.
+    // the UsdPreviewSurface twin (it prefers a material's MaterialX output;
+    // storm_picture_limit says when that is needed).
     void prefer_preview_surface() {
         material_.GetPrim().RemoveProperty(TfToken("outputs:mtlx:surface"));
     }
@@ -520,7 +770,7 @@ public:
     void normal_map(const JsObject& read) {
         const std::string file = string_at(read, "image");
         if (file.empty()) return;
-        textured_ = true;
+        ++pictures_;
         UsdShadeShader img = shader("normal_image", "ND_image_vector3");
         img.CreateInput(TfToken("file"), SdfValueTypeNames->Asset).Set(SdfAssetPath(file));
         connect_uv(img, read, "normal");
@@ -540,6 +790,7 @@ private:
     UsdShadeShader shader(const std::string& name, const char* id) {
         UsdShadeShader s = UsdShadeShader::Define(stage_, path_.AppendChild(TfToken(name)));
         s.CreateIdAttr().Set(TfToken(id));
+        if (TfStringStartsWith(id, "ND_")) flat_mtlx_.push_back(s.GetPath());
         return s;
     }
 
@@ -556,6 +807,12 @@ private:
         return TfToken("repeat");
     }
 
+    // What an image read adds to its UVs after repeat and rotation.
+    static GfVec2f offset_of(const JsObject& read) {
+        const std::vector<double> o = numbers_at(read, "offset");
+        return o.size() == 2 ? GfVec2f(float(o[0]), float(o[1])) : GfVec2f(0);
+    }
+
     // Texture coordinates for an image node: the UV set, through
     // place2d for repeat and rotation.
     void connect_uv(UsdShadeShader& img, const JsObject& read, const std::string& tag) {
@@ -570,13 +827,16 @@ private:
         }
         UsdShadeOutput uv_out = coords.CreateOutput(TfToken("out"), SdfValueTypeNames->Float2);
         const std::vector<double> t = numbers_at(read, "transform");
-        if (t.size() == 3 && (t[0] != 1 || t[1] != 1 || t[2] != 0)) {
+        const GfVec2f moved = offset_of(read);
+        if (t.size() == 3 && (t[0] != 1 || t[1] != 1 || t[2] != 0 || moved != GfVec2f(0))) {
             UsdShadeShader place = shader(tag + "_place", "ND_place2d_vector2");
             place.CreateInput(TfToken("texcoord"), SdfValueTypeNames->Float2).ConnectToSource(uv_out);
             // place2d divides by scale: repeating twice is scale 0.5.
             place.CreateInput(TfToken("scale"), SdfValueTypeNames->Float2)
                 .Set(GfVec2f(float(t[0] != 0 ? 1.0 / t[0] : 1.0), float(t[1] != 0 ? 1.0 / t[1] : 1.0)));
             place.CreateInput(TfToken("rotate"), SdfValueTypeNames->Float).Set(float(t[2]));
+            // place2d takes its offset away.
+            place.CreateInput(TfToken("offset"), SdfValueTypeNames->Float2).Set(-moved);
             uv_out = place.CreateOutput(TfToken("out"), SdfValueTypeNames->Float2);
         }
         img.CreateInput(TfToken("texcoord"), SdfValueTypeNames->Float2).ConnectToSource(uv_out);
@@ -601,12 +861,14 @@ private:
             .Set(TfToken(uv.empty() || uv == "default" ? "st" : primvar_for_uv(uv)));
         UsdShadeOutput st = reader.CreateOutput(TfToken("result"), SdfValueTypeNames->Float2);
         const std::vector<double> t = numbers_at(read, "transform");
-        if (t.size() == 3 && (t[0] != 1 || t[1] != 1 || t[2] != 0)) {
+        const GfVec2f moved = offset_of(read);
+        if (t.size() == 3 && (t[0] != 1 || t[1] != 1 || t[2] != 0 || moved != GfVec2f(0))) {
             UsdShadeShader place = shader(tag + "_st_transform", "UsdTransform2d");
             place.CreateInput(TfToken("in"), SdfValueTypeNames->Float2).ConnectToSource(st);
             place.CreateInput(TfToken("scale"), SdfValueTypeNames->Float2)
                 .Set(GfVec2f(float(t[0]), float(t[1])));
             place.CreateInput(TfToken("rotation"), SdfValueTypeNames->Float).Set(float(t[2]));
+            place.CreateInput(TfToken("translation"), SdfValueTypeNames->Float2).Set(moved);
             st = place.CreateOutput(TfToken("result"), SdfValueTypeNames->Float2);
         }
         tex.CreateInput(TfToken("st"), SdfValueTypeNames->Float2).ConnectToSource(st);
@@ -618,7 +880,7 @@ private:
                UsdShadeInput& prev, double preview_scale) {
         const std::string file = string_at(read, "image");
         if (file.empty()) return;
-        textured_ = true;
+        ++pictures_;
         const std::string channel = string_at(read, "channel", colour ? "rgb" : "r");
         const std::string space = string_at(read, "colour_space", colour ? "srgb" : "raw");
         const double scale = number_at(read, "scale", 1.0);
@@ -675,13 +937,25 @@ private:
             mul.CreateInput(TfToken("in2"), SdfValueTypeNames->Float).Set(float(scale));
             value = mul.CreateOutput(TfToken("out"), SdfValueTypeNames->Color3f);
         }
+        const bool invert = flag_at(read, "invert", false);
+        if (invert && !colour) {
+            UsdShadeShader flip = shader(param + "_invert", "ND_invert_float");
+            flip.CreateInput(TfToken("in"), SdfValueTypeNames->Float).ConnectToSource(value);
+            value = flip.CreateOutput(TfToken("out"), SdfValueTypeNames->Float);
+        }
         if (!(colour && wants_channel)) in.ConnectToSource(value);
 
         // UsdPreviewSurface: UsdUVTexture with its own scale.
         if (!prev) return;
         UsdShadeShader tex = preview_texture(param, read, space);
         const float s = float(scale * preview_scale);
-        tex.CreateInput(TfToken("scale"), SdfValueTypeNames->Float4).Set(GfVec4f(s, s, s, 1));
+        if (invert) {
+            // 1 − value, on whichever channel is read (alpha too).
+            tex.CreateInput(TfToken("scale"), SdfValueTypeNames->Float4).Set(GfVec4f(-s, -s, -s, -s));
+            tex.CreateInput(TfToken("bias"), SdfValueTypeNames->Float4).Set(GfVec4f(1));
+        } else {
+            tex.CreateInput(TfToken("scale"), SdfValueTypeNames->Float4).Set(GfVec4f(s, s, s, 1));
+        }
         const char* out_name = colour ? "rgb" : "r";
         if (channel == "alpha") out_name = "a";
         else if (channel == "g" && !colour) out_name = "g";
@@ -697,12 +971,9 @@ private:
     UsdShadeMaterial material_;
     UsdShadeShader openpbr_;
     UsdShadeShader preview_;
-    bool textured_ = false;
-
-public:
-    static std::string primvar_for_uv(const std::string& uv) {
-        return uv == "default" ? "st" : "uv_" + TfMakeValidIdentifier(uv);
-    }
+    size_t pictures_ = 0;
+    // The flat form's MaterialX shaders, which `network` replaces.
+    std::vector<SdfPath> flat_mtlx_;
 };
 
 std::vector<UsdShadeMaterial> build_materials(const JsObject& json, const BuildOptions& options,
@@ -797,21 +1068,38 @@ std::vector<UsdShadeMaterial> build_materials(const JsObject& json, const BuildO
         if (const JsValue* v = value("transmission_weight"); v && number(*v) > 0) {
             transmissive.push_back(name);
         }
-        if (flag_at(m, "approximate", false)) approximate.push_back(name);
-        if (b.textured() && options.preview_surface_for_textures) {
+        bool whole = false;
+        if (const JsObject* network = object_at(m, "network")) {
+            std::string why;
+            whole = b.network(*network, &why);
+            if (!whole) out->notes.push_back(name + ": drawn simplified, " + why);
+        }
+        if (!whole && flag_at(m, "approximate", false)) approximate.push_back(name);
+        if (const JsArray* left_out = array_at(m, "network_notes"); left_out && whole) {
+            std::vector<std::string> parts;
+            for (const JsValue& v : *left_out) {
+                if (v.IsString()) parts.push_back(v.GetString());
+            }
+            if (!parts.empty()) {
+                out->notes.push_back(name + ": not carried over: " + TfStringJoin(parts, ", "));
+            }
+        }
+        if (b.pictures() > options.picture_limit) {
             b.prefer_preview_surface();
             textured.push_back(name);
         }
         materials.push_back(b.material());
+        if (options.for_arnold) arnold_material(b.material());
+        out->uv_frames.push_back(options.for_3delight ? delight_material(b.material())
+                                                      : std::set<std::string>());
     }
     if (!approximate.empty()) {
-        out->notes.push_back("Materials drawn from their flat OpenPBR form (their Shader Tree "
-                             "has layers with no MaterialX form yet): " +
+        out->notes.push_back("Materials drawn simplified (they have layers with no standard "
+                             "MaterialX form yet): " +
                              TfStringJoin(approximate, ", "));
     }
     if (!textured.empty()) {
-        out->notes.push_back("Materials with image maps drawn through UsdPreviewSurface (Storm's "
-                             "MaterialX image reads don't draw yet): " +
+        out->notes.push_back("Materials with more image maps than Storm can draw here, drawn simplified: " +
                              TfStringJoin(textured, ", "));
     }
     if (!transmissive.empty()) {
@@ -822,6 +1110,25 @@ std::vector<UsdShadeMaterial> build_materials(const JsObject& json, const BuildO
 }
 
 // ---------------------------------------------------------------- meshes
+
+// Gives triangles whose UVs collapse to a point or a line (a mesh with no
+// real UVs has them all at 0, 0) a sliver of UV area, a thousandth of the
+// picture. Storm works out a MaterialX surface's tangent from how the UVs
+// change across a triangle; with no change it divides by zero, and the
+// whole surface draws black, whatever the picture.
+void open_collapsed_uvs(VtVec2fArray* uvs) {
+    for (size_t t = 0; t + 2 < uvs->size(); t += 3) {
+        const GfVec2f a = (*uvs)[t], b = (*uvs)[t + 1], c = (*uvs)[t + 2];
+        const GfVec2d u = GfVec2d(b) - GfVec2d(a), v = GfVec2d(c) - GfVec2d(a);
+        const double size = std::max({1.0, std::abs(double(a[0])), std::abs(double(a[1]))});
+        const double smallest = 1e-5 * size;
+        if (std::abs(u[0] * v[1] - u[1] * v[0]) > smallest * smallest) continue;
+        // The sign that can't cancel what little area there is.
+        const float nudge = float(u[0] + v[1] < 0 ? -1e-3 * size : 1e-3 * size);
+        (*uvs)[t + 1] = b + GfVec2f(nudge, 0);
+        (*uvs)[t + 2] = c + GfVec2f(0, nudge);
+    }
+}
 
 bool fill_mesh(const Snapshot& s, const JsObject& m, UsdGeomMesh mesh, std::string* error) {
     std::vector<float> positions;
@@ -872,10 +1179,25 @@ bool fill_mesh(const Snapshot& s, const JsObject& m, UsdGeomMesh mesh, std::stri
             if (uv.size() != corners * 2) continue;
             VtVec2fArray values(corners);
             std::memcpy(values.data(), uv.data(), uv.size() * sizeof(float));
+            open_collapsed_uvs(&values);
             UsdGeomPrimvar pv = primvars.CreatePrimvar(
-                TfToken(MaterialBuilder::primvar_for_uv(name)), SdfValueTypeNames->TexCoord2fArray,
+                TfToken(primvar_for_uv(name)), SdfValueTypeNames->TexCoord2fArray,
                 UsdGeomTokens->faceVarying);
             pv.Set(values);
+        }
+    }
+    if (const JsObject* attributes = object_at(m, "attributes")) {
+        UsdGeomPrimvarsAPI primvars(mesh);
+        for (const auto& [name, descriptor] : *attributes) {
+            std::vector<float> rgba;
+            if (!floats(s, descriptor, "f32x4", 4, &rgba, error)) return false;
+            if (rgba.size() != corners * 4) continue;
+            VtVec4fArray values(corners);
+            std::memcpy(values.data(), rgba.data(), rgba.size() * sizeof(float));
+            primvars
+                .CreatePrimvar(TfToken(primvar_for_attribute(name)), SdfValueTypeNames->Color4fArray,
+                               UsdGeomTokens->faceVarying)
+                .Set(values);
         }
     }
     return true;
@@ -938,6 +1260,7 @@ bool build_meshes(const Snapshot& s, const std::vector<UsdShadeMaterial>& materi
                 *error = name + ": " + *error;
                 return false;
             }
+            if (bound) add_uv_frame(mesh, out->uv_frames[size_t(material)]);
             set_transform(mesh, transform_at(m, "transform"));
             if (bound) UsdShadeMaterialBindingAPI::Apply(mesh.GetPrim()).Bind(*bound);
             if (!camera_visible) mesh.MakeInvisible();
@@ -953,6 +1276,7 @@ bool build_meshes(const Snapshot& s, const std::vector<UsdShadeMaterial>& materi
             *error = name + ": " + *error;
             return false;
         }
+        if (bound) add_uv_frame(mesh, out->uv_frames[size_t(material)]);
         if (bound) UsdShadeMaterialBindingAPI::Apply(mesh.GetPrim()).Bind(*bound);
         out->segment_colours[mesh.GetPath()] = segment;
         auto instance = [&](const SdfPath& at, const GfMatrix4d& transform) {
@@ -1042,6 +1366,7 @@ bool live_update_mesh(const Snapshot& update, const JsObject& m, size_t slot, Bu
     set_transform(mesh, transform_at(m, "transform"));
     const double material = number_at(m, "material", -1);
     if (material >= 0 && material < double(scene->materials.size())) {
+        add_uv_frame(mesh, scene->uv_frames[size_t(material)]);
         UsdShadeMaterialBindingAPI::Apply(mesh.GetPrim()).Bind(scene->materials[size_t(material)]);
     }
     bool camera_visible = true;

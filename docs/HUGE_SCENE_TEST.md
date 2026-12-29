@@ -27,7 +27,14 @@ screen: import, first picture (every item drawn), orbit (a full turn,
 ready to edit behind them), select one polygon (a click), first edit (the first point
 drag and drop on the freshly loaded scene, then undone), select all, hide, unhide, move
 one point (Move tool drag, 30 frames), drop, undo, redo, journal write,
-save, close, and the whole run. `picture_in_view` is when no item inside
+save, close, and the whole run. Between redo and the journal write, the
+scene is left alone until the idle packer (`items/idle_packer.rs`) has
+packed every mesh nobody is editing (`idle_pack`, with a `PACKED` line
+and a memory readout), then orbits a full turn again (`orbit_packed`):
+a packed mesh the view opened again would show there. After the save a
+`REOPENS` line counts every packed mesh opened again since the scene
+came in; it should stay near zero. Set
+`OPERANDI_IDLE_PACK=0` to turn the packer, and these two, off. `picture_in_view` is when no item inside
 the view still waits as a box (before the whole fill ends). Scene b is
 then imported again and filled with an orbit drag held through every
 frame (`fill_orbiting`): its longest frame is what a user feels turning
@@ -45,10 +52,32 @@ and the Base Material's (`base_material_edit`: no part shows it), then
 every material's at once (`all_materials_edit`: every part is built
 again, as for a material most of a model shows), then
 the view turns a quarter (`material_orbit`: the edited scene must draw as
-fast as before). No limits yet:
-they come with the next baseline. `OPERANDI_HUGE_ONLY=materials` runs
+fast as before). Limits: the Windows box since its 2026-12-20 baseline;
+the Mac's come with its next one. `OPERANDI_HUGE_ONLY=materials` runs
 only these, and `OPERANDI_HUGE_MATERIALS_FILE=<model>` runs them on a
 model of your own with its own material tags (never check one in).
+
+With `OPERANDI_HUGE_WIRES=1` the run adds two more full turns after
+`orbit`, to show what the wire over the fills costs: `orbit_no_fade`
+(Fade Wireframe on Small Polygons off, so every stroke is drawn) and
+`orbit_no_wire` (no wire at all). `orbit` less `orbit_no_wire` is the
+wire's share of a frame. They are not part of the nightly and have no
+limits; a run with them has a longer `whole_run`, so don't compare that
+one against the limits.
+
+With `OPERANDI_HUGE_FULL_FILL=1` meshes are drawn the way they were
+before 2026-12-24 (every corner hands its pixels the full set of values),
+to time a "before" from the same build. The scenes' meshes are plain (no
+UVs, vertex maps or materials); `OPERANDI_HUGE_FULL_CORNERS=1` keeps them
+in the full corners a mesh with UVs has, to time that kind of mesh with
+and without `OPERANDI_HUGE_FULL_FILL=1`.
+
+The any-file probe (`perf_big_scene`, `OPERANDI_PERF_FILE=<scene>`) has the
+same switches as `OPERANDI_PERF_FULL_FILL=1` and
+`OPERANDI_PERF_FULL_CORNERS=1`, and `OPERANDI_PERF_SURFACE=1`
+adds turns with no wire that each change one thing (one smoothing sample,
+half the window, the flat style, no outline or grid, no meshes), to see
+where a frame's time goes.
 
 For a held colour drag, set both `OPERANDI_HUGE_ONLY=materials` and
 `OPERANDI_HUGE_SLIDER_DRAG=1` and run scene b. The probe picks the tag
@@ -69,7 +98,9 @@ Each prints a `HUGE <scene> <action>` line with:
 - `frame_ms` and `frame_p95_ms`: typical (median) and worst-5% frame time;
 - `peak_mb`: the most memory the process held during the action (commit
   on Windows, physical footprint on macOS, resident on Linux;
-  `graphics/process_memory.rs`); for `whole_run`, the system's own peak;
+  `graphics/process_memory.rs`); for `whole_run`, the system's own peak
+  (its `seconds` leave out the idle packer's own steps, `idle_pack` and
+  `orbit_packed`, which have their own lines);
 - `card_mb`: the card's memory after it, where the driver says;
 - `uploaded_mb`: bytes sent to the card; `written_mb`: bytes on disk;
 - `draws`: mesh draw calls per drawn frame (`graphics/draw_calls.rs`;
@@ -93,9 +124,25 @@ scripts/huge-scene-test.sh --scale 0.01              # a quick try, no check
 scripts/huge-scene-test.sh --machine mac --repeat 2  # run-to-run noise
 ```
 
-`development/huge-scene/report.md` has a table per scene. Nightly it runs
-from `.github/workflows/huge-scene-nightly.yml` on the Windows box (3 AM
-Central) and the Mac (5 AM); the report is the run's summary.
+`development/huge-scene/report.md` has a table per scene.
+
+Nightly, on main:
+
+- **Windows box** (3 AM Central): `.github/workflows/huge-scene-nightly.yml`
+  on its self-hosted runner; the report is the run's summary.
+- **Mac** (5 AM, after the nightly test run): its own scheduler, with no
+  GitHub runner, because a runner on a public repository would let a pull
+  request run code on the Mac. `scripts/huge-scene-nightly.sh` waits until
+  no nightly test run, merge check or other cargo build is going (and
+  skips the night if they still are at 7 AM), then runs three times a
+  scene against the Mac's limits. Result:
+  `~/Developer/Operandi-Test-Results/huge-scene/latest.md`, whose first
+  line says how the night went: `passed`, `OVER LIMITS or failed`,
+  `skipped` (the Mac was busy) or `FAILED TO RUN` (it could not fetch or
+  set up `main`; the reason follows, and counts as a failed night). The
+  report names the commit it tested. Switch it on
+  with `scripts/huge-scene-nightly-install.sh`, off with
+  `scripts/huge-scene-nightly-install.sh remove`.
 
 ### UV Move
 

@@ -1026,3 +1026,93 @@ fn right_drag_lasso_takes_every_shown_point_on_a_large_sphere() {
         }
     }
 }
+
+/// MTS-01, UIC-80/92/95: bare `poly.make` asks for Type and Close Curve;
+/// Close Curve is greyed unless the type can be closed.
+#[test]
+fn bare_make_opens_the_make_polygon_options() {
+    let mut a = app(grid(), vec![0, 1, 5, 4]);
+    a.execute("poly.make");
+    let dialog = a.vertex_dialog.as_mut().expect("the options are open");
+    let form = &mut dialog.form;
+    assert_eq!(form.title, "Make Polygon");
+    // It opens on Auto, last in the list (measured by hand).
+    let first = form.values.choice("type");
+    assert_eq!(operandi_core::MakeType::ALL[first].label(), "Auto");
+    assert_eq!(first, 6);
+    let greyed_types: Vec<_> = operandi_core::MakeType::ALL
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            form.values.set("type", form::Value::Choice(*i));
+            !form.rows[1].when.holds(&form.values)
+        })
+        .map(|(_, t)| t.label())
+        .collect();
+    assert_eq!(
+        greyed_types,
+        ["Face", "Subdivs", "Catmull-Clark", "Bezier", "Auto"]
+    );
+    assert!(a.editor.history.undo.is_empty());
+}
+
+/// `poly.make`'s arguments by name and by position, and its refusals.
+#[test]
+fn make_lines_take_a_type_and_close_curve() {
+    use operandi_core::{PolygonRepresentation as P, curves::CurveKind};
+    let loose = || operandi_core::Mesh {
+        vertices: vec![
+            DVec3::ZERO,
+            DVec3::X,
+            DVec3::new(1., 1., 0.),
+            DVec3::Y,
+            DVec3::NEG_X,
+        ],
+        ..Default::default()
+    };
+    let made = |a: &Operandi| {
+        a.editor
+            .scene
+            .active()
+            .unwrap()
+            .mesh
+            .attributes
+            .representations
+            .last()
+            .copied()
+    };
+    let closed_line = P::Polyline {
+        closed: true,
+        curve: CurveKind::Line,
+    };
+    for (line, want) in [
+        ("poly.make subdiv", Some(P::Subdivs)),
+        ("poly.make type:psubdiv", Some(P::CatmullClark)),
+        ("poly.make line true", Some(closed_line)),
+        ("poly.make close:true type:line", Some(closed_line)),
+    ] {
+        let mut a = app(loose(), vec![0, 1, 2, 3]);
+        a.execute(line);
+        assert_eq!(made(&a), want, "{line}: {}", a.status);
+        assert_eq!(a.status, "Make: added one polygon");
+    }
+    for line in [
+        "poly.make text",
+        "poly.make close:true",
+        "poly.make type:bezier close:true",
+        "poly.make auto false extra",
+    ] {
+        let mut a = app(loose(), vec![0, 1, 2, 3]);
+        a.execute(line);
+        assert!(a.editor.history.undo.is_empty(), "{line}");
+        assert!(
+            a.status.starts_with("poly.make") || a.status.contains("Bezier"),
+            "{line}: {}",
+            a.status
+        );
+    }
+    // Five points: the first can't be used, and the status says so.
+    let mut a = app(loose(), vec![0, 1, 2, 3, 4]);
+    a.execute("poly.make bezier");
+    assert!(a.status.contains("left out"), "{}", a.status);
+}

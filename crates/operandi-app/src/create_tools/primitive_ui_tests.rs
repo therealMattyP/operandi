@@ -52,11 +52,15 @@ fn t11_019_plane_drag_world_sizes_and_parallel_refusal() {
         );
         assert_eq!(a.viewport_rect, r, "viewport frame changed during draw");
         let p = &a.editor.session.live.as_ref().unwrap().params;
+        // The values run along the plane's axes (WPT-15).
         assert!(
-            (p.position - center).length() < 1e-5,
+            (a.shape_to_world(p.position) - center).length() < 1e-5,
             "plane {plane}: {p:?}; rect {r:?}"
         );
-        assert!((p.size - size).length() < 1e-5, "{plane}: {p:?}");
+        let world_size = (0..3).fold(DVec3::ZERO, |sum, k| {
+            sum + a.shape_axis(k).abs() * p.size[k]
+        });
+        assert!((world_size - size).length() < 1e-5, "{plane}: {p:?}");
         let mesh = &a.editor.scene.active().unwrap().mesh;
         let lo = mesh
             .vertices
@@ -73,8 +77,10 @@ fn t11_019_plane_drag_world_sizes_and_parallel_refusal() {
     let mut a = Operandi::empty();
     a.run(Command::NewMesh);
     a.activate(Tool::Box);
-    a.camera.view = View::Front;
-    a.editor.scene.workplane.fixed = true; // explicitly test edge-on fixed XZ
+    // Edge-on to a fixed XZ. Front itself draws upright there (WP-98).
+    a.camera.view = View::Orthographic;
+    (a.camera.yaw, a.camera.pitch) = (0., 0.);
+    a.editor.scene.workplane.fixed = true;
     let ctx = Context::default();
     let _ = draw(&mut a, &ctx, vec2(1440., 900.), vec![]);
     let p = a.viewport_rect.center();
@@ -264,8 +270,9 @@ fn m16_shared_numeric_radius_bounds_resolution_and_invalid_input() {
         assert_eq!(p.radial.unwrap().radius.x, 2.);
         assert_eq!(p.position.x + p.radial.unwrap().radius.x, 2.);
         let scene = a.editor.scene.clone();
+        // A negative Radius is valid: it mirrors the shape (research
+        // 2026-12-16, `signed_radius`).
         for (key, text) in [
-            ("radius1", "-2 m"),
             ("radius0", "nan"),
             ("radial_sides", "8.5"),
             ("radial_segments", "0"),
@@ -305,10 +312,12 @@ fn m16_shared_numeric_radius_bounds_resolution_and_invalid_input() {
 #[test]
 fn m16_draft_plane_capture_numeric_solid_and_off_handle_refusal() {
     for tool in [Tool::Sphere, Tool::Cylinder] {
-        for (plane, view, end, normal) in [
-            (0, View::Top, DVec3::new(2., 0., 3.), 1),
-            (1, View::Right, DVec3::new(0., 2., 3.), 0),
-            (2, View::Front, DVec3::new(2., 3., 0.), 2),
+        // The values run along the plane's axes (WPT-15), Y its normal.
+        let normal = 1;
+        for (plane, view, end) in [
+            (0, View::Top, DVec3::new(2., 0., 3.)),
+            (1, View::Right, DVec3::new(0., 2., 3.)),
+            (2, View::Front, DVec3::new(2., 3., 0.)),
         ] {
             let mut a = box_app();
             a.editor.scene.workplane.fixed = true;
@@ -448,7 +457,8 @@ fn par_t01_t02_pointer_only_depth_resize_history_persistence_and_prior_mesh() {
                     pointer(end, false, Modifiers::NONE),
                 ],
             );
-            let normal = if plane == 0 { 1 } else { 2 };
+            // The values run along the plane's axes (WPT-15), Y its normal.
+            let normal = 1;
             let base = a.editor.session.live.as_ref().unwrap().params.clone();
             assert_eq!(base.radial.unwrap().radius[normal], 0.);
             let handle = a
@@ -457,9 +467,10 @@ fn par_t01_t02_pointer_only_depth_resize_history_persistence_and_prior_mesh() {
                 .find(|h| h.0 == 4 + normal * 2)
                 .unwrap();
             assert_eq!(a.handle_hit(handle.2, r), Some(handle.0));
-            let unit = [DVec3::X, DVec3::Y, DVec3::Z][normal];
-            let c = a.camera.project(base.position, r).unwrap().0;
-            let u = a.camera.project(base.position + unit, r).unwrap().0;
+            let centre = a.shape_to_world(base.position);
+            let c = a.camera.project(centre, r).unwrap().0;
+            let u = a.camera.project(centre + a.shape_axis(normal), r);
+            let u = u.unwrap().0;
             let end = handle.2 + (u - c) * 1.2;
             draw(
                 &mut a,
@@ -539,8 +550,8 @@ fn vp2_automatic_new_scene_draws_on_the_view_plane_and_retains_explicit_fixed_st
         let mut a = Operandi::empty();
         assert!(!a.editor.scene.workplane.fixed);
         assert!(
-            a.display.settings.drawing.grid && !a.viewport_preferences.workplane_display,
-            "ground grid on and work plane display off by default"
+            a.display.settings.drawing.grid && !a.display.settings.drawing.work_plane_grid(false),
+            "ground grid on and no grid for the automatic work plane"
         );
         a.camera.view = view;
         a.camera.yaw = yaw;
@@ -665,10 +676,12 @@ fn vp2_flat_cube_center_square_grows_depth_instead_of_crossing_the_minimum_bound
                 ],
             );
             let p = &a.editor.session.live.as_ref().unwrap().params;
-            let moving = ctrl || mode == BoxHandleMode::MoveAll;
+            let moving = mode == BoxHandleMode::MoveAll;
+            // Ctrl resizes from the centre in every mode but Move All (#1451).
+            let centred = ctrl || mode == BoxHandleMode::FromCenter;
             let expected_size = if moving {
                 0.
-            } else if mode == BoxHandleMode::FromCenter {
+            } else if centred {
                 1.5
             } else {
                 0.75
@@ -681,10 +694,10 @@ fn vp2_flat_cube_center_square_grows_depth_instead_of_crossing_the_minimum_bound
             let expected_center = flat.position[normal]
                 + if moving {
                     0.75
-                } else if mode == BoxHandleMode::Resize {
-                    0.375
-                } else {
+                } else if centred {
                     0.
+                } else {
+                    0.375
                 };
             assert!(
                 (p.position[normal] - expected_center).abs() < 1e-5,
@@ -693,8 +706,13 @@ fn vp2_flat_cube_center_square_grows_depth_instead_of_crossing_the_minimum_bound
             );
             for axis in 0..3 {
                 if axis != normal {
-                    assert_eq!(p.size[axis], flat.size[axis]);
-                    assert_eq!(p.position[axis], flat.position[axis]);
+                    let size = if ctrl && !moving {
+                        expected_size
+                    } else {
+                        flat.size[axis]
+                    };
+                    assert!((p.size[axis] - size).abs() < 1e-5);
+                    assert!((p.position[axis] - flat.position[axis]).abs() < 1e-9);
                 }
             }
             let item = a.editor.scene.active().unwrap();

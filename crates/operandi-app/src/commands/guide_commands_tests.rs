@@ -96,18 +96,18 @@ fn table(out: &mut String, entries: &[Entry]) {
 fn page() -> String {
     let registry = crate::command_handlers::registry();
     let all: Vec<Entry> = registry.iter().map(|r| r.entry).collect();
-    let scripts = all.iter().filter(|e| e.kind == Kind::Script).count();
-    let phrases = all.len() - scripts;
-    let mut out = format!(
+    // No totals on the page: they changed with every added command, so any
+    // two pull requests adding one clashed on that line.
+    let mut out = String::from(
         "<!-- help-ids: ; template: concept ; since: 0.1.0 -->\n\
          <!-- Written by crates/operandi-app/src/commands/guide_commands_tests.rs from \
          the command registry. Don't edit by hand: run OPERANDI_BLESS_GUIDE=1 \
          scripts/check-fast.sh guide_commands -->\n\
          # Commands\n\n\
          Every button, menu entry, key and script in Operandi runs a command. This \
-         page lists all {total} of them: {scripts} script commands (dotted names \
-         such as `poly.flip`) and {phrases} action phrases (the plain names the \
-         **Input Map** and menus use, such as `Grow`). It is made from Operandi's \
+         page lists all of them: the script commands (dotted names such as \
+         `poly.flip`) and the action phrases (the plain names the **Input Map** \
+         and menus use, such as `Grow`). It is made from Operandi's \
          own command list, so it matches the version it came with.\n\n\
          ## How to run a command\n\n\
          - Type it in the command line at the bottom of the window.\n\
@@ -130,7 +130,6 @@ fn page() -> String {
          marked *Needs the window* open a dialog or panel or change how a view \
          looks, so a script running without the window can't use them.\n\
          - Kits add commands of their own; they aren't listed here.\n\n",
-        total = all.len(),
     );
     for area in Area::ALL {
         let mut in_area: Vec<Entry> = all.iter().filter(|e| e.area == area).copied().collect();

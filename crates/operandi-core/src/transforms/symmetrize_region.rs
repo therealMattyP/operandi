@@ -228,6 +228,7 @@ fn mirror_faces(
     mesh.attributes.representations = representations;
     let sources: Vec<_> = faces.iter().copied().collect();
     carry_mirrored_face_data(&mut mesh, &sources, |v| copy_of[&v])?;
+    crate::symmetry::mirror_morphs(&mut mesh, symmetry, copy_of.iter().map(|(&a, &b)| (a, b)));
     mesh.validate()?;
     Ok(mesh)
 }

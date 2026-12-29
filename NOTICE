@@ -1,5 +1,7 @@
 Operandi
-Copyright the Operandi contributors. Licensed under the GNU GPL v3 (LICENSE).
+Copyright the Operandi contributors. Licensed under the GNU GPL v3 (LICENSE),
+with the Operandi Kit Exception (KIT-EXCEPTION). The kit SDK paths listed in
+LICENSE-SDK are under the MIT licence.
 
 This product includes code and knowledge adapted from third-party projects.
 Full details, versions and licences: docs/DEPENDENCIES.md.
@@ -48,6 +50,11 @@ pyMop, Python Mesh Operator for Modo (version 2.7.2)
 Copyright (c) 2020 ShawnFrueh. MIT licence (LICENSES/MIT-pyMop.txt).
 The Python Mesh Op's sandbox
 (crates/operandi-python/src/meshop_runtime.py) follows its sandbox.py.
+The Python Mesh Op presets Detriangulate, Gradient Channel, Icosahedron,
+Particle to Vert, Plexus, Recaman's Sequence, ReOrient Mesh and Spin
+Edge (crates/operandi-core/src/meshops/python_presets/) are rewritten
+from its presets of those names for Operandi's mesh API, and the
+particles a script reads follow its particle_list.
 
 aisPhysics 0.23.9 (Modo kit, Python)
 Copyright (c) 2026 Leonard Billeke. MIT licence
@@ -65,6 +72,12 @@ permissive notice (both in LICENSES/MIT-avbd-demo3d.txt). The AVBD solver
 (crates/operandi-physics/src/avbd_solver.rs, avbd_contacts.rs, avbd_math.rs)
 is ported from its solver.cpp, manifold.cpp and maths.h, and the AVBD
 joints (avbd_joints.rs) from its joint.cpp and spring.cpp.
+
+pbmpm (https://github.com/electronicarts/pbmpm), commit 61749b6
+Copyright (c) 2024 Electronic Arts Inc. All rights reserved. BSD-3-Clause
+licence (LICENSES/BSD-3-Clause-pbmpm.txt). Position-based MPM
+(crates/operandi-physics/src/mpm_pb.rs and the position-based substep in
+mpm_world.rs) is adapted from its shaders/g2p2g.wgsl.
 
 PolyPartition (https://github.com/ivanfratric/polypartition), commit b000a4a
 Copyright (c) 2011-2021 Ivan Fratric and contributors. MIT licence

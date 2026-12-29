@@ -1,6 +1,8 @@
 //! One-shot Center and Pivot edits from Edit and Setup (CP-40..46).
-use super::center_pivot::{frame, rotation, set_center, set_pivot, write_item_world};
-use crate::{Mode, Result, Scene};
+use super::center_pivot::{
+    CenterEdit, center_to_pivot, frame, rotation, set_center, set_pivot, write_item_world,
+};
+use crate::{Command, Editor, Mode, Result, RotationOrder, Scene};
 use glam::{DMat3, DMat4, DVec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +78,23 @@ impl Edit {
                 Ok((id, part, destination))
             })
             .collect::<Result<Vec<_>>>()?;
-        apply_changes(scene, subject, changes)
+        if self != Self::CenterToPivot {
+            return apply_changes(scene, subject, changes);
+        }
+        // An item with nothing to hold still just moves there (CP-24).
+        let (meshes, others): (Vec<_>, Vec<_>) = changes
+            .into_iter()
+            .partition(|&(id, _, _)| scene.item(id).is_some_and(|item| item.is_mesh()));
+        let mut meshes: Vec<u64> = meshes.into_iter().map(|(id, _, _)| id).collect();
+        super::center_pivot::validate_targets(scene, &meshes)?;
+        meshes.sort_by_key(|&id| (crate::item_transform_ops::depth(scene, id), id));
+        let mut next = scene.clone();
+        apply_changes(&mut next, subject, others)?;
+        for id in meshes {
+            center_to_pivot(&mut next, id)?;
+        }
+        *scene = next;
+        Ok(())
     }
 
     fn destination(self, scene: &Scene, id: u64, start: DMat4) -> Result<(Part, DMat4)> {
@@ -99,12 +117,44 @@ impl Edit {
                     (Part::Position, true) => translated(start, basis * value),
                     (Part::Position, false) => DMat4::from_translation(value),
                     (Part::Rotation, true) => start * DMat4::from_quat(rotation(value)),
+                    // Measured with ITS-22: X turns first. The angles are
+                    // stored in the pivot's own order.
+                    (Part::Rotation, false) if scene.selection.mode == Mode::Pivot => {
+                        DMat4::from_quat(RotationOrder::Xyz.quat(value))
+                    }
                     (Part::Rotation, false) => DMat4::from_quat(rotation(value)),
                 };
                 part
             }
         };
         Ok((part, destination))
+    }
+}
+
+impl Editor {
+    /// Whether `cmd` edits pivots and nothing else.
+    pub(crate) fn edits_pivots(&self, cmd: &Command) -> bool {
+        match cmd {
+            Command::EditCenterPivot(Edit::Bounds { subject, .. }) => *subject == Mode::Pivot,
+            Command::EditCenterPivot(Edit::Set { .. }) | Command::DropAction { .. } => {
+                self.scene.selection.mode == Mode::Pivot
+            }
+            _ => false,
+        }
+    }
+
+    /// Records a one-shot pivot edit. Whatever Auto Key says, it keys the
+    /// pivot channels that already have keys and no others. In Setup mode
+    /// the edit changes the setup values instead, as any edit does.
+    pub(crate) fn record_pivot_edit(&mut self, label: String, before: Scene) {
+        let quiet = self.anim.quiet;
+        if !self.scene.animation.setup {
+            let at = self.key_time();
+            self.scene.key_pivot_edits(&before, at);
+            self.anim.quiet = true;
+        }
+        self.record(label, before);
+        self.anim.quiet = quiet;
     }
 }
 
@@ -207,7 +257,7 @@ fn apply_changes(
             }
         };
         match subject {
-            Mode::Center => set_center(&mut next, id, desired)?,
+            Mode::Center => set_center(&mut next, id, desired, CenterEdit::Command)?,
             Mode::Pivot => set_pivot(&mut next, id, desired)?,
             _ => write_item_world(&mut next, id, desired)?,
         }

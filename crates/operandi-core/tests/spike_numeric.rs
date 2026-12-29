@@ -13,7 +13,7 @@ fn face(vertices: Vec<u32>) -> Face {
     Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         part: None,
         material_label: None,
         smooth: false,
@@ -212,8 +212,10 @@ fn sa_t02_t05_closed_box_symmetric_triangle_and_disconnected_orientations() {
 fn sa_t09_t11_target_and_context_refusals_preserve_state() {
     let mut e = editor(square());
     let original = e.scene.clone();
+    // #2764: a selected hidden mesh takes it like a visible one.
     e.scene.active_mut().unwrap().visible = false;
-    assert!(e.dispatch(Command::ArmSpike).is_err());
+    e.dispatch(Command::ArmSpike).unwrap();
+    let mut e = editor(square());
     e.scene = original.clone();
     e.scene.active_mut().unwrap().transform.scale = DVec3::new(-1., 1., 1.);
     assert!(e.dispatch(Command::ArmSpike).is_err());

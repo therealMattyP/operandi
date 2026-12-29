@@ -120,10 +120,23 @@ impl SmokeGpu {
         iterations: u32,
         tolerance: f64,
     ) -> Option<(Vec<f64>, u32)> {
+        self.solve_pressure_checking(mg, b, iterations, (tolerance, 1))
+    }
+
+    /// [`SmokeGpu::solve_pressure`], looking at the residual only every
+    /// `every` iterations (the iterations taken are then a multiple of
+    /// it): fewer waits on the card for a few iterations more.
+    pub fn solve_pressure_checking(
+        &self,
+        mg: &crate::smoke_multigrid::Multigrid,
+        b: &[f64],
+        iterations: u32,
+        (tolerance, every): (f64, u32),
+    ) -> Option<(Vec<f64>, u32)> {
         let kernels = self.pressure.as_ref()?;
         // One solve at a time on the card.
         let _turn = self.pool.lock().ok()?;
-        crate::smoke_gpu_pressure::solve(&self.gpu, kernels, mg, b, iterations, tolerance)
+        crate::smoke_gpu_pressure::solve(&self.gpu, kernels, mg, b, iterations, (tolerance, every))
     }
 
     pub fn path(&self) -> crate::solver::ComputePath {
@@ -131,8 +144,8 @@ impl SmokeGpu {
     }
 
     /// Moves `fields` with the air (`u`, `v`, `w` on the faces of box `d`)
-    /// for `dt` seconds; cell-centred ones take clean air in through
-    /// `ambient`'s open sides. `None` when the card can't (the caller then
+    /// for `dt` seconds, with clean, still air coming in through `ambient`'s
+    /// open sides. `None` when the card can't (the caller then
     /// moves them on the CPU).
     pub fn advect(
         &self,
@@ -196,8 +209,7 @@ impl SmokeGpu {
         let mut encoder = device.create_command_encoder(&Default::default());
         for (k, f) in fields.iter().enumerate() {
             let params = &buffers[7 + 2 * k];
-            let open = if f.size == d.n { ambient.bits() } else { 0 };
-            queue.write_buffer(params, 0, &params_bytes(d, f, dt, open));
+            queue.write_buffer(params, 0, &params_bytes(d, f, dt, ambient.bits()));
             let src = match (&own[k], vel.iter().position(|v| std::ptr::eq(*v, f.data))) {
                 (Some(b), _) => b,
                 (None, Some(a)) => &buffers[a],

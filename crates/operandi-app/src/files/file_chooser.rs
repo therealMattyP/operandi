@@ -11,6 +11,14 @@ pub(crate) enum Choose {
     Open { folder: PathBuf },
     /// An interchange file (OBJ, STL, glTF/GLB, GEO) to import.
     Import { folder: PathBuf },
+    /// A WAV for the timeline.
+    Sound { folder: PathBuf },
+    /// An MDD cache. A suggested name opens the save panel.
+    MddFile {
+        folder: PathBuf,
+        title: &'static str,
+        name: Option<String>,
+    },
     /// Where to save a scene, starting in `folder` with `name` suggested.
     Save { folder: PathBuf, name: String },
     /// Where to export in `format`, starting in `folder` with `name` suggested.
@@ -96,6 +104,12 @@ pub(crate) enum Choose {
     },
     /// A picture for a control's custom icon (UIC-314): PNG, JPEG or SVG.
     IconFile { folder: PathBuf },
+    /// The Form Editor's backup of every form you changed or made (Jason,
+    /// 2026-12-22): where to save one, `name` suggested, or one to open.
+    FormsFile {
+        folder: PathBuf,
+        name: Option<String>,
+    },
     /// An Auto Rig preset or retarget map (auto_rig_files_ui.rs): where to
     /// save one, `name` suggested, or with no name one to open.
     RigFile {
@@ -111,6 +125,13 @@ pub(crate) enum Choose {
     /// or the reference app's `.cfg` / `.xml`).
     KeyMapFile {
         folder: PathBuf,
+        name: Option<String>,
+    },
+    /// A render pass group's CSV (pass_list_ui.rs, #2009): where to
+    /// export it, `name` suggested, or with no name one to import.
+    PassCsv {
+        folder: PathBuf,
+        title: &'static str,
         name: Option<String>,
     },
     /// A folder (new ones can be made in the panel), starting in `folder`.
@@ -129,13 +150,24 @@ pub(crate) enum Choose {
         save: bool,
         pick_folder: bool,
     },
+    /// Several files of `extensions` for a script (script_ask.rs): the
+    /// answer is the first, and `all` gets every one.
+    ScriptFiles {
+        folder: PathBuf,
+        title: String,
+        extensions: Vec<String>,
+        all: AllChosen,
+    },
 }
+
+/// Where a panel for several files puts every path chosen.
+pub(crate) type AllChosen = std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>>;
 
 /// Shows a panel; `None` when cancelled.
 pub(crate) type Chooser = fn(Choose) -> Option<PathBuf>;
 
 /// What to do with the chosen path.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Purpose {
     /// Browse… under Folder in Render Frame Range or Playblast (#705).
     AnimFolder,
@@ -145,7 +177,12 @@ pub(crate) enum Purpose {
     Import,
     /// File > Reference…: link the file as a Reference item.
     AddReference,
+    Mdd(crate::files::mdd_ui::Request),
+    /// File > Load Audio to Timeline…, for the scene that asked.
+    TimelineAudio(operandi_core::DocumentToken),
     Export(operandi_core::interchange::ExportFormat),
+    /// Export Selected Layers (export_selected_ui.rs).
+    ExportSelected(crate::files::export_selected_ui::Asked),
     /// File > Export USD Overrides: `full` writes changed meshes whole.
     ExportOverrides {
         full: bool,
@@ -159,6 +196,12 @@ pub(crate) enum Purpose {
     CameraBackground(u64),
     /// The picture for shader tree Image Map layer `0`.
     ShaderImage(u64),
+    /// Images panel > Load Image…: a picture added to the scene's images.
+    ClipLoad,
+    /// Images panel > Load Sequence…: one file of the set (IMS-01).
+    ClipSequence,
+    /// Images panel > Replace… on scene image `0` (MIT-41).
+    ClipReplace(u64),
     /// Load Image… on environment item `0`: its image layer's picture.
     EnvironmentImage(u64),
     /// VDB File > Browse… on VDB Volume item `0`.
@@ -182,6 +225,12 @@ pub(crate) enum Purpose {
     /// Browse… beside a kit panel's file value (the one in
     /// `KitUi::browsing`).
     KitPanelFile,
+    /// Preferences > Kits: Browse… under file row `1` of kit `0`.
+    KitSettingFile(String, String),
+    /// A script's `operandi.pick_file` (script_ask.rs); `0` tells its
+    /// question from an earlier one's and holds the paths of a panel for
+    /// several files.
+    ScriptFile(AllChosen),
     /// Preferences > Rendering > Renderer Libraries: library `0` of
     /// `kit_hydra::library_checks` (kit_library_preferences.rs).
     KitLibraryFolder(usize),
@@ -245,6 +294,24 @@ pub(crate) enum Purpose {
     KeyMapFile(bool),
     /// Choose File… for the control in `pie_edit.icon_target` (UIC-314).
     FormIcon,
+    /// Export All Forms / Import Forms (form_editor_backup.rs).
+    ExportForms,
+    ImportForms,
+
+    /// The folder bake item `0` saves in (bake_items_panel.rs).
+    BakeFolder(u64),
+    /// Render Passes › ⋯ › Export CSV… or Import CSV… for pass group
+    /// `group`; `semicolon` exports for a German spreadsheet (#2009).
+    PassCsv {
+        group: u64,
+        export: bool,
+        semicolon: bool,
+    },
+    /// Shots › CSV › Export or Import (shots_ui.rs).
+    ShotCsv {
+        export: bool,
+        semicolon: bool,
+    },
 }
 
 /// A native panel shown as a sheet on the window. It doesn't block: a modal
@@ -311,10 +378,10 @@ pub(crate) const ENVIRONMENT_IMAGE_EXTENSIONS: &[&str] =
     &["hdr", "exr", "png", "jpg", "jpeg", "tif", "tiff"];
 
 /// A panel's answer, still to come.
-type Answer = std::pin::Pin<Box<dyn std::future::Future<Output = Option<PathBuf>>>>;
+pub(super) type Answer = std::pin::Pin<Box<dyn std::future::Future<Output = Option<PathBuf>>>>;
 
 /// A save panel with `name` suggested, or with no name an open panel.
-fn save_or_pick(d: rfd::AsyncFileDialog, name: Option<String>) -> Answer {
+pub(super) fn save_or_pick(d: rfd::AsyncFileDialog, name: Option<String>) -> Answer {
     let path = |h: Option<rfd::FileHandle>| h.map(|h| h.path().to_path_buf());
     match name {
         Some(name) => {
@@ -339,7 +406,25 @@ pub(crate) fn start(request: Choose, purpose: Purpose) -> Pending {
             save,
             pick_folder,
         } => kit_file_panel(folder, name, title, &extensions, save, pick_folder),
-        request => scene_panel(request, purpose),
+        Choose::ScriptFiles {
+            folder,
+            title,
+            extensions,
+            all,
+        } => script_files_panel(folder, title, &extensions, all),
+        Choose::Sound { folder } => crate::files::timeline_audio_ui::panel(folder),
+        Choose::MddFile {
+            folder,
+            title,
+            name,
+        } => save_or_pick(
+            rfd::AsyncFileDialog::new()
+                .set_title(title)
+                .set_directory(folder)
+                .add_filter("LightWave MDD cache", &["mdd", "MDD"]),
+            name,
+        ),
+        request => scene_panel(request, &purpose),
     };
     Pending { purpose, future }
 }
@@ -361,19 +446,48 @@ fn kit_file_panel(
         let f = d.set_can_create_directories(true).pick_folder();
         return Box::pin(async move { path(f.await) });
     }
-    if !extensions.is_empty() {
-        let types: Vec<String> = extensions
-            .iter()
-            .flat_map(|e| [e.to_ascii_lowercase(), e.to_ascii_uppercase()])
-            .collect();
-        d = d.add_filter(extensions.join(", ").to_ascii_uppercase(), &types);
-    }
+    d = offering(d, extensions);
     save_or_pick(d, save.then_some(name))
+}
+
+/// `d` offering files of `extensions` in either case (any with none).
+fn offering(d: rfd::AsyncFileDialog, extensions: &[String]) -> rfd::AsyncFileDialog {
+    if extensions.is_empty() {
+        return d;
+    }
+    let types: Vec<String> = extensions
+        .iter()
+        .flat_map(|e| [e.to_ascii_lowercase(), e.to_ascii_uppercase()])
+        .collect();
+    d.add_filter(extensions.join(", ").to_ascii_uppercase(), &types)
+}
+
+/// `Choose::ScriptFiles`'s panel.
+fn script_files_panel(
+    folder: PathBuf,
+    title: String,
+    extensions: &[String],
+    all: AllChosen,
+) -> Answer {
+    let d = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .set_directory(folder);
+    let files = offering(d, extensions).pick_files();
+    Box::pin(async move {
+        let paths: Vec<PathBuf> = files
+            .await?
+            .iter()
+            .map(|h| h.path().to_path_buf())
+            .collect();
+        let first = paths.first().cloned();
+        *all.borrow_mut() = paths;
+        first
+    })
 }
 
 /// The panel for scenes, models and the files items read; anything else
 /// goes on to `asset_panel`.
-fn scene_panel(request: Choose, purpose: Purpose) -> Answer {
+fn scene_panel(request: Choose, purpose: &Purpose) -> Answer {
     use rfd::AsyncFileDialog as D;
     let path = |h: Option<rfd::FileHandle>| h.map(|h| h.path().to_path_buf());
     match request {
@@ -490,6 +604,18 @@ fn scene_panel(request: Choose, purpose: Purpose) -> Answer {
                 .add_filter("Operandi pie", &types);
             save_or_pick(d, name)
         }
+        Choose::FormsFile { folder, name } => {
+            let title = if name.is_some() {
+                "Export All Forms"
+            } else {
+                "Import Forms"
+            };
+            let d = D::new()
+                .set_title(title)
+                .set_directory(folder)
+                .add_filter("Operandi forms", &["json"]);
+            save_or_pick(d, name)
+        }
         Choose::IconFile { folder } => {
             let types: Vec<String> = ["png", "jpg", "jpeg", "svg"]
                 .iter()
@@ -507,12 +633,15 @@ fn scene_panel(request: Choose, purpose: Purpose) -> Answer {
     }
 }
 
-fn image_panel_options(purpose: Purpose) -> (&'static str, &'static str, Vec<String>) {
+fn image_panel_options(purpose: &Purpose) -> (&'static str, &'static str, Vec<String>) {
     // Use the same picture formats as the Render window and name the
     // operation in the title (UIC-81).
     let supported = crate::image_viewer::LOAD_EXTENSIONS;
     let (title, filter, extensions): (_, _, &[&str]) = match purpose {
         Purpose::ShaderImage(_) => ("Load Image Map", "Pictures", supported),
+        Purpose::ClipLoad => ("Load Image", "Pictures", supported),
+        Purpose::ClipReplace(_) => ("Replace Image", "Pictures", supported),
+        Purpose::ClipSequence => ("Load Image Sequence", "Pictures", supported),
         Purpose::BackdropImage(_) => ("Load Backdrop Image", "Pictures", supported),
         _ => (
             "Load Backdrop Image",
@@ -544,6 +673,17 @@ fn asset_panel(request: Choose) -> Answer {
                 .set_title(title)
                 .set_directory(folder)
                 .add_filter(filter, extensions);
+            save_or_pick(d, name)
+        }
+        Choose::PassCsv {
+            folder,
+            title,
+            name,
+        } => {
+            let d = D::new()
+                .set_title(title)
+                .set_directory(folder)
+                .add_filter("CSV", &["csv", "CSV", "txt", "TXT"]);
             save_or_pick(d, name)
         }
         Choose::KeyMapFile { folder, name } => {
@@ -777,11 +917,29 @@ pub(crate) fn split(suggested: &str) -> (PathBuf, String) {
     (folder, name)
 }
 
+/// The folder and file name a file panel opens at for `path` (a kit's may
+/// start at the home folder, "~/Documents/…"); the home folder when its
+/// folder isn't there.
+pub(crate) fn panel_start(path: &str) -> (PathBuf, String) {
+    let home = crate::backdrop_ui::dirs_home;
+    let path = match (path.strip_prefix("~/"), home()) {
+        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+        _ => path.to_owned(),
+    };
+    let (folder, name) = split(&path);
+    let folder = Some(folder)
+        .filter(|f| f.is_dir())
+        .or_else(home)
+        .unwrap_or_default();
+    (folder, name)
+}
+
 impl crate::Operandi {
     /// Ask for a path. Returns false when there is no panel (the caller shows
     /// its typed-path dialog instead). The answer arrives through `chosen`,
     /// now for a stand-in, or from `poll_choice` for the native sheet.
     pub(crate) fn choose(&mut self, request: Choose, purpose: Purpose) -> bool {
+        let request = self.start_in_project(request, &purpose);
         #[cfg(test)]
         if let Some(answer) = &self.held_panel {
             if self.choosing.is_none() {
@@ -813,8 +971,7 @@ impl crate::Operandi {
         match pending.poll() {
             None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
             Some(answer) => {
-                let purpose = pending.purpose;
-                self.choosing = None;
+                let purpose = self.choosing.take().expect("answered panel").purpose;
                 match answer {
                     Some(path) => self.chosen(purpose, path),
                     // The panel was answered but handed over no file (our
@@ -833,6 +990,9 @@ impl crate::Operandi {
     fn choice_cancelled(&mut self, purpose: Purpose) {
         if let Purpose::PaintImage(..) = purpose {
             self.cancel_image_saves();
+        }
+        if let Purpose::ScriptFile(question) = &purpose {
+            self.script_file_chosen(question, None);
         }
         let _ = purpose;
     }
@@ -893,9 +1053,12 @@ impl crate::Operandi {
                 self.import_from_menu(&path, crate::import_into::ImportKinds::default(), None);
             }
             Purpose::AddReference => self.add_reference(&path, None),
+            Purpose::Mdd(request) => self.mdd_file_chosen(request, path),
+            Purpose::TimelineAudio(scene) => self.timeline_audio_chosen(scene, &path),
             Purpose::Export(format) => {
                 self.export_to(path, format);
             }
+            Purpose::ExportSelected(asked) => self.export_selected_chosen(asked, path),
             Purpose::ExportOverrides { full } => self.export_overrides_to(&path, full),
             Purpose::SetProject => match operandi_core::Project::open(&path) {
                 Ok(project) => self.set_project(project),
@@ -918,6 +1081,11 @@ impl crate::Operandi {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.shader_image_chosen(node, path)
             }
+            // Copied into the project on the way (images_panel.rs).
+            Purpose::ClipLoad => self.clip_file_chosen(None, &path),
+            Purpose::ClipReplace(image) => self.clip_file_chosen(Some(image), &path),
+            // Not copied into the project: a sequence is many files.
+            Purpose::ClipSequence => self.image_sequence_chosen(&path),
             Purpose::EnvironmentImage(item) => {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.environment_image_chosen(Some(item), &path);
@@ -935,6 +1103,8 @@ impl crate::Operandi {
             Purpose::RecentFramesFolder => self.set_recent_frames_folder(Some(path)),
             Purpose::KitLibraryFolder(i) => self.kit_library_folder_chosen(i, path),
             Purpose::KitPanelFile => self.kit_panel_file_chosen(&path),
+            Purpose::KitSettingFile(kit, key) => self.kit_setting_file_chosen(&kit, &key, &path),
+            Purpose::ScriptFile(question) => self.script_file_chosen(&question, Some(path)),
             Purpose::ImportColorScheme => self.import_color_scheme(&path),
             Purpose::ExportColorScheme => self.export_color_scheme(path),
             Purpose::Photometry(item) => {
@@ -962,6 +1132,8 @@ impl crate::Operandi {
             Purpose::ImportPie => self.import_pie_chosen(path),
             Purpose::KeyMapFile(save) => self.key_map_file_chosen(save, &path),
             Purpose::FormIcon => self.form_icon_chosen(path),
+            Purpose::ExportForms => self.forms_file_chosen(true, path),
+            Purpose::ImportForms => self.forms_file_chosen(false, path),
             Purpose::ImportMaterialX(beside) => self.import_materialx_from(&path, beside),
             Purpose::ExportMaterialX(node) => self.export_materialx_to(path, node),
             Purpose::PresetBrowserRoot => {
@@ -969,7 +1141,16 @@ impl crate::Operandi {
             }
             Purpose::WorkbenchIcon => self.workbench_icon_chosen(&path),
             Purpose::BakeTo => self.bake_to(&path),
+            Purpose::BakeFolder(item) => self.bake_folder_chosen(item, &path),
             Purpose::RigFile(line) => self.rig_file_chosen(line, &path),
+            Purpose::PassCsv {
+                group,
+                export,
+                semicolon,
+            } => self.pass_csv_chosen(group, export, semicolon, &path),
+            Purpose::ShotCsv { export, semicolon } => {
+                self.shot_csv_chosen(export, semicolon, &path)
+            }
             Purpose::PadTexture => self.pad_texture(&path),
             Purpose::PaintImage(tab, image) => self.paint_image_chosen(tab, image, path),
             Purpose::UvLayout(eps) => self.export_uv_layout(&path, eps),
@@ -995,7 +1176,7 @@ mod tests {
             (Purpose::ShaderImage(1), "Load Image Map"),
             (Purpose::BackdropImage(1), "Load Backdrop Image"),
         ] {
-            let (title, _, extensions) = image_panel_options(purpose);
+            let (title, _, extensions) = image_panel_options(&purpose);
             for ext in [
                 "png", "jpg", "jpeg", "tif", "tiff", "exr", "hdr", "tga", "bmp",
             ] {

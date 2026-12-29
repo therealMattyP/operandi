@@ -21,6 +21,9 @@ pub(crate) const VIEW3D: &[(&str, &str)] = &[
     ("view3d.fadedGridAxes", key::GRID_AXES),
     ("view3d.showLocators", key::LOCATORS),
     ("view3d.showTextureLocators", key::TEXTURE_LOCATORS),
+    // GS-44: Operandi names until the command-name map has the reference's.
+    ("operandi.view3d.showPivots", key::PIVOTS),
+    ("operandi.view3d.showCenters", key::CENTERS),
     ("view3d.showLightIllumination", key::SCENE_LIGHTING),
     ("view3d.showSelections", key::SELECTIONS),
     ("view3d.selectedNormals", key::SELECTION_NORMALS),
@@ -32,6 +35,9 @@ pub(crate) const VIEW3D: &[(&str, &str)] = &[
     ("operandi.view3d.backdropOverlay", key::BACKDROP_OVERLAY),
     // An Operandi extra (Jason, 2026-11-14): hide the symmetry plane outline.
     ("operandi.view3d.showSymmetryPlane", key::SYMMETRY_PLANE),
+    // Operandi extras, moved here from Work Plane Settings.
+    ("operandi.view3d.showGroundAxes", key::GROUND_AXES),
+    ("operandi.view3d.showPlaneBadge", key::PLANE_BADGE),
     ("view3d.useTrackball", key::TRACKBALL),
     ("view3d.orbitSelected", key::ORBIT_SELECTED),
     ("view3d.gnzAmbientIntensity", key::AMBIENT_INTENSITY),
@@ -40,10 +46,19 @@ pub(crate) const VIEW3D: &[(&str, &str)] = &[
     ("view3d.pointSize", key::POINT_SIZE),
     ("view3d.showSelectionRollover", key::ROLLOVERS),
     ("view3d.meshSmoothing", key::SMOOTHING),
+    // GS-45: an Operandi name until the command-name map has the reference's.
+    ("operandi.view3d.showDisplacements", key::DISPLACEMENTS),
+    ("operandi.view3d.useShaderTree", key::USE_SHADER_TREE),
+    ("operandi.view3d.useTexture", key::USE_TEXTURE),
     ("view3d.showGnzShadows", key::SHADOWS),
     ("view3d.showUVBounds", key::UV_SEAMS),
     ("view3d.showweights", key::WEIGHTS),
     ("view3d.showDistortion", key::DISTORTION),
+    // UVT-114, an approved Operandi extra.
+    ("operandi.view3d.showChecker", key::CHECKER),
+    // An Operandi extra (Jason, 2026-12-22): the name map has none.
+    ("operandi.view3d.showEdgeWeights", key::EDGE_WEIGHTS),
+    ("operandi.view3d.showOnionSkins", key::ONION_SKINS),
     ("view3d.sameAsActive", key::SAME_AS_ACTIVE),
     ("view3d.inactiveInvisible", key::INVISIBLE),
     ("view3d.projection", key::VIEW_TYPE),
@@ -126,6 +141,25 @@ pub(crate) fn view3d_for_label(label: &str) -> Option<&'static str> {
         return Some(MATCAP_COMMAND);
     }
     view3d_command(&row.key).map(|(c, _)| c)
+}
+
+/// The general on/off flip (OST-03, an Operandi extra).
+pub(crate) const TOGGLE_COMMAND: &str = "operandi.view3d.toggle";
+
+/// The name `operandi.view3d.toggle` takes for a view3d command: the part
+/// after `view3d.` (`orbitSelected`, `backdropOverlay`).
+fn setting_name(command: &str) -> &str {
+    command.rsplit_once("view3d.").map_or(command, |(_, n)| n)
+}
+
+/// Show Grid's flip (Jason, 2026-12-20): Never goes to Always, and a
+/// shown grid (Always or Inactive Work Plane) goes to Never. The new
+/// choice and its label.
+fn flipped_grid(current: usize) -> (Value, &'static str) {
+    const ALWAYS: usize = 0;
+    const NEVER: usize = 2;
+    let to = if current == NEVER { ALWAYS } else { NEVER };
+    (Value::Choice(to), SHOW_GRID[to].1)
 }
 
 /// The Matcap style's command (an Operandi extra; UIC-165 marks it
@@ -293,7 +327,7 @@ impl Operandi {
                     match operandi_core::command_args::boolean("all", v) {
                         Ok(on) => all = on,
                         Err(e) => {
-                            self.status = e;
+                            self.refuse_view3d(e);
                             return true;
                         }
                     }
@@ -302,13 +336,13 @@ impl Operandi {
                 Some((k, v)) if k.eq_ignore_ascii_case("image") => image = Some(v.to_owned()),
                 None if name.is_none() => name = Some(arg.clone()),
                 _ => {
-                    self.status = usage;
+                    self.refuse_view3d(usage);
                     return true;
                 }
             }
         }
         let Some(name) = name else {
-            self.status = usage;
+            self.refuse_view3d(usage);
             return true;
         };
         let current = self.display.settings.drawing.matcap;
@@ -327,7 +361,7 @@ impl Operandi {
                 Some(path) => {
                     let path = std::path::PathBuf::from(path);
                     if !path.is_file() {
-                        self.status = format!("No image at {}", path.display());
+                        self.refuse_view3d(format!("No image at {}", path.display()));
                         return true;
                     }
                     self.set_matcap(Choice::custom(&path), all);
@@ -352,13 +386,108 @@ impl Operandi {
             Some(i) => self.set_matcap(Choice::BuiltIn(i as u8), all),
             None => {
                 let names: Vec<&str> = BUILT_IN.iter().map(|(k, ..)| *k).collect();
-                self.status = format!(
+                self.refuse_view3d(format!(
                     "No matcap {name}: use custom or one of {}",
                     names.join(", ")
-                );
+                ));
             }
         }
         true
+    }
+
+    /// The line named a view setting but changed nothing: `why` is its
+    /// status line and its outcome, so a script or the bridge gets an error
+    /// instead of a silent success.
+    pub(super) fn refuse_view3d(&mut self, why: String) {
+        self.last_failure = Some(why.clone());
+        self.status = why;
+    }
+
+    /// `operandi.view3d.toggle setting:<name> [bgmesh:0|1]` (OST-03):
+    /// flips the on/off row whose view3d command ends in `<name>`
+    /// (`orbitSelected` for `view3d.orbitSelected`), the same as clicking
+    /// its check box, and says the new state (OST-04). Like the check box
+    /// it is not an undo step (OST-05). A name that isn't an on/off row
+    /// changes nothing and says so. False when `text` isn't this command.
+    fn view3d_toggle(&mut self, text: &str) -> bool {
+        let Ok(args) = command::tokens(text) else {
+            return false;
+        };
+        if !args
+            .first()
+            .is_some_and(|c| c.eq_ignore_ascii_case(TOGGLE_COMMAND))
+        {
+            return false;
+        }
+        let usage = format!("Use {TOGGLE_COMMAND} setting:<name> [bgmesh:0|1]");
+        let (mut name, mut inactive) = (None::<&str>, false);
+        for arg in &args[1..] {
+            match arg.split_once(':') {
+                Some((k, v)) if k.eq_ignore_ascii_case("bgmesh") => {
+                    inactive = matches!(v, "1" | "true" | "on")
+                }
+                Some((k, v)) if k.eq_ignore_ascii_case("setting") && name.is_none() => {
+                    name = Some(v)
+                }
+                None if name.is_none() => name = Some(arg.as_str()),
+                _ => {
+                    self.refuse_view3d(usage);
+                    return true;
+                }
+            }
+        }
+        let Some(name) = name else {
+            self.refuse_view3d(usage);
+            return true;
+        };
+        match self.flip_view3d_row(name, inactive) {
+            Ok(status) => self.status = status,
+            Err(why) => self.refuse_view3d(why),
+        }
+        true
+    }
+
+    /// Flip the check row named `name` (its view3d command's last part)
+    /// in the active view: the new state's status line, or why nothing
+    /// changed.
+    fn flip_view3d_row(&mut self, name: &str, inactive: bool) -> Result<String> {
+        let row_name = VIEW3D
+            .iter()
+            .chain(advanced::COMMANDS)
+            .find(|(c, _)| setting_name(c).eq_ignore_ascii_case(name))
+            .map(|&(_, row)| row)
+            .ok_or_else(|| format!("No Viewport Properties setting named {name}"))?;
+        let k = if GROUPED.contains(&row_name) {
+            key::group(!inactive, row_name)
+        } else {
+            row_name.to_owned()
+        };
+        let rows = view3d_rows();
+        let row = rows
+            .iter()
+            .find(|r| r.key == k)
+            .ok_or_else(|| format!("{name} has no such setting here"))?;
+        let grid = k == key::GRID;
+        if !grid && !matches!(row.kind, Kind::Check) {
+            return Err(format!("{} isn't an on/off setting", row.label));
+        }
+        let camera =
+            camera_light_ui::view_camera(&self.editor.scene).is_some() || self.camera.through;
+        let view = (!self.camera.through).then_some(self.camera.view);
+        let mut values = panel_values(&rows, &self.display.settings, view, camera);
+        let state = if grid {
+            let (value, word) = flipped_grid(values.choice(&k));
+            values.set(&k, value);
+            word
+        } else {
+            let on = !values.bool(&k);
+            values.set(&k, Value::Bool(on));
+            if on { "On" } else { "Off" }
+        };
+        if let Some(view) = apply_value(&mut self.display.settings, &values, &k, camera) {
+            self.choose_view_type(view);
+        }
+        Ok(format!("{}: {state}", row.label))
     }
 
     /// Set the active view's matcap, or (`all`) every 3D view's, which
@@ -391,7 +520,10 @@ impl Operandi {
     /// one. `view3d.showVertices` is the Vertex panel's (vertex_panel.rs).
     pub(crate) fn view3d_canonical(&mut self, text: &str) -> bool {
         // The Matcap style's command (an Operandi extra).
-        if self.advanced_preset_command(text) || self.view3d_matcap(text) {
+        if self.advanced_preset_command(text)
+            || self.view3d_matcap(text)
+            || self.view3d_toggle(text)
+        {
             return true;
         }
         let Ok(args) = command::tokens(text) else {
@@ -417,13 +549,13 @@ impl Operandi {
                 Some((_, v)) if value.is_none() => value = Some(v),
                 None if value.is_none() => value = Some(arg.as_str()),
                 _ => {
-                    self.status = format!("Use {command} <value|?> [bgmesh:0|1]");
+                    self.refuse_view3d(format!("Use {command} <value|?> [bgmesh:0|1]"));
                     return true;
                 }
             }
         }
         let Some(value) = value else {
-            self.status = format!("Use {command} <value|?> [bgmesh:0|1]");
+            self.refuse_view3d(format!("Use {command} <value|?> [bgmesh:0|1]"));
             return true;
         };
         let k = if GROUPED.contains(&row_name) {
@@ -435,7 +567,7 @@ impl Operandi {
             camera_light_ui::view_camera(&self.editor.scene).is_some() || self.camera.through;
         let rows = view3d_rows();
         let Some(row) = rows.iter().find(|r| r.key == k) else {
-            self.status = format!("{command} has no such setting here");
+            self.refuse_view3d(format!("{command} has no such setting here"));
             return true;
         };
         let view = (!self.camera.through).then_some(self.camera.view);
@@ -455,7 +587,7 @@ impl Operandi {
                 }
                 self.status = "Ready".into();
             }
-            Err(e) => self.status = e,
+            Err(e) => self.refuse_view3d(e),
         }
         true
     }

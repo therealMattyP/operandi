@@ -10,6 +10,7 @@
 use super::{Clipboard, PastePlacement};
 use crate::preset::{Preset, PresetHeader, PresetKind, PresetSource};
 use crate::{Editor, Mesh, Mode, Result, Scene};
+use std::sync::Arc;
 
 impl Editor {
     /// Item-mode Copy: the clipboard takes the selected items.
@@ -18,7 +19,7 @@ impl Editor {
         let built = PresetSource::Assembly
             .build(&self.scene)
             .map_err(|_| "Select one or more items to copy")?;
-        self.clipboard = Some(Box::new(Clipboard {
+        self.clipboard = Some(Arc::new(Clipboard {
             mode: Mode::Item,
             mesh: Mesh::default(),
             items: Some(Box::new(built.preset.scene)),

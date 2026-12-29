@@ -77,6 +77,19 @@ fn simulated(kind: &str) -> (Editor, u64) {
             "operandi.physics.continuum.set item:{block} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
         ),
     );
+    // Pushing bodies and a liquid's capped steps would need a newer file;
+    // the coarse grains keep the run short.
+    for old in [
+        "resolution value:0.05",
+        "pushBodies value:off",
+        "cfl value:2",
+        "maxSubsteps value:64",
+    ] {
+        ok(
+            &mut e,
+            &format!("operandi.physics.continuum.set item:{block} attr:{old}"),
+        );
+    }
     ok(&mut e, "operandi.physics.simulate frame:12");
     (e, block)
 }
@@ -114,7 +127,8 @@ fn make_set_and_remove_are_one_undo_step_each() {
     e.dispatch(Command::Undo).unwrap();
     assert_eq!(
         e.scene.item(block).unwrap().continuum().unwrap().resolution,
-        0.05
+        0.02,
+        "a twentieth of the 0.4 m block"
     );
 
     ok(
@@ -188,6 +202,29 @@ fn bad_input_is_refused_and_changes_nothing() {
 }
 
 #[test]
+fn a_milk_drop_sized_liquid_takes_a_fifth_of_a_millimetre() {
+    let mut e = Editor::default();
+    let block = add_block(&mut e, DVec3::ZERO);
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.make item:{block} type:liquid"),
+    );
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.set item:{block} attr:resolution value:0.0002"),
+    );
+    let c = e.scene.item(block).unwrap().continuum().unwrap();
+    assert_eq!(c.resolution, 0.0002);
+    assert!(
+        err(
+            &mut e,
+            &format!("operandi.physics.continuum.set item:{block} attr:resolution value:0.00005"),
+        )
+        .contains("between")
+    );
+}
+
+#[test]
 fn sand_falls_as_points_and_the_mesh_shows_before_the_start() {
     let (mut e, block) = simulated("sand");
     go_to(&mut e, 0);
@@ -243,6 +280,10 @@ fn liquid_quality_settings_run_and_a_narrow_band_shows_whole() {
         "attr:apic value:off",
         "attr:surfaceTension value:0.073",
         "attr:narrowBand value:2",
+        // Pushing bodies and capped steps would need a newer file.
+        "attr:pushBodies value:off",
+        "attr:cfl value:2",
+        "attr:maxSubsteps value:64",
     ] {
         ok(
             &mut e,
@@ -311,4 +352,156 @@ fn materials_save_reopen_and_keep_their_cache() {
     go_to(&mut opened, 12);
     assert_eq!(shown(&opened, block).0, simulated);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn play_sees_frames_while_a_worker_simulates_the_rest() {
+    // The window asks every redraw while the worker steps frame after
+    // frame: play sees frame 3 before the worker reaches the end.
+    let mut e = Editor::default();
+    let block = add_block(&mut e, dvec3(0., 1., 0.));
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.make item:{block}"),
+    );
+    ok(
+        &mut e,
+        &format!(
+            "operandi.physics.continuum.set item:{block} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
+        ),
+    );
+    e.physics_sync();
+    let job = e.physics_job(Some(48)).unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_done = done.clone();
+    let worker = std::thread::spawn(move || {
+        job.run(&std::sync::atomic::AtomicBool::new(false), |_| {})
+            .unwrap();
+        worker_done.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let mut seen_early = false;
+    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+        if e.physics_ready_at(3) {
+            seen_early = !e.physics_ready_at(48);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    worker.join().unwrap();
+    assert!(seen_early, "play saw frame 3 before the worker finished");
+}
+
+/// Method and Iterations: set by command, shown by the query, refused out
+/// of range, saved as version 152, undone in one step, and a
+/// position-based sand block falls like an MLS one.
+#[test]
+fn a_position_based_sand_block_falls_saves_and_undoes() {
+    let mut e = Editor::default();
+    let block = add_block(&mut e, dvec3(0., 1., 0.));
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.make item:{block} type:sand"),
+    );
+    ok(
+        &mut e,
+        &format!(
+            "operandi.physics.continuum.set item:{block} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
+        ),
+    );
+    let set = |what: &str| format!("operandi.physics.continuum.set item:{block} {what}");
+    ok(&mut e, &set("attr:pushBodies value:off"));
+    ok(&mut e, &set("attr:method value:positionBased"));
+    ok(&mut e, &set("attr:iterations value:6"));
+    assert!(err(&mut e, &set("attr:iterations value:0")).contains("between 1 and 64"));
+    assert!(err(&mut e, &set("attr:iterations value:2.5")).contains("whole"));
+    assert!(err(&mut e, &set("attr:method value:fast")).contains("mls or positionBased"));
+    let q = answer(&mut e, "operandi.physics.query");
+    let c = &q["continua"][0];
+    assert_eq!(
+        (c["method"].as_str(), c["iterations"].as_u64()),
+        (Some("positionBased"), Some(6))
+    );
+
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 152);
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(
+        back.item(block).unwrap().continuum(),
+        e.scene.item(block).unwrap().continuum()
+    );
+    doc["version"] = 125.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    assert!(persistence::decode(&older).unwrap_err().contains("152"));
+
+    for _ in 0..2 {
+        e.dispatch(Command::Undo).unwrap();
+    }
+    let method = |e: &Editor| e.scene.item(block).unwrap().continuum().unwrap().method;
+    assert_eq!(
+        method(&e),
+        operandi_core::physics_continua::ContinuumMethod::Mls,
+        "two undos take Iterations and Method back"
+    );
+    for _ in 0..2 {
+        e.dispatch(Command::Redo).unwrap();
+    }
+    assert_eq!(
+        method(&e),
+        operandi_core::physics_continua::ContinuumMethod::PositionBased
+    );
+
+    ok(&mut e, "operandi.physics.simulate frame:12");
+    go_to(&mut e, 12);
+    let (points, _) = shown(&e, block);
+    assert!(points.len() > 300, "the inside is filled: {}", points.len());
+    assert!(
+        mean_height(&points) < 0.95,
+        "it fell: {}",
+        mean_height(&points)
+    );
+    assert!(points.iter().all(|p| p.is_finite() && p.y > -1.0e-3));
+}
+
+/// `operandi.physics.points` reads a simulated block's points and values
+/// at a frame; `operandi.physics.rules` lists the rules that change it.
+#[test]
+fn points_and_rules_read_one_simulated_item() {
+    let (mut e, block) = simulated("sand");
+    let top = answer(
+        &mut e,
+        &format!("operandi.physics.points item:{block} frame:1 limit:0"),
+    );
+    let end = answer(
+        &mut e,
+        &format!("operandi.physics.points item:{block} frame:12 every:5 limit:3"),
+    );
+    let count = end["count"].as_u64().unwrap();
+    assert!(count > 10, "{end}");
+    assert_eq!(end["listed"], 3);
+    assert_eq!(end["points"].as_array().unwrap().len(), 3);
+    assert_eq!(top["points"].as_array().unwrap().len(), 0);
+    let y = |v: &Value| v["mean"][1].as_f64().unwrap_or_else(|| panic!("{v}"));
+    assert!(y(&end) < y(&top), "the sand falls: {top} {end}");
+    let point = &end["points"][0];
+    assert_eq!(point["position"].as_array().unwrap().len(), 3);
+    assert!(end["bounds"]["min"][1].as_f64().unwrap() >= -0.01);
+    assert!(
+        err(
+            &mut e,
+            &format!("operandi.physics.points item:{block} every:0")
+        )
+        .contains("every")
+    );
+
+    ok(
+        &mut e,
+        &format!("operandi.physics.rule.add target:{block} set:vy to:0"),
+    );
+    ok(&mut e, "operandi.physics.rule.add set:vx to:0");
+    let rules = answer(&mut e, &format!("operandi.physics.rules item:{block}"));
+    let rules = rules["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert_eq!(rules[0]["set"], "vy");
+    assert_eq!(rules[0]["index"], 1);
 }

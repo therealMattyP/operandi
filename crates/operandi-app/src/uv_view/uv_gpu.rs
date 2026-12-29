@@ -502,8 +502,79 @@ impl egui_wgpu::CallbackTrait for UvPaint {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{UvView, speed_tests, uv_cache, uv_layers};
     use super::*;
+    use crate::{Command, Mode, Operandi, Tool, theme};
+    use eframe::egui::{self, Context, Pos2, Shape, vec2};
     use glam::DVec2;
+
+    #[test]
+    fn uv_selection_fill_keeps_box_pivot_visible() {
+        let mut app = Operandi::empty();
+        app.run(Command::NewMesh);
+        app.editor.scene.active_mut().unwrap().mesh = speed_tests::big_uv_grid(1).into();
+        app.run(Command::Mode(Mode::Polygon));
+        app.editor.scene.selection.faces = vec![0].into();
+        let ctx = Context::default();
+        theme::install(&ctx);
+        app.toggle_uv_view();
+        crate::tests::draw(&mut app, &ctx, vec2(1440., 1000.), vec![]);
+        app.run(Command::Activate(Tool::UvBoxTransform));
+        crate::tests::draw(&mut app, &ctx, vec2(1440., 1000.), vec![]);
+        let (corners, pivot, _) = app.uv_box_now().unwrap();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+        let uv = UvView {
+            center: pivot,
+            zoom: 10000.,
+            box_now: Some((corners, pivot)),
+            ..Default::default()
+        };
+        let item = app.editor.scene.active().unwrap();
+        let data = uv_cache::uv_data(item, "Texture");
+        let ctx = Context::default();
+        for percent in [100, 50, 0] {
+            theme::set_selection_fill(percent);
+            let layers = uv_layers::layers(&data, &item.mesh, &uv, &app.editor.scene.selection);
+            let fill = layers
+                .iter()
+                .find(|layer| layer.kind == Kind::Fill)
+                .unwrap();
+            let rgba = &fill.bytes[8..12];
+            assert_eq!(
+                rgba[3],
+                (255. * 0.4 * f32::from(percent) / 100.).round() as u8
+            );
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                let painter = ctx.layer_painter(egui::LayerId::background());
+                app.paint_uv_polygons(&painter, rect, &uv, &item.mesh, &data);
+                app.paint_uv_box(&painter, rect, &uv);
+            });
+            let mesh = out
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Mesh(mesh) => Some(mesh),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(mesh.vertices.iter().all(|v| v.color.to_array() == rgba));
+            let center = uv.to_screen(rect, pivot);
+            let cross: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    Shape::LineSegment { points, stroke }
+                        if points[0] + (points[1] - points[0]) * 0.5 == center =>
+                    {
+                        Some(stroke.color)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(cross, vec![theme::viewport::handle(); 2]);
+        }
+        theme::set_selection_fill(100);
+    }
 
     #[test]
     fn patching_segments_matches_a_fresh_buffer_and_uploads_only_changed_records() {

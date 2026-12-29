@@ -1,8 +1,12 @@
 <!-- help-ids: ; template: tutorial ; since: 0.1.0 -->
-# Getting started: your first kit
+# Tutorial 4: a new file type
 
-This tutorial builds a whole kit, start to finish: a new file type in
-**File > Import** and a command of its own. It takes about half an hour.
+## What you'll make
+
+A kit with a new file type in **File > Import** and a command of its own.
+It takes about half an hour. New to kits? Start with [your first
+kit](first-kit.md).
+
 The finished kit is in the source as
 [`examples/kits/tri_import`](https://github.com/operandi3d/operandi/tree/main/examples/kits/tri_import), and the
 test `kit_commands::the_tutorial_kit_imports_and_welds` checks that it
@@ -250,8 +254,8 @@ and the MCP bridge. See [kit commands](commands.md).
 scripts/package-kit.sh /path/to/tri_import
 ```
 
-writes `development/kits/tri_import-1.0.0-<os>-<arch>.zip`. Users install
-the zip with the same `operandi.kit.install` line. Before you publish,
+writes `development/kits/tri_import-1.0.0-<os>-<arch>.opkit`. Users install
+that file with the same `operandi.kit.install` line. Before you publish,
 read [packaging and shipping](packaging.md): signing on macOS, licences,
 one zip per platform.
 

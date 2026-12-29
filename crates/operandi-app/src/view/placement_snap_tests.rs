@@ -183,6 +183,51 @@ fn a_cube_side_haul_snaps_along_its_axis() {
     );
 }
 
+/// #1919 (SN2-30b on every axis-locked drag): a side haul's snap aim
+/// follows the pointer off the side's line, so a target beside the line
+/// is found and the side lands level with it. Before, the search sat on
+/// the line and only found targets the line ran through.
+#[test]
+fn a_cube_side_haul_aims_off_its_axis() {
+    let ctx = Context::default();
+    let mut a = grid_app(&ctx);
+    // A small triangle just above the grid, away from the side's line.
+    let target = DVec3::new(1.5, 0.01, 0.25);
+    let mut mesh: operandi_core::Mesh = (*a.editor.scene.active().unwrap().mesh).clone();
+    let first = mesh.vertices.len() as u32;
+    mesh.vertices.extend([
+        target,
+        DVec3::new(1.7, 0.01, 0.25),
+        DVec3::new(1.5, 0.01, 0.45),
+    ]);
+    mesh.faces
+        .push(crate::tests::face(vec![first, first + 1, first + 2]));
+    a.editor.scene.active_mut().unwrap().mesh = mesh.into();
+    draw(&mut a, &ctx, SIZE, vec![]);
+    a.activate(Tool::Box);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let (from, to) = (
+        screen(&a, DVec3::new(0.2, 0., 0.)),
+        screen(&a, DVec3::new(0.8, 0., 2.)),
+    );
+    drag(&mut a, &ctx, from, to);
+    a.snapping.enabled = true;
+    // Grab the +X side at (0.8, 0, 1) and pull the pointer to the triangle
+    // corner, well off the side's X line (z = 1).
+    let start = screen(&a, DVec3::new(0.8, 0., 1.)) + vec2(4., 0.);
+    let end = near(&a, target) + vec2(4., 0.);
+    drag(&mut a, &ctx, start, end);
+    let p = live_params(&a);
+    let max_x = p.position.x + p.size.x / 2.;
+    assert!(
+        (max_x - target.x).abs() < 1e-9,
+        "{:?} {:?} ({})",
+        p.position,
+        p.size,
+        a.status
+    );
+}
+
 #[test]
 fn vertex_create_points_snap() {
     let ctx = Context::default();

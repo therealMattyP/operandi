@@ -33,7 +33,7 @@ fn ng128b_the_x_beside_an_unwired_mapped_channel_unmaps_it() {
     assert_eq!(
         lines,
         [format!(
-            "operandi.graph.map node:{key} channel:scl.Y as:none"
+            "operandi.graph.map node:{key} channel:scl.Y as:none side:output"
         )]
     );
     assert!(map_of(&rig.s.a.editor.scene, id).is_none());

@@ -32,6 +32,7 @@
 //! values there, exactly as for the M2 Edge commands. New points made from a
 //! selected point copy its point records (weights, morphs, point UVs).
 use crate::edge_commands::{CornerBlend, OutFace, finish, rebuild, weld, weld_keeping, weld_with};
+use crate::polygons::vertex_curve_points as curve_points;
 use crate::{EdgeCommand, Face, Mesh, PolygonRepresentation, Result};
 use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,7 +126,7 @@ impl VertexCommand {
 }
 
 /// Validated, de-duplicated selection in selection order.
-fn ordered(mesh: &Mesh, selected: &[u32], what: &str) -> Result<Vec<u32>> {
+pub(super) fn ordered(mesh: &Mesh, selected: &[u32], what: &str) -> Result<Vec<u32>> {
     mesh.validate()?;
     if !mesh.attributes.extrude_edge_uses.is_empty() {
         return Err(format!("{what} needs consistent winding; use Align first"));
@@ -261,6 +262,9 @@ fn join(
         mesh.vertices[last as usize]
     };
     let (mut out, remap) = weld_with(mesh, &[(sel.to_vec(), position)], options.keep_small, what)?;
+    // Morphs: the mean, or the last pick's own values (MRF-41/44).
+    let keep = (!average).then_some(last);
+    crate::geometry::mesh_carry::morph_carry::weld_morphs(mesh, &mut out, &remap, &[(sel, keep)]);
     let kept: Vec<u32> = remap[last as usize].into_iter().collect();
     if options.merge_uvs {
         share_matching_uvs(&mut out, &kept);
@@ -383,14 +387,21 @@ fn merge_groups(
         i
     }
     let p = |i: usize| mesh.vertices[sel[i] as usize];
-    let morphs = &mesh.attributes.relative_morphs;
+    // Absolute morphs compare as offsets too (value − base).
+    let morphs: Vec<_> = if test_morphs {
+        crate::morph_maps::all_offsets(mesh)
+            .map(|(_, m)| m)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let delta =
         |map: &BTreeMap<u32, DVec3>, i: usize| map.get(&sel[i]).copied().unwrap_or_default();
     let close = |i: usize, j: usize| {
         p(i).distance(p(j)) <= distance
             && (!test_morphs
                 || morphs
-                    .values()
+                    .iter()
                     .all(|m| (p(i) + delta(m, i)).distance(p(j) + delta(m, j)) <= distance))
     };
     let mut join = |i: usize, j: usize| {
@@ -444,6 +455,9 @@ fn merge(
         return Ok((mesh.clone(), Vec::new()));
     }
     let (mut out, remap) = weld_with(mesh, &groups, options.keep_small, "Merge")?;
+    // Morphs: each group's mean (MRF-45).
+    let means: Vec<_> = groups.iter().map(|(g, _)| (&g[..], None)).collect();
+    crate::geometry::mesh_carry::morph_carry::weld_morphs(mesh, &mut out, &remap, &means);
     if options.merge_uvs {
         let merged: Vec<u32> = groups
             .iter()
@@ -539,6 +553,7 @@ fn fan(
 /// small enough that the scan costs nothing.
 #[cfg(debug_assertions)]
 fn check_fan_against_a_full_scan(
+    mesh: &Mesh,
     faces: &[OutFace],
     v: u32,
     what: &str,
@@ -549,15 +564,18 @@ fn check_fan_against_a_full_scan(
     if faces.len() > MOST_FACES_SCANNED {
         return;
     }
-    let every: Vec<u32> = (0..faces.len() as u32).collect();
+    // Curves are never part of a fan (#1868, CM-09).
+    let every: Vec<u32> = (0..faces.len() as u32)
+        .filter(|&f| !mesh.is_polyline(faces[f as usize].template))
+        .collect();
     let scanned = fan(faces, &every, v, what).expect("the lookup found a fan the scan refuses");
     assert_eq!((order, closed), (&scanned.0[..], scanned.1));
 }
 
-fn source_faces(mesh: &Mesh, what: &str) -> Result<Vec<OutFace>> {
-    if mesh.has_polylines() {
-        return Err(format!("{what} supports surface polygons only"));
-    }
+/// Every polygon, curves included, as an unchanged copy. The corner cuts
+/// leave curves out of their fans (#1868, CM-09/10); Tear treats a curve
+/// like any polygon (CM-12).
+fn source_faces(mesh: &Mesh) -> Result<Vec<OutFace>> {
     Ok((0..mesh.faces.len())
         .map(|f| OutFace::copy(mesh, f, mesh.faces[f].vertices.clone()))
         .collect())
@@ -725,13 +743,10 @@ pub(crate) fn append_face(out: &mut Mesh, vertices: Vec<u32>, template: Option<u
             .as_ref()
             .and_then(|f| f.uv.as_ref())
             .map(|_| vec![glam::DVec2::ZERO; corners]),
-        material: source
-            .as_ref()
-            .map(|f| f.material.clone())
-            .unwrap_or_default(),
+        material: source.as_ref().map(|f| f.material).unwrap_or_default(),
         smooth: source.as_ref().is_some_and(|f| f.smooth),
-        part: source.as_ref().and_then(|f| f.part.clone()),
-        material_label: source.as_ref().and_then(|f| f.material_label.clone()),
+        part: source.as_ref().and_then(|f| f.part),
+        material_label: source.as_ref().and_then(|f| f.material_label),
     });
     for map in out.uv_maps.values_mut() {
         map.push(vec![None; corners]);
@@ -774,8 +789,81 @@ pub enum MakeType {
     Subdivs,
     CatmullClark,
     Curve,
+    /// Cubic: curve point, handle, handle, curve point, and so on.
+    Bezier,
     Polyline,
 }
+
+impl MakeType {
+    /// Every type, in the options box's measured order.
+    pub const ALL: [Self; 7] = [
+        Self::Face,
+        Self::Subdivs,
+        Self::Curve,
+        Self::CatmullClark,
+        Self::Polyline,
+        Self::Bezier,
+        Self::Auto,
+    ];
+
+    /// The words `poly.make type:` takes, in [`Self::ALL`]'s order.
+    pub const WORDS: [&'static str; 7] = [
+        "face", "subdiv", "curve", "psubdiv", "line", "bezier", "auto",
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Face => "Face",
+            Self::Subdivs => "Subdivs",
+            Self::CatmullClark => "Catmull-Clark",
+            Self::Curve => "Curve",
+            Self::Bezier => "Bezier",
+            Self::Polyline => "Polyline",
+        }
+    }
+
+    /// Whether Close Curve changes what this type makes (MTS-01). Closing a
+    /// Bezier would drop picked points, so it isn't offered.
+    pub fn closes(self) -> bool {
+        matches!(self, Self::Curve | Self::Polyline)
+    }
+
+    /// `poly.make`'s `type` and `close` as given; `None` for no type.
+    pub fn from_args(kind: Option<&str>, close: Option<bool>) -> Result<Option<(Self, bool)>> {
+        let Some(word) = kind else {
+            return match close {
+                Some(_) => Err("poly.make: close needs a type, like type:curve".into()),
+                None => Ok(None),
+            };
+        };
+        let index = Self::WORDS
+            .iter()
+            .position(|w| w.eq_ignore_ascii_case(word))
+            .ok_or_else(|| {
+                format!(
+                    "poly.make: unknown type {word}; use {}",
+                    Self::WORDS.join(", ")
+                )
+            })?;
+        let (kind, close) = (Self::ALL[index], close.unwrap_or(false));
+        if kind == Self::Bezier && close {
+            return Err(CLOSED_BEZIER.into());
+        }
+        Ok(Some((kind, close)))
+    }
+
+    /// Open Bezier (MTS-05.4): how many of `picked` points it uses, always
+    /// the last ones: a curve point, then two handles and a curve point for
+    /// each span.
+    pub fn bezier_points_used(picked: usize) -> usize {
+        picked - (picked + 2) % 3
+    }
+}
+
+/// Why a closed Bezier is refused.
+const CLOSED_BEZIER: &str =
+    "Make Polygon can't close a Bezier; use Curve with Close Curve, or leave it open";
 
 /// Make Polygon (P key: Auto) from the ordered point selection.
 pub fn make_polygon_from_points(mesh: &Mesh, selected: &[u32]) -> Result<(Mesh, u32)> {
@@ -785,8 +873,10 @@ pub fn make_polygon_from_points(mesh: &Mesh, selected: &[u32]) -> Result<(Mesh, 
 /// Make Polygon from points (make-split-2026-11-05 rules 1–6): one polygon
 /// through the points in selection order (a crossing order makes a crossing
 /// polygon). Where the points border existing polygons the new one is wound
-/// to agree with them; floating points keep the selection order. Curve and
-/// Polyline make an open curve (Close Curve closes a Curve).
+/// to agree with them; floating points keep the selection order. Curve,
+/// Bezier and Polyline make an open curve; `close` closes a Curve or a
+/// Polyline. One or two points make a one-point polygon or a line whatever
+/// the type, except that two closed as a Curve stay a Curve (MTS-05.3).
 pub fn make_polygon_typed(
     mesh: &Mesh,
     selected: &[u32],
@@ -850,7 +940,22 @@ fn make_in_order(
     if order.len() > 4096 {
         return Err("Make Polygon supports at most 4096 points".into());
     }
-    let curve = matches!(kind, MakeType::Curve | MakeType::Polyline);
+    let kind = match (kind, order.len()) {
+        (MakeType::Bezier, _) if close => return Err(CLOSED_BEZIER.into()),
+        (MakeType::Bezier, 3) => {
+            return Err("Make Polygon needs four or more points for a Bezier".into());
+        }
+        (MakeType::Curve, 2) if close => MakeType::Curve,
+        (_, 1 | 2) => MakeType::Auto,
+        _ => kind,
+    };
+    if kind == MakeType::Bezier {
+        order.drain(..order.len() - MakeType::bezier_points_used(order.len()));
+    }
+    let curve = matches!(
+        kind,
+        MakeType::Curve | MakeType::Bezier | MakeType::Polyline
+    );
     let surface = !curve && order.len() >= 3;
     // Neighbour winding: a new edge a→b must run opposite to an existing
     // polygon's a→b. The first such edge decides.
@@ -902,21 +1007,15 @@ fn make_in_order(
                 end_control: false,
             },
         }),
-        MakeType::Polyline => Some(PolygonRepresentation::Polyline {
+        MakeType::Bezier => Some(PolygonRepresentation::Polyline {
             closed: false,
+            curve: crate::curves::CurveKind::Bezier,
+        }),
+        MakeType::Polyline => Some(PolygonRepresentation::Polyline {
+            closed: close,
             curve: crate::curves::CurveKind::Line,
         }),
     };
-    if matches!(
-        kind,
-        MakeType::Face | MakeType::Subdivs | MakeType::CatmullClark
-    ) && order.len() < 3
-    {
-        return Err("Make Polygon needs three or more points for this type".into());
-    }
-    if curve && order.len() < 2 {
-        return Err("Make Polygon needs two or more points for a curve".into());
-    }
     let mut out = mesh.clone();
     let before = out.faces.len();
     append_face(&mut out, order, template);
@@ -1087,20 +1186,9 @@ struct FanCut<'a> {
     uvs: &'a FanUvs,
 }
 
-/// Returns the mesh and the cut points (renumbered) in the order made.
-fn corner_cut(
-    mesh: &Mesh,
-    sel: &[u32],
-    distance_at: &dyn Fn(u32) -> f64,
-    what: &str,
-    min_open: usize,
-    cap: impl FnMut(&FanCut, &mut Vec<DVec3>, &mut Vec<OutFace>) -> Result<()>,
-) -> Result<(Mesh, Vec<u32>)> {
-    corner_cut_full(mesh, sel, distance_at, what, min_open, cap).map(|(m, cuts, _)| (m, cuts))
-}
-
-/// [`corner_cut`], also returning the old index of every point kept (a
-/// selected point no polygon uses any more is dropped).
+/// Cuts the corners of the selected points' polygons; returns the mesh,
+/// the cut points (renumbered) in the order made, and the old index of
+/// every point kept (a selected point no polygon uses any more is dropped).
 fn corner_cut_full(
     mesh: &Mesh,
     sel: &[u32],
@@ -1109,9 +1197,11 @@ fn corner_cut_full(
     // The smallest open fan (a border point) that is cut: Vertex Extrude
     // needs two polygons (VE03), Vertex Bevel cuts a lone corner (VX-B03).
     min_open: usize,
+    // Vertex Bevel keeps polygons its cuts leave without area (VX-B17).
+    keep_flat: bool,
     mut cap: impl FnMut(&FanCut, &mut Vec<DVec3>, &mut Vec<OutFace>) -> Result<()>,
 ) -> Result<(Mesh, Vec<u32>, Vec<usize>)> {
-    let mut faces = source_faces(mesh, what)?;
+    let mut faces = source_faces(mesh)?;
     let mut vertices = mesh.vertices.clone();
     let mut copies = Vec::new();
     let mut cuts = Vec::new();
@@ -1123,9 +1213,15 @@ fn corner_cut_full(
     // point-to-polygons lookup stays right for it.
     let point_faces = mesh.point_faces();
     for &v in sel {
-        let (order, closed) = fan(&faces, point_faces.of(v), v, what)?;
+        // A point only curves use has no corner to cut; the vertex tools
+        // deal with it themselves (#1868, CM-08/10).
+        let around = curve_points::surface_faces_at(mesh, v);
+        if around.is_empty() && !point_faces.of(v).is_empty() {
+            continue;
+        }
+        let (order, closed) = fan(&faces, &around, v, what)?;
         #[cfg(debug_assertions)]
-        check_fan_against_a_full_scan(&faces, v, what, &order, closed);
+        check_fan_against_a_full_scan(mesh, &faces, v, what, &order, closed);
         if closed && order.len() < 3 {
             return Err(format!(
                 "{what} needs three or more polygons around an interior point"
@@ -1220,7 +1316,10 @@ fn corner_cut_full(
         // Points the cap made (rounding) take the cut point's records.
         copies.extend((first_new as u32..vertices.len() as u32).map(|id| (id, v)));
     }
-    let out = rebuild(mesh, vertices, faces, &copies, what)?;
+    let mut out = rebuild(mesh, vertices, faces, &copies, what)?;
+    if keep_flat {
+        crate::ring_shape::admit_flat_polygons(&mut out);
+    }
     let set: BTreeSet<u32> = sel.iter().copied().collect();
     let cleaned = crate::mesh_cleanup::remove_unreferenced(&finish(out, what)?, Some(&set))?;
     let cuts = cuts
@@ -1803,6 +1902,20 @@ pub fn vertex_bevel_round(
     round_level: u32,
     weights: Option<&[f64]>,
 ) -> Result<(Mesh, Vec<u32>)> {
+    vertex_bevel_selecting(mesh, selected, inset, round_level, weights, true)
+}
+
+/// [`vertex_bevel_round`]; `picked` says the points were picked, not every
+/// point standing in for an empty selection. Only picked points a curve
+/// keeps stay selected (CM-18).
+pub fn vertex_bevel_selecting(
+    mesh: &Mesh,
+    selected: &[u32],
+    inset: f64,
+    round_level: u32,
+    weights: Option<&[f64]>,
+    picked: bool,
+) -> Result<(Mesh, Vec<u32>)> {
     let sel = ordered(mesh, selected, "Vertex Bevel")?;
     if !inset.is_finite() || inset < 0. {
         return Err("Vertex Bevel Inset must be a finite distance of 0 or more".into());
@@ -1812,17 +1925,42 @@ pub fn vertex_bevel_round(
             "Vertex Bevel Round Level must be a whole number from 0 to {VERTEX_BEVEL_MAX_ROUND_LEVEL}"
         ));
     }
+    curve_points::check_bevel_points(mesh, &sel)?;
     if inset == 0. {
         return Ok((mesh.clone(), sel));
     }
-    corner_cut(
+    let distance = |v: u32| inset * weights.map_or(1., |w| w[v as usize]);
+    let (cut, cuts, survivors) = corner_cut_full(
         mesh,
         &sel,
-        &|v| inset * weights.map_or(1., |w| w[v as usize]),
+        &distance,
         "Vertex Bevel",
         1,
+        true,
         |fan, vertices, faces| bevel_cap(mesh, fan, round_level as usize, vertices, faces),
-    )
+    )?;
+    // CM-08/21 (#1868): then the selected inner points of curves, shared
+    // with polygons or not. A curve's end stays on the curve (CM-09).
+    let curve_points: Vec<(u32, f64)> = sel
+        .iter()
+        .filter_map(|&v| {
+            let now = survivors.binary_search(&(v as usize)).ok()?;
+            Some((now as u32, distance(v)))
+        })
+        .collect();
+    let (out, made, kept) = curve_points::bevel_curve_points(&cut, &curve_points)?;
+    // Removing a replaced curve point renumbers the points after it.
+    let renumber = |id: u32| kept.binary_search(&(id as usize)).ok().map(|i| i as u32);
+    let mut selected: Vec<u32> = cuts.into_iter().filter_map(renumber).collect();
+    selected.extend(made);
+    // CM-18: a selected point a curve keeps (an end) stays selected.
+    selected.extend(
+        curve_points
+            .iter()
+            .filter_map(|&(now, _)| renumber(now))
+            .filter(|&v| picked && curve_points::on_curve(&out, v)),
+    );
+    Ok((out, selected))
 }
 
 /// MV-T03 Vertex Extrude: each selected interior point moves `extrude` along
@@ -1873,7 +2011,15 @@ pub fn vertex_extrude_weighted(
     weights: Option<&[f64]>,
 ) -> Result<(Mesh, Vec<u32>)> {
     let w = |v: u32| weights.map_or(1., |w| w[v as usize]);
-    let (kept, unweighted): (Vec<u32>, Vec<u32>) = selected.iter().partition(|&&v| w(v) > 0.);
+    // Points only curves use are ignored and stay selected, like points of
+    // weight 0 (#1868, CM-02/10).
+    let ignored = |v: u32| {
+        (v as usize) < mesh.vertices.len()
+            && curve_points::on_curve(mesh, v)
+            && !curve_points::on_surface(mesh, v)
+    };
+    let (kept, unweighted): (Vec<u32>, Vec<u32>) =
+        selected.iter().partition(|&&v| w(v) > 0. && !ignored(v));
     if kept.is_empty() && !selected.is_empty() {
         return Ok((mesh.clone(), selected.to_vec()));
     }
@@ -1886,11 +2032,10 @@ pub fn vertex_extrude_weighted(
     if width == 0. {
         return Ok((mesh.clone(), [unweighted, sel].concat()));
     }
-    let point_faces = mesh.point_faces();
     let normals: BTreeMap<u32, DVec3> = sel
         .iter()
         .map(|&v| {
-            let mut around = point_faces.of(v).to_vec();
+            let mut around = curve_points::surface_faces_at(mesh, v);
             around.dedup();
             let n = around
                 .iter()
@@ -1903,12 +2048,16 @@ pub fn vertex_extrude_weighted(
     // apex and no triangle, so Extrude has no effect there and the point
     // itself goes (VE04, VE08; Q-EX-03's vertex part is open, so this
     // follows the measured result, provisional).
+    // CM-10: a point a curve also uses stays where it is, on the curve; the
+    // tip is a new point.
+    let mut tips_made: BTreeMap<u32, u32> = BTreeMap::new();
     let (out, _, survivors) = corner_cut_full(
         mesh,
         &sel,
         &|v| width * w(v),
         "Vertex Extrude",
         1,
+        false,
         |fan, vertices, faces| {
             let (v, ring, fan_faces, uvs) = (fan.point, fan.ring, fan.templates, fan.uvs);
             if !fan.closed && ring.len() < 2 {
@@ -1918,7 +2067,15 @@ pub fn vertex_extrude_weighted(
             if normal == DVec3::ZERO && extrude != 0. {
                 return Err("Vertex Extrude needs a point with a defined normal".into());
             }
-            vertices[v as usize] += normal * extrude * w(v);
+            let moved = vertices[v as usize] + normal * extrude * w(v);
+            let tip = if curve_points::on_curve(mesh, v) {
+                let id = push_point(vertices, moved)?;
+                tips_made.insert(v, id);
+                id
+            } else {
+                vertices[v as usize] = moved;
+                v
+            };
             let n = ring.len();
             for i in 0..n {
                 // The polygon in fan slot i runs prev-cut → next-cut; its
@@ -1927,7 +2084,7 @@ pub fn vertex_extrude_weighted(
                 // UVs fill the corner of fan polygon i that the cut removed.
                 faces.push(OutFace {
                     template: fan_faces[i],
-                    vertices: vec![ring[i], uvs.prev_cut[i], v],
+                    vertices: vec![ring[i], uvs.prev_cut[i], tip],
                     donors: vec![None; 3],
                     blends: vec![uvs.next[i].clone(), uvs.prev[i].clone(), uvs.tip[i].clone()],
                 });
@@ -1941,6 +2098,7 @@ pub fn vertex_extrude_weighted(
     let tips = unweighted
         .iter()
         .chain(&sel)
+        .map(|v| tips_made.get(v).unwrap_or(v))
         .filter_map(|&v| survivors.binary_search(&(v as usize)).ok())
         .map(|i| i as u32)
         .collect();
@@ -1961,7 +2119,7 @@ pub fn vertex_tear_geometry(
     if !offset.is_finite() {
         return Err("Tear offset must be finite".into());
     }
-    let mut faces = source_faces(mesh, "Tear")?;
+    let mut faces = source_faces(mesh)?;
     let torn_faces = |faces: &[OutFace], v: u32| -> Option<Vec<usize>> {
         let incident: Vec<usize> = (0..faces.len())
             .filter(|&f| faces[f].vertices.contains(&v))
@@ -2077,6 +2235,61 @@ pub fn vertex_slide_weighted(
     weights: Option<&[f64]>,
 ) -> Result<(Mesh, Vec<u32>)> {
     let sel = ordered(mesh, selected, "Slide")?;
+    let mut out = mesh.clone();
+    let Some(moves) = slide_moves(mesh, &sel, |_| direction, amount, options, extras, weights)?
+    else {
+        return Ok((out, sel));
+    };
+    let mut picked = vec![false; mesh.vertices.len()];
+    for &v in &sel {
+        picked[v as usize] = true;
+    }
+    let mut merges = Vec::new();
+    for &(v, rail, fraction) in &moves {
+        out.vertices[v as usize] = extras.position(mesh, v, rail, fraction);
+        if options.merge && lands_on_neighbour(fraction) && !picked[rail as usize] {
+            merges.push((vec![v, rail], mesh.vertices[rail as usize]));
+        }
+    }
+    if extras.slip_uvs {
+        crate::edge_slide::slip_uvs(&mut out, mesh, &moves);
+    }
+    if moves.iter().any(|&(_, _, f)| f > 1. + 1e-9) {
+        mark_folded(&mut out, &moves);
+    }
+    if merges.is_empty() {
+        return Ok((finish(out, "Slide")?, sel));
+    }
+    let (merged, remap) = weld(&out, &merges, "Slide")?;
+    let mut after = Vec::new();
+    for &v in &sel {
+        if let Some(w) = remap[v as usize]
+            && !after.contains(&w)
+        {
+            after.push(w);
+        }
+    }
+    Ok((finish(merged, "Slide")?, after))
+}
+
+/// Whether a slide by `fraction` of its edge ends on the neighbouring point.
+pub(super) fn lands_on_neighbour(fraction: f64) -> bool {
+    (fraction - 1.).abs() <= 1e-9
+}
+
+/// Where Vertex Slide takes each point of `sel`: the neighbour it slides
+/// toward and the share of that edge it covers (over 1 past the
+/// neighbour). `direction` gives each point's own slide direction. `None`
+/// when the settings slide nothing.
+pub(super) fn slide_moves(
+    mesh: &Mesh,
+    sel: &[u32],
+    direction: impl Fn(u32) -> DVec3,
+    amount: f64,
+    options: SlideOptions,
+    extras: &crate::SlideExtras,
+    weights: Option<&[f64]>,
+) -> Result<Option<Vec<(u32, u32, f64)>>> {
     extras.check()?;
     if !amount.is_finite()
         || amount.abs() > 1e6
@@ -2084,15 +2297,13 @@ pub fn vertex_slide_weighted(
     {
         return Err("Slide Percent must be between -100% and 100%".into());
     }
-    let mut out = mesh.clone();
     if amount == 0. || (extras.stop_negative && amount < 0.) {
-        return Ok((out, sel));
+        return Ok(None);
     }
-    let towards = if amount > 0. { direction } else { -direction };
     // Neighbours of the selected points only (Fast drags: no per-point scan
     // of every edge).
     let mut picked = vec![false; mesh.vertices.len()];
-    for &v in &sel {
+    for &v in sel {
         picked[v as usize] = true;
     }
     let mut neighbours: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
@@ -2104,10 +2315,10 @@ pub fn vertex_slide_weighted(
             neighbours.entry(b).or_default().push(a);
         }
     }
-    let mut merges = Vec::new();
-    let mut moves = Vec::new();
-    for &v in &sel {
+    let mut moves = Vec::with_capacity(sel.len());
+    for &v in sel {
         let pv = mesh.vertices[v as usize];
+        let towards = direction(v) * amount.signum();
         let rail = neighbours
             .get(&v)
             .into_iter()
@@ -2137,31 +2348,9 @@ pub fn vertex_slide_weighted(
         if extras.stop_negative {
             fraction = fraction.min(1.);
         }
-        out.vertices[v as usize] = extras.position(mesh, v, rail, fraction);
         moves.push((v, rail, fraction));
-        if options.merge && (fraction - 1.).abs() <= 1e-9 && !picked[rail as usize] {
-            merges.push((vec![v, rail], target));
-        }
     }
-    if extras.slip_uvs {
-        crate::edge_slide::slip_uvs(&mut out, mesh, &moves);
-    }
-    if moves.iter().any(|&(_, _, f)| f > 1. + 1e-9) {
-        mark_folded(&mut out, &moves);
-    }
-    if merges.is_empty() {
-        return Ok((finish(out, "Slide")?, sel));
-    }
-    let (merged, remap) = weld(&out, &merges, "Slide")?;
-    let mut after = Vec::new();
-    for &v in &sel {
-        if let Some(w) = remap[v as usize]
-            && !after.contains(&w)
-        {
-            after.push(w);
-        }
-    }
-    Ok((finish(merged, "Slide")?, after))
+    Ok(Some(moves))
 }
 
 /// A point slid past its neighbour (ES-05) can fold a polygon so flat that
@@ -2195,8 +2384,8 @@ pub fn new_vertex_tool_polygons(source: &Mesh, result: &Mesh) -> std::ops::Range
 pub fn assign_material(mesh: &mut Mesh, faces: std::ops::Range<usize>, name: &str) {
     for f in faces {
         if let Some(face) = mesh.faces.get_mut(f) {
-            face.material = name.to_string();
-            face.material_label = Some(name.to_string());
+            face.material = name.to_string().into();
+            face.material_label = Some(name.to_string().into());
         }
     }
 }
@@ -2587,7 +2776,7 @@ impl crate::Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh for Make Polygon")?
             .id;
         let mesh = &self.scene.active().ok_or("Select a mesh")?.mesh;

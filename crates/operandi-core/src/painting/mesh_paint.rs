@@ -116,8 +116,8 @@ pub struct MeshPaintSettings {
     pub source: GeometrySource,
     /// Mesh Paint Instance: new instance items instead of geometry.
     pub instances: bool,
-    /// Mesh Paint Replica (G8 RP-7): the stroke makes one Replicator, a
-    /// point per copy, instead of geometry or instance items.
+    /// Mesh Paint Instancer (G8 RP-7, MPR-01..08): a point per copy in the
+    /// source's Instancer, instead of geometry or instance items.
     pub replicas: bool,
     pub parent: crate::duplicate_items::ParentMode,
 }
@@ -371,37 +371,56 @@ impl Scene {
     }
 
     /// Where a ray from `origin` along `dir` first meets item `id`'s
-    /// polygons (front or back), world space: the point and the polygon's
-    /// unit normal facing the ray's start.
+    /// display surface (front or back), world space: the point and the
+    /// polygon's unit normal facing the ray's start.
     pub fn surface_hit(&self, id: u64, origin: DVec3, dir: DVec3) -> Option<(DVec3, DVec3)> {
         let item = self.item(id)?;
         let world = self.world_matrix(id).ok()?;
-        let normal_matrix = DMat3::from_mat4(world).inverse().transpose();
-        let mesh = &item.mesh;
-        let mut best: Option<(f64, DVec3, DVec3)> = None;
-        for (f, face) in mesh.faces.iter().enumerate() {
-            if mesh.is_polyline(f) || face.vertices.len() < 3 {
-                continue;
-            }
-            let p: Vec<DVec3> = face
-                .vertices
-                .iter()
-                .map(|&v| world.transform_point3(mesh.vertices[v as usize]))
-                .collect();
-            for i in 1..p.len() - 1 {
-                if let Some(t) = ray_triangle(origin, dir, p[0], p[i], p[i + 1])
-                    && best.is_none_or(|b| t < b.0)
-                {
-                    let mut n = (normal_matrix * mesh.normal(f)).normalize_or(DVec3::Y);
-                    if n.dot(dir) > 0. {
-                        n = -n;
-                    }
-                    best = Some((t, origin + dir * t, n));
+        let evaluated = crate::subdivision::slot_has_smooth(&item.mesh)
+            .then(|| {
+                crate::subdivision::subdivide(
+                    &item.mesh,
+                    &item.subdivision.clone().unwrap_or_default(),
+                )
+                .ok()
+            })
+            .flatten();
+        surface_hit_on_mesh(evaluated.as_ref().unwrap_or(&item.mesh), world, origin, dir)
+    }
+}
+
+/// Raycast an already evaluated mesh, so a paint stroke can reuse the
+/// display surface for all its points.
+pub fn surface_hit_on_mesh(
+    mesh: &Mesh,
+    world: DMat4,
+    origin: DVec3,
+    dir: DVec3,
+) -> Option<(DVec3, DVec3)> {
+    let normal_matrix = DMat3::from_mat4(world).inverse().transpose();
+    let mut best: Option<(f64, DVec3, DVec3)> = None;
+    for (f, face) in mesh.faces.iter().enumerate() {
+        if mesh.is_polyline(f) || face.vertices.len() < 3 {
+            continue;
+        }
+        let p: Vec<DVec3> = face
+            .vertices
+            .iter()
+            .map(|&v| world.transform_point3(mesh.vertices[v as usize]))
+            .collect();
+        for i in 1..p.len() - 1 {
+            if let Some(t) = ray_triangle(origin, dir, p[0], p[i], p[i + 1])
+                && best.is_none_or(|b| t < b.0)
+            {
+                let mut n = (normal_matrix * mesh.normal(f)).normalize_or(DVec3::Y);
+                if n.dot(dir) > 0. {
+                    n = -n;
                 }
+                best = Some((t, origin + dir * t, n));
             }
         }
-        best.map(|(_, at, n)| (at, n))
     }
+    best.map(|(_, at, n)| (at, n))
 }
 
 /// Möller–Trumbore: the distance along `dir` to the triangle, if hit.
@@ -536,7 +555,7 @@ impl Editor {
         if s.replicas {
             let mut ids =
                 crate::duplicate_items::Ids::starting(scene.next_id.max(self.next_item_id));
-            crate::replicator::add_painted(
+            crate::duplication::painted_instancer::add_painted(
                 &mut scene, &sources, &placed, symmetry, target, &mut ids,
             )?;
             scene.next_id = ids.next();

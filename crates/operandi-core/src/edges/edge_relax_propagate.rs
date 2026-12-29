@@ -1,6 +1,6 @@
 //! Edge Relax Propagate (ER-11): the parallel rows of points beside each
 //! relaxed chain are relaxed too, each as its own chain with the same rule
-//! (its own four fixed points, the same Tension and Depth, no Offset).
+//! (its own four fixed points, the same options, no Offset).
 //!
 //! - Row 1 on a side is the far edge of the quads along that side of the
 //!   chain; row 2 is the far edge of the quads beyond row 1, and so on up
@@ -15,6 +15,7 @@
 //! - Offset applies to the selected chain only (provisional).
 use super::edge_relax::{EdgeRelaxOptions, PropagateShape, PropagateSide};
 use crate::{Mesh, Result};
+use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The quad that holds the directed edge `(a, b)` in its winding, keyed by
@@ -76,13 +77,18 @@ fn row_weight(options: &EdgeRelaxOptions, k: u32, rows: u32) -> f64 {
     1. + (options.propagate_scale - 1.) * eased
 }
 
-/// Relax the rows beside each of `chains` (already relaxed into `out`).
-pub(super) fn relax_rows(
+/// Call `each` with every row beside `chains` that Propagate reaches and
+/// its strength, nearest first on each side. `each` returning false ends
+/// that side.
+fn for_each_row(
     mesh: &Mesh,
-    out: &mut Mesh,
     chains: &[Vec<u32>],
     options: &EdgeRelaxOptions,
-) -> Result<()> {
+    mut each: impl FnMut(&[u32], f64) -> bool,
+) {
+    if options.propagate == 0 {
+        return;
+    }
     let quads = quads_by_edge(mesh);
     let sides: &[bool] = match options.side {
         PropagateSide::Both => &[true, false],
@@ -101,17 +107,43 @@ pub(super) fn relax_rows(
                     break;
                 }
                 used.extend(next.iter().copied());
-                let weight = row_weight(options, k, options.propagate);
-                // A row too bent or short to relax ends this side quietly:
-                // the selected chain was still relaxed.
-                if relax_row(mesh, out, &next, options, weight).is_err() {
+                if !each(&next, row_weight(options, k, options.propagate)) {
                     break;
                 }
                 row = next;
             }
         }
     }
-    Ok(())
+}
+
+/// Relax the rows beside each of `chains` (already relaxed into `out`). A
+/// row too bent or short to relax ends its side quietly: the selected chain
+/// was still relaxed.
+pub(super) fn relax_rows(
+    mesh: &Mesh,
+    out: &mut Mesh,
+    chains: &[Vec<u32>],
+    options: &EdgeRelaxOptions,
+) {
+    for_each_row(mesh, chains, options, |row, weight| {
+        relax_row(mesh, out, row, options, weight).is_ok()
+    });
+}
+
+/// Convergence with Propagate (ESR-02): each row beside `chains` is welded
+/// into one point too, by its own end edges. Propagate Scale has nothing to
+/// scale in a weld.
+pub(super) fn converge_rows(
+    mesh: &Mesh,
+    welds: &mut Vec<(Vec<u32>, DVec3)>,
+    chains: &[Vec<u32>],
+    options: &EdgeRelaxOptions,
+) {
+    for_each_row(mesh, chains, options, |row, _| {
+        let weld = super::edge_relax_chain::converged(mesh, row);
+        welds.extend(weld.as_ref().ok().cloned());
+        weld.is_ok()
+    });
 }
 
 /// Relax one propagated row of `mesh` into `out`, moving each point
@@ -125,7 +157,7 @@ fn relax_row(
 ) -> Result<()> {
     // `relax_chain` reads only `mesh` and writes the row's points into
     // `out`, which are then pulled back toward `mesh` by the weight.
-    super::edge_relax_chain::relax_chain(mesh, out, row, 0., options.strength())?;
+    super::edge_relax_chain::relax_chain(mesh, out, row, 0., options)?;
     for &v in row {
         let (from, to) = (mesh.vertices[v as usize], out.vertices[v as usize]);
         out.vertices[v as usize] = from + (to - from) * weight;

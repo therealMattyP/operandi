@@ -565,3 +565,60 @@ fn parent_follows_pick_order_through_the_bridge() {
     let p = call(&mut b, "item_get", json!({"item": passenger})).unwrap();
     assert_eq!(p["parent"], json!(car), "{p}");
 }
+
+/// NG-392: an agent reads the rig graph, checks a wire, then makes it
+/// with command_run; the read tools change nothing.
+#[test]
+fn ng392_graph_read_tools_check_a_wire_then_command_run_makes_it() {
+    let mut b = Bridge::new();
+    let a = cube(&mut b, [0., 0., 0.]);
+    let c = cube(&mut b, [2., 0., 0.]);
+    run(
+        &mut b,
+        "operandi.rig.modifierAdd",
+        json!({"kind": "math", "item": c}),
+    );
+    let q = call(&mut b, "graph_query", json!({"level": "rig"})).unwrap();
+    let piece = q["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["kind"] == "mod.math")
+        .unwrap_or_else(|| panic!("a Math node in {q}"))["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let undo = b.editor.history.undo.len();
+    let check = call(
+        &mut b,
+        "graph_can_connect",
+        json!({"from": format!("item:{a}.pos.X"), "to": format!("{piece}.A")}),
+    )
+    .unwrap();
+    assert_eq!(check["ok"], true, "{check}");
+    assert!(call(&mut b, "graph_kinds", json!({})).is_ok());
+    assert!(call(&mut b, "graph_types", json!({})).is_ok());
+    assert_eq!(b.editor.history.undo.len(), undo, "reading changes nothing");
+    run(
+        &mut b,
+        "operandi.graph.connect",
+        json!({"from": format!("item:{a}.pos.X"), "to": format!("{piece}.A")}),
+    );
+    assert_eq!(b.editor.history.undo.len(), undo + 1, "one undo step");
+    let q = call(
+        &mut b,
+        "graph_query",
+        json!({"nodes": format!("{{{piece}}}")}),
+    )
+    .unwrap();
+    assert!(
+        q["wires"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["from"] == format!("item:{a}.pos.X") && w["to"] == format!("{piece}.A")),
+        "{q}"
+    );
+    let err = call(&mut b, "graph_query", json!({"page": 3, "bogus": 1})).unwrap_err();
+    assert!(err.contains("bogus"), "{err}");
+}

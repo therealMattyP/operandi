@@ -38,7 +38,7 @@ impl Operandi {
                 Some(_) => None,
             };
             ui.gated_ui(why, |ui| {
-                egui::ComboBox::from_id_salt("acs-space-field")
+                ComboBox::from_id_salt("acs-space-field")
                     .width(ui.available_width() - 4.)
                     .selected_text(shown)
                     .show_ui(ui, |ui| {

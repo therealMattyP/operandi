@@ -60,7 +60,7 @@ pub(crate) static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Runs a script from the command line and draws frames until it ends.
 #[cfg(feature = "python")]
-fn run_script(a: &mut Operandi, ctx: &Context, code: &str) -> operandi_python::Outcome {
+pub(crate) fn run_script(a: &mut Operandi, ctx: &Context, code: &str) -> operandi_python::Outcome {
     a.python.last = None;
     a.execute(&format!("operandi.python.run code:{{{code}}}"));
     for _ in 0..500 {
@@ -150,4 +150,44 @@ fn python_starts_as_our_own_beside_the_usd_bridge() {
     );
     assert!(out.ok, "{:?}", out.error);
     assert_eq!(out.output, "True\n");
+}
+
+/// Gaps from a scripted scene (#1960, #1963, #1965): a dict argument
+/// reaches the command whole, keys_set writes many keys, mesh_set's
+/// material tags get their Materials and material_set is a script call.
+#[cfg(feature = "python")]
+#[test]
+fn scripts_pass_dicts_write_many_keys_and_make_materials() {
+    let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+    let ctx = Context::default();
+    let mut a = box_app();
+    a.run(Command::Mode(Mode::Item));
+    let cube = a.editor.scene.active().unwrap().id;
+    let before = a.editor.history.undo.len();
+    let code = format!(
+        "import operandi
+cloud = operandi.create_item('mesh', name='Points')
+operandi.mesh_set([(0, 0, 0), (2, 0, 0)], [], item=cloud)
+rep = operandi.create_item('replicator')
+operandi.run('operandi.replicator.set', item=rep, settings=dict(point_source=cloud, prototype={cube}, seed=5))
+operandi.run('operandi.replicator.set', item=rep, merge=True, settings=dict(time=dict(offset=1.5)))
+r = operandi.item_get(rep)['replicator']
+print(r['prototype'], r['seed'], r['time']['offset'])
+print(operandi.keys_set({cube}, dict([('pos.Y', [(0, 0), (6, 1), (12, 0.5)])]), slope='linear'))
+operandi.mesh_set([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [[0, 1, 2]], item=cloud, materials=['Sichtbeton'])
+operandi.material_set('Sichtbeton', roughness=0.7)
+print(round(operandi.material_get('Sichtbeton')['channels']['roughness'], 3))"
+    );
+    let out = run_script(&mut a, &ctx, &code);
+    assert!(out.ok, "{:?}", out.error);
+    assert_eq!(out.output, format!("{cube} 5 1.5\n3\n0.7\n"));
+    assert_eq!(a.editor.history.undo.len(), before + 1, "one step");
+    let keys = a
+        .editor
+        .scene
+        .animation
+        .channels
+        .get(&operandi_core::animation::ChannelKey::new(cube, "pos.Y"))
+        .map_or(0, |c| c.curve.keys.len());
+    assert_eq!(keys, 3);
 }

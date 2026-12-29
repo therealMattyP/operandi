@@ -450,7 +450,7 @@ fn edge_slice_form(p: &Parameters, f: &mut ToolForm<Parameters>) {
             |p| p.slice.edge_slice.multi_slice,
             |p, on| p.slice.edge_slice.multi_slice = on,
         )
-        .tip("Join the last cut to the next click with a straight line and cut every edge it crosses"),
+        .tip("Join the last point to the next click and cut every edge it crosses. Shift-click starts a new cut."),
     );
     edge_slice_unmeasured_rows(f);
     f.note(if o.points.is_empty() {
@@ -520,7 +520,7 @@ fn polygon_slice_form(p: &Parameters, f: &mut ToolForm<Parameters>) {
                 |p| p.slice.polygon_slice.angle_snap,
                 |p, on| p.slice.polygon_slice.angle_snap = on,
             )
-            .tip("With snapping on (or Ctrl held), the line snaps to multiples of Angle"),
+            .tip("With snapping on, a line close to a multiple of Angle turns onto it"),
         )
         .field(
             slice_num(

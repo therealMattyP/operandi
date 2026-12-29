@@ -7,12 +7,13 @@
 //! The principled inputs go onto OpenPBR by the inverse of the OPM-03
 //! table (`openpbr::cycles_target`). What OpenPBR has no input for here
 //! (the Shader's visibility, alpha type and fog, bump heights,
-//! displacement, rounded edges, a Node Material layer, the inside volume,
-//! material-value outputs) is listed in the notes. A surface using a node
-//! with no standard version yet (procedural patterns...) is refused,
-//! naming it.
+//! displacement, rounded edges, the inside volume,
+//! material-value outputs) is listed in the notes. The document for
+//! renderers has the bump heights too (tree_relief.rs). Patterns and ramps
+//! get a definition for each use (tree_patterns.rs), and a node with no
+//! standard version at all is one flat value, listed in the notes.
 use super::doc::{self, Element, Port};
-use super::{tree, tree_library, write};
+use super::{tree, tree_graph_layer, tree_library, tree_patterns, tree_relief, write};
 use crate::Result;
 use crate::Scene;
 use crate::openpbr::{NANOMETRES_PER_MICROMETRE, STRENGTH_PER_NIT};
@@ -84,10 +85,11 @@ fn num(v: f64) -> String {
 
 /// The OpenPBR surface under construction, and the conversion nodes it
 /// needs.
-struct Surface<'a> {
-    nodes: String,
+pub(super) struct Surface<'a> {
+    pub(super) nodes: String,
     n: usize,
-    inputs: Vec<(String, String, String)>,
+    /// OpenPBR's inputs: name, type and what they read.
+    pub(super) inputs: Vec<(String, String, String)>,
     source: &'a Element,
 }
 
@@ -102,11 +104,11 @@ impl Surface<'_> {
         };
         self.inputs.push((to.into(), ty.into(), attr));
     }
-    fn fresh(&mut self, what: &str) -> String {
+    pub(super) fn fresh(&mut self, what: &str) -> String {
         self.n += 1;
         format!("surface_{what}{}", self.n)
     }
-    fn colour(&mut self, port: &Port, factor: f64) -> String {
+    pub(super) fn colour(&mut self, port: &Port, factor: f64) -> String {
         match (&port.nodename, &port.value) {
             (Some(n), _) if factor == 1. => format!("nodename=\"{n}\""),
             (Some(n), _) => {
@@ -127,7 +129,7 @@ impl Surface<'_> {
         }
     }
     /// A scalar input: the colour's first component (scalars are grey).
-    fn float(&mut self, port: &Port, factor: f64) -> String {
+    pub(super) fn float(&mut self, port: &Port, factor: f64) -> String {
         match (&port.nodename, &port.value) {
             (Some(n), _) => {
                 let name = self.fresh("x");
@@ -156,7 +158,7 @@ impl Surface<'_> {
             (None, None) => "value=\"0\"".into(),
         }
     }
-    fn port(&self, name: &str) -> Option<&Port> {
+    pub(super) fn port(&self, name: &str) -> Option<&Port> {
         self.source.input(name)
     }
 }
@@ -194,12 +196,7 @@ pub fn group_surface(scene: &Scene, group: crate::shader_tree::NodeId) -> Option
         sets: &[],
         locators: &locators,
     };
-    // The saved graph where one is pinned (materials stage 4).
-    Some(super::saved::surface(
-        scene,
-        &ctx,
-        tree.evaluate(&ctx).principled(),
-    ))
+    Some(tree.evaluate(&ctx).principled())
 }
 
 /// The colour picture nodes (`operandi_image`, not alpha) node `name`
@@ -219,26 +216,13 @@ fn pictures_under(d: &doc::Document, name: &str, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Surface `p` as a standalone standard MaterialX document named `name`,
-/// with notes on what it leaves out.
-pub fn document(p: &Principled, scene: &Scene, name: &str) -> Result<(String, Vec<String>)> {
-    document_with(p, scene, name, None)
-}
-
-/// [`document`] with Material Group `free`'s free nodes too: every one,
-/// wired or not, with its box place as `xpos`/`ypos` (NE-09, NE-10).
-pub fn document_with(
-    p: &Principled,
-    scene: &Scene,
-    name: &str,
-    free: Option<&crate::node_view::GroupNodes>,
-) -> Result<(String, Vec<String>)> {
-    let text = tree::write(p, scene, name);
-    let d = doc::parse(&text)?;
-    let source = d
-        .all(tree::SURFACE)
-        .next()
-        .ok_or("the tree form has no surface")?;
+/// The pictures of `d` read as sRGB because they drive a colour of the
+/// surface `source`.
+fn colour_pictures(
+    d: &doc::Document,
+    source: &Element,
+    notes: &mut Vec<String>,
+) -> BTreeSet<String> {
     // Pictures are read as sRGB where they drive a colour, as plain
     // numbers otherwise (as Cycles reads them: RenderShader::compile).
     let colour_inputs: Vec<&str> = SURFACE_MAP
@@ -256,10 +240,15 @@ pub fn document_with(
             &mut number_pictures
         };
         if let Some(n) = &port.nodename {
-            pictures_under(&d, n, into);
+            pictures_under(d, n, into);
         }
     }
-    let mut notes = Vec::new();
+    // A graph layer's coverage and drivers are read as colours too.
+    for port in d.all(tree::NODE_MATERIAL).flat_map(|n| &n.inputs) {
+        if let Some(n) = &port.nodename {
+            pictures_under(d, n, &mut colour_pictures);
+        }
+    }
     if colour_pictures
         .intersection(&number_pictures)
         .next()
@@ -267,8 +256,31 @@ pub fn document_with(
     {
         notes.push("pictures used as both colours and numbers are read as colours".into());
     }
-    let mut used = BTreeSet::new();
-    let mut body = String::new();
+    colour_pictures
+}
+
+/// MaterialX's name for the colour space picture `file` is read in, by a
+/// colour (`colour`) or a number. The scene image's own Colorspace wins;
+/// Default goes by what reads it, as Cycles does (RP-02). Images are
+/// matched by path, the first one deciding.
+pub(super) fn picture_space(scene: &Scene, file: &str, colour: bool) -> Option<&'static str> {
+    use crate::backdrop::ImageColorspace as C;
+    let own = scene.images.iter().find(|i| i.path == file);
+    match own.map(|i| i.colorspace).unwrap_or_default() {
+        C::Srgb => Some("srgb_texture"),
+        C::Linear | C::Raw => Some("lin_rec709"),
+        C::Default => {
+            let ext = std::path::Path::new(file)
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            (colour && !matches!(ext.as_str(), "exr" | "hdr")).then_some("srgb_texture")
+        }
+    }
+}
+
+/// The tree's nodes, and Material Group `free`'s free ones.
+fn elements(d: &doc::Document, free: Option<&crate::node_view::GroupNodes>) -> Vec<Element> {
     // Free nodes the surface doesn't read still go in, and every free
     // node carries its place.
     let mut elements = d.elements.clone();
@@ -287,34 +299,190 @@ pub fn document_with(
             }
         }
     }
-    for el in &elements {
+    elements
+}
+
+/// `elements` as text, after the definitions of the `operandi_*` kinds
+/// among them, and notes on what is drawn another way.
+fn nodes(
+    elements: &[Element],
+    scene: &Scene,
+    colour_pictures: &BTreeSet<String>,
+) -> Result<(String, Vec<String>)> {
+    let mut per_use = tree_patterns::PerUse::default();
+    let mut used = BTreeSet::new();
+    let mut body = String::new();
+    for el in elements {
         match el.category.as_str() {
             tree::SURFACE | tree::NODE_MATERIAL | "surfacematerial" => continue,
             // A free node is a standard MaterialX node already.
             cat if !cat.starts_with("operandi_") => {
                 write::element(&mut body, el, "  ");
             }
+            cat if !tree_library::implemented(cat) => {
+                write::element(&mut body, &per_use.element(el)?, "  ");
+            }
             cat => {
-                if !tree_library::implemented(cat) {
-                    return Err(format!("{cat} has no standard MaterialX version yet"));
-                }
                 used.insert(cat.to_owned());
                 let mut el = el.clone();
-                if colour_pictures.contains(&el.name) {
+                if el.category.starts_with("operandi_image") {
+                    let colour = colour_pictures.contains(&el.name);
                     for p in el.inputs.iter_mut().filter(|p| p.ty == "filename") {
-                        let ext = std::path::Path::new(p.value.as_deref().unwrap_or_default())
-                            .extension()
-                            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-                            .unwrap_or_default();
-                        if !matches!(ext.as_str(), "exr" | "hdr") {
-                            p.colorspace = Some("srgb_texture".into());
-                        }
+                        let file = p.value.as_deref().unwrap_or_default();
+                        p.colorspace = picture_space(scene, file, colour).map(Into::into);
                     }
                 }
                 write::element(&mut body, &el, "  ");
             }
         }
     }
+    let mut out = String::new();
+    for cat in &used {
+        out.push_str(&tree_library::definition(cat).unwrap_or_default());
+    }
+    out.push_str(&per_use.definitions);
+    out.push_str(&body);
+    Ok((out, per_use.notes))
+}
+
+/// The see-through part, over the surface's own transmission.
+fn see_through(s: &mut Surface, p: &Principled, notes: &mut Vec<String>) {
+    let Some(st) = &p.see_through else { return };
+    for (from, to, colour) in [
+        ("see_through_amount", "transmission_weight", false),
+        ("see_through_color", "transmission_color", true),
+    ] {
+        if let Some(port) = s.port(from).cloned() {
+            s.set(to, &port, colour, 1.);
+        }
+    }
+    if st.kind == SeeThroughKind::Glass {
+        if let Some(port) = s.port("see_through_ior").cloned() {
+            s.set("specular_ior", &port, false, 1.);
+        }
+        let rough = p
+            .inputs
+            .iter()
+            .find(|(i, _)| *i == Input::Roughness)
+            .map(|(_, e)| e);
+        if rough != Some(&st.roughness) {
+            notes.push(
+                "the see-through part's own roughness (OpenPBR shares specular_roughness)".into(),
+            );
+        }
+    }
+}
+
+/// The normal map as OpenPBR's normal.
+fn normal_map(s: &mut Surface) {
+    if let Some(map) = normal_map_node(s) {
+        s.inputs.push((
+            "geometry_normal".into(),
+            "vector3".into(),
+            format!("nodename=\"{map}\""),
+        ));
+    }
+}
+
+/// The node giving the world normal of the surface's normal map.
+pub(super) fn normal_map_node(s: &mut Surface) -> Option<String> {
+    let port = s.port("normal_map").cloned()?;
+    let v = s.fresh("normal_in");
+    let map = s.fresh("normalmap");
+    let src = s.colour(&port, 1.);
+    let _ = write!(
+        s.nodes,
+        "  <convert name=\"{v}\" type=\"vector3\">\n    <input name=\"in\" type=\"color3\" {src} />\n  </convert>\n  <normalmap name=\"{map}\" type=\"vector3\">\n    <input name=\"in\" type=\"vector3\" nodename=\"{v}\" />\n  </normalmap>\n"
+    );
+    Some(map)
+}
+
+/// What `p` has that isn't carried in a document for `reader`.
+fn left_out(p: &Principled, reader: Reader) -> Vec<String> {
+    let kept = reader == Reader::Files;
+    let left_out = [
+        (kept && p.bump.is_some(), "bump heights"),
+        (kept && p.displacement.is_some(), "displacement"),
+        (p.rounded_edge.is_some(), "rounded edges"),
+        (
+            p.absorption.is_some() || p.scatter.is_some(),
+            "the see-through inside's absorption and scattering",
+        ),
+        (!p.values.is_empty(), "material-value outputs"),
+        (
+            p.shader != Default::default(),
+            "the Shader's settings (visibility, alpha type, fog)",
+        ),
+    ];
+    left_out
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, what)| what.to_string())
+        .collect()
+}
+
+/// Who a document is written for.
+#[derive(Clone, Copy, PartialEq)]
+enum Reader {
+    /// Files: USD and `.mtlx` export, and Operandi reading them back.
+    Files,
+    /// A renderer drawing it now, from a render snapshot. The snapshot's
+    /// triangles are displaced already (displaced_mesh.rs), and bump goes
+    /// in as the nodes that tilt the normal. Files leave bump out because
+    /// Operandi would read those nodes back as something else (its Cycles
+    /// form makes a Bump node of `heighttonormal`).
+    Renderer,
+}
+
+/// Surface `p` as a standalone standard MaterialX document named `name`,
+/// with notes on what it leaves out.
+pub fn document(p: &Principled, scene: &Scene, name: &str) -> Result<(String, Vec<String>)> {
+    document_with(p, scene, name, None)
+}
+
+/// [`document`] with Material Group `free`'s free nodes too: every one,
+/// wired or not, with its box place as `xpos`/`ypos` (NE-09, NE-10).
+pub fn document_with(
+    p: &Principled,
+    scene: &Scene,
+    name: &str,
+    free: Option<&crate::node_view::GroupNodes>,
+) -> Result<(String, Vec<String>)> {
+    write_document(p, scene, name, free, Reader::Files)
+}
+
+/// [`document`] for a renderer that draws a render snapshot: with the
+/// surface's bump heights, and nothing said of displacement, which is in
+/// the snapshot's triangles.
+pub fn document_for_renderer(
+    p: &Principled,
+    scene: &Scene,
+    name: &str,
+) -> Result<(String, Vec<String>)> {
+    write_document(p, scene, name, None, Reader::Renderer)
+}
+
+fn write_document(
+    p: &Principled,
+    scene: &Scene,
+    name: &str,
+    free: Option<&crate::node_view::GroupNodes>,
+    reader: Reader,
+) -> Result<(String, Vec<String>)> {
+    let stack = p.stack.as_deref();
+    let (text, mut notes) = match stack {
+        Some(stack) => tree::write_covered(p, stack, scene, name),
+        None => (tree::write(p, scene, name), Vec::new()),
+    };
+    let d = doc::parse(&text)?;
+    let source = d
+        .all(tree::SURFACE)
+        .next()
+        .ok_or("the tree form has no surface")?;
+    let colour_pictures = colour_pictures(&d, source, &mut notes);
+    let elements = elements(&d, free);
+    let (body, drawn_otherwise) = nodes(&elements, scene, &colour_pictures)?;
+    notes.extend(drawn_otherwise);
     let mut s = Surface {
         nodes: String::new(),
         n: 0,
@@ -337,32 +505,7 @@ pub fn document_with(
             "value=\"1\"".into(),
         ));
     }
-    if let Some(st) = &p.see_through {
-        for (from, to, colour) in [
-            ("see_through_amount", "transmission_weight", false),
-            ("see_through_color", "transmission_color", true),
-        ] {
-            if let Some(port) = s.port(from).cloned() {
-                s.set(to, &port, colour, 1.);
-            }
-        }
-        if st.kind == SeeThroughKind::Glass {
-            if let Some(port) = s.port("see_through_ior").cloned() {
-                s.set("specular_ior", &port, false, 1.);
-            }
-            let rough = p
-                .inputs
-                .iter()
-                .find(|(i, _)| *i == Input::Roughness)
-                .map(|(_, e)| e);
-            if rough != Some(&st.roughness) {
-                notes.push(
-                    "the see-through part's own roughness (OpenPBR shares specular_roughness)"
-                        .into(),
-                );
-            }
-        }
-    }
+    see_through(&mut s, p, &mut notes);
     if p.thin_walled {
         s.inputs.push((
             "geometry_thin_walled".into(),
@@ -370,49 +513,21 @@ pub fn document_with(
             "value=\"true\"".into(),
         ));
     }
-    if let Some(port) = s.port("normal_map").cloned() {
-        let v = s.fresh("normal_in");
-        let map = s.fresh("normalmap");
-        let src = s.colour(&port, 1.);
-        let _ = write!(
-            s.nodes,
-            "  <convert name=\"{v}\" type=\"vector3\">\n    <input name=\"in\" type=\"color3\" {src} />\n  </convert>\n  <normalmap name=\"{map}\" type=\"vector3\">\n    <input name=\"in\" type=\"vector3\" nodename=\"{v}\" />\n  </normalmap>\n"
-        );
-        s.inputs.push((
-            "geometry_normal".into(),
-            "vector3".into(),
-            format!("nodename=\"{map}\""),
-        ));
+    match reader {
+        Reader::Files => normal_map(&mut s),
+        Reader::Renderer => tree_relief::add(&mut s, p.coat_bump),
     }
-    let left_out = [
-        (p.bump.is_some(), "bump heights"),
-        (p.displacement.is_some(), "displacement"),
-        (p.rounded_edge.is_some(), "rounded edges"),
-        (
-            p.absorption.is_some() || p.scatter.is_some(),
-            "the see-through inside's absorption and scattering",
-        ),
-        (
-            p.node.is_some(),
-            "a Node Material layer mixed over the surface",
-        ),
-        (!p.values.is_empty(), "material-value outputs"),
-        (
-            p.shader != Default::default(),
-            "the Shader's settings (visibility, alpha type, fog)",
-        ),
-    ];
-    notes.extend(
-        left_out
-            .iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, what)| (*what).to_string()),
-    );
+    if let Some(node) = &p.node {
+        let below = tree_graph_layer::Below {
+            scene,
+            form: &d,
+            elements: &elements,
+            material: &super::export::mx_name(name),
+        };
+        tree_graph_layer::lay_over(&below, node, stack, &mut s.inputs, &mut s.nodes, &mut notes);
+    }
+    notes.extend(left_out(p, reader));
     let mut out = String::from("<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n");
-    // The definitions and implementations of the operandi_* nodes used.
-    for cat in &used {
-        out.push_str(&tree_library::definition(cat).unwrap_or_default());
-    }
     out.push_str(&body);
     out.push_str(&s.nodes);
     let _ = writeln!(

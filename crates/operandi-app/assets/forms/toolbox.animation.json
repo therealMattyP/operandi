@@ -12,13 +12,13 @@
           {
             "command": "Action Center origin",
             "label": "World",
-            "icon": "action-world",
+            "icon": "animate-action-world",
             "tooltip": "World · transform about the world origin (Action Center origin){andBinding}"
           },
           {
             "command": "Action Center local",
             "label": "Local",
-            "icon": "action-local",
+            "icon": "animate-action-local",
             "tooltip": "Local · transform each item about its own centre and axes (Action Center local){andBinding}"
           }
         ]
@@ -36,12 +36,12 @@
           {
             "command": "item.create camera",
             "label": "Camera",
-            "icon": "camera"
+            "icon": "animate-camera"
           },
           {
             "command": "item.create mesh",
             "label": "Mesh",
-            "icon": "tree-mesh"
+            "icon": "animate-tree-mesh"
           },
           {
             "form": {
@@ -50,42 +50,42 @@
                 {
                   "command": "item.create light.point",
                   "label": "Point Light",
-                  "icon": "tree-light"
+                  "icon": "animate-tree-light"
                 },
                 {
                   "command": "item.create light.spot",
                   "label": "Spot Light",
-                  "icon": "light-spot"
+                  "icon": "animate-light-spot"
                 },
                 {
                   "command": "item.create light.area",
                   "label": "Area Light",
-                  "icon": "light-area"
+                  "icon": "animate-light-area"
                 },
                 {
                   "command": "item.create light.directional",
                   "label": "Directional Light",
-                  "icon": "light-directional"
+                  "icon": "animate-light-directional"
                 },
                 {
                   "command": "item.create light.cylinder",
                   "label": "Cylinder Light",
-                  "icon": "light-cylinder"
+                  "icon": "animate-light-cylinder"
                 },
                 {
                   "command": "item.create light.dome",
                   "label": "Dome Light",
-                  "icon": "light-dome"
+                  "icon": "animate-light-dome"
                 },
                 {
                   "command": "item.create light.photometric",
                   "label": "Photometric Light",
-                  "icon": "light-photometric"
+                  "icon": "animate-light-photometric"
                 },
                 {
                   "command": "item.create light.portal",
                   "label": "Portal Light",
-                  "icon": "light-portal"
+                  "icon": "animate-light-portal"
                 }
               ]
             },
@@ -94,12 +94,12 @@
           {
             "command": "item.create backdrop",
             "label": "Backdrop",
-            "icon": "backdrop"
+            "icon": "animate-backdrop"
           },
           {
             "command": "item.create environment",
             "label": "Environment",
-            "icon": "environment"
+            "icon": "animate-environment"
           }
         ]
       }
@@ -134,7 +134,7 @@
     {
       "command": "operandi.anim.setup",
       "label": "Setup Mode",
-      "icon": "setup-pose",
+      "icon": "animate-setup-pose",
       "look": "check"
     },
     {
@@ -145,22 +145,22 @@
           {
             "command": "operandi.pose.tool",
             "label": "Pose",
-            "icon": "pose-tool"
+            "icon": "animate-pose-tool"
           },
           {
             "command": "operandi.skel.tool",
             "label": "Skeleton",
-            "icon": "skeleton-tool"
+            "icon": "animate-skeleton-tool"
           },
           {
             "command": "operandi.ik.switch",
             "label": "Switch IK/FK",
-            "icon": "ik-fk-switch"
+            "icon": "animate-ik-fk-switch"
           },
           {
             "command": "operandi.ik.match",
             "label": "Match Goal",
-            "icon": "match-goal"
+            "icon": "animate-match-goal"
           }
         ]
       }
@@ -173,22 +173,22 @@
           {
             "command": "Key Selected Channels",
             "label": "Key Channels",
-            "icon": "key-channels"
+            "icon": "animate-key-channels"
           },
           {
             "command": "Key Selected Items",
             "label": "Key Items",
-            "icon": "key-items"
+            "icon": "animate-key-items"
           },
           {
             "command": "Key Position",
             "label": "Key Position",
-            "icon": "key-position"
+            "icon": "animate-key-position"
           },
           {
             "command": "Key Rotation",
             "label": "Key Rotation",
-            "icon": "key-rotation"
+            "icon": "animate-key-rotation"
           }
         ]
       }
@@ -201,27 +201,27 @@
           {
             "command": "Key Scale",
             "label": "Key Scale",
-            "icon": "key-scale"
+            "icon": "animate-key-scale"
           },
           {
             "command": "Key Transforms",
             "label": "Key Transforms",
-            "icon": "key-transforms"
+            "icon": "animate-key-transforms"
           },
           {
             "command": "operandi.key.apply",
             "label": "Apply Edits",
-            "icon": "apply-keys"
+            "icon": "animate-apply-keys"
           },
           {
             "command": "operandi.key.discard",
             "label": "Discard Edits",
-            "icon": "discard-keys"
+            "icon": "animate-discard-keys"
           },
           {
             "command": "operandi.rig.bake",
             "label": "Bake Selected",
-            "icon": "bake-keys"
+            "icon": "animate-bake-keys"
           }
         ]
       }
@@ -233,24 +233,24 @@
           {
             "command": "operandi.key.autoKey mode:off",
             "label": "Off",
-            "icon": "auto-key-off"
+            "icon": "animate-auto-key-off"
           },
           {
             "command": "operandi.key.autoKey mode:animated",
             "label": "Animated",
-            "icon": "auto-key-animated"
+            "icon": "animate-auto-key-animated"
           },
           {
             "command": "operandi.key.autoKey mode:all",
             "label": "All",
-            "icon": "auto-key-all"
+            "icon": "animate-auto-key-all"
           }
         ]
       },
       "id": "anim-auto-key",
       "label": "Auto Key",
       "tooltip": "Auto Key · key channels as you change them",
-      "icon": "auto-key"
+      "icon": "animate-auto-key"
     },
     {
       "divider": "Commands",
@@ -264,31 +264,31 @@
           {
             "command": "First Frame",
             "label": "First",
-            "icon": "first-frame",
+            "icon": "animate-first-frame",
             "noShortcut": true
           },
           {
             "command": "Step Back",
             "label": "Back",
-            "icon": "previous-frame",
+            "icon": "animate-previous-frame",
             "noShortcut": true
           },
           {
             "command": "Play/Stop",
             "label": "Play",
-            "icon": "play",
+            "icon": "animate-play",
             "noShortcut": true
           },
           {
             "command": "Step Forward",
             "label": "Forward",
-            "icon": "next-frame",
+            "icon": "animate-next-frame",
             "noShortcut": true
           },
           {
             "command": "Last Frame",
             "label": "Last",
-            "icon": "last-frame",
+            "icon": "animate-last-frame",
             "noShortcut": true
           }
         ]
@@ -302,13 +302,13 @@
           {
             "command": "Previous Key",
             "label": "Previous Key",
-            "icon": "previous-key",
+            "icon": "animate-previous-key",
             "noShortcut": true
           },
           {
             "command": "Next Key",
             "label": "Next Key",
-            "icon": "next-key",
+            "icon": "animate-next-key",
             "noShortcut": true
           }
         ]
@@ -317,27 +317,27 @@
     {
       "command": "operandi.anim.dialog kind:playblast",
       "label": "Playblast…",
-      "icon": "playblast"
+      "icon": "animate-playblast"
     },
     {
       "command": "operandi.anim.dialog kind:render",
       "label": "Render Frame Range…",
-      "icon": "render-range"
+      "icon": "animate-render-range"
     },
     {
       "command": "operandi.anim.timeline",
       "label": "Timeline",
-      "icon": "timeline-clock"
+      "icon": "animate-timeline-clock"
     },
     {
       "command": "operandi.graph.open",
       "label": "Graph Editor",
-      "icon": "graph-editor"
+      "icon": "animate-graph-editor"
     },
     {
       "command": "operandi.anim.dialog kind:ranges",
       "label": "Time Ranges…",
-      "icon": "time-ranges"
+      "icon": "animate-time-ranges"
     },
     {
       "divider": "Snapping",
@@ -346,7 +346,7 @@
     {
       "command": "Snapping Toggle",
       "label": "Snapping",
-      "icon": "snapping",
+      "icon": "animate-snapping",
       "look": "check"
     },
     {
@@ -357,7 +357,7 @@
           {
             "command": "Snapping Options",
             "label": "Snapping Options",
-            "icon": "snap-options"
+            "icon": "animate-snap-options"
           },
           {
             "command": "Snaps and Precision",

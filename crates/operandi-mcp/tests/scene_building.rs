@@ -254,7 +254,10 @@ for x in range(3):
     operandi.mesh_set([(x, 0, 0), (x + 1, 0, 0), (x, 1, 0)], [[0, 1, 2]])
     ids.append(operandi.mesh_get()['item'])
 operandi.select_items(ids[:2])
-assert len([i for i in operandi.items() if i['selected']]) == 2
+assert operandi.selection()['items'] == ids[:2]
+operandi.select_items(ids)
+assert operandi.selection()['items'] == ids
+operandi.select_items(ids[:2])
 operandi.select_items(ids[2:], mode='add')
 operandi.select_items(ids[:1], mode='remove')
 operandi.run('layer.mergeMeshes')",

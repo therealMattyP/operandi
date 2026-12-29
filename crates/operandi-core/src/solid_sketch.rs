@@ -615,7 +615,7 @@ impl SolidSketch {
                 Face {
                     vertices: vertices_of.to_vec(),
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,

@@ -1,13 +1,14 @@
+use crate::jobs::{Jobs, Notice, Routed};
 use crate::pages::{PageRange, PageRead, Pages};
-use crate::protocol::{self, Message};
-use operandi_kit_api::fixture::{Reply, Request, Response, Target};
+use crate::protocol::{self, Abilities, Message, ToKit};
+use operandi_kit_api::fixture::{EvaluationKind, Reply, Request, Response, Target};
 use operandi_kit_api::identity::{KitGeneration, RequestStamp, Sequence, SnapshotBasis};
 use std::fmt;
 use std::io;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -47,16 +48,26 @@ pub enum Event {
     Ready,
     Reply(Box<Response>),
     BulkReply(Box<Response>, PageRange),
+    /// The kit's function said no to the call, and why. The kit runs on.
+    Refused(String),
 }
 
 struct InFlight {
     request: Request,
+    timeout: Duration,
     deadline: Instant,
 }
 
-struct Packet {
-    request: Request,
-    page: Option<PageRead>,
+pub(crate) struct Packet {
+    pub(crate) message: ToKit,
+    pub(crate) payload: Payload,
+}
+
+pub(crate) enum Payload {
+    Bytes(Vec<u8>),
+    Page(PageRead),
+    /// Made on the thread that writes it.
+    Later(Box<dyn FnOnce() -> Vec<u8> + Send>),
 }
 
 type ResponsePacket = (Message, Option<Arc<[u8]>>);
@@ -64,14 +75,22 @@ type Incoming = (Instant, Result<Option<ResponsePacket>, io::Error>);
 
 /// Bounds all retained transfers within a single enabled generation.
 const RETAINED_BYTES: usize = 2 * protocol::MAX_BULK_BYTES;
+/// A callback reply, a failure and the end of the pipe can wait together.
+const MAX_INCOMING: usize = 4;
+/// A kit that prints or posts faster than the host looks loses the rest.
+const MAX_NOTICES: usize = 10_000;
 
-/// One process and one callback in flight. Poll on the host's event loop;
-/// pipe reads, writes and process reaping happen on background threads.
+/// One process, one callback in flight and one running job ([`Jobs`]). Poll
+/// on the host's event loop; pipe reads, writes and process reaping happen on
+/// background threads.
 pub struct Worker {
     child: Option<Child>,
     resources: Option<Box<dyn Send>>,
-    outgoing: SyncSender<Packet>,
+    outgoing: Sender<Packet>,
     incoming: Receiver<Incoming>,
+    jobs: Jobs,
+    notices: Receiver<Notice>,
+    abilities: Abilities,
     generation: KitGeneration,
     last_sequence: Option<Sequence>,
     starting: Option<Instant>,
@@ -81,6 +100,16 @@ pub struct Worker {
 
 impl Worker {
     pub fn spawn(command: &mut Command, startup_timeout: Duration) -> Result<Self, WorkerError> {
+        Self::spawn_waking(command, startup_timeout, || {})
+    }
+
+    /// [`Self::spawn`], calling `wake` when a notice waits
+    /// ([`Self::take_notices`]). It runs on the thread that reads the pipe.
+    pub fn spawn_waking(
+        command: &mut Command,
+        startup_timeout: Duration,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, WorkerError> {
         let deadline = deadline(startup_timeout)?;
         let generation = GENERATION
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -93,14 +122,19 @@ impl Worker {
             .spawn()
             .map_err(WorkerError::Io)?;
         let mut input = child.stdin.take().expect("piped worker input");
-        let mut output = child.stdout.take().expect("piped worker output");
-        let (outgoing, outgoing_rx) = mpsc::sync_channel::<Packet>(1);
-        let (incoming_tx, incoming) = mpsc::sync_channel(1);
+        let output = child.stdout.take().expect("piped worker output");
+        let (outgoing, outgoing_rx) = mpsc::channel::<Packet>();
+        let (incoming_tx, incoming) = mpsc::sync_channel(MAX_INCOMING);
+        let (notices_tx, notices) = mpsc::sync_channel(MAX_NOTICES);
+        let jobs = Jobs::new(outgoing.clone());
         let worker = Self {
             child: Some(child),
             resources: None,
             outgoing,
             incoming,
+            jobs: jobs.clone(),
+            notices,
+            abilities: Abilities::default(),
             generation,
             last_sequence: None,
             starting: Some(deadline),
@@ -111,11 +145,18 @@ impl Worker {
             .name("kit worker input".into())
             .spawn(move || {
                 while let Ok(packet) = outgoing_rx.recv() {
-                    let bulk = packet.page.as_ref().map_or(&[][..], AsRef::as_ref);
-                    if protocol::write(&mut input, &packet.request)
-                        .and_then(|()| protocol::write_bulk(&mut input, bulk))
-                        .is_err()
-                    {
+                    let written = match packet.payload {
+                        Payload::Bytes(bytes) => {
+                            protocol::write(&mut input, &packet.message, &bytes)
+                        }
+                        Payload::Page(page) => {
+                            protocol::write(&mut input, &packet.message, page.as_ref())
+                        }
+                        Payload::Later(encode) => {
+                            protocol::write(&mut input, &packet.message, &encode())
+                        }
+                    };
+                    if written.is_err() {
                         break;
                     }
                 }
@@ -123,15 +164,7 @@ impl Worker {
             .map_err(WorkerError::Io)?;
         thread::Builder::new()
             .name("kit worker output".into())
-            .spawn(move || {
-                loop {
-                    let result = read_response(&mut output);
-                    let closed = !matches!(result, Ok(Some(_)));
-                    if incoming_tx.send((Instant::now(), result)).is_err() || closed {
-                        break;
-                    }
-                }
-            })
+            .spawn(move || read_worker(output, &incoming_tx, &jobs, &notices_tx, &wake))
             .map_err(WorkerError::Io)?;
         Ok(worker)
     }
@@ -142,6 +175,21 @@ impl Worker {
 
     pub fn pages(&mut self) -> &mut Pages {
         &mut self.pages
+    }
+
+    /// What the kit can do; known once it is ready.
+    pub fn abilities(&self) -> Abilities {
+        self.abilities
+    }
+
+    /// Starts and follows the kit's jobs, without this worker's poll.
+    pub fn jobs(&self) -> Jobs {
+        self.jobs.clone()
+    }
+
+    /// What the kit sent outside a job since the last call.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        self.notices.try_iter().collect()
     }
 
     pub fn submit(&mut self, request: Request, timeout: Duration) -> Result<(), WorkerError> {
@@ -177,21 +225,22 @@ impl Worker {
             .transpose()?;
         if page
             .as_ref()
-            .is_some_and(|page| page.as_ref().len() > protocol::MAX_BULK_BYTES)
+            .is_some_and(|page| !fits(&request.target, page.as_ref().len()))
         {
             return Err(WorkerError::BulkQuota);
         }
         self.outgoing
-            .try_send(Packet {
-                request: request.clone(),
-                page,
+            .send(Packet {
+                message: ToKit::Callback(Box::new(request.clone())),
+                payload: page.map_or(Payload::Bytes(Vec::new()), Payload::Page),
             })
-            .map_err(|error| match error {
-                mpsc::TrySendError::Full(_) => WorkerError::Busy,
-                mpsc::TrySendError::Disconnected(_) => WorkerError::Disconnected,
-            })?;
+            .map_err(|_| WorkerError::Disconnected)?;
         self.last_sequence = Some(sequence);
-        self.pending = Some(InFlight { request, deadline });
+        self.pending = Some(InFlight {
+            request,
+            timeout,
+            deadline,
+        });
         Ok(())
     }
 
@@ -217,9 +266,14 @@ impl Worker {
         if self.child.is_none() {
             return Err(WorkerError::Disconnected);
         }
-        let deadline = self
-            .starting
-            .or(self.pending.as_ref().map(|work| work.deadline));
+        let deadline = self.starting.or(self.pending.as_ref().map(|work| {
+            // The kit's own job holds its interpreter: the callback's time
+            // counts from the job's end.
+            self.jobs
+                .busy_until()
+                .and_then(|busy| busy.checked_add(work.timeout))
+                .map_or(work.deadline, |end| end.max(work.deadline))
+        }));
         let (received, message) = match self.incoming.try_recv() {
             Ok(message) => message,
             Err(TryRecvError::Empty) if deadline.is_some_and(|end| Instant::now() >= end) => {
@@ -235,7 +289,10 @@ impl Worker {
             .map_err(WorkerError::Io)?
             .ok_or(WorkerError::Disconnected)?;
         match message {
-            Message::Ready if self.starting.take().is_some() => Ok(Some(Event::Ready)),
+            Message::Ready(abilities) if self.starting.take().is_some() => {
+                self.abilities = abilities;
+                Ok(Some(Event::Ready))
+            }
             Message::Reply(reply) => {
                 let work = self
                     .pending
@@ -248,14 +305,23 @@ impl Worker {
                 let Some(packet) = packet else {
                     return Ok(Some(Event::Reply(reply)));
                 };
-                let page = self
-                    .pages
-                    .publish_owned(packet)
+                if !fits(&work.request.target, packet.len()) {
+                    return Err(WorkerError::BulkQuota);
+                }
+                let page = publish(&mut self.pages, &work.request.target, packet)
                     .ok_or(WorkerError::BulkQuota)?;
                 Ok(Some(Event::BulkReply(reply, page)))
             }
+            Message::Refused(reason) => {
+                let work = self
+                    .pending
+                    .take()
+                    .ok_or(WorkerError::Protocol("Unsolicited reply"))?;
+                let current = current == Some(work.request.basis);
+                Ok(current.then_some(Event::Refused(reason)))
+            }
             Message::Failed(error) => Err(WorkerError::Callback(error)),
-            Message::Ready => Err(WorkerError::Protocol("Unexpected worker readiness message")),
+            _ => Err(WorkerError::Protocol("Unexpected worker message")),
         }
     }
 
@@ -287,6 +353,35 @@ impl Drop for Worker {
     }
 }
 
+/// Whether a callback may send or answer with this many bytes. A whole mesh
+/// may be as big as it is; there is never more than one on its way.
+pub(crate) fn fits(target: &Target, bytes: usize) -> bool {
+    bytes <= protocol::MAX_BULK_BYTES || carries_mesh(target)
+}
+
+/// Whether the packets of a request to `target` are whole meshes.
+pub fn carries_mesh(target: &Target) -> bool {
+    matches!(
+        target,
+        Target::Evaluate {
+            kind: EvaluationKind::Mesh
+                | EvaluationKind::ToolEvent
+                | EvaluationKind::Falloff
+                | EvaluationKind::Selection,
+            ..
+        }
+    )
+}
+
+/// Puts a packet for or from `target` in the pool.
+pub fn publish(pages: &mut Pages, target: &Target, packet: Arc<[u8]>) -> Option<PageRange> {
+    if carries_mesh(target) {
+        pages.publish_unmetered(packet)
+    } else {
+        pages.publish_owned(packet)
+    }
+}
+
 fn deadline(timeout: Duration) -> Result<Instant, WorkerError> {
     Instant::now()
         .checked_add(timeout)
@@ -298,7 +393,21 @@ fn validate_reply(request: &Request, reply: &Response) -> Result<(), WorkerError
         return Err(WorkerError::Protocol("Reply stamp does not match request"));
     }
     let correct = match (&request.target, &reply.body) {
-        (Target::Evaluate { .. }, Reply::Evaluated { basis, .. }) => {
+        (Target::Evaluate { kind, .. }, Reply::Evaluated { basis, .. }) => {
+            *kind != EvaluationKind::ItemDraw
+                && *basis == request.basis
+                && matches!(
+                    request.input,
+                    operandi_kit_api::interaction::Input::Evaluate { .. }
+                )
+        }
+        (
+            Target::Evaluate {
+                kind: EvaluationKind::ItemDraw,
+                ..
+            },
+            Reply::Drawn { basis, .. },
+        ) => {
             *basis == request.basis
                 && matches!(
                     request.input,
@@ -324,15 +433,37 @@ fn validate_reply(request: &Request, reply: &Response) -> Result<(), WorkerError
     Ok(())
 }
 
-fn read_response(reader: &mut impl std::io::Read) -> io::Result<Option<ResponsePacket>> {
-    let Some(message) = protocol::read(reader)? else {
-        return Ok(None);
-    };
-    let bytes = if matches!(message, Message::Reply(_)) {
-        let bytes = protocol::read_bulk(reader)?;
-        (!bytes.is_empty()).then(|| Arc::from(bytes))
-    } else {
-        None
-    };
-    Ok(Some((message, bytes)))
+/// Reads the pipe to its end: the job's messages go to the job, notices wait
+/// for the host, and the rest is for [`Worker::poll`].
+fn read_worker(
+    mut output: impl io::Read,
+    incoming: &SyncSender<Incoming>,
+    jobs: &Jobs,
+    notices: &SyncSender<Notice>,
+    wake: &dyn Fn(),
+) {
+    loop {
+        let result = match protocol::read::<Message>(&mut output) {
+            Ok(Some((message, packet))) => match jobs.route(message, packet) {
+                Routed::Done => continue,
+                Routed::Notice(notice) => {
+                    let _ = notices.try_send(notice);
+                    wake();
+                    continue;
+                }
+                Routed::Callback(message, packet) => {
+                    // `Worker::poll` knows what was asked, so it checks the size.
+                    let packet = (!packet.is_empty()).then(|| Arc::from(packet));
+                    Ok(Some((message, packet)))
+                }
+            },
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
+        };
+        let closed = !matches!(result, Ok(Some(_)));
+        if incoming.send((Instant::now(), result)).is_err() || closed {
+            break;
+        }
+    }
+    jobs.close();
 }

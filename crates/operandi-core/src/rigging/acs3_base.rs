@@ -49,6 +49,12 @@ pub const fn look() -> Look {
     }
 }
 
+/// The Base's rest place: the rig's, turned like it, without its scale.
+pub(super) fn rest(scene: &Scene, root: u64) -> Result<DMat4> {
+    let (_, q, t) = scene.world_matrix(root)?.to_scale_rotation_translation();
+    Ok(DMat4::from_rotation_translation(q, t))
+}
+
 /// Makes (or, rebuilding, moves back to rest) the Base controller of an
 /// ACS3 rig whose FK controllers are built, and hangs the Root from it.
 /// Keeps its id and keys.
@@ -57,9 +63,7 @@ pub fn build(scene: &mut Scene, root: u64) -> Result<()> {
     let (Some(group), Some(main)) = (rig.controllers_group, rig.controller(ROOT_ROLE)) else {
         return Ok(());
     };
-    // At the rig's place, turned like it, without its scale.
-    let (_, q, t) = scene.world_matrix(root)?.to_scale_rotation_translation();
-    let rest = DMat4::from_rotation_translation(q, t);
+    let rest = rest(scene, root)?;
     let id = match rig.controller(ROLE).filter(|id| scene.item(*id).is_some()) {
         Some(id) => {
             if scene.item(id).and_then(|i| i.parent) != Some(group) {
@@ -67,7 +71,13 @@ pub fn build(scene: &mut Scene, root: u64) -> Result<()> {
             }
             id
         }
-        None => add_locator(scene, LocatorKind::Controller, NAME, Some(group), t)?,
+        None => add_locator(
+            scene,
+            LocatorKind::Controller,
+            NAME,
+            Some(group),
+            rest.w_axis.truncate(),
+        )?,
     };
     set_world(scene, id, rest)?;
     if scene.item(main).and_then(|i| i.parent) != Some(id) {

@@ -463,10 +463,10 @@ fn sharper_than(mesh: &Mesh, among: &BTreeSet<(u32, u32)>, degrees: f64) -> BTre
 /// UV seams of the current UV map: edges whose two polygons give either
 /// end a different UV.
 fn uv_seams(mesh: &Mesh, map: Option<&str>) -> BTreeSet<(u32, u32)> {
-    let Some(rows) = map
-        .and_then(|m| mesh.uv_maps.get(m))
-        .or_else(|| mesh.uv_maps.values().next())
-    else {
+    let Some(rows) = map.and_then(|m| mesh.uv_maps.get(m)).or_else(|| {
+        crate::scene_items::vertex_map_order::first_uv_map_name(mesh)
+            .and_then(|n| mesh.uv_maps.get(n))
+    }) else {
         return BTreeSet::new();
     };
     let uv_at = |f: usize, v: u32| -> Option<glam::DVec2> {
@@ -786,12 +786,9 @@ pub fn spin_polygon_indices(mesh: &Mesh, faces: &[u32], offset: i32) -> Result<M
 /// `morph`'s offset at its point (corners whose point doesn't move keep
 /// their normal).
 pub fn morph_to_normals(mesh: &Mesh, morph: &str, o: &NormalOptions) -> Result<Mesh> {
-    let offsets = mesh
-        .attributes
-        .relative_morphs
-        .get(morph)
+    let offsets = crate::morph_maps::offsets(mesh, morph)
         .ok_or_else(|| format!("The mesh has no morph map called {morph}"))?
-        .clone();
+        .into_owned();
     let base = if shown_map_name(mesh).is_some() {
         mesh.clone()
     } else {

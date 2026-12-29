@@ -8,7 +8,14 @@ impl Editor {
     pub(super) fn preview_chamfer(&self, scene: &mut Scene, p: &Parameters) -> Result<()> {
         let selected = scene.selection.faces.clone();
         let item = scene.active().ok_or("Select a mesh for Chamfer Edit")?;
-        let output = crate::chamfer_geometry(&item.mesh, &selected, p.chamfer)?;
+        // SSF-06: a falloff weighs Offset, point by point.
+        let weights = self.falloff_weights(scene, item.id)?;
+        let output = crate::chamfer::chamfer_geometry_weighted(
+            &item.mesh,
+            &selected,
+            p.chamfer,
+            weights.as_deref(),
+        )?;
         // Rule 11: the selection stays when no polygons were added
         // or removed (CE02, CE10); a rebuilt strip clears it.
         let rebuilt = output.faces.len() != item.mesh.faces.len();
@@ -83,35 +90,66 @@ impl Editor {
             vector: local.transform_vector3(p.poly_haul_amount.vector),
             ..p.poly_haul_amount
         };
-        let untouched = p.poly_haul_mode.uses_selection() && selected.is_empty()
-            || !p.poly_haul_mode.uses_selection() && p.poly_haul_target == crate::HaulTarget::None;
+        let untouched = p.poly_haul_target == crate::HaulTarget::None
+            && !(p.poly_haul_mode.uses_selection() && !selected.is_empty());
         // Nothing to act on yet (no selection, or no drag started on
         // an element): the base scene stays.
         if !untouched {
-            let mut output = crate::poly_haul_mode_geometry(
-                &item.mesh,
-                &selected,
-                p.poly_haul_mode,
-                p.poly_haul_target,
-                amount,
-            )?;
-            // SYM3-10/12: a picked edge, point or polygon has its
-            // mirror partner hauled too, with the mirrored drag. The
-            // selection modes act on a symmetric selection already.
             let symmetry = self.active_symmetry();
-            if !p.poly_haul_mode.uses_selection()
-                && let Some(target) = crate::symmetry_sides::mirrored_haul_target(
+            let splits = match (p.poly_haul_mode, p.poly_haul_target) {
+                (crate::PolyHaulMode::Split, crate::HaulTarget::Polygon(f)) => Some(f),
+                _ => None,
+            };
+            let mut output = match splits {
+                // Cuts the mirror polygon too.
+                Some(f) => crate::poly_haul_modes::split_picked_polygon(
+                    &item.mesh,
+                    f,
+                    amount.position,
+                    symmetry,
+                )?,
+                None => crate::poly_haul_mode_geometry(
+                    &item.mesh,
+                    &selected,
+                    p.poly_haul_mode,
+                    p.poly_haul_target,
+                    amount,
+                )?,
+            };
+            // SYM3-10/12: a picked edge, point or polygon has its
+            // mirror partner hauled too, with the mirrored drag. A
+            // haul of the selection acts on a symmetric one already.
+            let partner = || {
+                crate::symmetry_sides::mirrored_haul_target(
                     &item.mesh,
                     &output.mesh,
                     p.poly_haul_target,
                     symmetry,
+                    p.poly_haul_mode == crate::PolyHaulMode::Tear,
                 )
-            {
+            };
+            if let Some(target) = splits.is_none().then(partner).flatten() {
                 let mirrored = crate::HaulAmount {
                     vector: symmetry.mirror_vector(amount.vector),
                     ..amount
                 };
                 let faces = output.faces.clone().unwrap_or_else(|| selected.to_vec());
+                // The mirrored polygon runs the other way round.
+                let target = match target {
+                    crate::HaulTarget::Edge(a, b)
+                        if p.poly_haul_mode == crate::PolyHaulMode::Tear =>
+                    {
+                        crate::HaulTarget::Edge(b, a)
+                    }
+                    other => other,
+                };
+                // By place: the second haul renumbers points.
+                let first_points: Option<Vec<DVec3>> = (output.points.as_ref()).map(|points| {
+                    points
+                        .iter()
+                        .map(|&v| output.mesh.vertices[v as usize])
+                        .collect()
+                });
                 output = crate::poly_haul_mode_geometry(
                     &output.mesh,
                     &faces,
@@ -119,8 +157,47 @@ impl Editor {
                     target,
                     mirrored,
                 )?;
+                if output.faces.is_none() {
+                    output.faces = Some(faces);
+                }
+                // Both sides' new points, where the first side's still are.
+                if let (Some(points), Some(first)) = (&mut output.points, first_points) {
+                    for (v, place) in output.mesh.vertices.iter().enumerate() {
+                        if first.contains(place) && !points.contains(&(v as u32)) {
+                            points.push(v as u32);
+                        }
+                    }
+                }
             }
-            scene.active_mut().unwrap().mesh = output.mesh.into();
+            let old_points = item.mesh.vertices.len();
+            let old_faces = item.mesh.faces.len();
+            let mesh = output.mesh;
+            if let Some(points) = output.points {
+                // The new polygon's sides.
+                let caps =
+                    (mesh.faces.iter()).filter(|f| f.vertices.iter().all(|v| points.contains(v)));
+                scene.selection.edges = caps
+                    .flat_map(|f| {
+                        let ring = &f.vertices;
+                        (0..ring.len()).map(|i| {
+                            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                            (a.min(b), a.max(b))
+                        })
+                    })
+                    .collect::<Vec<_>>()
+                    .into();
+                scene.selection.vertices = points.into();
+            } else if mesh.vertices.len() < old_points {
+                // Points were renumbered.
+                scene.selection.vertices = Vec::new().into();
+                scene.selection.edges = Vec::new().into();
+            } else if mesh.faces.len() < old_faces && !scene.selection.edges.is_empty() {
+                let left = mesh.edge_counts();
+                let mut edges = scene.selection.edges.to_vec();
+                edges.retain(|&(a, b)| left.contains_key(&(a.min(b), a.max(b))));
+                scene.selection.edges = edges.into();
+            }
+            scene.active_mut().unwrap().mesh = mesh.into();
             if let Some(faces) = output.faces {
                 scene.selection.faces = faces.into();
             }
@@ -166,7 +243,7 @@ impl Editor {
     ) -> Result<()> {
         let selected = scene.selection.faces.clone();
         let item = scene.active().ok_or("Select an editable visible mesh")?;
-        if !scene.shows(item) || scene.selection.mode != Mode::Polygon {
+        if !scene.shows_to_edit(item) || scene.selection.mode != Mode::Polygon {
             return Err("Select a visible mesh in Polygon mode".into());
         }
         // Q-SS-04 (Jason, 2026-11-18): Scale follows the selected action
@@ -236,7 +313,12 @@ impl Editor {
         // the spec side settles it (SPECIFICATION_QUESTIONS BA-Q01).
         let everything = scene.selection.faces.is_empty();
         let selected = if everything {
-            (0..scene.active().ok_or("Select an item")?.mesh.faces.len() as u32).collect()
+            scene
+                .active()
+                .ok_or("Select an item")?
+                .mesh
+                .surface_faces()
+                .into()
         } else {
             scene.selection.faces.clone()
         };

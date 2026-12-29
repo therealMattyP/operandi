@@ -160,14 +160,27 @@ impl Scene {
         out
     }
     /// The active meshes: every selected mesh that is shown (visible, not
-    /// display-hidden), primary first. They draw, pick and select
+    /// display-hidden, or held by its selection: hidden_selected.rs),
+    /// primary first. They draw, pick and select
     /// components, and component-mode picking is limited to them (Pick
     /// Other Meshes in Component Modes off); empty there means no limit.
     pub fn active_meshes(&self) -> Vec<u64> {
         self.selected_meshes()
             .into_iter()
-            .filter(|&id| !self.is_display_hidden(id) && self.item(id).is_some_and(|i| i.visible))
+            .filter(|&id| {
+                self.item(id).is_some_and(|i| {
+                    (i.visible && !self.is_display_hidden(id)) || self.is_held_active(i)
+                })
+            })
             .collect()
+    }
+    /// `active_meshes` without the hidden ones the selection holds: for the
+    /// UV commands and baking, where that isn't measured (HSM-Q05, Q06).
+    pub fn active_meshes_not_hidden(&self) -> Vec<u64> {
+        let held = self.held_in_view();
+        let mut active = self.active_meshes();
+        active.retain(|id| !held.contains(id));
+        active
     }
     /// An active mesh other than the primary item.
     pub fn is_other_active_mesh(&self, id: u64) -> bool {

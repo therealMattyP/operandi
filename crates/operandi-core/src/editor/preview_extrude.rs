@@ -11,8 +11,11 @@ impl Editor {
         apply: bool,
     ) -> Result<()> {
         let live = self.session.live.as_ref().ok_or("No active tool")?;
-        let selected = extrude_selected_faces(&scene, live)?;
+        let picked = extrude_selected_faces(&scene, live)?;
         let item = scene.active().ok_or("Select a mesh")?;
+        // CM-05: Extrude sweeps the curves it works on into strips.
+        let selected = item.mesh.without_curves(&picked);
+        let nothing_picked = scene.selection.faces.is_empty();
         let world = scene.world_matrix(item.id)?;
         if !item.mesh.attributes.polygon_sets.is_empty()
             && (world != glam::DMat4::IDENTITY || self.action_context != Default::default())
@@ -25,10 +28,21 @@ impl Editor {
             return Err("Extrude requires an invertible world transform".into());
         }
         let weights = self.falloff_weights(&scene, item.id)?;
-        let plan = extrude_falloff_plan(&item.mesh, selected, p.extrude_mode, weights.as_deref());
+        let curves =
+            self.extrude_curves_of(&item.mesh, &picked, nothing_picked, weights.is_some())?;
+        let offset = world.inverse().transform_vector3(p.extent);
+        let base = self.extrude_base(&item.mesh, item.id, &curves, selected, offset, &p)?;
+        let plan = extrude_falloff_plan(
+            &base.mesh,
+            base.selected.clone(),
+            p.extrude_mode,
+            weights.as_deref(),
+        );
         // With every selected polygon left out by a zero-weight corner
         // nothing moves, as with no extent.
-        if (!apply && p.extent == DVec3::ZERO) || plan.extruded.is_empty() {
+        if (!apply && p.extent == DVec3::ZERO)
+            || (plan.extruded.is_empty() && base.strips.is_empty())
+        {
             self.extrude_moved_caps = scene.selection.faces.to_vec();
             self.scene = scene;
             if let Some(ids) = &live.identity_base {
@@ -42,7 +56,7 @@ impl Editor {
             l.preview_error = None;
             return Ok(());
         }
-        let mut source = item.mesh.clone();
+        let mut source = base.mesh.clone();
         // Facing is evaluated in world coordinates, including mirrored
         // transforms; stored attributes remain authored local payloads.
         for v in &mut source.vertices {
@@ -52,22 +66,13 @@ impl Editor {
             .extrude_uv_map
             .as_deref()
             .filter(|n| source.uv_maps.contains_key(*n));
-        let mut result = crate::extrude_geometry(
-            &source,
-            &plan.extruded,
-            p.extent,
-            p.extrude_sides,
-            plan.mode,
-            p.extrude_uvs,
-            map,
-            weights.as_deref(),
-        )?;
+        let mut result = extrude_faces(&source, &plan, &p, map, weights.as_deref())?;
         let inverse = world.inverse();
         for (index, v) in result.mesh.vertices.iter_mut().enumerate() {
             // Preserve untouched local coordinates exactly; a world/local
             // roundtrip must not introduce drift in unselected geometry.
             if index < source.vertices.len() && *v == source.vertices[index] {
-                *v = item.mesh.vertices[index];
+                *v = base.mesh.vertices[index];
             } else {
                 *v = inverse.transform_point3(*v);
             }
@@ -112,7 +117,8 @@ impl Editor {
             ids.clone()
         } else {
             self.identities.with_ids(|next| {
-                source_ids.transported(&item.mesh, &result.mesh, &result.correspondence, next)
+                let stage = base.ids.as_ref().unwrap_or(source_ids);
+                stage.transported(&base.mesh, &result.mesh, &result.correspondence, next)
             })?
         };
         // The cache holds the unwelded result's identities: the weld below
@@ -154,11 +160,46 @@ impl Editor {
             scene.selection.vertices.clear();
             scene.selection.edges.clear();
         }
+        // CM-05: with nothing picked beforehand the new strips are selected.
+        if nothing_picked && !base.strips.is_empty() {
+            let mut faces = scene.selection.faces.to_vec();
+            faces.extend_from_slice(&base.strips);
+            scene.selection.faces = faces.into();
+        }
         scene.validate()?;
         self.extrude_moved_caps = moved_caps;
         self.identities.observe(&scene)?;
         self.finish_preview(scene, p, None)
     }
+}
+
+/// Extrude on the faces of `plan` (none: only curves are swept, and the
+/// mesh is unchanged here).
+fn extrude_faces(
+    source: &crate::Mesh,
+    plan: &FalloffExtrudePlan,
+    p: &Parameters,
+    map: Option<&str>,
+    weights: Option<&[f64]>,
+) -> Result<crate::ExtrudeResult> {
+    if plan.extruded.is_empty() {
+        return Ok(crate::ExtrudeResult {
+            mesh: source.clone(),
+            caps: Vec::new(),
+            moved_caps: Vec::new(),
+            correspondence: crate::EditCorrespondence::identity(source),
+        });
+    }
+    crate::extrude_geometry(
+        source,
+        &plan.extruded,
+        p.extent,
+        p.extrude_sides,
+        plan.mode,
+        p.extrude_uvs,
+        map,
+        weights,
+    )
 }
 
 /// Without a falloff Extrude extrudes the whole selection; with one,
@@ -194,6 +235,7 @@ fn extrude_selected_faces(scene: &Scene, live: &Live) -> Result<Vec<u32>> {
     // kernel view; neither a coordinate nor a stale dense offset
     // supplies correspondence after the edit.
     // PE-O-03: with nothing selected every polygon is extruded.
+    // CM-05: curves included; the preview sweeps them.
     let faces: Vec<u32> = if scene.selection.faces.is_empty() {
         (0..item.mesh.faces.len() as u32).collect()
     } else {

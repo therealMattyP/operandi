@@ -134,6 +134,28 @@ fn auto_hide_children_and_defer_smoothing_flags() {
     assert!(a.mesh_items_preferences.auto_hide_children);
 }
 
+/// UIC-23: Lit Button Transparency sits on the Colors page, so that page
+/// resets it and Defaults > UI leaves it alone; `pref.value` sets it too.
+#[test]
+fn lit_button_transparency_is_kept_and_resets_with_the_colors_page() {
+    use crate::preferences::Page;
+    use crate::theme::lit;
+    use crate::ui_preferences::UiPreferences;
+    let mut a = Operandi::empty();
+    let old: UiPreferences = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert_eq!(old.lit_button_transparency, 25, "files from before it");
+    a.execute("pref.value ui.lit_button_transparency 60%");
+    assert_eq!(a.ui_preferences.lit_button_transparency, 60, "{}", a.status);
+    assert_eq!(lit::transparency(), 60, "applied at once");
+    let path = temp("lit-buttons.json");
+    a.ui_preferences.save(&path).unwrap();
+    assert_eq!(UiPreferences::load(&path).lit_button_transparency, 60);
+    a.reset_page(Page::Ui);
+    assert_eq!(lit::transparency(), 60);
+    a.reset_page(Page::Colors);
+    assert_eq!(lit::transparency(), 25);
+}
+
 /// Max GL Polygon Count is retired (Jason, 2026-11-20): a step that makes
 /// the scene very heavy asks nothing; the graphics memory watch
 /// (gpu_memory.rs) looks after the card instead. Old saved values still

@@ -21,7 +21,7 @@ is) and nothing for these, so they are placeholders:
 | `operandi.panel.kind` | The content arrow: what a slot shows |
 
 Input Map actions: "Layout Switcher" (no key since 2026-11-25) and "Pie:
-Layouts" (Ctrl+`). "Next Tool Tab" (Ctrl+Tab) and "Previous Tool Tab"
+Layouts" (Ctrl+Alt+`). "Next Tool Tab" (Ctrl+Tab) and "Previous Tool Tab"
 (Ctrl+Shift+Tab) are Operandi's own (tool-tab-cycling v1.1).
 
 Help menu (Jason 2026-11-16): nothing in the name map, so placeholders:
@@ -30,6 +30,8 @@ Help menu (Jason 2026-11-16): nothing in the name map, so placeholders:
 |---|---|
 | `operandi.help.reportBug` | Help > Report Bug: a pre-filled GitHub issue in the browser |
 | `operandi.help.documentation` | Help > Documentation: the docs in the browser (greyed "Coming soon" until `help_menu::DOCS_URL` is set) |
+| `operandi.help.starOnGitHub` | Help > Star Us on GitHub: the project's page in the browser (2026-12-26) |
+| `operandi.help.tips` | Help > Tips: the Tips window (2026-12-25) |
 | `operandi.update.check` | Help > Check for Updates: the newest build on the update channel, offered if newer (2026-11-23) |
 
 UV editing stage 1 (uv-editing-2026-11-16): the name map has
@@ -51,6 +53,18 @@ The E7 buttons are also tool preset rows (`uv.fitUVs`, `uv.flipU`,
 `uv.flipV`, `uv.mirrorU`, `uv.mirrorV`, `uv.alignUp`, `uv.alignDown`,
 `uv.alignLeft`, `uv.alignRight`), Operandi ids until the map names them.
 
+Weight map values (2026-12-22): placeholders:
+
+| Placeholder | What it does |
+|---|---|
+| `operandi.weightMap.clamp` / `quantize` / `jitter` / `cull` / `normalize` / `smooth` | Change the selected weight map's values |
+| `operandi.weightMap.math` | Vertex Map Math into a weight map |
+| `operandi.weightMap.falloff` | Falloff Weight: fill a weight map from the selected points outwards |
+| `operandi.weightMap.mirror` | Mirror a weight map across the symmetry plane |
+| `operandi.weightMap.setVertex` | Set one point's value in a weight map |
+
+| `operandi.colorMap.clamp` / `quantize` / `jitter` / `smooth` / `unify` | Change the picked colour map's values |
+
 UV tools finish (2026-11-18): the name map has the `uv.unwrap`,
 `uv.relax` and `uv.pelt` tools (used as their `tool.set` ids), but nothing
 for these, so they are placeholders:
@@ -60,7 +74,7 @@ for these, so they are placeholders:
 | `operandi.uv.project` (tool) | Project: Planar, Cylindrical, Spherical, Barycentric, Cubic |
 | `operandi.uv.viewProject` (tool) | Project from View |
 | `operandi.uv.quickAlign` / `islandAlign` / `orient` / `toOrigin` | Quick Align, Island Align, Orient Pieces, To Origin |
-| `operandi.uv.texel` / `realWorldSize` | Texel Density buttons, Real World Size |
+| `operandi.uv.texel` / `sampleTexel` / `realWorldSize` | Texel Density buttons, Real World Size |
 | `operandi.uv.split` / `sew` / `moveSew` | Split, Sew, Move and Sew |
 | `operandi.uv.selectBorder` / `selectErrors` / `selectUnmapped` | UV selections |
 | `operandi.uv.copy` / `cut` / `paste` / `delete` / `setValue` / `rotatePolygons` / `mergeMaps` | UV values |
@@ -143,6 +157,7 @@ class:
 | `operandi.help.navigation` | help | View > Navigation Help |
 | `operandi.window.diagnostics` / `.frameTime` (`on:`) | debug | Window > Diagnostics / Frame Time |
 | `operandi.mcp.bridge` (`on:`) | debug | Window > MCP Bridge |
+| `operandi.mcp.copySetup` | debug | Window > Copy MCP Setup |
 | `operandi.window.size` (`size:`) | view | Window > Compact / Standard |
 
 Two came from the name map: `viewport.split` (View > Split View) and
@@ -159,6 +174,15 @@ map, so placeholders:
 | `operandi.bake.curvature` (`filename:`, `size:`, `padding:`, `fill:`, `uvMap:`, `rays:`, `radius:`) | side effect | Texture > Bake Curvature…: 16-bit PNG |
 | `operandi.bake.thickness` (… `distance:` instead of `radius:`) | side effect | Texture > Bake Thickness… |
 | `operandi.bake.padImage` (`filename:`, `output:`, `padding:`, `uvMap:`) | side effect | Texture > Pad Texture to UVs… (the menu writes `<name>_padded.png`) |
+
+Bake items (2026-12-22): Operandi's own names, nothing in the name map:
+
+| Placeholder | Class | What it does |
+|---|---|---|
+| `operandi.bake.item.add` / `.delete` / `.set` | undoable | Add (`kind:` outputs or textures), delete or change a bake item |
+| `operandi.bake.item.link` (`list:`, `mode:`, `from:` or `ids:`) | undoable | Fill its targets, sources, outputs or textures |
+| `operandi.bake.item.query` | quiet | Read the bake items and their problems, as JSON |
+| `operandi.bake.item.bake` (`items:` or `index:`, `createFolder:`, `cancel:`) | side effect | Bake them with Cycles |
 
 The MaterialX commands and the `preset.saveAs mtlx:` extra were ruled on
 2026-11-12; see "Operandi-only today" in `docs/COMMAND_REGISTRY.md`.
@@ -185,3 +209,9 @@ them, placeholders (class "ui", side effect: they save the input map):
 | `operandi.key.bind` (`key:`, `command:`, `panel:`, `modes:`, `tool:`) | Add an extra key for any command line |
 | `operandi.key.unbind` (`key:`, `command:`) | Take a key away (extra keys and Input Map rows) |
 | `operandi.key.query` (`key:`) | Report what a key runs and where |
+
+Tangent basis maps (2026-12-22), placeholder:
+
+| Placeholder | What it does |
+|---|---|
+| `operandi.tangentBasis.create` (`uvMap:`) | Make a tangent basis map for a UV map, or for each |

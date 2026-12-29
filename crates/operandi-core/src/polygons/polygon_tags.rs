@@ -67,13 +67,12 @@ pub fn polygon_tags(mesh: &Mesh, face: usize, kind: PolygonTagKind) -> Vec<&str>
             .and_then(Option::as_deref)
             .into_iter()
             .collect(),
-        PolygonTagKind::SelectionSet => mesh
-            .attributes
-            .polygon_sets
-            .iter()
-            .filter(|(_, faces)| faces.contains(&(face as u32)))
-            .map(|(name, _)| name.as_str())
-            .collect(),
+        PolygonTagKind::SelectionSet => {
+            crate::workplane_bookmarks::named_polygon_sets(&mesh.attributes)
+                .filter(|(_, faces)| faces.contains(&(face as u32)))
+                .map(|(name, _)| name.as_str())
+                .collect()
+        }
     }
 }
 
@@ -151,13 +150,12 @@ fn mesh_tag_names(mesh: &Mesh, kind: PolygonTagKind) -> Vec<String> {
             .flatten()
             .cloned()
             .collect(),
-        PolygonTagKind::SelectionSet => mesh
-            .attributes
-            .polygon_sets
-            .iter()
-            .filter(|(_, faces)| faces.first().is_some_and(|&f| (f as usize) < polygons))
-            .map(|(name, _)| name.clone())
-            .collect(),
+        PolygonTagKind::SelectionSet => {
+            crate::workplane_bookmarks::named_polygon_sets(&mesh.attributes)
+                .filter(|(_, faces)| faces.first().is_some_and(|&f| (f as usize) < polygons))
+                .map(|(name, _)| name.clone())
+                .collect()
+        }
     }
 }
 

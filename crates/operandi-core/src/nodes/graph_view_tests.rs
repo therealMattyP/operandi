@@ -592,3 +592,30 @@ fn materialx_example_graphs_draw_from_their_nodes() {
         "{drawn}/{graphs} drawn; not: {not_drawn:?}"
     );
 }
+
+/// A graph's own gloss doesn't change with the shading model of the
+/// layers under it (SPA-01).
+#[test]
+fn a_graph_reflects_the_same_over_any_shading_model() {
+    use crate::shader_eval::{Context, Input};
+    use crate::shader_tree::{ShaderTree, ShadingModel};
+    let view = ViewGraph {
+        channels: vec![(Ch::SpecularAmount, Expr::scalar(0.5))],
+        missing: Vec::new(),
+    };
+    for model in [ShadingModel::Principled, ShadingModel::PhysicallyBased] {
+        let mut under = ShaderTree::default().evaluate(&Context {
+            item: 0,
+            ancestors: &[],
+            material: crate::material::DEFAULT_MATERIAL,
+            part: None,
+            sets: &[],
+            locators: &[],
+        });
+        under.shading_model = model;
+        let p = apply(under, &Expr::scalar(1.), &view).principled();
+        let ior = p.inputs.iter().find(|(i, _)| *i == Input::Ior).unwrap();
+        let ior = ior.1.constant().unwrap()[0];
+        assert!((ior - 1.5).abs() < 1e-9, "{model:?}: {ior}");
+    }
+}

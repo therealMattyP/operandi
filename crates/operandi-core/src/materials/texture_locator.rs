@@ -115,7 +115,8 @@ pub struct TextureLocator {
     pub uv_map: Option<String>,
     /// Horizontal / Vertical repeat counts (U, V).
     pub repeat: [f64; 2],
-    /// UV Rotation, degrees, about (0, 0).
+    /// UV Rotation, degrees, about the picture's middle (about (0, 0)
+    /// without `measured`).
     pub uv_rotation: f64,
     /// Horizontal / Vertical tiling.
     pub tiling: [Tiling; 2],
@@ -148,6 +149,11 @@ pub struct TextureLocator {
     /// U / V Tile Offset, in tiles (stored only; native version 43).
     #[serde(default, skip_serializing_if = "is_zero_pair")]
     pub tile_offset: [f64; 2],
+    /// Places its layer as the reference was measured to (LTL-12, 14 to 17,
+    /// 90 to 95). Off in scenes saved before the marker, which keep the
+    /// placement they were made with.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub measured: bool,
 }
 
 fn is_zero_pair(v: &[f64; 2]) -> bool {
@@ -189,6 +195,15 @@ impl TextureLocator {
             replicator: None,
             projection_camera: None,
             tile_offset: [0., 0.],
+            measured: true,
+        }
+    }
+    /// The same settings placed as before the measurements: for readers of
+    /// other formats, whose repeats and rotations turn about (0, 0).
+    pub fn placed_as_before(self) -> Self {
+        Self {
+            measured: false,
+            ..self
         }
     }
     pub fn validate(&self) -> Result<()> {
@@ -233,10 +248,26 @@ impl TextureLocator {
     pub fn reads_uvs(&self) -> bool {
         matches!(self.projection, Projection::UvMap | Projection::ImplicitUv)
     }
+    /// Whether anything on this locator reads Repeat U and V: as measured,
+    /// flat projections don't (LTL-121).
+    pub fn reads_repeats(&self) -> bool {
+        use Projection as P;
+        let flat = matches!(
+            self.projection,
+            P::Planar | P::Cubic | P::Box | P::Triplanar | P::Solid
+        );
+        !(self.measured && flat)
+    }
     /// Triplanar's weight exponent: k = 1 + 31 h² (spec §4).
     pub fn triplanar_exponent(&self) -> f64 {
         1. + 31. * self.triplanar_hardness * self.triplanar_hardness
     }
+}
+
+/// Whether a scene has textures drawn as measured (`TextureLocator::measured`
+/// and its like).
+pub(crate) fn has_measured_textures(scene: &crate::Scene) -> bool {
+    scene.has_measured_textures()
 }
 
 /// The smallest Size on any axis (Planar spec 2026-11-09: Size clamps at
@@ -302,6 +333,10 @@ pub fn implicit_uv(corners: usize, corner: usize) -> glam::DVec2 {
         _ => DVec2::ZERO,
     }
 }
+
+/// A new procedural texture's size next to the longest side of what it's
+/// on (MLF-Q05).
+const PATTERN_SHARE: f64 = 0.1;
 
 /// Name of the group item new locators go into.
 pub const TEXTURE_GROUP_NAME: &str = "Texture Group";
@@ -372,10 +407,15 @@ pub struct LocatorFrame {
     pub normal_to_locator: DMat3,
     /// World normal -> the point space (item or world; Box).
     pub normal_to_space: DMat3,
+    /// The locator's own Size along X and Y: what a pattern on UV Map
+    /// counts in, whatever its parents' (LTL-122, 123).
+    pub size: [f64; 2],
     /// Front: world position -> (u·w, v·w, w), where (u, v) runs 0..1
     /// across the Projection Camera's picture (`front_matrix`). `None`
-    /// for other types or without a usable camera.
     pub front: Option<DMat4>,
+    /// Stitch Holes: where the dots are, with `id` the Stitch Generator's
+    /// and `world_to_locator` leading to the world (stitch_holes.rs).
+    pub dots: Option<std::sync::Arc<crate::materials::dot_field::DotField>>,
 }
 impl LocatorFrame {
     /// A frame with every matrix the identity (the viewport's averages,
@@ -388,7 +428,9 @@ impl LocatorFrame {
             world_to_box: DMat4::IDENTITY,
             normal_to_locator: DMat3::IDENTITY,
             normal_to_space: DMat3::IDENTITY,
+            size: [1., 1.],
             front: None,
+            dots: None,
         }
     }
 }
@@ -472,9 +514,14 @@ impl Scene {
                 world_to_box,
                 normal_to_locator: normal_of(&m),
                 normal_to_space: normal_of(&space_from_world),
+                size: self.item(id).map_or([1., 1.], |i| {
+                    let size = clamp_size(i.transform.scale);
+                    [size.x, size.y]
+                }),
                 front: (settings.projection == Projection::Front)
                     .then(|| self.front_matrix(settings.projection_camera))
                     .flatten(),
+                dots: None,
             };
             if !(m.is_finite()
                 && world_to_box.is_finite()
@@ -485,6 +532,7 @@ impl Scene {
             }
             out.push(frame);
         }
+        out.extend(crate::duplication::stitch_holes::frames(self));
         out
     }
     /// Front projection (TL-Q30, provisional): the matrix taking a world
@@ -548,33 +596,9 @@ impl Scene {
             name,
             visible: true,
             transform: Transform::default(),
-            transform_stack: None,
             mesh: Default::default(),
-            parent: None,
-            source_id: None,
-            source_display_name: None,
-            subdivision: None,
-            backdrop: None,
-            camera: None,
-            light: None,
             texture: Some(texture),
-            locator: None,
-            environment: None,
-            common: Default::default(),
-            elements: Default::default(),
-            hides_children: false,
-            mesh_stack: None,
-            kit: None,
-            volume: None,
-            splats: None,
-            instance_of: None,
-            replicator: None,
-            falloff: None,
-            multires: None,
-            usd_origin: None,
-            reference: None,
-            generator: None,
-            push_apart: None,
+            ..Default::default()
         }));
         *next = id + 1;
         self.next_id = self.next_id.max(*next);
@@ -617,19 +641,104 @@ impl Scene {
             | TextureSource::VertexMap { .. }
             | TextureSource::Variation(_)
             | TextureSource::Process(_)
-            | TextureSource::Occlusion(_) => Projection::Solid,
+            | TextureSource::Occlusion(_)
+            | TextureSource::StitchHoles(_) => Projection::Solid,
         };
         TextureLocator::new(projection)
     }
+    /// The size and place new layer `layer`'s locator starts with (measured,
+    /// MLF-Q05 in docs/questions/materials-findings-2026-12-24.md): from the
+    /// box round everything the layer applies to, in the meshes' own space.
+    /// A procedural pattern takes a tenth of the longest side on every axis;
+    /// a Gradient or Constant fills the box, 1 m where it is flat. The rest,
+    /// and layers on no polygon, keep 1 m. Set once: later edits don't move
+    /// it.
+    pub(crate) fn size_new_locator(&mut self, layer: NodeId, locator: u64) {
+        let fills = match self.shader_tree.get(layer).map(|n| &n.kind) {
+            Some(NodeKind::Texture(t)) => match t.source {
+                TextureSource::Procedural(_) => false,
+                TextureSource::Gradient(_) | TextureSource::Constant { .. } => true,
+                _ => return,
+            },
+            _ => return,
+        };
+        let Some((centre, size)) = self.auto_size_box(layer, false) else {
+            return;
+        };
+        let scale = if fills {
+            DVec3::from_array(
+                size.to_array()
+                    .map(|side| if side > 0. { side } else { 1. }),
+            )
+        } else {
+            DVec3::splat(size.max_element() * PATTERN_SHARE)
+        };
+        if let Some(item) = self.item_mut(locator) {
+            item.transform.translation = centre;
+            item.transform.scale = clamp_size(scale);
+        }
+    }
+    /// Whether some texture places, adjusts or weaves as the reference was
+    /// measured to: older versions would draw it their own way.
+    pub(crate) fn has_measured_textures(&self) -> bool {
+        let locators = self.items.iter().filter_map(|i| i.texture_locator());
+        let environments = self.items.iter().filter_map(|i| i.environment.as_ref());
+        let mut layers = self
+            .shader_tree
+            .nodes
+            .iter()
+            .chain(environments.flat_map(|e| e.layers.iter()));
+        locators.into_iter().any(|l| l.measured)
+            || layers.any(|n| match &n.kind {
+                NodeKind::Texture(t) => match &t.source {
+                    TextureSource::ImageMap { settings, .. } => settings.measured,
+                    TextureSource::Procedural(p) => {
+                        use crate::procedural::Pattern;
+                        matches!(p.pattern, Pattern::Weave { measured: true, .. })
+                    }
+                    _ => false,
+                },
+                _ => false,
+            })
+    }
+    /// Every texture without its measured marker: as scenes saved before it
+    /// hold them (tests of older files and their look).
+    #[doc(hidden)]
+    pub fn legacy_textures(&mut self) {
+        for item in &mut self.items {
+            if let Some(TextureItem::Locator(l)) = &mut item.texture {
+                l.measured = false;
+            }
+        }
+        let environments = self.items.iter_mut().filter_map(|i| i.environment.as_mut());
+        let layers = environments.flat_map(|e| e.layers.iter_mut());
+        for node in self.shader_tree.nodes.iter_mut().chain(layers) {
+            let NodeKind::Texture(t) = &mut node.kind else {
+                continue;
+            };
+            match &mut t.source {
+                TextureSource::ImageMap { settings, .. } => settings.measured = false,
+                TextureSource::Procedural(p) => {
+                    if let crate::procedural::Pattern::Weave { measured, .. } = &mut p.pattern {
+                        *measured = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     /// Give every texture layer without a locator one (older files and
     /// layers added outside the Shading panel): UV Map, repeat 1, so they
-    /// look as before (spec §6). Returns whether anything changed.
-    pub fn give_layers_locators(&mut self, next: &mut u64) -> Result<bool> {
+    /// look as before (spec §6), and with `measured` off for older files
+    /// (`TextureLocator::measured`). Returns whether anything changed.
+    pub fn give_layers_locators(&mut self, next: &mut u64, measured: bool) -> Result<bool> {
         let missing: Vec<(NodeId, String, u8)> = self
             .shader_tree
             .nodes
             .iter()
             .filter_map(|n| match &n.kind {
+                // Stitch Holes lie where the stitches are.
+                NodeKind::Texture(t) if matches!(t.source, TextureSource::StitchHoles(_)) => None,
                 NodeKind::Texture(t) if t.locator.is_none() => {
                     Some((n.id, n.name.clone(), t.legacy_axis.unwrap_or(0).min(2)))
                 }
@@ -642,6 +751,7 @@ impl Scene {
                 name,
                 TextureLocator {
                     axis: *axis,
+                    measured,
                     ..TextureLocator::new(Projection::UvMap)
                 },
             )?;
@@ -709,10 +819,12 @@ impl Scene {
                     }
                 }
             }
-            let mut checked: std::collections::HashMap<(String, Option<String>, Vec<&str>), bool> =
-                Default::default();
+            let mut checked: std::collections::HashMap<
+                (crate::Tag, Option<crate::Tag>, Vec<&str>),
+                bool,
+            > = Default::default();
             for (f, face) in item.mesh.faces.iter().enumerate() {
-                let key = (face.material.clone(), face.part.clone(), sets[f].clone());
+                let key = (face.material, face.part, sets[f].clone());
                 let applies = *checked.entry(key).or_insert_with(|| {
                     tree.layer_applies(
                         layer,
@@ -854,7 +966,7 @@ mod tests {
         let mut scene = Scene::default();
         let id = scene.shader_tree.add(NewLayer::ImageMap, None).unwrap();
         let mut next = scene.next_id;
-        assert!(scene.give_layers_locators(&mut next).unwrap());
+        assert!(scene.give_layers_locators(&mut next, false).unwrap());
         let NodeKind::Texture(t) = &scene.shader_tree.get(id).unwrap().kind else {
             panic!()
         };
@@ -862,7 +974,7 @@ mod tests {
         let l = scene.texture_locator(locator).unwrap();
         assert_eq!(l.projection, Projection::UvMap);
         assert_eq!(l.repeat, [1., 1.]);
-        assert!(!scene.give_layers_locators(&mut next).unwrap());
+        assert!(!scene.give_layers_locators(&mut next, false).unwrap());
         scene.shader_tree.remove(&[id]).unwrap();
         scene.drop_unused_locators(&[locator]);
         assert!(scene.texture_locator(locator).is_none());
@@ -954,6 +1066,8 @@ mod behaviour_tests {
         (e, item)
     }
     /// An Image Map layer reading image 1 (a uv-coded test picture).
+    /// With the look it had before the measurements (the measured one is
+    /// in `shader_eval/measured_tests.rs`).
     fn image_layer(e: &mut Editor) -> (NodeId, u64) {
         let id = add(e, NewLayer::ImageMap);
         edit(
@@ -963,6 +1077,7 @@ mod behaviour_tests {
                 image: Some(("/pics/grid.png".into(), 4, 4)),
             },
         );
+        e.scene.legacy_textures();
         (id, layer(e, id).locator.unwrap())
     }
     /// The picture: colour (u, v, 0.5) inside 0..1 after the extension,

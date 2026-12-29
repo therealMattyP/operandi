@@ -13,7 +13,10 @@ The four **Soft Selection** tools move, rotate, scale or transform the selection
    section of the **Deform** tool tab.
 3. Drag the handles. The pivot is the selection's centre and the axes
    follow the selection.
-4. Press **Q**, or click **Drop Tool**, to keep the change and close the tool. **Cancel** takes it back.
+4. To go on somewhere else, change the selection with a command such as
+   **Grow**. What you did stays, and the tool starts again on
+   the new selection with the same **Radius**.
+5. Press **Q**, or click **Drop Tool**, to keep the change and close the tool. **Cancel** takes it back.
 
 ## Falloff properties
 

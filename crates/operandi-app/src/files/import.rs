@@ -40,7 +40,13 @@ pub(crate) fn item_mode_after_import(scene: &mut operandi_core::Scene) {
 
 impl Operandi {
     pub(crate) fn request_open_path(&mut self, path: PathBuf) {
-        if self.has_modal() {
+        if let Some(dialog) = self.open_dialog() {
+            // Said, so a script doesn't take it for an opened scene (#2788).
+            self.status = format!(
+                "Close the open dialog ({dialog}) before opening {}",
+                path.display()
+            );
+            self.last_failure = Some(self.status.clone());
             return;
         }
         // A kit package (Finder, a drop): what it adds, then install.
@@ -61,6 +67,11 @@ impl Operandi {
         let cancelled = cancel.clone();
         let progress = stage.clone();
         let seam = WorkerSeam::take();
+        // Pictures the scene names are also looked for in the folders the
+        // user added to the Preset Browser, as for material presets.
+        let roots = (self.preset_browser.roots.iter())
+            .map(|r| r.path.clone())
+            .collect();
         std::thread::spawn(move || {
             let mut callback = |phase: &str| {
                 if let Ok(mut s) = progress.lock()
@@ -73,6 +84,8 @@ impl Operandi {
             };
             let mut control = operandi_core::lxo::Control::new(&mut callback);
             seam.limit(&mut control.limits);
+            control.picture_size = crate::import_into::picture_size;
+            control.picture_roots = roots;
             let result = operandi_core::lxo::load(&path, &mut control);
             seam.before_send();
             let _ = send.send(result);
@@ -146,6 +159,8 @@ impl Operandi {
             ready.candidate.scene.use_new_scene_render_settings();
         }
         item_mode_after_import(&mut ready.candidate.scene);
+        // Its textures are copied into the active project (project_files.rs).
+        self.adopt_scene_files(&mut ready.candidate.scene);
         self.import_message = Some(ready.candidate.report.summary());
         self.make_room_for_document();
         self.editor = Editor {
@@ -171,7 +186,7 @@ impl Operandi {
             .map(|i| i.name.clone())
             .unwrap_or_default();
         self.status = "LXO imported as an unsaved native document · review import results".into();
-        self.frame(false);
+        self.frame_opened_document();
     }
     /// Returns true while an import modal owns input.
     pub(crate) fn import_dialogs(&mut self, ctx: &Context) -> bool {

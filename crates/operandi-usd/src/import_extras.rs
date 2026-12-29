@@ -578,7 +578,7 @@ impl Extras {
     pub fn apply_parts(&mut self, faces: &mut [Face]) {
         for (f, name) in self.parts.drain(..) {
             if let Some(face) = faces.get_mut(f) {
-                face.part = Some(name);
+                face.part = Some(name.into());
             }
         }
     }

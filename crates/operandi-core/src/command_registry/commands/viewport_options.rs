@@ -115,6 +115,18 @@ pub(super) const COMMANDS: &[Entry] = &[
         .query()
         .ui()
         .example("view3d.orbitSelected ?"),
+    // OST-03 (Jason, 2026-12-20): flips any on/off row by its view3d name,
+    // so an on/off setting needs one key, not two.
+    script("operandi.view3d.toggle", ViewportOptions, "Flips one on/off Viewport Properties setting of the active view, named as in its view3d command (setting:orbitSelected for view3d.orbitSelected); setting:showGrid switches Show Grid between Always and Never; bgmesh:1 for the Inactive Meshes group.")
+        .operandi()
+        .args(&[arg("setting", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .ui()
+        .example("operandi.view3d.toggle setting:orbitSelected"),
+    // OST-01/02: the Input Map action (no factory key) for the line above.
+    action("Toggle Orbit Selected", ViewportOptions, "Flips Orbit Selected in the active view. No default key.")
+        .operandi()
+        .modo("operandi.view3d.toggle setting:orbitSelected")
+        .ui(),
     script("view3d.gnzAmbientIntensity", ViewportOptions, "Viewport Properties setting of the active view; ? reads it.")
         .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
         .query()
@@ -126,6 +138,18 @@ pub(super) const COMMANDS: &[Entry] = &[
         .query()
         .ui()
         .example("operandi.view3d.showSymmetryPlane false"),
+    script("operandi.view3d.showGroundAxes", ViewportOptions, "Ground X/Z Axes of the active view: the ground grid's X and Z axis lines, which hide with the grid; ? reads it.")
+        .operandi()
+        .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.showGroundAxes false"),
+    script("operandi.view3d.showPlaneBadge", ViewportOptions, "Actual Plane Badge of the active view: the corner marker that names the work plane's plane; ? reads it.")
+        .operandi()
+        .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.showPlaneBadge false"),
     script("operandi.view3d.matcap", ViewportOptions, "The active view's matcap (the Matcap style): a built-in name, or custom with image:<path>; name:custom without image: opens the file chooser; all:true sets it in every 3D view, each switched to the Matcap style (the Preset Browser's Use in All 3D Views); ? reads it.")
         .operandi()
         .args(&[
@@ -163,6 +187,36 @@ pub(super) const COMMANDS: &[Entry] = &[
         .query()
         .ui()
         .example("view3d.meshSmoothing ?"),
+    script("operandi.view3d.showDisplacements", ViewportOptions, "Displacements of the active view: materials move the surface in the Lux style; ? reads it.")
+        .operandi()
+        .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.showDisplacements false"),
+    script("operandi.view3d.useShaderTree", ViewportOptions, "Use Shader Tree of the active view: off, surfaces draw in one light grey without materials; ? reads it.")
+        .operandi()
+        .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.useShaderTree false"),
+    script("operandi.view3d.useTexture", ViewportOptions, "Use Texture of the active view: off, surfaces show their material's own colour; ? reads it.")
+        .operandi()
+        .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.useTexture false"),
+    script("operandi.view3d.showPivots", ViewportOptions, "Show Pivots of the active view: which items show their pivot (None, Selected or All); ? reads it.")
+        .operandi()
+        .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.showPivots All"),
+    script("operandi.view3d.showCenters", ViewportOptions, "Show Centers of the active view: which items show their center (None, Selected or All); ? reads it.")
+        .operandi()
+        .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.showCenters Selected"),
     script("view3d.showGnzShadows", ViewportOptions, "Viewport Properties setting of the active view; ? reads it.")
         .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
         .query()
@@ -181,6 +235,24 @@ pub(super) const COMMANDS: &[Entry] = &[
         .query()
         .ui()
         .example("view3d.showweights true"),
+    script("operandi.view3d.lockFlatView", ViewportOptions, "Locks the active flat view (Top, Bottom, Front, Back, Left or Right) to the other locked ones, so they zoom and pan together; jump:false locks it from where it is instead of matching them first; bare toggles; ? reads it.")
+        .operandi()
+        .args(&[opt("value", BOOL, N, None), opt("jump", BOOL, N, Some("true"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.lockFlatView true jump:false"),
+    script("operandi.view3d.showEdgeWeights", ViewportOptions, "Show Edge Weights in the active view: edges with a subdivision weight in the Edge Weight colour, brighter and wider with more weight (the Edge Weight tool shows them while it runs either way); ? reads it.")
+        .operandi()
+        .args(&[arg("value", BOOL, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.showEdgeWeights true"),
+    script("operandi.view3d.showOnionSkins", ViewportOptions, "Show Onion Skins in the active view: the copies operandi.onionSkin.* sets up for actors; ? reads it.")
+        .operandi()
+        .args(&[arg("value", BOOL, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.showOnionSkins false"),
     script("view.topologyMode", ViewportOptions, "Topology Mode in the active view: the active meshes draw over the background meshes, see-through (missing-tools-g3 MT7); bare toggles.")
         .operandi()
         .args(&[opt("state", BOOL, N, None)])
@@ -194,6 +266,12 @@ pub(super) const COMMANDS: &[Entry] = &[
         .query()
         .ui()
         .example("view3d.showDistortion true"),
+    script("operandi.view3d.showChecker", ViewportOptions, "Show UV Checker in the active view: a numbered check through the selected UV map; ? reads it.")
+        .operandi()
+        .args(&[arg("value", BOOL, N), opt("bgmesh", INT, N, Some("0"))])
+        .query()
+        .ui()
+        .example("operandi.view3d.showChecker true"),
     script("view3d.sameAsActive", ViewportOptions, "Viewport Properties setting of the active view; ? reads it.")
         .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
         .query()

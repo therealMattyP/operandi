@@ -1,0 +1,2479 @@
+== in-repo/examples/block_shop
+install: Installed kit block_shop, off. Turn it on with operandi.kit.enable id:block_shop if you trust it: kits can run programs.
+list: 1 kits: block_shop 1.0.0 (off, commands block_shop.blockout)
+turn on
+  said "Kit block_shop is on: commands block_shop.blockout" refused false
+  finished true undo steps [] items 1
+problems: []
+command Help: block_shop.blockout [name:text=Blockout] — Adds an empty mesh to block out in, named Blockout. [undoable, runs without a window, undoable]
+form kit.block_shop.itemMenu slot Some("menu.item")
+form kit.block_shop.modeBar slot Some("bar.mode")
+form kit.block_shop.pie slot None
+form kit.block_shop.tab slot None
+properties item:mesh "Block" in "Blocks": ["rotOrder"] ["block_shop.blockout"]
+tab "Blocks" Model -> kit.block_shop.tab
+key Ctrl+Shift+Alt+B -> operandi.pie.open kit.block_shop.pie: Works
+after use:
+command Help: block_shop.blockout [name:text=Blockout] — Adds an empty mesh to block out in, named Blockout. [undoable, runs without a window, undoable]
+form kit.block_shop.itemMenu slot Some("menu.item")
+form kit.block_shop.modeBar slot Some("bar.mode")
+form kit.block_shop.pie slot None
+form kit.block_shop.tab slot None
+properties item:mesh "Block" in "Blocks": ["rotOrder"] ["block_shop.blockout"]
+tab "Blocks" Model -> kit.block_shop.tab
+key Ctrl+Shift+Alt+B -> operandi.pie.open kit.block_shop.pie: Works
+turn off
+  said "Kit block_shop is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: block_shop 1.0.0 (on, commands block_shop.blockout)
+remove: Removed kit block_shop
+
+== in-repo/examples/box_falloff
+install: Missing runtime.lock
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== in-repo/examples/command_macro
+install: Installed kit command_macro, off. Turn it on with operandi.kit.enable id:command_macro if you trust it: kits can run programs.
+list: 1 kits: command_macro 1.0.0 (off, commands command_macro.pair macroDemo.namedMesh)
+turn on
+  said "Kit command_macro is on: commands command_macro.pair, macroDemo.namedMesh" refused false
+  finished true undo steps [] items 1
+problems: []
+command Help: command_macro.pair [first:text=Left] [second:text=Right] — Adds two empty meshes, named first and second. [undoable, runs without a window, undoable]
+command Help: macroDemo.namedMesh name:text — Adds an empty mesh and renames it. [undoable, runs without a window, undoable]
+menu Command Macro/Add Pair -> command_macro.pair
+menu Command Macro/Pair Panel -> layout.window hash:kit.command_macro.pair
+panel command_macro.pair "Mesh Pair" status None
+  value first text "First Name" = Some(String("Left"))
+  value second text "Second Name" = Some(String("Right"))
+  button "Add Pair" -> command_macro.pair
+  listed as a panel: true
+run command_macro.pair
+  said "Ready" refused false
+  finished true undo steps ["command_macro.pair"] items 3
+run layout.window hash:kit.command_macro.pair
+  said "Mesh Pair opened" refused false
+  finished true undo steps [] items 3
+press command_macro.pair "Add Pair"
+  said "Ready" refused false
+  finished true undo steps ["command_macro.pair"] items 5
+after use:
+command Help: command_macro.pair [first:text=Left] [second:text=Right] — Adds two empty meshes, named first and second. [undoable, runs without a window, undoable]
+command Help: macroDemo.namedMesh name:text — Adds an empty mesh and renames it. [undoable, runs without a window, undoable]
+menu Command Macro/Add Pair -> command_macro.pair
+menu Command Macro/Pair Panel -> layout.window hash:kit.command_macro.pair
+panel command_macro.pair "Mesh Pair" status None
+  value first text "First Name" = Some(String("Left"))
+  value second text "Second Name" = Some(String("Right"))
+  button "Add Pair" -> command_macro.pair
+  listed as a panel: true
+turn off
+  said "Kit command_macro is off" refused false
+  finished true undo steps [] items 5
+after a restart: 1 kits: command_macro 1.0.0 (on, commands command_macro.pair macroDemo.namedMesh)
+remove: Removed kit command_macro
+
+== in-repo/examples/key_light
+install: Installed kit key_light, off. Turn it on with operandi.kit.enable id:key_light if you trust it: kits can run programs.
+list: 1 kits: key_light 1.0.0 (off, commands key_light.add)
+turn on
+  said "Kit key_light is on: commands key_light.add" refused false
+  finished true undo steps [] items 1
+problems: []
+command Help: key_light.add [name:text=Key Light] [intensity:number=10] — Adds an area light with a name and an intensity. [undoable, runs without a window, undoable]
+menu Key Light/Add Key Light -> key_light.add
+menu Key Light/Open Panel -> layout.window hash:kit.key_light.light
+panel key_light.light "Key Light" status None
+  value name text "Name" = Some(String("Key Light"))
+  value intensity number "Intensity" = Some(Number(10.0))
+  button "Add Light" -> key_light.add
+  listed as a panel: true
+run key_light.add
+  said "Ready" refused false
+  finished true undo steps ["key_light.add"] items 2
+run layout.window hash:kit.key_light.light
+  said "Key Light opened" refused false
+  finished true undo steps [] items 2
+press key_light.light "Add Light"
+  said "Ready" refused false
+  finished true undo steps ["key_light.add"] items 3
+after use:
+command Help: key_light.add [name:text=Key Light] [intensity:number=10] — Adds an area light with a name and an intensity. [undoable, runs without a window, undoable]
+menu Key Light/Add Key Light -> key_light.add
+menu Key Light/Open Panel -> layout.window hash:kit.key_light.light
+panel key_light.light "Key Light" status None
+  value name text "Name" = Some(String("Key Light"))
+  value intensity number "Intensity" = Some(Number(10.0))
+  button "Add Light" -> key_light.add
+  listed as a panel: true
+turn off
+  said "Kit key_light is off" refused false
+  finished true undo steps [] items 3
+after a restart: 1 kits: key_light 1.0.0 (on, commands key_light.add)
+remove: Removed kit key_light
+
+== in-repo/examples/line_up
+install: Installed kit line_up, off. Turn it on with operandi.kit.enable id:line_up if you trust it: kits can run programs.
+list: 1 kits: line_up 1.0.0 (off, Python, commands line_up.arrange)
+turn on
+  said "Kit line_up is on: commands line_up.arrange" refused false
+  finished true undo steps [] items 1
+problems: []
+python command arrange "Arrange" ["axis", "gap"]
+menu Line Up/Open Panel -> layout.window hash:kit.line_up.row
+panel line_up.row "Line Up" status Some("Select two or more items")
+  value axis choice "Axis" = Some(Number(0))
+  value gap distance "Gap" = Some(Number(1.0))
+  button "Arrange" -> line_up.arrange
+  listed as a panel: true
+run line_up.arrange
+  said "Line Up Arrange…" refused false
+  error Kit line_up (Line Up Arrange): operandi.CommandError: Line Up: select two or more items
+  finished true undo steps [] items 1
+run layout.window hash:kit.line_up.row
+  said "Line Up opened" refused false
+  finished true undo steps [] items 1
+press line_up.row "Arrange"
+  said "Line Up Arrange…" refused false
+  error Kit line_up (Line Up Arrange): operandi.CommandError: Line Up: select two or more items
+  finished true undo steps [] items 1
+after use:
+python command arrange "Arrange" ["axis", "gap"]
+menu Line Up/Open Panel -> layout.window hash:kit.line_up.row
+panel line_up.row "Line Up" status Some("Select two or more items")
+  value axis choice "Axis" = Some(Number(0))
+  value gap distance "Gap" = Some(Number(1.0))
+  button "Arrange" -> line_up.arrange
+  listed as a panel: true
+turn off
+  said "Kit line_up is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: line_up 1.0.0 (on, Python, commands line_up.arrange)
+remove: Removed kit line_up
+
+== in-repo/examples/mesh_toys
+install: Installed kit mesh_toys, off. Turn it on with operandi.kit.enable id:mesh_toys if you trust it: kits can run programs.
+list: 1 kits: mesh_toys 1.0.0 (off, Python, mesh operations Ripple, Spikes)
+turn on
+  said "Kit mesh_toys is on" refused false
+  finished true undo steps [] items 1
+problems: []
+after use:
+turn off
+  said "Kit mesh_toys is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: mesh_toys 1.0.0 (on, Python, mesh operations Ripple, Spikes)
+remove: Removed kit mesh_toys
+
+== in-repo/examples/native_demo
+install: Missing runtime.lock
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== in-repo/examples/off_import
+install: Installed kit off_import, off. Turn it on with operandi.kit.enable id:off_import if you trust it: kits can run programs.
+list: 1 kits: off_import 1.0.0 (off, imports .off)
+turn on
+  said "Kit off_import is on: File > Import reads .off" refused false
+  finished true undo steps [] items 1
+problems: []
+importer ["off"] options {}
+after use:
+importer ["off"] options {}
+turn off
+  said "Kit off_import is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: off_import 1.0.0 (on, imports .off)
+remove: Removed kit off_import
+
+== in-repo/examples/panel_press
+install: Missing runtime.lock
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== in-repo/examples/procedural_volume
+install: Installed kit procedural_volume, off. Turn it on with operandi.kit.enable id:procedural_volume if you trust it: kits can run programs.
+list: 1 kits: procedural_volume 1.0.0 (off, Python, commands procedural_volume.update, uses the folders {cache}/Operandi/procedural_volume)
+turn on
+  said "Kit procedural_volume is on: commands procedural_volume.update. It uses the folders {cache}/Operandi/procedural_volume" refused false
+  finished true undo steps [] items 1
+problems: []
+python command update "Update Cloud" ["resolution", "radius", "noise_scale", "time_offset"]
+panel procedural_volume.cloud "Procedural Cloud" status Some("Change a value to make the cloud")
+  value resolution choice "Resolution" = Some(Number(1))
+  value radius distance "Radius" = Some(Number(1.0))
+  value noise_scale number "Noise Scale" = Some(Number(2.0))
+  value time_offset number "Time Offset" = Some(Number(0.0))
+  button "Update" -> procedural_volume.update
+  button "Update on change" -> procedural_volume.update
+  listed as a panel: true
+run procedural_volume.update
+  said "Procedural Volume (example) Update Cloud…" refused false
+  finished true undo steps ["Procedural Volume (example) Update Cloud"] items 2
+press procedural_volume.cloud "Update"
+  said "Procedural Volume (example) Update Cloud…" refused false
+  finished true undo steps [] items 2
+press procedural_volume.cloud "Update on change"
+  said "Procedural Volume (example) Update Cloud…" refused false
+  finished true undo steps [] items 2
+after use:
+python command update "Update Cloud" ["resolution", "radius", "noise_scale", "time_offset"]
+panel procedural_volume.cloud "Procedural Cloud" status Some("128^3: written and served (3.2 MB)")
+  value resolution choice "Resolution" = Some(Number(1))
+  value radius distance "Radius" = Some(Number(1.0))
+  value noise_scale number "Noise Scale" = Some(Number(2.0))
+  value time_offset number "Time Offset" = Some(Number(0.0))
+  button "Update" -> procedural_volume.update
+  button "Update on change" -> procedural_volume.update
+  listed as a panel: true
+turn off
+  said "Kit procedural_volume is off" refused false
+  finished true undo steps [] items 2
+after a restart: 1 kits: procedural_volume 1.0.0 (on, Python, commands procedural_volume.update, uses the folders {cache}/Operandi/procedural_volume)
+remove: Removed kit procedural_volume
+
+== in-repo/examples/random_falloff
+install: Missing runtime.lock
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== in-repo/examples/same_way
+install: Missing runtime.lock
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== in-repo/examples/save_reminder
+install: Installed kit save_reminder, off. Turn it on with operandi.kit.enable id:save_reminder if you trust it: kits can run programs.
+list: 1 kits: save_reminder 1.0.0 (off, Python, commands save_reminder.check)
+turn on
+  said "Kit save_reminder is on: commands save_reminder.check" refused false
+  finished true undo steps [] items 1
+problems: []
+python command check "Check Now" []
+menu Save Reminder/Open Panel -> layout.window hash:kit.save_reminder.reminder
+panel save_reminder.reminder "Save Reminder" status Some("Starting")
+  value minutes count "Remind After (Minutes)" = Some(Number(10))
+  button "Check Now" -> save_reminder.check
+  listed as a panel: true
+run save_reminder.check
+  said "Save Reminder Check Now…" refused false
+  finished true undo steps [] items 1
+run layout.window hash:kit.save_reminder.reminder
+  said "Save Reminder opened" refused false
+  finished true undo steps [] items 1
+press save_reminder.reminder "Check Now"
+  said "Save Reminder Check Now…" refused false
+  finished true undo steps [] items 1
+after use:
+python command check "Check Now" []
+menu Save Reminder/Open Panel -> layout.window hash:kit.save_reminder.reminder
+panel save_reminder.reminder "Save Reminder" status Some("Unsaved changes for 0 min")
+  value minutes count "Remind After (Minutes)" = Some(Number(10))
+  button "Check Now" -> save_reminder.check
+  listed as a panel: true
+turn off
+  said "Kit save_reminder is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: save_reminder 1.0.0 (on, Python, commands save_reminder.check)
+remove: Removed kit save_reminder
+
+== in-repo/examples/snapshot_preview
+install: Installed kit snapshot_preview, off. Turn it on with operandi.kit.enable id:snapshot_preview if you trust it: kits can run programs.
+list: 1 kits: snapshot_preview 1.0.0 (off, renderers snapshot_preview.preview)
+turn on
+  said "Kit snapshot_preview is on: the Render item's Renderer offers Snapshot Preview" refused false
+  finished true undo steps [] items 1
+problems: []
+renderer snapshot_preview.preview ["combined", "depth", "normal"] live false
+after use:
+renderer snapshot_preview.preview ["combined", "depth", "normal"] live false
+turn off
+  said "Kit snapshot_preview is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: snapshot_preview 1.0.0 (on, renderers snapshot_preview.preview)
+remove: Removed kit snapshot_preview
+
+== in-repo/examples/spawn_points
+install: Installed kit spawn_points, off. Turn it on with operandi.kit.enable id:spawn_points if you trust it: kits can run programs.
+list: 1 kits: spawn_points 1.0.0 (off, Python, commands spawn_points.export)
+turn on
+  said "Kit spawn_points is on: commands spawn_points.export" refused false
+  finished true undo steps [] items 1
+problems: []
+python command export "Export" ["file"]
+menu Spawn Points/Add Spawn Point -> item.create spawn_points.spawn
+menu Spawn Points/Export Panel -> layout.window hash:kit.spawn_points.export
+panel spawn_points.export "Export Spawn Points" status Some("Choose a file")
+  value file file "File" = Some(String(""))
+  button "Export" -> spawn_points.export
+  listed as a panel: true
+item kind "Spawn Point" defaults {"delay":2.0,"team":0}
+run spawn_points.export
+  said "Spawn Points Export…" refused false
+  error Kit spawn_points (Spawn Points Export): operandi.CommandError: Spawn Points: choose a file first
+  finished true undo steps [] items 1
+run item.create spawn_points.spawn
+  said "Ready" refused false
+  finished true undo steps ["New Kit Item"] items 2
+run layout.window hash:kit.spawn_points.export
+  said "Export Spawn Points opened" refused false
+  finished true undo steps [] items 2
+press spawn_points.export "Export"
+  said "Spawn Points Export…" refused false
+  error Kit spawn_points (Spawn Points Export): operandi.CommandError: Spawn Points: choose a file first
+  finished true undo steps [] items 2
+after use:
+python command export "Export" ["file"]
+menu Spawn Points/Add Spawn Point -> item.create spawn_points.spawn
+menu Spawn Points/Export Panel -> layout.window hash:kit.spawn_points.export
+panel spawn_points.export "Export Spawn Points" status Some("Choose a file first")
+  value file file "File" = Some(String(""))
+  button "Export" -> spawn_points.export
+  listed as a panel: true
+item kind "Spawn Point" defaults {"delay":2.0,"team":0}
+turn off
+  said "Kit spawn_points is off" refused false
+  finished true undo steps [] items 2
+after a restart: 1 kits: spawn_points 1.0.0 (on, Python, commands spawn_points.export)
+remove: Removed kit spawn_points
+
+== in-repo/examples/stud_placer
+install: Missing runtime.lock
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== in-repo/examples/tri_import
+install: Installed kit tri_import, off. Turn it on with operandi.kit.enable id:tri_import if you trust it: kits can run programs.
+list: 1 kits: tri_import 1.0.0 (off, imports .tri, commands tri_import.weld)
+turn on
+  said "Kit tri_import is on: File > Import reads .tri; commands tri_import.weld" refused false
+  finished true undo steps [] items 1
+problems: []
+importer ["tri"] options {}
+command Help: tri_import.weld [distance:distance=0.0001] — Merges points of the active mesh that are closer than a distance. [undoable, runs without a window, undoable]
+after use:
+importer ["tri"] options {}
+command Help: tri_import.weld [distance:distance=0.0001] — Merges points of the active mesh that are closer than a distance. [undoable, runs without a window, undoable]
+turn off
+  said "Kit tri_import is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: tri_import 1.0.0 (on, imports .tri, commands tri_import.weld)
+remove: Removed kit tri_import
+
+== in-repo/hydra
+install: Installed kit hydra, off. Turn it on with operandi.kit.enable id:hydra if you trust it: kits can run programs.
+list: 1 kits: hydra 0.1.0 (off, renderers hydra.storm)
+turn on
+  said "Kit hydra is on: the Render item's Renderer offers Storm (Hydra). Kit hydra: its helper's list failed" refused false
+  finished true undo steps [] items 1
+problems: []
+renderer hydra.storm ["combined"] live true
+after use:
+renderer hydra.storm ["combined"] live true
+turn off
+  said "Kit hydra is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: hydra 0.1.0 (on, renderers hydra.storm)
+remove: Removed kit hydra
+
+== in-repo/kit-api/channel-drivers
+install: Missing runtime.lock
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== in-repo/kit-api/item-draw
+install: Missing runtime.lock
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== in-repo/kit-api/lift
+install: The built-in echo fixture must contain only kit.toml
+list: No kits installed (Kits folder: <data>/data/Kits)
+
+== operandi-kit-3delight/kit/delight
+install: Installed kit delight, off. Turn it on with operandi.kit.enable id:delight if you trust it: kits can run programs.
+list: 1 kits: delight 0.1.2 (off)
+turn on
+  said "Kit delight is on. Kit delight: 3Delight wasn't found. Install it, then choose its folder in Preferences > Rendering." refused false
+  finished true undo steps [] items 1
+problems: []
+after use:
+turn off
+  said "Kit delight is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: delight 0.1.2 (on)
+remove: Removed kit delight
+
+== operandi-kit-aftereffects
+install: Installed kit ae_export, off. Turn it on with operandi.kit.enable id:ae_export if you trust it: kits can run programs.
+list: 1 kits: ae_export 0.2.0 (off, Python, commands ae_export.export ae_export.addToGroup ae_export.removeFromGroup ae_export.options)
+turn on
+  said "Kit ae_export is on: commands ae_export.export, ae_export.addToGroup, ae_export.removeFromGroup, ae_export.options" refused false
+  finished true undo steps [] items 1
+problems: []
+python command export "Export to After Effects" ["path", "group", "start", "end", "step", "scale", "centre", "gltf", "comp", "into", "hierarchy", "light_percent"]
+python command addToGroup "Add to AE Export Group" ["group", "items"]
+python command removeFromGroup "Remove from AE Export Group" ["group", "items"]
+python command options "Options" []
+menu After Effects/Add Selected to AE_Export -> ae_export.addToGroup
+menu After Effects/Remove Selected from AE_Export -> ae_export.removeFromGroup
+menu After Effects/Export to After Effects -> ae_export.export
+panel ae_export.export "After Effects Export" status Some("")
+  value path text "File (.jsx)" = Some(String("~/Desktop/AE_Export.jsx"))
+  value group text "Item Group" = Some(String("AE_Export"))
+  value scale number "Pixels per Metre" = Some(Number(100.0))
+  value step count "Frame Step" = Some(Number(1))
+  value centre check "Origin at Comp Centre" = Some(Bool(true))
+  value into choice "Into" = Some(Number(0))
+  value comp text "Comp Name" = Some(String(""))
+  value hierarchy check "Keep Hierarchy" = Some(Bool(true))
+  value light_percent number "Light % per Intensity" = Some(Number(33.333333333333336))
+  value gltf check "Also Write .glb" = Some(Bool(false))
+  button "Add Selected" -> ae_export.addToGroup
+  button "Export" -> ae_export.export
+  listed as a panel: true
+run ae_export.export
+  said "After Effects Export Export to After Effects…" refused false
+  finished true undo steps [] items 1
+run ae_export.addToGroup
+  said "After Effects Export Add to AE Export Group…" refused false
+  finished true undo steps ["After Effects Export Add to AE Export Group"] items 1
+run ae_export.removeFromGroup
+  said "After Effects Export Remove from AE Export Group…" refused false
+  finished true undo steps ["After Effects Export Remove from AE Export Group"] items 1
+run ae_export.options
+  said "After Effects Export Options…" refused false
+  finished true undo steps [] items 1
+run ae_export.addToGroup
+  said "After Effects Export Add to AE Export Group…" refused false
+  finished true undo steps ["After Effects Export Add to AE Export Group"] items 1
+run ae_export.removeFromGroup
+  said "After Effects Export Remove from AE Export Group…" refused false
+  finished true undo steps ["After Effects Export Remove from AE Export Group"] items 1
+run ae_export.export
+  said "After Effects Export Export to After Effects…" refused false
+  finished true undo steps [] items 1
+press ae_export.export "Add Selected"
+  said "After Effects Export Add to AE Export Group…" refused false
+  finished true undo steps ["After Effects Export Add to AE Export Group"] items 1
+press ae_export.export "Export"
+  said "After Effects Export Export to After Effects…" refused false
+  finished true undo steps [] items 1
+after use:
+python command export "Export to After Effects" ["path", "group", "start", "end", "step", "scale", "centre", "gltf", "comp", "into", "hierarchy", "light_percent"]
+python command addToGroup "Add to AE Export Group" ["group", "items"]
+python command removeFromGroup "Remove from AE Export Group" ["group", "items"]
+python command options "Options" []
+menu After Effects/Add Selected to AE_Export -> ae_export.addToGroup
+menu After Effects/Remove Selected from AE_Export -> ae_export.removeFromGroup
+menu After Effects/Export to After Effects -> ae_export.export
+panel ae_export.export "After Effects Export" status Some("Wrote AE_Export.jsx")
+  value path text "File (.jsx)" = Some(String("~/Desktop/AE_Export.jsx"))
+  value group text "Item Group" = Some(String("AE_Export"))
+  value scale number "Pixels per Metre" = Some(Number(100.0))
+  value step count "Frame Step" = Some(Number(1))
+  value centre check "Origin at Comp Centre" = Some(Bool(true))
+  value into choice "Into" = Some(Number(0))
+  value comp text "Comp Name" = Some(String(""))
+  value hierarchy check "Keep Hierarchy" = Some(Bool(true))
+  value light_percent number "Light % per Intensity" = Some(Number(33.333333333333336))
+  value gltf check "Also Write .glb" = Some(Bool(false))
+  button "Add Selected" -> ae_export.addToGroup
+  button "Export" -> ae_export.export
+  listed as a panel: true
+turn off
+  said "Kit ae_export is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: ae_export 0.2.0 (on, Python, commands ae_export.export ae_export.addToGroup ae_export.removeFromGroup ae_export.options)
+remove: Removed kit ae_export
+
+wrote AE_Export.jsx 14362 bytes
+== operandi-kit-arnold/kit/arnold
+install: Installed kit arnold, off. Turn it on with operandi.kit.enable id:arnold if you trust it: kits can run programs.
+list: 1 kits: arnold 0.1.0 (off)
+turn on
+  said "Kit arnold is on. Kit arnold: Arnold wasn't found. Install it, then choose its folder in Preferences > Rendering." refused false
+  finished true undo steps [] items 1
+problems: []
+after use:
+turn off
+  said "Kit arnold is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: arnold 0.1.0 (on)
+remove: Removed kit arnold
+
+== operandi-kit-octane
+install: Installed kit octane_bridge, off. Turn it on with operandi.kit.enable id:octane_bridge if you trust it: kits can run programs.
+list: 1 kits: octane_bridge 0.5.2 (off, Python, commands octane_bridge.live octane_bridge.sync octane_bridge.render octane_bridge.export octane_bridge.realtime octane_bridge.animation octane_bridge.motionblur octane_bridge.camera octane_bridge.showPass octane_bridge.scale octane_bridge.clay octane_bridge.pick octane_bridge.color octane_bridge.askLaunch octane_bridge.moves octane_bridge.addToBatch octane_bridge.batch octane_bridge.renderAnimation octane_bridge.stopRender octane_bridge.launch octane_bridge.quitOctane octane_bridge.region octane_bridge.drawMask octane_bridge.status octane_bridge.kernel octane_bridge.saveImage octane_bridge.convertScene octane_bridge.nodeCatalog octane_bridge.selftest octane_bridge.comp octane_bridge.panel octane_bridge.light octane_bridge.lightLink octane_bridge.compLayer octane_bridge.compStack octane_bridge.compImage octane_bridge.compMask octane_bridge.settings, uses the folders {cache}/OctaneRender/OperandiLiveBridge, {documents}/Octane Renders; starts Octane Standalone)
+turn on
+  said "Kit octane_bridge is on: commands octane_bridge.live, octane_bridge.sync, octane_bridge.render, octane_bridge.export, octane_bridge.realtime, octane_bridge.animation, octane_bridge.motionblur, octane_bridge.camera, octane_bridge.showPass, octane_bridge.scale, octane_bridge.clay, octane_bridge.pick, octane_bridge.color, octane_bridge.askLaunch, octane_bridge.moves, octane_bridge.addToBatch, octane_bridge.batch, octane_bridge.renderAnimation, octane_bridge.stopRender, octane_bridge.launch, octane_bridge.quitOctane, octane_bridge.region, octane_bridge.drawMask, octane_bridge.status, octane_bridge.kernel, octane_bridge.saveImage, octane_bridge.convertScene, octane_bridge.nodeCatalog, octane_bridge.selftest, octane_bridge.comp, octane_bridge.panel, octane_bridge.light, octane_bridge.lightLink, octane_bridge.compLayer, octane_bridge.compStack, octane_bridge.compImage, octane_bridge.compMask, octane_bridge.settings. It uses the folders {cache}/OctaneRender/OperandiLiveBridge, {documents}/Octane Renders; starts Octane Standalone" refused false
+  finished true undo steps [] items 1
+problems: []
+python command live "Live" ["on"]
+python command sync "Sync" []
+python command render "Render" ["action"]
+python command export "Export ORBX" ["path", "optimize", "animation"]
+python command realtime "Real-time" ["on"]
+python command animation "Animation Live" ["on"]
+python command motionblur "Motion Blur" ["shutter", "alignment"]
+python command camera "Camera" ["source"]
+python command showPass "Show Pass" ["name", "value"]
+python command scale "Preview Size" ["value"]
+python command clay "Clay Mode" ["value"]
+python command pick "Pick in Render" ["mode", "x", "y", "with"]
+python command color "Colour Management" ["view", "look", "lut", "strength", "config"]
+python command askLaunch "Offer to Open Octane" ["answer"]
+python command moves "Send Moves at Once" ["on"]
+python command addToBatch "Add to Batch" ["name", "path", "animation", "start", "end", "step", "samples"]
+python command batch "Render Batch" ["action", "job"]
+python command renderAnimation "Render Animation" ["path", "start", "end", "step", "samples", "passes"]
+python command stopRender "Stop Render" []
+python command launch "Start Octane" ["headless"]
+python command quitOctane "Quit Octane" []
+python command region "Render Region" ["x0", "y0", "x1", "y1"]
+python command drawMask "Draw Mask" ["on"]
+python command status "Status" []
+python command kernel "Kernel" ["type", "samples", "value"]
+python command saveImage "Save Image" ["path", "when", "fmt"]
+python command convertScene "Convert Octane Plug-in Scene" ["apply"]
+python command nodeCatalog "Read Node Types" []
+python command selftest "Self Test" []
+python command comp "Comp" ["action", "name", "comp", "path", "start", "end", "step"]
+python command panel "Octane Panel" ["name"]
+python command light "Octane Light" ["action", "analyticLight", "toonLight", "cameraVisible", "shadowVisible", "generalVisibility", "visibleOnSpecular", "visibleOnScattering", "transparentEmission", "useInPostVolume", "surfaceBrightness", "castShadows", "doubleSided", "keepInstancePower", "lightPassId", "samplingRate", "spreadAngle", "spreadHardness", "normalize", "falloffRadius", "throwDistance", "barnDoors", "barnDoorsSize"]
+python command lightLink "Octane Light Linking" ["action", "sun", "environment", "pass1", "pass2", "pass3", "pass4", "pass5", "pass6", "pass7", "pass8", "pass9", "pass10", "pass11", "pass12", "pass13", "pass14", "pass15", "pass16", "pass17", "pass18", "pass19", "pass20"]
+python command compLayer "Comp Layer" ["action", "comp", "layer", "kind", "renderPass", "blend", "opacity", "amount", "on", "value", "start", "end", "pin", "file", "effect", "matte", "matteMode", "pinValue"]
+python command compStack "Comp Stack" ["action", "id", "key", "value", "to", "place", "start", "end", "from"]
+python command compImage "Comp Image Layer" ["file"]
+python command compMask "Comp Mask" ["action", "comp", "layer", "mask", "source", "maskMode", "invert", "feather", "expand", "maskOpacity", "cryptoType", "mattes", "box", "maskOn", "pickName", "how"]
+python command settings "Octane Settings" ["page", "action", "maxSamples", "diffuseDepth", "glossyDepth", "scatterDepth", "giClamp", "rayEpsilon", "filterSize", "aoDistance", "alphaShadows", "alphaChannel", "keepEnvironment", "adaptive", "noiseThreshold", "minAdaptive", "adaptiveGroup", "adaptiveExposure", "pathTermPower", "coherentRatio", "staticNoise", "causticBlur", "irradiance", "nestedDielectrics", "maxOverlapping", "whiteLight", "giMode", "specularDepthDl", "explorationStrength", "directImportance", "maxRejects", "parallelism", "photonDepth", "gatherRadius", "photonCount", "gatherSamples", "photonExploration", "infoType", "samplingMode", "zDepthMax", "uvMax", "maxSpeed", "aiLightUpdate", "lightIdAction", "lightSampler", "lightRays", "neuralCache", "lodBias", "deepEnable", "deepPasses", "depthSamples", "depthTolerance", "parallelSamples", "tileSamples", "minimizeTraffic", "maxSubd", "workChunk", "accurateColor", "aoAlphaShadows", "opacityThreshold", "uvSet", "bump", "backfaces", "lightIds", "lightLinkInvert", "nrcTraining", "nrcSamples", "toonAmbient", "exposure", "hotpixel", "vignetting", "saturation", "partialAlpha", "dithering", "minDisplay", "aces", "highlights", "clipToWhite", "neutral", "gamma", "order", "maxTonemapInterval", "denoise", "denoiserType", "denoiserQuality", "denoiseVolume", "denoisePrefilter", "denoiseOnce", "minDenoiser", "maxDenoiserInterval", "denoiserBlend", "upsampler", "upsamplePercent", "post", "cutoff", "bloom", "glare", "glareRays", "glareAngle", "glareBlur", "spectralIntensity", "spectralShift", "scaleWithFilm", "chromatic", "lensFlare", "lensFlareExtent", "layerOn", "layerId", "layerInvert", "layerMode", "cryptoBins", "infoMaxSamples", "passDiffuse", "passDiffuseDirect", "passDiffuseIndirect", "passDiffuseFilter", "passReflection", "passReflectionDirect", "passReflectionIndirect", "passReflectionFilter", "passRefraction", "passRefractionFilter", "passTransmission", "passTransmissionFilter", "passEmitters", "passEnvironment", "passSSS", "passVolume", "passVolumeEmission", "passVolumeMask", "passShadow", "passIrradiance", "passLightDirection", "passNoise", "passPostProcessing", "passSunLight", "passAmbientLight", "passLight1", "passLight2", "passLight3", "passLight4", "passLight5", "passLight6", "passLight7", "passLight8", "passZDepth", "passGeometricNormal", "passShadingNormal", "passVertexNormal", "passTangentNormal", "passPosition", "passUvCoordinates", "passMotionVector", "passMaterialId", "passObjectId", "passLightPassId", "passRenderLayerId", "passRenderLayerMask", "passWireframe", "passAmbientOcclusion", "passOpacity", "passRoughness", "passIor", "passMetalness", "passBakingGroupId", "passObjectLayerColor", "passCryptomatteMaterialNodeName", "passCryptomatteObjectNodeName", "passCryptomatteInstance", "passLayerShadows", "passLayerBlackShadows", "passLayerReflections", "importance", "castPhotons", "mediumRadius", "skyModel", "turbidity", "skyPower", "sunIntensity", "sunSize", "northOffset"]
+menu Octane/Start Octane -> octane_bridge.launch
+menu Octane/Start Octane With Window -> octane_bridge.launch headless:false
+menu Octane/Quit Octane (Without Window) -> octane_bridge.quitOctane
+menu Octane/Add to Batch -> octane_bridge.addToBatch
+menu Octane/Render Batch… -> octane_bridge.batch action:open
+menu Octane/Live Link On -> octane_bridge.live on:true
+menu Octane/Live Link Off -> octane_bridge.live on:false
+menu Octane/Sync Now -> octane_bridge.sync
+menu Octane/Restart Render -> octane_bridge.render action:restart
+menu Octane/Camera: Follow 3D View -> octane_bridge.camera source:view
+menu Octane/Camera: Render Camera -> octane_bridge.camera source:render
+menu Octane/Animation Live On -> octane_bridge.animation on:true
+menu Octane/Animation Live Off -> octane_bridge.animation on:false
+menu Octane/Motion Blur On -> octane_bridge.motionblur shutter:0.5 alignment:center
+menu Octane/Motion Blur Off -> octane_bridge.motionblur shutter:0
+menu Octane/Stop Animation Render -> octane_bridge.stopRender
+menu Octane/Status -> octane_bridge.status
+menu Octane/Render View -> operandi.panel.kind kind:{Kit View octane_bridge.render}
+menu Octane/Octane Panel -> octane_bridge.panel name:live
+menu Octane/Compositor -> octane_bridge.panel name:comp
+menu Octane/Octane Light -> octane_bridge.light action:open
+menu Octane/Light Linking -> octane_bridge.lightLink action:open
+menu Octane/Convert Plug-in Scene -> octane_bridge.convertScene apply:true
+menu Octane/Add Material/Universal -> operandi.shader.create octane_bridge.universal
+menu Octane/Add Material/Diffuse -> operandi.shader.create octane_bridge.diffuse
+menu Octane/Add Material/Glossy -> operandi.shader.create octane_bridge.glossy
+menu Octane/Add Material/Specular -> operandi.shader.create octane_bridge.specular
+menu Octane/Add Material/Metallic -> operandi.shader.create octane_bridge.metallic
+menu Octane/Add Material/Toon -> operandi.shader.create octane_bridge.toon
+menu Octane/Add Material/Node Tree -> operandi.shader.create octane_bridge.nodes
+menu Octane/Add Node/Image Texture -> operandi.shader.create octane_bridge.imageTexture
+menu Octane/Add Node/RGB Color -> operandi.shader.create octane_bridge.rgbColor
+menu Octane/Add Node/Float -> operandi.shader.create octane_bridge.floatValue
+menu Octane/Add Node/Mix Texture -> operandi.shader.create octane_bridge.mixTexture
+menu Octane/Add Node/Multiply Texture -> operandi.shader.create octane_bridge.multiplyTexture
+menu Octane/Add Node/Invert Texture -> operandi.shader.create octane_bridge.invertTexture
+panel octane_bridge.animation "Octane Animation" status Some("Renders frames in Octane; motion blur for the live render and the frames.")
+  value path file "Animation Files" = Some(String("~/Documents/Octane Renders/frame.####.png"))
+  value start text "Start (s, empty: scene)" = Some(String(""))
+  value end text "End (s, empty: scene)" = Some(String(""))
+  value step count "Frame Step" = Some(Number(1))
+  value samples text "Samples per Frame (empty: render's)" = Some(String(""))
+  value shutter number "Shutter (frames, 0 = off)" = Some(Number(0.0))
+  value alignment choice "Shutter Alignment" = Some(Number(1))
+  button "Render Animation" -> octane_bridge.renderAnimation
+  button "Stop" -> octane_bridge.stopRender
+  button "Apply Motion Blur" -> octane_bridge.motionblur
+  listed as a panel: true
+panel octane_bridge.askLaunch "Octane isn't running" status Some("Octane Standalone isn't running. Open it now? The scene goes over once it is ready.")
+  button "Open Octane Standalone" -> octane_bridge.launch headless:true
+  button "Open Octane with its Window" -> octane_bridge.launch headless:false
+  button "Not now" -> octane_bridge.askLaunch answer:no
+  listed as a panel: true
+panel octane_bridge.batch "Octane Batch" status Some("Batch Octane: not running")
+  value selected choice "Job" = Some(Number(0))
+  value name text "Job Name (empty: the file's)" = Some(String(""))
+  value path file "Batch Files" = Some(String("~/Documents/Octane Renders/batch.####.png"))
+  value animation check "Animation (else the current frame)" = Some(Bool(false))
+  value samples text "Samples (empty: render's)" = Some(String(""))
+  button "Up" -> octane_bridge.batch action:up
+  button "Down" -> octane_bridge.batch action:down
+  button "Stop" -> octane_bridge.batch action:stop
+  button "Render Again" -> octane_bridge.batch action:again
+  button "Remove" -> octane_bridge.batch action:remove
+  button "Clear Finished" -> octane_bridge.batch action:clear
+  button "Add to Batch" -> octane_bridge.addToBatch
+  button "Pause" -> octane_bridge.batch action:pause
+  button "Resume" -> octane_bridge.batch action:resume
+  button "Start Batch Octane" -> octane_bridge.batch action:startOctane
+  button "Quit Batch Octane" -> octane_bridge.batch action:quitOctane
+  listed as a panel: true
+panel octane_bridge.comp "Octane Compositor" status Some("No comps yet: New Comp starts one.")
+  value comp count "Comp" = Some(Number(1))
+  value layer count "Layer" = Some(Number(1))
+  value kind choice "Kind" = Some(Number(0))
+  value renderPass choice "Pass" = Some(Number(0))
+  value blend choice "Blend" = Some(Number(0))
+  value opacity percent "Opacity" = Some(Number(100.0))
+  value amount number "Amount" = Some(Number(0.0))
+  value effect count "Effect" = Some(Number(1))
+  value pin text "Octane Pin" = Some(String(""))
+  value pinValue text "Pin Value" = Some(String(""))
+  value matte count "Track Matte Layer" = Some(Number(0))
+  value matteMode choice "Matte" = Some(Number(0))
+  value mask count "Mask" = Some(Number(1))
+  value source choice "Source" = Some(Number(0))
+  value maskMode choice "Mode" = Some(Number(0))
+  value invert check "Inverted" = Some(Bool(false))
+  value feather number "Feather (px)" = Some(Number(0.0))
+  value expand number "Expand (px)" = Some(Number(0.0))
+  value maskOpacity percent "Mask Opacity" = Some(Number(100.0))
+  value cryptoType choice "Cryptomatte" = Some(Number(0))
+  value mattes text "Picked Names" = Some(String(""))
+  value box text "Box (left top right bottom)" = Some(String("0.25 0.25 0.75 0.75"))
+  value value choice "Value" = Some(Number(0))
+  value start text "From Frame" = Some(String(""))
+  value end text "To Frame" = Some(String(""))
+  button "New Comp" -> octane_bridge.comp action:new
+  button "Show Comp" -> octane_bridge.comp action:show
+  button "Delete Comp" -> octane_bridge.comp action:delete
+  button "Add Layer" -> octane_bridge.compLayer action:add
+  button "Update Layer" -> octane_bridge.compLayer action:update
+  button "Remove Layer" -> octane_bridge.compLayer action:remove
+  button "Layer Up" -> octane_bridge.compLayer action:up
+  button "Layer Down" -> octane_bridge.compLayer action:down
+  button "Add Effect (Kind) to Layer" -> octane_bridge.compLayer action:effect
+  button "Remove Effect" -> octane_bridge.compLayer action:uneffect
+  button "Set Pin" -> octane_bridge.compLayer action:pin
+  button "Set Track Matte" -> octane_bridge.compLayer action:matte
+  button "Add Mask" -> octane_bridge.compMask action:add
+  button "Update Mask" -> octane_bridge.compMask action:update
+  button "Remove Mask" -> octane_bridge.compMask action:remove
+  button "Key Value Now" -> octane_bridge.compLayer action:key
+  button "Remove Value's Keys" -> octane_bridge.compLayer action:unkey
+  button "Set Layer Range" -> octane_bridge.compLayer action:range
+  button "Show Keys (Graph Editor)" -> octane_bridge.comp action:timeline
+  listed as a panel: true
+panel octane_bridge.compImage "Image Layer" status Some("An image for the shown comp, at its own size; move, scale and turn it in its right-click menu.")
+  value file file "Image" = Some(String(""))
+  button "Add Image Layer" -> octane_bridge.compImage
+  listed as a panel: true
+panel octane_bridge.environment "Octane Environment" status Some("Octane's defaults")
+  value importance check "Importance Sampling" = Some(Bool(true))
+  value castPhotons check "Cast Photons" = Some(Bool(true))
+  value mediumRadius number "Medium Radius" = Some(Number(1.0))
+  value skyModel choice "Sky Model" = Some(Number(1))
+  value turbidity number "Turbidity" = Some(Number(2.2))
+  value skyPower number "Power" = Some(Number(1.0))
+  value sunIntensity number "Sun Intensity" = Some(Number(1.0))
+  value sunSize number "Sun Size" = Some(Number(1.0))
+  value northOffset number "North Offset" = Some(Number(0.0))
+  button "Apply" -> octane_bridge.settings page:environment action:apply
+  button "Octane Defaults" -> octane_bridge.settings page:environment action:reset
+  listed as a panel: true
+panel octane_bridge.imager "Octane Camera Imager" status Some("Octane's defaults")
+  value exposure number "Exposure" = Some(Number(1.0))
+  value hotpixel number "Hotpixel Removal" = Some(Number(1.0))
+  value vignetting number "Vignetting" = Some(Number(0.0))
+  value saturation number "Saturation" = Some(Number(1.0))
+  value partialAlpha check "Disable Partial Alpha" = Some(Bool(false))
+  value dithering check "Dithering" = Some(Bool(false))
+  value minDisplay count "Min Display Samples" = Some(Number(1))
+  value aces check "ACES Tone Mapping" = Some(Bool(false))
+  value highlights number "Highlight Compression" = Some(Number(0.0))
+  value clipToWhite number "Clip to White" = Some(Number(0.0))
+  value neutral check "Neutral Response" = Some(Bool(false))
+  value gamma number "Gamma" = Some(Number(1.0))
+  value order choice "Response, Gamma, LUT Order" = Some(Number(0))
+  value maxTonemapInterval count "Max Tone Map Interval" = Some(Number(20))
+  value denoise check "Denoiser" = Some(Bool(false))
+  value denoiserType choice "Denoiser Type" = Some(Number(0))
+  value denoiserQuality choice "Quality (Open Image Denoise)" = Some(Number(1))
+  value denoiseVolume check "Denoise Volumes (Octane AI)" = Some(Bool(false))
+  value denoisePrefilter check "Prefilter (Open Image Denoise)" = Some(Bool(false))
+  value denoiseOnce check "Denoise on Completion" = Some(Bool(false))
+  value minDenoiser count "Min Denoiser Samples" = Some(Number(10))
+  value maxDenoiserInterval count "Max Denoiser Interval" = Some(Number(20))
+  value denoiserBlend number "Blend Original" = Some(Number(0.0))
+  value upsampler choice "Upsampler" = Some(Number(0))
+  value upsamplePercent choice "Source Size" = Some(Number(0))
+  value post check "Post Processing" = Some(Bool(false))
+  value cutoff number "Cutoff" = Some(Number(0.0))
+  value bloom number "Bloom Power" = Some(Number(1.0))
+  value glare number "Glare Power" = Some(Number(1.0))
+  value glareRays count "Glare Rays" = Some(Number(3))
+  value glareAngle number "Glare Angle" = Some(Number(15.0))
+  value glareBlur number "Glare Blur" = Some(Number(0.001))
+  value spectralIntensity number "Spectral Intensity" = Some(Number(0.0))
+  value spectralShift number "Spectral Shift" = Some(Number(2.0))
+  value scaleWithFilm check "Scale with Film" = Some(Bool(false))
+  value chromatic number "Chromatic Aberration" = Some(Number(0.0))
+  value lensFlare number "Lens Flare" = Some(Number(0.0))
+  value lensFlareExtent number "Lens Flare Extent" = Some(Number(1.0))
+  button "Apply" -> octane_bridge.settings page:imager action:apply
+  button "Octane Defaults" -> octane_bridge.settings page:imager action:reset
+  listed as a panel: true
+panel octane_bridge.kernel "Octane Kernel" status Some("Octane's defaults")
+  value kernelType choice "Kernel" = Some(Number(0))
+  value clayMode choice "Clay Mode" = Some(Number(0))
+  value maxSamples count "Max Samples" = Some(Number(2048))
+  value diffuseDepth count "Diffuse Depth" = Some(Number(8))
+  value glossyDepth count "Specular Depth" = Some(Number(24))
+  value scatterDepth count "Scatter Depth" = Some(Number(8))
+  value giClamp number "GI Clamp" = Some(Number(1000000.0))
+  value rayEpsilon number "Ray Epsilon" = Some(Number(0.0001))
+  value filterSize number "Filter Size" = Some(Number(1.2))
+  value aoDistance number "AO Distance (Direct Lighting)" = Some(Number(3.0))
+  value alphaShadows check "Alpha Shadows" = Some(Bool(true))
+  value alphaChannel check "Alpha Channel" = Some(Bool(false))
+  value keepEnvironment check "Keep Environment" = Some(Bool(false))
+  value adaptive check "Adaptive Sampling" = Some(Bool(false))
+  value noiseThreshold number "Noise Threshold" = Some(Number(0.02))
+  value minAdaptive count "Min Adaptive Samples" = Some(Number(512))
+  value adaptiveGroup choice "Pixel Grouping" = Some(Number(1))
+  value adaptiveExposure number "Expected Exposure" = Some(Number(0.0))
+  value pathTermPower number "Path Termination Power" = Some(Number(0.3))
+  value coherentRatio number "Coherent Ratio" = Some(Number(0.0))
+  value staticNoise check "Static Noise" = Some(Bool(false))
+  value causticBlur number "Caustic Blur" = Some(Number(0.01))
+  value irradiance check "Irradiance Mode" = Some(Bool(false))
+  value nestedDielectrics check "Nested Dielectrics" = Some(Bool(true))
+  value maxOverlapping count "Max Overlapping Volumes" = Some(Number(4))
+  value whiteLight choice "White Light Spectrum" = Some(Number(1))
+  value giMode choice "GI Mode" = Some(Number(1))
+  value specularDepthDl count "Specular Depth" = Some(Number(5))
+  value explorationStrength number "Exploration Strength" = Some(Number(0.7))
+  value directImportance number "Direct Light Importance" = Some(Number(0.1))
+  value maxRejects count "Max Rejects" = Some(Number(500))
+  value parallelism count "Parallelism" = Some(Number(4))
+  value workChunk count "Work Chunk Size" = Some(Number(16))
+  value photonDepth count "Photon Depth" = Some(Number(8))
+  value gatherRadius number "Gather Radius" = Some(Number(0.01))
+  value photonCount number "Photon Count Multiplier" = Some(Number(4.0))
+  value gatherSamples count "Photon Gather Samples" = Some(Number(4))
+  value photonExploration number "Exploration Strength" = Some(Number(0.8))
+  value accurateColor check "Accurate Colors" = Some(Bool(false))
+  value infoType choice "Info Channel" = Some(Number(7))
+  value samplingMode choice "Sampling Mode" = Some(Number(0))
+  value zDepthMax number "Max Z-Depth" = Some(Number(5.0))
+  value uvMax number "UV Max" = Some(Number(1.0))
+  value maxSpeed number "Max Speed" = Some(Number(1.0))
+  value aoAlphaShadows check "AO Alpha Shadows" = Some(Bool(false))
+  value opacityThreshold number "Opacity Threshold" = Some(Number(1.0))
+  value uvSet count "UV Set" = Some(Number(1))
+  value bump check "Bump and Normal Mapping" = Some(Bool(false))
+  value backfaces check "Wireframe Backface Highlighting" = Some(Bool(false))
+  value aiLightUpdate check "AI Light Update" = Some(Bool(true))
+  value lightIdAction choice "Light ID Mask Action" = Some(Number(1))
+  value lightIds text "Light IDs" = Some(String(""))
+  value lightLinkInvert text "Light Linking Invert" = Some(String(""))
+  value lightSampler choice "Light Sampler" = Some(Number(0))
+  value lightRays count "Direct Light Rays" = Some(Number(1))
+  value neuralCache check "Neural Radiance Cache" = Some(Bool(false))
+  value nrcTraining check "NRC Online Training" = Some(Bool(true))
+  value nrcSamples count "NRC Samples" = Some(Number(24))
+  value lodBias number "LOD Bias" = Some(Number(0.0))
+  value deepEnable check "Deep Image" = Some(Bool(false))
+  value deepPasses check "Deep Render Passes" = Some(Bool(false))
+  value depthSamples count "Max Depth Samples" = Some(Number(8))
+  value depthTolerance number "Depth Tolerance" = Some(Number(0.05))
+  value parallelSamples count "Parallel Samples" = Some(Number(32))
+  value tileSamples count "Max Tile Samples" = Some(Number(32))
+  value minimizeTraffic check "Minimize Net Traffic" = Some(Bool(true))
+  value maxSubd count "Max Subdivision Level" = Some(Number(10))
+  value toonAmbient number "Toon Shadow Ambient" = Some(Number(0.5))
+  button "Apply" -> octane_bridge.settings page:kernel action:apply
+  button "Octane Defaults" -> octane_bridge.settings page:kernel action:reset
+  listed as a panel: true
+panel octane_bridge.light "Octane Light" status Some("Select a light to see its Octane settings.")
+  value analyticLight check "Analytic Light (off: Octane Quad / Sphere Light)" = Some(Bool(true))
+  value toonLight check "Toon Light (point, directional)" = Some(Bool(false))
+  value cameraVisible check "Visible to Camera" = Some(Bool(false))
+  value shadowVisible check "Visible in Shadows" = Some(Bool(false))
+  value generalVisibility number "General Visibility" = Some(Number(1.0))
+  value visibleOnSpecular check "Visible on Specular" = Some(Bool(true))
+  value visibleOnScattering check "Visible on Scattering Volumes" = Some(Bool(true))
+  value transparentEmission check "Transparent Emission" = Some(Bool(true))
+  value useInPostVolume check "Use in Post Volume" = Some(Bool(true))
+  value surfaceBrightness check "Surface Brightness" = Some(Bool(false))
+  value castShadows check "Cast Shadows" = Some(Bool(true))
+  value doubleSided check "Double Sided" = Some(Bool(false))
+  value keepInstancePower check "Keep Instance Power" = Some(Bool(false))
+  value lightPassId count "Light Pass ID" = Some(Number(1))
+  value samplingRate number "Sampling Rate" = Some(Number(1.0))
+  value spreadAngle number "Spread Angle" = Some(Number(90.0))
+  value spreadHardness number "Spread Hardness" = Some(Number(0.0))
+  value normalize check "Normalize Power" = Some(Bool(true))
+  value falloffRadius number "Falloff Radius" = Some(Number(0.0))
+  value throwDistance number "Throw Distance" = Some(Number(1.0))
+  value barnDoors check "Barn Doors" = Some(Bool(false))
+  value barnDoorsSize number "Barn Doors Size" = Some(Number(1.0))
+  button "Apply" -> octane_bridge.light action:apply
+  button "Operandi's Values" -> octane_bridge.light action:reset
+  listed as a panel: true
+panel octane_bridge.linking "Octane Light Linking" status Some("Select objects to see which lights light them.")
+  value sun check "Sunlight" = Some(Bool(true))
+  value environment check "Environment" = Some(Bool(true))
+  value pass1 check "Light Pass 1" = Some(Bool(true))
+  value pass2 check "Light Pass 2" = Some(Bool(true))
+  value pass3 check "Light Pass 3" = Some(Bool(true))
+  value pass4 check "Light Pass 4" = Some(Bool(true))
+  value pass5 check "Light Pass 5" = Some(Bool(true))
+  value pass6 check "Light Pass 6" = Some(Bool(true))
+  value pass7 check "Light Pass 7" = Some(Bool(true))
+  value pass8 check "Light Pass 8" = Some(Bool(true))
+  value pass9 check "Light Pass 9" = Some(Bool(true))
+  value pass10 check "Light Pass 10" = Some(Bool(true))
+  value pass11 check "Light Pass 11" = Some(Bool(true))
+  value pass12 check "Light Pass 12" = Some(Bool(true))
+  value pass13 check "Light Pass 13" = Some(Bool(true))
+  value pass14 check "Light Pass 14" = Some(Bool(true))
+  value pass15 check "Light Pass 15" = Some(Bool(true))
+  value pass16 check "Light Pass 16" = Some(Bool(true))
+  value pass17 check "Light Pass 17" = Some(Bool(true))
+  value pass18 check "Light Pass 18" = Some(Bool(true))
+  value pass19 check "Light Pass 19" = Some(Bool(true))
+  value pass20 check "Light Pass 20" = Some(Bool(true))
+  button "Apply to Selected" -> octane_bridge.lightLink action:apply
+  button "Every Light" -> octane_bridge.lightLink action:reset
+  listed as a panel: true
+panel octane_bridge.live "Octane Live Bridge" status Some("Live link off")
+  value follow check "Camera Follows 3D View" = Some(Bool(false))
+  value octaneApp file "Octane Program" = Some(String(""))
+  value imagePath file "Image File" = Some(String("~/Documents/Octane Renders/still.png"))
+  value renderPath file "Animation Files" = Some(String("~/Documents/Octane Renders/frame.####.png"))
+  value ocioConfig file "OCIO Config" = Some(String(""))
+  value ocioView choice "OCIO View" = Some(Number(0))
+  value ocioLook choice "OCIO Look" = Some(Number(0))
+  value lut file "LUT File" = Some(String(""))
+  button "Start Octane" -> octane_bridge.launch
+  button "Status" -> octane_bridge.status
+  button "Self Test" -> octane_bridge.selftest
+  button "Live On" -> octane_bridge.live on:true
+  button "Live Off" -> octane_bridge.live on:false
+  button "Sync" -> octane_bridge.sync
+  button "Pause" -> octane_bridge.render action:pause
+  button "Resume" -> octane_bridge.render action:resume
+  button "Restart" -> octane_bridge.render action:restart
+  button "Save Image" -> octane_bridge.saveImage when:done
+  button "Render Animation" -> octane_bridge.renderAnimation
+  button "Stop" -> octane_bridge.stopRender
+  button "Apply Colour" -> octane_bridge.color
+  listed as a panel: true
+panel octane_bridge.passes "Octane Render Passes" status Some("Octane's defaults")
+  value shown choice "Show Pass" = Some(Number(0))
+  value passDiffuse check "Diffuse" = Some(Bool(false))
+  value passDiffuseDirect check "Diffuse Direct" = Some(Bool(false))
+  value passDiffuseIndirect check "Diffuse Indirect" = Some(Bool(false))
+  value passDiffuseFilter check "Diffuse Filter" = Some(Bool(false))
+  value passReflection check "Reflection" = Some(Bool(false))
+  value passReflectionDirect check "Reflection Direct" = Some(Bool(false))
+  value passReflectionIndirect check "Reflection Indirect" = Some(Bool(false))
+  value passReflectionFilter check "Reflection Filter" = Some(Bool(false))
+  value passRefraction check "Refraction" = Some(Bool(false))
+  value passRefractionFilter check "Refraction Filter" = Some(Bool(false))
+  value passTransmission check "Transmission" = Some(Bool(false))
+  value passTransmissionFilter check "Transmission Filter" = Some(Bool(false))
+  value passEmitters check "Emission" = Some(Bool(false))
+  value passEnvironment check "Environment" = Some(Bool(false))
+  value passSSS check "Subsurface Scattering" = Some(Bool(false))
+  value passVolume check "Volume" = Some(Bool(false))
+  value passVolumeEmission check "Volume Emission" = Some(Bool(false))
+  value passVolumeMask check "Volume Mask" = Some(Bool(false))
+  value passShadow check "Shadow" = Some(Bool(false))
+  value passIrradiance check "Irradiance" = Some(Bool(false))
+  value passLightDirection check "Light Direction" = Some(Bool(false))
+  value passNoise check "Noise" = Some(Bool(false))
+  value passPostProcessing check "Post Processing" = Some(Bool(false))
+  value passSunLight check "Sunlight" = Some(Bool(false))
+  value passAmbientLight check "Environment Light" = Some(Bool(false))
+  value passLight1 check "Light Pass 1" = Some(Bool(false))
+  value passLight2 check "Light Pass 2" = Some(Bool(false))
+  value passLight3 check "Light Pass 3" = Some(Bool(false))
+  value passLight4 check "Light Pass 4" = Some(Bool(false))
+  value passLight5 check "Light Pass 5" = Some(Bool(false))
+  value passLight6 check "Light Pass 6" = Some(Bool(false))
+  value passLight7 check "Light Pass 7" = Some(Bool(false))
+  value passLight8 check "Light Pass 8" = Some(Bool(false))
+  value passZDepth check "Z-Depth" = Some(Bool(false))
+  value passGeometricNormal check "Geometric Normal" = Some(Bool(false))
+  value passShadingNormal check "Shading Normal" = Some(Bool(false))
+  value passVertexNormal check "Smooth Normal" = Some(Bool(false))
+  value passTangentNormal check "Tangent Normal" = Some(Bool(false))
+  value passPosition check "Position" = Some(Bool(false))
+  value passUvCoordinates check "UV Coordinates" = Some(Bool(false))
+  value passMotionVector check "Motion Vector" = Some(Bool(false))
+  value passMaterialId check "Material ID" = Some(Bool(false))
+  value passObjectId check "Object ID" = Some(Bool(false))
+  value passLightPassId check "Light Pass ID" = Some(Bool(false))
+  value passRenderLayerId check "Render Layer ID" = Some(Bool(false))
+  value passRenderLayerMask check "Render Layer Mask" = Some(Bool(false))
+  value passWireframe check "Wireframe" = Some(Bool(false))
+  value passAmbientOcclusion check "Ambient Occlusion" = Some(Bool(false))
+  value passOpacity check "Opacity" = Some(Bool(false))
+  value passRoughness check "Roughness" = Some(Bool(false))
+  value passIor check "IOR" = Some(Bool(false))
+  value passMetalness check "Metalness" = Some(Bool(false))
+  value passBakingGroupId check "Baking Group ID" = Some(Bool(false))
+  value passObjectLayerColor check "Object Layer Color" = Some(Bool(false))
+  value passCryptomatteMaterialNodeName check "Material Node Name" = Some(Bool(false))
+  value passCryptomatteObjectNodeName check "Object Node Name" = Some(Bool(false))
+  value passCryptomatteInstance check "Instance" = Some(Bool(false))
+  value passLayerShadows check "Layer Shadows" = Some(Bool(false))
+  value passLayerBlackShadows check "Layer Black Shadows" = Some(Bool(false))
+  value passLayerReflections check "Layer Reflections" = Some(Bool(false))
+  value layerOn check "Render Layer" = Some(Bool(false))
+  value layerId count "Active Layer ID" = Some(Number(1))
+  value layerInvert check "Invert" = Some(Bool(false))
+  value layerMode choice "Mode" = Some(Number(0))
+  value cryptoBins count "Cryptomatte Bins" = Some(Number(6))
+  value infoMaxSamples count "Info Pass Max Samples" = Some(Number(128))
+  button "Apply" -> octane_bridge.settings page:passes action:apply
+  button "Octane Defaults" -> octane_bridge.settings page:passes action:reset
+  listed as a panel: true
+view octane_bridge.compositor "Octane Compositor" 0 buttons 0 choices
+view octane_bridge.render "Octane Render" 23 buttons 2 choices
+item kind "Octane Compositor" defaults {}
+material "Octane Universal" defaults {"brdf":0,"bumpHeight":0.01,"coating":0.0,"coatingIor":1.5,"coatingRoughness":0.0632,"color":[0.7,0.7,0.7],"diffuseBrdf":0,"dispersionMode":0,"dispersion_coefficient_B":0.0,"edgeTint":0.0,"fake_shadows":false,"filmIor":1.45,"filmwidth":0.0,"hasCaustics":false,"ior":1.5,"metallic":0.0,"metallicMode":0,"opacity":1.0,"roughness":0.0632,"sheen":0.0,"sheenBrdf":0,"sheenRoughness":0.2,"smooth":true,"specular":1.0,"transmission":0.0,"transmissionType":0}
+material "Octane Diffuse" defaults {"bumpHeight":0.01,"color":[0.7,0.7,0.7],"diffuseBrdf":0,"opacity":1.0,"roughness":0.0,"shadowCatcher":false,"smooth":true}
+material "Octane Glossy" defaults {"brdf":0,"bumpHeight":0.01,"color":[0.7,0.7,0.7],"diffuseBrdf":0,"filmIor":1.45,"filmwidth":0.0,"hasCaustics":false,"ior":1.3,"opacity":1.0,"roughness":0.0632,"sheen":0.0,"sheenBrdf":0,"sheenRoughness":0.2,"smooth":true,"specular":1.0}
+material "Octane Specular" defaults {"brdf":0,"bumpHeight":0.01,"color":[1.0,1.0,1.0],"dispersionMode":0,"dispersion_coefficient_B":0.0,"fake_shadows":false,"filmIor":1.45,"filmwidth":0.0,"hasCaustics":true,"ior":1.5,"opacity":1.0,"reflection":1.0,"refractionAlpha":false,"roughness":0.0,"smooth":true,"thinWall":false}
+material "Octane Metallic" defaults {"brdf":0,"bumpHeight":0.01,"color":[0.7,0.7,0.7],"edgeTint":0.0,"filmIor":1.45,"filmwidth":0.0,"hasCaustics":false,"ior":1.1,"metallicMode":0,"opacity":1.0,"roughness":0.0632,"sheen":0.0,"sheenBrdf":0,"sheenRoughness":0.2,"smooth":true}
+material "Octane Toon" defaults {"bumpHeight":0.01,"color":[0.7,0.7,0.7],"opacity":1.0,"roughness":0.0,"smooth":true,"specular":0.0,"toonLightMode":0,"width":0.3}
+material "Octane Node Tree" defaults {"tree":""}
+material "Octane Image Texture" defaults {"filename":"","gamma":2.2}
+material "Octane RGB Color" defaults {"value":[0.7,0.7,0.7]}
+material "Octane Float" defaults {"value":0.5}
+material "Octane Mix Texture" defaults {"amount":0.5,"texture1":[0.0,0.0,0.0],"texture2":[1.0,1.0,1.0]}
+material "Octane Multiply Texture" defaults {"texture1":[1.0,1.0,1.0],"texture2":[1.0,1.0,1.0]}
+material "Octane Invert Texture" defaults {"texture":[0.0,0.0,0.0]}
+run octane_bridge.live
+  said "Octane Live Bridge Live…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.sync
+  said "Octane Live Bridge Sync…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.render
+  said "Octane Live Bridge Render…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.export
+  said "Octane Live Bridge Export ORBX…" refused false
+  error Kit octane_bridge (Octane Live Bridge Export ORBX): TypeError: export() missing 1 required positional argument: 'path'
+  finished true undo steps [] items 1
+run octane_bridge.realtime
+  said "Octane Live Bridge Real-time…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.animation
+  said "Octane Live Bridge Animation Live…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.motionblur
+  said "Octane Live Bridge Motion Blur…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.camera
+  said "Octane Live Bridge Camera…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.showPass
+  said "Octane Live Bridge Show Pass…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.scale
+  said "Octane Live Bridge Preview Size…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.clay
+  said "Octane Live Bridge Clay Mode…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.pick
+  said "Octane Live Bridge Pick in Render…" refused false
+  error Kit octane_bridge (Octane Live Bridge Pick in Render): operandi.CommandError: x and y: where to pick, 0..1 from the top left
+  finished true undo steps [] items 1
+run octane_bridge.color
+  said "Octane Live Bridge Colour Management…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.askLaunch
+  said "Octane Live Bridge Offer to Open Octane…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.moves
+  said "Octane Live Bridge Send Moves at Once…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.addToBatch
+  said "Octane Live Bridge Add to Batch…" refused false
+  error Kit octane_bridge (Octane Live Bridge Add to Batch): operandi.CommandError: Octane isn't running: it packs the scene for the batch
+  finished true undo steps [] items 1
+run octane_bridge.batch
+  said "Octane Live Bridge Render Batch…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.renderAnimation
+  said "Octane Live Bridge Render Animation…" refused false
+  error Kit octane_bridge (Octane Live Bridge Render Animation): operandi.CommandError: Octane isn't running: open it, then render again
+  finished true undo steps [] items 1
+run octane_bridge.stopRender
+  said "Octane Live Bridge Stop Render…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.launch
+  said "Octane Live Bridge Start Octane…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.quitOctane
+  said "Octane Live Bridge Quit Octane…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.region
+  said "Octane Live Bridge Render Region…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.drawMask
+  said "Octane Live Bridge Draw Mask…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.status
+  said "Octane Live Bridge Status…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.kernel
+  said "Octane Live Bridge Kernel…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.saveImage
+  said "Octane Live Bridge Save Image…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.convertScene
+  said "Octane Live Bridge Convert Octane Plug-in Scene…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.nodeCatalog
+  said "Octane Live Bridge Read Node Types…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.selftest
+  said "Octane Live Bridge Self Test…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.comp
+  said "Octane Live Bridge Comp…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+run octane_bridge.panel
+  said "Octane Live Bridge Octane Panel…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.light
+  said "Octane Live Bridge Octane Light…" refused false
+  error Kit octane_bridge (Octane Live Bridge Octane Light): operandi.CommandError: Select a light first (the live link must have seen it)
+  finished true undo steps [] items 1
+run octane_bridge.lightLink
+  said "Octane Live Bridge Octane Light Linking…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.compLayer
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+run octane_bridge.compStack
+  said "Octane Live Bridge Comp Stack…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Stack): operandi.CommandError: choose a layer first (click its name)
+  finished true undo steps [] items 1
+run octane_bridge.compImage
+  said "Octane Live Bridge Comp Image Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Image Layer): operandi.CommandError: No image file given
+  finished true undo steps [] items 1
+run octane_bridge.compMask
+  said "Octane Live Bridge Comp Mask…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Mask): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+run octane_bridge.settings
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.launch
+  said "Octane Live Bridge Start Octane…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.launch headless:false
+  said "Octane Live Bridge Start Octane…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.quitOctane
+  said "Octane Live Bridge Quit Octane…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.addToBatch
+  said "Octane Live Bridge Add to Batch…" refused false
+  error Kit octane_bridge (Octane Live Bridge Add to Batch): operandi.CommandError: Octane isn't running: it packs the scene for the batch
+  finished true undo steps [] items 1
+run octane_bridge.batch action:open
+  said "Octane Live Bridge Render Batch…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.live on:true
+  said "Octane Live Bridge Live…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.live on:false
+  said "Octane Live Bridge Live…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.sync
+  said "Octane Live Bridge Sync…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.render action:restart
+  said "Octane Live Bridge Render…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.camera source:view
+  said "Octane Live Bridge Camera…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.camera source:render
+  said "Octane Live Bridge Camera…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.animation on:true
+  said "Octane Live Bridge Animation Live…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.animation on:false
+  said "Octane Live Bridge Animation Live…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.motionblur shutter:0.5 alignment:center
+  said "Octane Live Bridge Motion Blur…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.motionblur shutter:0
+  said "Octane Live Bridge Motion Blur…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.stopRender
+  said "Octane Live Bridge Stop Render…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.status
+  said "Octane Live Bridge Status…" refused false
+  finished true undo steps [] items 1
+run operandi.panel.kind kind:{Kit View octane_bridge.render}
+  said "The panel shows Octane Render" refused false
+  finished true undo steps [] items 1
+run octane_bridge.panel name:live
+  said "Octane Live Bridge Octane Panel…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.panel name:comp
+  said "Octane Live Bridge Octane Panel…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.light action:open
+  said "Octane Live Bridge Octane Light…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.lightLink action:open
+  said "Octane Live Bridge Octane Light Linking…" refused false
+  finished true undo steps [] items 1
+run octane_bridge.convertScene apply:true
+  said "Octane Live Bridge Convert Octane Plug-in Scene…" refused false
+  finished true undo steps [] items 1
+run operandi.shader.create octane_bridge.universal
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.diffuse
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.glossy
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.specular
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.metallic
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.toon
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.nodes
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.imageTexture
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.rgbColor
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.floatValue
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.mixTexture
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.multiplyTexture
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+run operandi.shader.create octane_bridge.invertTexture
+  said "Ready" refused false
+  finished true undo steps ["Add Kit Material"] items 1
+press octane_bridge.animation "Render Animation"
+  said "Octane Live Bridge Render Animation…" refused false
+  error Kit octane_bridge (Octane Live Bridge Render Animation): operandi.CommandError: Octane isn't running: open it, then render again
+  finished true undo steps [] items 1
+press octane_bridge.animation "Stop"
+  said "Octane Live Bridge Stop Render…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.animation "Apply Motion Blur"
+  said "Octane Live Bridge Motion Blur…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.askLaunch "Open Octane Standalone"
+  said "Octane Live Bridge Start Octane…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.askLaunch "Open Octane with its Window"
+  said "Octane Live Bridge Start Octane…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.askLaunch "Not now"
+  said "Octane Live Bridge Offer to Open Octane…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.batch "Up"
+  said "Octane Live Bridge Render Batch…" refused false
+  error Kit octane_bridge (Octane Live Bridge Render Batch): operandi.CommandError: The batch is empty
+  finished true undo steps [] items 1
+press octane_bridge.batch "Down"
+  said "Octane Live Bridge Render Batch…" refused false
+  error Kit octane_bridge (Octane Live Bridge Render Batch): operandi.CommandError: The batch is empty
+  finished true undo steps [] items 1
+press octane_bridge.batch "Stop"
+  said "Octane Live Bridge Render Batch…" refused false
+  error Kit octane_bridge (Octane Live Bridge Render Batch): operandi.CommandError: The batch is empty
+  finished true undo steps [] items 1
+press octane_bridge.batch "Render Again"
+  said "Octane Live Bridge Render Batch…" refused false
+  error Kit octane_bridge (Octane Live Bridge Render Batch): operandi.CommandError: The batch is empty
+  finished true undo steps [] items 1
+press octane_bridge.batch "Remove"
+  said "Octane Live Bridge Render Batch…" refused false
+  error Kit octane_bridge (Octane Live Bridge Render Batch): operandi.CommandError: The batch is empty
+  finished true undo steps [] items 1
+press octane_bridge.batch "Clear Finished"
+  said "Octane Live Bridge Render Batch…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.batch "Add to Batch"
+  said "Octane Live Bridge Add to Batch…" refused false
+  error Kit octane_bridge (Octane Live Bridge Add to Batch): operandi.CommandError: Octane isn't running: it packs the scene for the batch
+  finished true undo steps [] items 1
+press octane_bridge.batch "Pause"
+  said "Octane Live Bridge Render Batch…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.batch "Resume"
+  said "Octane Live Bridge Render Batch…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.batch "Start Batch Octane"
+  said "Octane Live Bridge Render Batch…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.batch "Quit Batch Octane"
+  said "Octane Live Bridge Render Batch…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.comp "New Comp"
+  said "Octane Live Bridge Comp…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.comp "Show Comp"
+  said "Octane Live Bridge Comp…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.comp "Delete Comp"
+  said "Octane Live Bridge Comp…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.comp "Add Layer"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Update Layer"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Remove Layer"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Layer Up"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Layer Down"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Add Effect (Kind) to Layer"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Remove Effect"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Set Pin"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Set Track Matte"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Add Mask"
+  said "Octane Live Bridge Comp Mask…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Mask): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Update Mask"
+  said "Octane Live Bridge Comp Mask…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Mask): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Remove Mask"
+  said "Octane Live Bridge Comp Mask…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Mask): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Key Value Now"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Remove Value's Keys"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Set Layer Range"
+  said "Octane Live Bridge Comp Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Layer): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.comp "Show Keys (Graph Editor)"
+  said "Octane Live Bridge Comp…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp): operandi.CommandError: No comps yet: comp action:new starts one
+  finished true undo steps [] items 1
+press octane_bridge.compImage "Add Image Layer"
+  said "Octane Live Bridge Comp Image Layer…" refused false
+  error Kit octane_bridge (Octane Live Bridge Comp Image Layer): operandi.CommandError: No image file given
+  finished true undo steps [] items 1
+press octane_bridge.environment "Apply"
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.environment "Octane Defaults"
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.imager "Apply"
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.imager "Octane Defaults"
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.kernel "Apply"
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.kernel "Octane Defaults"
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.light "Apply"
+  said "Octane Live Bridge Octane Light…" refused false
+  error Kit octane_bridge (Octane Live Bridge Octane Light): operandi.CommandError: Select a light first (the live link must have seen it)
+  finished true undo steps [] items 1
+press octane_bridge.light "Operandi's Values"
+  said "Octane Live Bridge Octane Light…" refused false
+  error Kit octane_bridge (Octane Live Bridge Octane Light): operandi.CommandError: Select a light first (the live link must have seen it)
+  finished true undo steps [] items 1
+press octane_bridge.linking "Apply to Selected"
+  said "Octane Live Bridge Octane Light Linking…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.linking "Every Light"
+  said "Octane Live Bridge Octane Light Linking…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Start Octane"
+  said "Octane Live Bridge Start Octane…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Status"
+  said "Octane Live Bridge Status…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Self Test"
+  said "Octane Live Bridge Self Test…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Live On"
+  said "Octane Live Bridge Live…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Live Off"
+  said "Octane Live Bridge Live…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Sync"
+  said "Octane Live Bridge Sync…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Pause"
+  said "Octane Live Bridge Render…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Resume"
+  said "Octane Live Bridge Render…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Restart"
+  said "Octane Live Bridge Render…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Save Image"
+  said "Octane Live Bridge Save Image…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Render Animation"
+  said "Octane Live Bridge Render Animation…" refused false
+  error Kit octane_bridge (Octane Live Bridge Render Animation): operandi.CommandError: Octane isn't running: open it, then render again
+  finished true undo steps [] items 1
+press octane_bridge.live "Stop"
+  said "Octane Live Bridge Stop Render…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.live "Apply Colour"
+  said "Octane Live Bridge Colour Management…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.passes "Apply"
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+press octane_bridge.passes "Octane Defaults"
+  said "Octane Live Bridge Octane Settings…" refused false
+  finished true undo steps [] items 1
+after use:
+python command live "Live" ["on"]
+python command sync "Sync" []
+python command render "Render" ["action"]
+python command export "Export ORBX" ["path", "optimize", "animation"]
+python command realtime "Real-time" ["on"]
+python command animation "Animation Live" ["on"]
+python command motionblur "Motion Blur" ["shutter", "alignment"]
+python command camera "Camera" ["source"]
+python command showPass "Show Pass" ["name", "value"]
+python command scale "Preview Size" ["value"]
+python command clay "Clay Mode" ["value"]
+python command pick "Pick in Render" ["mode", "x", "y", "with"]
+python command color "Colour Management" ["view", "look", "lut", "strength", "config"]
+python command askLaunch "Offer to Open Octane" ["answer"]
+python command moves "Send Moves at Once" ["on"]
+python command addToBatch "Add to Batch" ["name", "path", "animation", "start", "end", "step", "samples"]
+python command batch "Render Batch" ["action", "job"]
+python command renderAnimation "Render Animation" ["path", "start", "end", "step", "samples", "passes"]
+python command stopRender "Stop Render" []
+python command launch "Start Octane" ["headless"]
+python command quitOctane "Quit Octane" []
+python command region "Render Region" ["x0", "y0", "x1", "y1"]
+python command drawMask "Draw Mask" ["on"]
+python command status "Status" []
+python command kernel "Kernel" ["type", "samples", "value"]
+python command saveImage "Save Image" ["path", "when", "fmt"]
+python command convertScene "Convert Octane Plug-in Scene" ["apply"]
+python command nodeCatalog "Read Node Types" []
+python command selftest "Self Test" []
+python command comp "Comp" ["action", "name", "comp", "path", "start", "end", "step"]
+python command panel "Octane Panel" ["name"]
+python command light "Octane Light" ["action", "analyticLight", "toonLight", "cameraVisible", "shadowVisible", "generalVisibility", "visibleOnSpecular", "visibleOnScattering", "transparentEmission", "useInPostVolume", "surfaceBrightness", "castShadows", "doubleSided", "keepInstancePower", "lightPassId", "samplingRate", "spreadAngle", "spreadHardness", "normalize", "falloffRadius", "throwDistance", "barnDoors", "barnDoorsSize"]
+python command lightLink "Octane Light Linking" ["action", "sun", "environment", "pass1", "pass2", "pass3", "pass4", "pass5", "pass6", "pass7", "pass8", "pass9", "pass10", "pass11", "pass12", "pass13", "pass14", "pass15", "pass16", "pass17", "pass18", "pass19", "pass20"]
+python command compLayer "Comp Layer" ["action", "comp", "layer", "kind", "renderPass", "blend", "opacity", "amount", "on", "value", "start", "end", "pin", "file", "effect", "matte", "matteMode", "pinValue"]
+python command compStack "Comp Stack" ["action", "id", "key", "value", "to", "place", "start", "end", "from"]
+python command compImage "Comp Image Layer" ["file"]
+python command compMask "Comp Mask" ["action", "comp", "layer", "mask", "source", "maskMode", "invert", "feather", "expand", "maskOpacity", "cryptoType", "mattes", "box", "maskOn", "pickName", "how"]
+python command settings "Octane Settings" ["page", "action", "maxSamples", "diffuseDepth", "glossyDepth", "scatterDepth", "giClamp", "rayEpsilon", "filterSize", "aoDistance", "alphaShadows", "alphaChannel", "keepEnvironment", "adaptive", "noiseThreshold", "minAdaptive", "adaptiveGroup", "adaptiveExposure", "pathTermPower", "coherentRatio", "staticNoise", "causticBlur", "irradiance", "nestedDielectrics", "maxOverlapping", "whiteLight", "giMode", "specularDepthDl", "explorationStrength", "directImportance", "maxRejects", "parallelism", "photonDepth", "gatherRadius", "photonCount", "gatherSamples", "photonExploration", "infoType", "samplingMode", "zDepthMax", "uvMax", "maxSpeed", "aiLightUpdate", "lightIdAction", "lightSampler", "lightRays", "neuralCache", "lodBias", "deepEnable", "deepPasses", "depthSamples", "depthTolerance", "parallelSamples", "tileSamples", "minimizeTraffic", "maxSubd", "workChunk", "accurateColor", "aoAlphaShadows", "opacityThreshold", "uvSet", "bump", "backfaces", "lightIds", "lightLinkInvert", "nrcTraining", "nrcSamples", "toonAmbient", "exposure", "hotpixel", "vignetting", "saturation", "partialAlpha", "dithering", "minDisplay", "aces", "highlights", "clipToWhite", "neutral", "gamma", "order", "maxTonemapInterval", "denoise", "denoiserType", "denoiserQuality", "denoiseVolume", "denoisePrefilter", "denoiseOnce", "minDenoiser", "maxDenoiserInterval", "denoiserBlend", "upsampler", "upsamplePercent", "post", "cutoff", "bloom", "glare", "glareRays", "glareAngle", "glareBlur", "spectralIntensity", "spectralShift", "scaleWithFilm", "chromatic", "lensFlare", "lensFlareExtent", "layerOn", "layerId", "layerInvert", "layerMode", "cryptoBins", "infoMaxSamples", "passDiffuse", "passDiffuseDirect", "passDiffuseIndirect", "passDiffuseFilter", "passReflection", "passReflectionDirect", "passReflectionIndirect", "passReflectionFilter", "passRefraction", "passRefractionFilter", "passTransmission", "passTransmissionFilter", "passEmitters", "passEnvironment", "passSSS", "passVolume", "passVolumeEmission", "passVolumeMask", "passShadow", "passIrradiance", "passLightDirection", "passNoise", "passPostProcessing", "passSunLight", "passAmbientLight", "passLight1", "passLight2", "passLight3", "passLight4", "passLight5", "passLight6", "passLight7", "passLight8", "passZDepth", "passGeometricNormal", "passShadingNormal", "passVertexNormal", "passTangentNormal", "passPosition", "passUvCoordinates", "passMotionVector", "passMaterialId", "passObjectId", "passLightPassId", "passRenderLayerId", "passRenderLayerMask", "passWireframe", "passAmbientOcclusion", "passOpacity", "passRoughness", "passIor", "passMetalness", "passBakingGroupId", "passObjectLayerColor", "passCryptomatteMaterialNodeName", "passCryptomatteObjectNodeName", "passCryptomatteInstance", "passLayerShadows", "passLayerBlackShadows", "passLayerReflections", "importance", "castPhotons", "mediumRadius", "skyModel", "turbidity", "skyPower", "sunIntensity", "sunSize", "northOffset"]
+menu Octane/Start Octane -> octane_bridge.launch
+menu Octane/Start Octane With Window -> octane_bridge.launch headless:false
+menu Octane/Quit Octane (Without Window) -> octane_bridge.quitOctane
+menu Octane/Add to Batch -> octane_bridge.addToBatch
+menu Octane/Render Batch… -> octane_bridge.batch action:open
+menu Octane/Live Link On -> octane_bridge.live on:true
+menu Octane/Live Link Off -> octane_bridge.live on:false
+menu Octane/Sync Now -> octane_bridge.sync
+menu Octane/Restart Render -> octane_bridge.render action:restart
+menu Octane/Camera: Follow 3D View -> octane_bridge.camera source:view
+menu Octane/Camera: Render Camera -> octane_bridge.camera source:render
+menu Octane/Animation Live On -> octane_bridge.animation on:true
+menu Octane/Animation Live Off -> octane_bridge.animation on:false
+menu Octane/Motion Blur On -> octane_bridge.motionblur shutter:0.5 alignment:center
+menu Octane/Motion Blur Off -> octane_bridge.motionblur shutter:0
+menu Octane/Stop Animation Render -> octane_bridge.stopRender
+menu Octane/Status -> octane_bridge.status
+menu Octane/Render View -> operandi.panel.kind kind:{Kit View octane_bridge.render}
+menu Octane/Octane Panel -> octane_bridge.panel name:live
+menu Octane/Compositor -> octane_bridge.panel name:comp
+menu Octane/Octane Light -> octane_bridge.light action:open
+menu Octane/Light Linking -> octane_bridge.lightLink action:open
+menu Octane/Convert Plug-in Scene -> octane_bridge.convertScene apply:true
+menu Octane/Add Material/Universal -> operandi.shader.create octane_bridge.universal
+menu Octane/Add Material/Diffuse -> operandi.shader.create octane_bridge.diffuse
+menu Octane/Add Material/Glossy -> operandi.shader.create octane_bridge.glossy
+menu Octane/Add Material/Specular -> operandi.shader.create octane_bridge.specular
+menu Octane/Add Material/Metallic -> operandi.shader.create octane_bridge.metallic
+menu Octane/Add Material/Toon -> operandi.shader.create octane_bridge.toon
+menu Octane/Add Material/Node Tree -> operandi.shader.create octane_bridge.nodes
+menu Octane/Add Node/Image Texture -> operandi.shader.create octane_bridge.imageTexture
+menu Octane/Add Node/RGB Color -> operandi.shader.create octane_bridge.rgbColor
+menu Octane/Add Node/Float -> operandi.shader.create octane_bridge.floatValue
+menu Octane/Add Node/Mix Texture -> operandi.shader.create octane_bridge.mixTexture
+menu Octane/Add Node/Multiply Texture -> operandi.shader.create octane_bridge.multiplyTexture
+menu Octane/Add Node/Invert Texture -> operandi.shader.create octane_bridge.invertTexture
+panel octane_bridge.animation "Octane Animation" status Some("Renders frames in Octane; motion blur for the live render and the frames.")
+  value path file "Animation Files" = Some(String("~/Documents/Octane Renders/frame.####.png"))
+  value start text "Start (s, empty: scene)" = Some(String(""))
+  value end text "End (s, empty: scene)" = Some(String(""))
+  value step count "Frame Step" = Some(Number(1))
+  value samples text "Samples per Frame (empty: render's)" = Some(String(""))
+  value shutter number "Shutter (frames, 0 = off)" = Some(Number(0.0))
+  value alignment choice "Shutter Alignment" = Some(Number(1))
+  button "Render Animation" -> octane_bridge.renderAnimation
+  button "Stop" -> octane_bridge.stopRender
+  button "Apply Motion Blur" -> octane_bridge.motionblur
+  listed as a panel: true
+panel octane_bridge.askLaunch "Octane isn't running" status Some("Octane Standalone isn't running. Open it now? The scene goes over once it is ready.")
+  button "Open Octane Standalone" -> octane_bridge.launch headless:true
+  button "Open Octane with its Window" -> octane_bridge.launch headless:false
+  button "Not now" -> octane_bridge.askLaunch answer:no
+  listed as a panel: true
+panel octane_bridge.batch "Octane Batch" status Some("Batch Octane: not running\nNo jobs: Add to Batch puts the scene in.")
+  value selected choice "Job" = Some(Number(0))
+  value name text "Job Name (empty: the file's)" = Some(String(""))
+  value path file "Batch Files" = Some(String("~/Documents/Octane Renders/batch.####.png"))
+  value animation check "Animation (else the current frame)" = Some(Bool(false))
+  value samples text "Samples (empty: render's)" = Some(String(""))
+  button "Up" -> octane_bridge.batch action:up
+  button "Down" -> octane_bridge.batch action:down
+  button "Stop" -> octane_bridge.batch action:stop
+  button "Render Again" -> octane_bridge.batch action:again
+  button "Remove" -> octane_bridge.batch action:remove
+  button "Clear Finished" -> octane_bridge.batch action:clear
+  button "Add to Batch" -> octane_bridge.addToBatch
+  button "Pause" -> octane_bridge.batch action:pause
+  button "Resume" -> octane_bridge.batch action:resume
+  button "Start Batch Octane" -> octane_bridge.batch action:startOctane
+  button "Quit Batch Octane" -> octane_bridge.batch action:quitOctane
+  listed as a panel: true
+panel octane_bridge.comp "Octane Compositor" status Some("No comps yet: New Comp starts one.")
+  value comp count "Comp" = Some(Number(1))
+  value layer count "Layer" = Some(Number(1))
+  value kind choice "Kind" = Some(Number(0))
+  value renderPass choice "Pass" = Some(Number(0))
+  value blend choice "Blend" = Some(Number(0))
+  value opacity percent "Opacity" = Some(Number(100.0))
+  value amount number "Amount" = Some(Number(0.0))
+  value effect count "Effect" = Some(Number(1))
+  value pin text "Octane Pin" = Some(String(""))
+  value pinValue text "Pin Value" = Some(String(""))
+  value matte count "Track Matte Layer" = Some(Number(0))
+  value matteMode choice "Matte" = Some(Number(0))
+  value mask count "Mask" = Some(Number(1))
+  value source choice "Source" = Some(Number(0))
+  value maskMode choice "Mode" = Some(Number(0))
+  value invert check "Inverted" = Some(Bool(false))
+  value feather number "Feather (px)" = Some(Number(0.0))
+  value expand number "Expand (px)" = Some(Number(0.0))
+  value maskOpacity percent "Mask Opacity" = Some(Number(100.0))
+  value cryptoType choice "Cryptomatte" = Some(Number(0))
+  value mattes text "Picked Names" = Some(String(""))
+  value box text "Box (left top right bottom)" = Some(String("0.25 0.25 0.75 0.75"))
+  value value choice "Value" = Some(Number(0))
+  value start text "From Frame" = Some(String(""))
+  value end text "To Frame" = Some(String(""))
+  button "New Comp" -> octane_bridge.comp action:new
+  button "Show Comp" -> octane_bridge.comp action:show
+  button "Delete Comp" -> octane_bridge.comp action:delete
+  button "Add Layer" -> octane_bridge.compLayer action:add
+  button "Update Layer" -> octane_bridge.compLayer action:update
+  button "Remove Layer" -> octane_bridge.compLayer action:remove
+  button "Layer Up" -> octane_bridge.compLayer action:up
+  button "Layer Down" -> octane_bridge.compLayer action:down
+  button "Add Effect (Kind) to Layer" -> octane_bridge.compLayer action:effect
+  button "Remove Effect" -> octane_bridge.compLayer action:uneffect
+  button "Set Pin" -> octane_bridge.compLayer action:pin
+  button "Set Track Matte" -> octane_bridge.compLayer action:matte
+  button "Add Mask" -> octane_bridge.compMask action:add
+  button "Update Mask" -> octane_bridge.compMask action:update
+  button "Remove Mask" -> octane_bridge.compMask action:remove
+  button "Key Value Now" -> octane_bridge.compLayer action:key
+  button "Remove Value's Keys" -> octane_bridge.compLayer action:unkey
+  button "Set Layer Range" -> octane_bridge.compLayer action:range
+  button "Show Keys (Graph Editor)" -> octane_bridge.comp action:timeline
+  listed as a panel: true
+panel octane_bridge.compImage "Image Layer" status Some("An image for the shown comp, at its own size; move, scale and turn it in its right-click menu.")
+  value file file "Image" = Some(String(""))
+  button "Add Image Layer" -> octane_bridge.compImage
+  listed as a panel: true
+panel octane_bridge.environment "Octane Environment" status Some("Octane's defaults")
+  value importance check "Importance Sampling" = Some(Bool(true))
+  value castPhotons check "Cast Photons" = Some(Bool(true))
+  value mediumRadius number "Medium Radius" = Some(Number(1.0))
+  value skyModel choice "Sky Model" = Some(Number(1))
+  value turbidity number "Turbidity" = Some(Number(2.2))
+  value skyPower number "Power" = Some(Number(1.0))
+  value sunIntensity number "Sun Intensity" = Some(Number(1.0))
+  value sunSize number "Sun Size" = Some(Number(1.0))
+  value northOffset number "North Offset" = Some(Number(0.0))
+  button "Apply" -> octane_bridge.settings page:environment action:apply
+  button "Octane Defaults" -> octane_bridge.settings page:environment action:reset
+  listed as a panel: true
+panel octane_bridge.imager "Octane Camera Imager" status Some("Octane's defaults")
+  value exposure number "Exposure" = Some(Number(1.0))
+  value hotpixel number "Hotpixel Removal" = Some(Number(1.0))
+  value vignetting number "Vignetting" = Some(Number(0.0))
+  value saturation number "Saturation" = Some(Number(1.0))
+  value partialAlpha check "Disable Partial Alpha" = Some(Bool(false))
+  value dithering check "Dithering" = Some(Bool(false))
+  value minDisplay count "Min Display Samples" = Some(Number(1))
+  value aces check "ACES Tone Mapping" = Some(Bool(false))
+  value highlights number "Highlight Compression" = Some(Number(0.0))
+  value clipToWhite number "Clip to White" = Some(Number(0.0))
+  value neutral check "Neutral Response" = Some(Bool(false))
+  value gamma number "Gamma" = Some(Number(1.0))
+  value order choice "Response, Gamma, LUT Order" = Some(Number(0))
+  value maxTonemapInterval count "Max Tone Map Interval" = Some(Number(20))
+  value denoise check "Denoiser" = Some(Bool(false))
+  value denoiserType choice "Denoiser Type" = Some(Number(0))
+  value denoiserQuality choice "Quality (Open Image Denoise)" = Some(Number(1))
+  value denoiseVolume check "Denoise Volumes (Octane AI)" = Some(Bool(false))
+  value denoisePrefilter check "Prefilter (Open Image Denoise)" = Some(Bool(false))
+  value denoiseOnce check "Denoise on Completion" = Some(Bool(false))
+  value minDenoiser count "Min Denoiser Samples" = Some(Number(10))
+  value maxDenoiserInterval count "Max Denoiser Interval" = Some(Number(20))
+  value denoiserBlend number "Blend Original" = Some(Number(0.0))
+  value upsampler choice "Upsampler" = Some(Number(0))
+  value upsamplePercent choice "Source Size" = Some(Number(0))
+  value post check "Post Processing" = Some(Bool(false))
+  value cutoff number "Cutoff" = Some(Number(0.0))
+  value bloom number "Bloom Power" = Some(Number(1.0))
+  value glare number "Glare Power" = Some(Number(1.0))
+  value glareRays count "Glare Rays" = Some(Number(3))
+  value glareAngle number "Glare Angle" = Some(Number(15.0))
+  value glareBlur number "Glare Blur" = Some(Number(0.001))
+  value spectralIntensity number "Spectral Intensity" = Some(Number(0.0))
+  value spectralShift number "Spectral Shift" = Some(Number(2.0))
+  value scaleWithFilm check "Scale with Film" = Some(Bool(false))
+  value chromatic number "Chromatic Aberration" = Some(Number(0.0))
+  value lensFlare number "Lens Flare" = Some(Number(0.0))
+  value lensFlareExtent number "Lens Flare Extent" = Some(Number(1.0))
+  button "Apply" -> octane_bridge.settings page:imager action:apply
+  button "Octane Defaults" -> octane_bridge.settings page:imager action:reset
+  listed as a panel: true
+panel octane_bridge.kernel "Octane Kernel" status Some("Octane's defaults")
+  value kernelType choice "Kernel" = Some(Number(0))
+  value clayMode choice "Clay Mode" = Some(Number(0))
+  value maxSamples count "Max Samples" = Some(Number(2048))
+  value diffuseDepth count "Diffuse Depth" = Some(Number(8))
+  value glossyDepth count "Specular Depth" = Some(Number(24))
+  value scatterDepth count "Scatter Depth" = Some(Number(8))
+  value giClamp number "GI Clamp" = Some(Number(1000000.0))
+  value rayEpsilon number "Ray Epsilon" = Some(Number(0.0001))
+  value filterSize number "Filter Size" = Some(Number(1.2))
+  value aoDistance number "AO Distance (Direct Lighting)" = Some(Number(3.0))
+  value alphaShadows check "Alpha Shadows" = Some(Bool(true))
+  value alphaChannel check "Alpha Channel" = Some(Bool(false))
+  value keepEnvironment check "Keep Environment" = Some(Bool(false))
+  value adaptive check "Adaptive Sampling" = Some(Bool(false))
+  value noiseThreshold number "Noise Threshold" = Some(Number(0.02))
+  value minAdaptive count "Min Adaptive Samples" = Some(Number(512))
+  value adaptiveGroup choice "Pixel Grouping" = Some(Number(1))
+  value adaptiveExposure number "Expected Exposure" = Some(Number(0.0))
+  value pathTermPower number "Path Termination Power" = Some(Number(0.3))
+  value coherentRatio number "Coherent Ratio" = Some(Number(0.0))
+  value staticNoise check "Static Noise" = Some(Bool(false))
+  value causticBlur number "Caustic Blur" = Some(Number(0.01))
+  value irradiance check "Irradiance Mode" = Some(Bool(false))
+  value nestedDielectrics check "Nested Dielectrics" = Some(Bool(true))
+  value maxOverlapping count "Max Overlapping Volumes" = Some(Number(4))
+  value whiteLight choice "White Light Spectrum" = Some(Number(1))
+  value giMode choice "GI Mode" = Some(Number(1))
+  value specularDepthDl count "Specular Depth" = Some(Number(5))
+  value explorationStrength number "Exploration Strength" = Some(Number(0.7))
+  value directImportance number "Direct Light Importance" = Some(Number(0.1))
+  value maxRejects count "Max Rejects" = Some(Number(500))
+  value parallelism count "Parallelism" = Some(Number(4))
+  value workChunk count "Work Chunk Size" = Some(Number(16))
+  value photonDepth count "Photon Depth" = Some(Number(8))
+  value gatherRadius number "Gather Radius" = Some(Number(0.01))
+  value photonCount number "Photon Count Multiplier" = Some(Number(4.0))
+  value gatherSamples count "Photon Gather Samples" = Some(Number(4))
+  value photonExploration number "Exploration Strength" = Some(Number(0.8))
+  value accurateColor check "Accurate Colors" = Some(Bool(false))
+  value infoType choice "Info Channel" = Some(Number(7))
+  value samplingMode choice "Sampling Mode" = Some(Number(0))
+  value zDepthMax number "Max Z-Depth" = Some(Number(5.0))
+  value uvMax number "UV Max" = Some(Number(1.0))
+  value maxSpeed number "Max Speed" = Some(Number(1.0))
+  value aoAlphaShadows check "AO Alpha Shadows" = Some(Bool(false))
+  value opacityThreshold number "Opacity Threshold" = Some(Number(1.0))
+  value uvSet count "UV Set" = Some(Number(1))
+  value bump check "Bump and Normal Mapping" = Some(Bool(false))
+  value backfaces check "Wireframe Backface Highlighting" = Some(Bool(false))
+  value aiLightUpdate check "AI Light Update" = Some(Bool(true))
+  value lightIdAction choice "Light ID Mask Action" = Some(Number(1))
+  value lightIds text "Light IDs" = Some(String(""))
+  value lightLinkInvert text "Light Linking Invert" = Some(String(""))
+  value lightSampler choice "Light Sampler" = Some(Number(0))
+  value lightRays count "Direct Light Rays" = Some(Number(1))
+  value neuralCache check "Neural Radiance Cache" = Some(Bool(false))
+  value nrcTraining check "NRC Online Training" = Some(Bool(true))
+  value nrcSamples count "NRC Samples" = Some(Number(24))
+  value lodBias number "LOD Bias" = Some(Number(0.0))
+  value deepEnable check "Deep Image" = Some(Bool(false))
+  value deepPasses check "Deep Render Passes" = Some(Bool(false))
+  value depthSamples count "Max Depth Samples" = Some(Number(8))
+  value depthTolerance number "Depth Tolerance" = Some(Number(0.05))
+  value parallelSamples count "Parallel Samples" = Some(Number(32))
+  value tileSamples count "Max Tile Samples" = Some(Number(32))
+  value minimizeTraffic check "Minimize Net Traffic" = Some(Bool(true))
+  value maxSubd count "Max Subdivision Level" = Some(Number(10))
+  value toonAmbient number "Toon Shadow Ambient" = Some(Number(0.5))
+  button "Apply" -> octane_bridge.settings page:kernel action:apply
+  button "Octane Defaults" -> octane_bridge.settings page:kernel action:reset
+  listed as a panel: true
+panel octane_bridge.light "Octane Light" status Some("Select a light to see its Octane settings.")
+  value analyticLight check "Analytic Light (off: Octane Quad / Sphere Light)" = Some(Bool(true))
+  value toonLight check "Toon Light (point, directional)" = Some(Bool(false))
+  value cameraVisible check "Visible to Camera" = Some(Bool(false))
+  value shadowVisible check "Visible in Shadows" = Some(Bool(false))
+  value generalVisibility number "General Visibility" = Some(Number(1.0))
+  value visibleOnSpecular check "Visible on Specular" = Some(Bool(true))
+  value visibleOnScattering check "Visible on Scattering Volumes" = Some(Bool(true))
+  value transparentEmission check "Transparent Emission" = Some(Bool(true))
+  value useInPostVolume check "Use in Post Volume" = Some(Bool(true))
+  value surfaceBrightness check "Surface Brightness" = Some(Bool(false))
+  value castShadows check "Cast Shadows" = Some(Bool(true))
+  value doubleSided check "Double Sided" = Some(Bool(false))
+  value keepInstancePower check "Keep Instance Power" = Some(Bool(false))
+  value lightPassId count "Light Pass ID" = Some(Number(1))
+  value samplingRate number "Sampling Rate" = Some(Number(1.0))
+  value spreadAngle number "Spread Angle" = Some(Number(90.0))
+  value spreadHardness number "Spread Hardness" = Some(Number(0.0))
+  value normalize check "Normalize Power" = Some(Bool(true))
+  value falloffRadius number "Falloff Radius" = Some(Number(0.0))
+  value throwDistance number "Throw Distance" = Some(Number(1.0))
+  value barnDoors check "Barn Doors" = Some(Bool(false))
+  value barnDoorsSize number "Barn Doors Size" = Some(Number(1.0))
+  button "Apply" -> octane_bridge.light action:apply
+  button "Operandi's Values" -> octane_bridge.light action:reset
+  listed as a panel: true
+panel octane_bridge.linking "Octane Light Linking" status Some("Block: lit by every light")
+  value sun check "Sunlight" = Some(Bool(true))
+  value environment check "Environment" = Some(Bool(true))
+  value pass1 check "Light Pass 1" = Some(Bool(true))
+  value pass2 check "Light Pass 2" = Some(Bool(true))
+  value pass3 check "Light Pass 3" = Some(Bool(true))
+  value pass4 check "Light Pass 4" = Some(Bool(true))
+  value pass5 check "Light Pass 5" = Some(Bool(true))
+  value pass6 check "Light Pass 6" = Some(Bool(true))
+  value pass7 check "Light Pass 7" = Some(Bool(true))
+  value pass8 check "Light Pass 8" = Some(Bool(true))
+  value pass9 check "Light Pass 9" = Some(Bool(true))
+  value pass10 check "Light Pass 10" = Some(Bool(true))
+  value pass11 check "Light Pass 11" = Some(Bool(true))
+  value pass12 check "Light Pass 12" = Some(Bool(true))
+  value pass13 check "Light Pass 13" = Some(Bool(true))
+  value pass14 check "Light Pass 14" = Some(Bool(true))
+  value pass15 check "Light Pass 15" = Some(Bool(true))
+  value pass16 check "Light Pass 16" = Some(Bool(true))
+  value pass17 check "Light Pass 17" = Some(Bool(true))
+  value pass18 check "Light Pass 18" = Some(Bool(true))
+  value pass19 check "Light Pass 19" = Some(Bool(true))
+  value pass20 check "Light Pass 20" = Some(Bool(true))
+  button "Apply to Selected" -> octane_bridge.lightLink action:apply
+  button "Every Light" -> octane_bridge.lightLink action:reset
+  listed as a panel: true
+panel octane_bridge.live "Octane Live Bridge" status Some("Live link off")
+  value follow check "Camera Follows 3D View" = Some(Bool(false))
+  value octaneApp file "Octane Program" = Some(String(""))
+  value imagePath file "Image File" = Some(String("~/Documents/Octane Renders/still.png"))
+  value renderPath file "Animation Files" = Some(String("~/Documents/Octane Renders/frame.####.png"))
+  value ocioConfig file "OCIO Config" = Some(String(""))
+  value ocioView choice "OCIO View" = Some(Number(0))
+  value ocioLook choice "OCIO Look" = Some(Number(0))
+  value lut file "LUT File" = Some(String(""))
+  button "Start Octane" -> octane_bridge.launch
+  button "Status" -> octane_bridge.status
+  button "Self Test" -> octane_bridge.selftest
+  button "Live On" -> octane_bridge.live on:true
+  button "Live Off" -> octane_bridge.live on:false
+  button "Sync" -> octane_bridge.sync
+  button "Pause" -> octane_bridge.render action:pause
+  button "Resume" -> octane_bridge.render action:resume
+  button "Restart" -> octane_bridge.render action:restart
+  button "Save Image" -> octane_bridge.saveImage when:done
+  button "Render Animation" -> octane_bridge.renderAnimation
+  button "Stop" -> octane_bridge.stopRender
+  button "Apply Colour" -> octane_bridge.color
+  listed as a panel: true
+panel octane_bridge.passes "Octane Render Passes" status Some("Octane's defaults")
+  value shown choice "Show Pass" = Some(Number(0))
+  value passDiffuse check "Diffuse" = Some(Bool(false))
+  value passDiffuseDirect check "Diffuse Direct" = Some(Bool(false))
+  value passDiffuseIndirect check "Diffuse Indirect" = Some(Bool(false))
+  value passDiffuseFilter check "Diffuse Filter" = Some(Bool(false))
+  value passReflection check "Reflection" = Some(Bool(false))
+  value passReflectionDirect check "Reflection Direct" = Some(Bool(false))
+  value passReflectionIndirect check "Reflection Indirect" = Some(Bool(false))
+  value passReflectionFilter check "Reflection Filter" = Some(Bool(false))
+  value passRefraction check "Refraction" = Some(Bool(false))
+  value passRefractionFilter check "Refraction Filter" = Some(Bool(false))
+  value passTransmission check "Transmission" = Some(Bool(false))
+  value passTransmissionFilter check "Transmission Filter" = Some(Bool(false))
+  value passEmitters check "Emission" = Some(Bool(false))
+  value passEnvironment check "Environment" = Some(Bool(false))
+  value passSSS check "Subsurface Scattering" = Some(Bool(false))
+  value passVolume check "Volume" = Some(Bool(false))
+  value passVolumeEmission check "Volume Emission" = Some(Bool(false))
+  value passVolumeMask check "Volume Mask" = Some(Bool(false))
+  value passShadow check "Shadow" = Some(Bool(false))
+  value passIrradiance check "Irradiance" = Some(Bool(false))
+  value passLightDirection check "Light Direction" = Some(Bool(false))
+  value passNoise check "Noise" = Some(Bool(false))
+  value passPostProcessing check "Post Processing" = Some(Bool(false))
+  value passSunLight check "Sunlight" = Some(Bool(false))
+  value passAmbientLight check "Environment Light" = Some(Bool(false))
+  value passLight1 check "Light Pass 1" = Some(Bool(false))
+  value passLight2 check "Light Pass 2" = Some(Bool(false))
+  value passLight3 check "Light Pass 3" = Some(Bool(false))
+  value passLight4 check "Light Pass 4" = Some(Bool(false))
+  value passLight5 check "Light Pass 5" = Some(Bool(false))
+  value passLight6 check "Light Pass 6" = Some(Bool(false))
+  value passLight7 check "Light Pass 7" = Some(Bool(false))
+  value passLight8 check "Light Pass 8" = Some(Bool(false))
+  value passZDepth check "Z-Depth" = Some(Bool(false))
+  value passGeometricNormal check "Geometric Normal" = Some(Bool(false))
+  value passShadingNormal check "Shading Normal" = Some(Bool(false))
+  value passVertexNormal check "Smooth Normal" = Some(Bool(false))
+  value passTangentNormal check "Tangent Normal" = Some(Bool(false))
+  value passPosition check "Position" = Some(Bool(false))
+  value passUvCoordinates check "UV Coordinates" = Some(Bool(false))
+  value passMotionVector check "Motion Vector" = Some(Bool(false))
+  value passMaterialId check "Material ID" = Some(Bool(false))
+  value passObjectId check "Object ID" = Some(Bool(false))
+  value passLightPassId check "Light Pass ID" = Some(Bool(false))
+  value passRenderLayerId check "Render Layer ID" = Some(Bool(false))
+  value passRenderLayerMask check "Render Layer Mask" = Some(Bool(false))
+  value passWireframe check "Wireframe" = Some(Bool(false))
+  value passAmbientOcclusion check "Ambient Occlusion" = Some(Bool(false))
+  value passOpacity check "Opacity" = Some(Bool(false))
+  value passRoughness check "Roughness" = Some(Bool(false))
+  value passIor check "IOR" = Some(Bool(false))
+  value passMetalness check "Metalness" = Some(Bool(false))
+  value passBakingGroupId check "Baking Group ID" = Some(Bool(false))
+  value passObjectLayerColor check "Object Layer Color" = Some(Bool(false))
+  value passCryptomatteMaterialNodeName check "Material Node Name" = Some(Bool(false))
+  value passCryptomatteObjectNodeName check "Object Node Name" = Some(Bool(false))
+  value passCryptomatteInstance check "Instance" = Some(Bool(false))
+  value passLayerShadows check "Layer Shadows" = Some(Bool(false))
+  value passLayerBlackShadows check "Layer Black Shadows" = Some(Bool(false))
+  value passLayerReflections check "Layer Reflections" = Some(Bool(false))
+  value layerOn check "Render Layer" = Some(Bool(false))
+  value layerId count "Active Layer ID" = Some(Number(1))
+  value layerInvert check "Invert" = Some(Bool(false))
+  value layerMode choice "Mode" = Some(Number(0))
+  value cryptoBins count "Cryptomatte Bins" = Some(Number(6))
+  value infoMaxSamples count "Info Pass Max Samples" = Some(Number(128))
+  button "Apply" -> octane_bridge.settings page:passes action:apply
+  button "Octane Defaults" -> octane_bridge.settings page:passes action:reset
+  listed as a panel: true
+view octane_bridge.compositor "Octane Compositor" 0 buttons 0 choices
+view octane_bridge.render "Octane Render" 23 buttons 2 choices
+item kind "Octane Compositor" defaults {}
+material "Octane Universal" defaults {"brdf":0,"bumpHeight":0.01,"coating":0.0,"coatingIor":1.5,"coatingRoughness":0.0632,"color":[0.7,0.7,0.7],"diffuseBrdf":0,"dispersionMode":0,"dispersion_coefficient_B":0.0,"edgeTint":0.0,"fake_shadows":false,"filmIor":1.45,"filmwidth":0.0,"hasCaustics":false,"ior":1.5,"metallic":0.0,"metallicMode":0,"opacity":1.0,"roughness":0.0632,"sheen":0.0,"sheenBrdf":0,"sheenRoughness":0.2,"smooth":true,"specular":1.0,"transmission":0.0,"transmissionType":0}
+material "Octane Diffuse" defaults {"bumpHeight":0.01,"color":[0.7,0.7,0.7],"diffuseBrdf":0,"opacity":1.0,"roughness":0.0,"shadowCatcher":false,"smooth":true}
+material "Octane Glossy" defaults {"brdf":0,"bumpHeight":0.01,"color":[0.7,0.7,0.7],"diffuseBrdf":0,"filmIor":1.45,"filmwidth":0.0,"hasCaustics":false,"ior":1.3,"opacity":1.0,"roughness":0.0632,"sheen":0.0,"sheenBrdf":0,"sheenRoughness":0.2,"smooth":true,"specular":1.0}
+material "Octane Specular" defaults {"brdf":0,"bumpHeight":0.01,"color":[1.0,1.0,1.0],"dispersionMode":0,"dispersion_coefficient_B":0.0,"fake_shadows":false,"filmIor":1.45,"filmwidth":0.0,"hasCaustics":true,"ior":1.5,"opacity":1.0,"reflection":1.0,"refractionAlpha":false,"roughness":0.0,"smooth":true,"thinWall":false}
+material "Octane Metallic" defaults {"brdf":0,"bumpHeight":0.01,"color":[0.7,0.7,0.7],"edgeTint":0.0,"filmIor":1.45,"filmwidth":0.0,"hasCaustics":false,"ior":1.1,"metallicMode":0,"opacity":1.0,"roughness":0.0632,"sheen":0.0,"sheenBrdf":0,"sheenRoughness":0.2,"smooth":true}
+material "Octane Toon" defaults {"bumpHeight":0.01,"color":[0.7,0.7,0.7],"opacity":1.0,"roughness":0.0,"smooth":true,"specular":0.0,"toonLightMode":0,"width":0.3}
+material "Octane Node Tree" defaults {"tree":""}
+material "Octane Image Texture" defaults {"filename":"","gamma":2.2}
+material "Octane RGB Color" defaults {"value":[0.7,0.7,0.7]}
+material "Octane Float" defaults {"value":0.5}
+material "Octane Mix Texture" defaults {"amount":0.5,"texture1":[0.0,0.0,0.0],"texture2":[1.0,1.0,1.0]}
+material "Octane Multiply Texture" defaults {"texture1":[1.0,1.0,1.0],"texture2":[1.0,1.0,1.0]}
+material "Octane Invert Texture" defaults {"texture":[0.0,0.0,0.0]}
+turn off
+  said "Kit octane_bridge is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: octane_bridge 0.5.2 (on, Python, commands octane_bridge.live octane_bridge.sync octane_bridge.render octane_bridge.export octane_bridge.realtime octane_bridge.animation octane_bridge.motionblur octane_bridge.camera octane_bridge.showPass octane_bridge.scale octane_bridge.clay octane_bridge.pick octane_bridge.color octane_bridge.askLaunch octane_bridge.moves octane_bridge.addToBatch octane_bridge.batch octane_bridge.renderAnimation octane_bridge.stopRender octane_bridge.launch octane_bridge.quitOctane octane_bridge.region octane_bridge.drawMask octane_bridge.status octane_bridge.kernel octane_bridge.saveImage octane_bridge.convertScene octane_bridge.nodeCatalog octane_bridge.selftest octane_bridge.comp octane_bridge.panel octane_bridge.light octane_bridge.lightLink octane_bridge.compLayer octane_bridge.compStack octane_bridge.compImage octane_bridge.compMask octane_bridge.settings, uses the folders {cache}/OctaneRender/OperandiLiveBridge, {documents}/Octane Renders; starts Octane Standalone)
+remove: Removed kit octane_bridge
+
+== operandi-kit-plasticity
+install: Installed kit plasticity_link, off. Turn it on with operandi.kit.enable id:plasticity_link if you trust it: kits can run programs.
+list: 1 kits: plasticity_link 0.4.0 (off, Python, commands plasticity_link.connect plasticity_link.disconnect plasticity_link.refresh plasticity_link.liveLink plasticity_link.push plasticity_link.pushOutbox plasticity_link.refacet plasticity_link.selectFaceId plasticity_link.selectHidden plasticity_link.qrGuides plasticity_link.quadDiagnose plasticity_link.defeature plasticity_link.option plasticity_link.options plasticity_link.status plasticity_link.selectFaces plasticity_link.selectBorders plasticity_link.bevelBorders plasticity_link.autoUV plasticity_link.mirror plasticity_link.mergeCoplanar plasticity_link.bakePair plasticity_link.tagParts plasticity_link.selectionSets, connects to localhost:8980)
+turn on
+  said "Kit plasticity_link is on: commands plasticity_link.connect, plasticity_link.disconnect, plasticity_link.refresh, plasticity_link.liveLink, plasticity_link.push, plasticity_link.pushOutbox, plasticity_link.refacet, plasticity_link.selectFaceId, plasticity_link.selectHidden, plasticity_link.qrGuides, plasticity_link.quadDiagnose, plasticity_link.defeature, plasticity_link.option, plasticity_link.options, plasticity_link.status, plasticity_link.selectFaces, plasticity_link.selectBorders, plasticity_link.bevelBorders, plasticity_link.autoUV, plasticity_link.mirror, plasticity_link.mergeCoplanar, plasticity_link.bakePair, plasticity_link.tagParts, plasticity_link.selectionSets. It connects to localhost:8980" refused false
+  finished true undo steps [] items 1
+problems: []
+python command connect "Connect" ["server"]
+python command disconnect "Disconnect" []
+python command refresh "Refresh" ["visible", "selected"]
+python command liveLink "Live Link" ["on", "selected"]
+python command push "Push" []
+python command pushOutbox "Push Outbox" []
+python command refacet "Refacet" ["facets", "preset", "shape"]
+python command selectFaceId "Select Face ID" ["face_id", "fillets"]
+python command selectHidden "Select Hidden" []
+python command qrGuides "QR Guides" []
+python command quadDiagnose "Quad Layout Diagnose" []
+python command defeature "Defeature" []
+python command option "Set Option" ["key", "value"]
+python command options "Options" []
+python command status "Status" []
+python command selectFaces "Select CAD Faces" ["fillets"]
+python command selectBorders "Select CAD Borders" []
+python command bevelBorders "Bevel CAD Borders" []
+python command autoUV "Auto UV" []
+python command mirror "Mirror (Live Instance)" ["axis"]
+python command mergeCoplanar "Merge Coplanar" []
+python command bakePair "Create Bake Pair" []
+python command tagParts "Tag Parts per CAD Face" []
+python command selectionSets "Selection Sets per CAD Face" []
+menu Plasticity/Connect -> plasticity_link.connect
+menu Plasticity/Refresh -> plasticity_link.refresh
+menu Plasticity/Refresh Selected -> plasticity_link.refresh selected:true
+menu Plasticity/Push -> plasticity_link.push
+menu Plasticity/Push Outbox -> plasticity_link.pushOutbox
+menu Plasticity/Live Link On -> plasticity_link.liveLink on:true
+menu Plasticity/Live Link Selected -> plasticity_link.liveLink on:true selected:true
+menu Plasticity/Live Link Off -> plasticity_link.liveLink on:false
+menu Plasticity/Refacet -> plasticity_link.refacet
+menu Plasticity/Utilities/Select CAD Faces -> plasticity_link.selectFaces
+menu Plasticity/Utilities/Select CAD Faces + Fillets -> plasticity_link.selectFaces fillets:true
+menu Plasticity/Utilities/Select CAD Borders -> plasticity_link.selectBorders
+menu Plasticity/Utilities/Bevel CAD Borders -> plasticity_link.bevelBorders
+menu Plasticity/Utilities/Auto UV -> plasticity_link.autoUV
+menu Plasticity/Utilities/Tag Parts per CAD Face -> plasticity_link.tagParts
+menu Plasticity/Utilities/Selection Sets per CAD Face -> plasticity_link.selectionSets
+menu Plasticity/Utilities/Select Face ID -> plasticity_link.selectFaceId
+menu Plasticity/Remesh Prep/Select Hidden -> plasticity_link.selectHidden
+menu Plasticity/Remesh Prep/Defeature -> plasticity_link.defeature
+menu Plasticity/Remesh Prep/QR Guides -> plasticity_link.qrGuides
+menu Plasticity/Remesh Prep/Quad Layout Diagnose -> plasticity_link.quadDiagnose
+menu Plasticity/Utilities/Mirror X (Live Instance) -> plasticity_link.mirror axis:x
+menu Plasticity/Utilities/Mirror Y (Live Instance) -> plasticity_link.mirror axis:y
+menu Plasticity/Utilities/Mirror Z (Live Instance) -> plasticity_link.mirror axis:z
+menu Plasticity/Utilities/Merge Coplanar -> plasticity_link.mergeCoplanar
+menu Plasticity/Game Assets/Create Bake Pair -> plasticity_link.bakePair
+menu Plasticity/Status -> plasticity_link.status
+menu Plasticity/Disconnect -> plasticity_link.disconnect
+menu Plasticity/Plasticity Panel -> layout.window hash:kit.plasticity_link.link
+panel plasticity_link.link "Plasticity Link" status Some("Not connected")
+  value server text "Server" = Some(String("localhost:8980"))
+  value import_mode choice "Import" = Some(Number(0))
+  value only_visible check "Only Visible" = Some(Bool(false))
+  value auto_refresh check "Refresh on Save" = Some(Bool(false))
+  value instances check "Copies as Instances" = Some(Bool(false))
+  value facets choice "Facets" = Some(Number(0))
+  value preset choice "Quality" = Some(Number(1))
+  value facet_shape choice "Facet Shape" = Some(Number(0))
+  value advanced check "Advanced Tolerances" = Some(Bool(false))
+  value edge_tolerance number "Edge Tolerance" = Some(Number(0.005))
+  value edge_angle number "Edge Angle (rad)" = Some(Number(0.35))
+  value surface_tolerance number "Surface Tolerance" = Some(Number(0.005))
+  value surface_angle number "Surface Angle (rad)" = Some(Number(0.35))
+  value min_width number "Min Width" = Some(Number(0.0))
+  value max_width number "Max Width" = Some(Number(0.0))
+  value unit_scale number "Unit Scale" = Some(Number(1.0))
+  value z_up_to_y_up check "Z Up to Y Up" = Some(Bool(true))
+  value hard_edges check "Weld + Hard Edges" = Some(Bool(true))
+  value hard_edge_angle number "Hard Edge Angle (deg)" = Some(Number(25.0))
+  value materials check "Materials" = Some(Bool(true))
+  value center_pivots check "Centre Pivots" = Some(Bool(false))
+  value face_id number "Face ID" = Some(Number(0.0))
+  value uv_seam_angle number "UV Seam Angle (deg)" = Some(Number(45.0))
+  value uv_max_spread number "Island Max Curvature (deg)" = Some(Number(100.0))
+  value uv_sliver_ratio number "Sliver Merge Ratio" = Some(Number(0.05))
+  value uv_pack_gap number "Pack Gap (px)" = Some(Number(4.0))
+  value hidden_resolution number "Hidden Resolution" = Some(Number(64.0))
+  value feature_ratio number "Feature Ratio" = Some(Number(0.02))
+  value qr_materials check "QR Guides: also Materials" = Some(Bool(false))
+  value lp_tolerance number "Low-Poly Tolerance" = Some(Number(0.02))
+  value lp_angle number "Low-Poly Angle (rad)" = Some(Number(0.6))
+  button "Connect" -> plasticity_link.connect
+  button "Disconnect" -> plasticity_link.disconnect
+  button "Show Status" -> plasticity_link.status
+  button "Refresh" -> plasticity_link.refresh
+  button "Refresh Selected" -> plasticity_link.refresh selected:true
+  button "Push" -> plasticity_link.push
+  button "Push Outbox" -> plasticity_link.pushOutbox
+  button "Start Live Link" -> plasticity_link.liveLink on:true
+  button "Live Link Selected Only" -> plasticity_link.liveLink on:true selected:true
+  button "Stop Live Link" -> plasticity_link.liveLink on:false
+  button "Refacet" -> plasticity_link.refacet
+  button "Select CAD Faces" -> plasticity_link.selectFaces
+  button "Select Faces + Fillets" -> plasticity_link.selectFaces fillets:true
+  button "Select Face ID" -> plasticity_link.selectFaceId
+  button "Select CAD Borders" -> plasticity_link.selectBorders
+  button "Bevel CAD Borders" -> plasticity_link.bevelBorders
+  button "Tag Parts" -> plasticity_link.tagParts
+  button "Selection Sets" -> plasticity_link.selectionSets
+  button "Mirror X (Live Instance)" -> plasticity_link.mirror axis:x
+  button "Mirror Y (Live Instance)" -> plasticity_link.mirror axis:y
+  button "Mirror Z (Live Instance)" -> plasticity_link.mirror axis:z
+  button "Merge Coplanar" -> plasticity_link.mergeCoplanar
+  button "Auto UV" -> plasticity_link.autoUV
+  button "Select Hidden" -> plasticity_link.selectHidden
+  button "Defeature" -> plasticity_link.defeature
+  button "QR Guides" -> plasticity_link.qrGuides
+  button "Quad Layout Diagnose" -> plasticity_link.quadDiagnose
+  button "Create Bake Pair" -> plasticity_link.bakePair
+  listed as a panel: true
+run plasticity_link.connect
+  said "Plasticity Link Connect…" refused false
+  finished true undo steps [] items 1
+run plasticity_link.disconnect
+  said "Plasticity Link Disconnect…" refused false
+  finished true undo steps [] items 1
+run plasticity_link.refresh
+  said "Plasticity Link Refresh…" refused false
+  error Kit plasticity_link (Plasticity Link Refresh): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 1
+run plasticity_link.liveLink
+  said "Plasticity Link Live Link…" refused false
+  error Kit plasticity_link (Plasticity Link Live Link): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 1
+run plasticity_link.push
+  said "Plasticity Link Push…" refused false
+  error Kit plasticity_link (Plasticity Link Push): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 1
+run plasticity_link.pushOutbox
+  said "Plasticity Link Push Outbox…" refused false
+  error Kit plasticity_link (Plasticity Link Push Outbox): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 1
+run plasticity_link.refacet
+  said "Plasticity Link Refacet…" refused false
+  error Kit plasticity_link (Plasticity Link Refacet): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 1
+run plasticity_link.selectFaceId
+  said "Plasticity Link Select Face ID…" refused false
+  error Kit plasticity_link (Plasticity Link Select Face ID): operandi.CommandError: Select Face ID: the mesh has no CAD face 0 (its faces: none known, Refresh first)
+  finished true undo steps [] items 1
+run plasticity_link.selectHidden
+  said "Plasticity Link Select Hidden…" refused false
+  finished true undo steps [] items 1
+run plasticity_link.qrGuides
+  said "Plasticity Link QR Guides…" refused false
+  error Kit plasticity_link (Plasticity Link QR Guides): operandi.CommandError: QR Guides: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 1
+run plasticity_link.quadDiagnose
+  said "Plasticity Link Quad Layout Diagnose…" refused false
+  error Kit plasticity_link (Plasticity Link Quad Layout Diagnose): operandi.CommandError: Quad Layout Diagnose: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 1
+run plasticity_link.defeature
+  said "Plasticity Link Defeature…" refused false
+  error Kit plasticity_link (Plasticity Link Defeature): operandi.CommandError: Defeature: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 1
+run plasticity_link.option
+  said "Plasticity Link Set Option…" refused false
+  error Kit plasticity_link (Plasticity Link Set Option): TypeError: option() missing 2 required positional arguments: 'key' and 'value'
+  finished true undo steps [] items 1
+run plasticity_link.options
+  said "Plasticity Link Options…" refused false
+  finished true undo steps [] items 1
+run plasticity_link.status
+  said "Plasticity Link Status…" refused false
+  finished true undo steps [] items 1
+run plasticity_link.selectFaces
+  said "Plasticity Link Select CAD Faces…" refused false
+  error Kit plasticity_link (Plasticity Link Select CAD Faces): operandi.CommandError: Select CAD Faces: Block has no PLFG tag (no face groups)
+  finished true undo steps [] items 1
+run plasticity_link.selectBorders
+  said "Plasticity Link Select CAD Borders…" refused false
+  error Kit plasticity_link (Plasticity Link Select CAD Borders): operandi.CommandError: Select CAD Borders: Block has no PLFG tag (no face groups)
+  finished true undo steps [] items 1
+run plasticity_link.bevelBorders
+  said "Plasticity Link Bevel CAD Borders…" refused false
+  error Kit plasticity_link (Plasticity Link Bevel CAD Borders): operandi.CommandError: Bevel CAD Borders: Block has no PLFG tag (no face groups)
+  finished true undo steps [] items 1
+run plasticity_link.autoUV
+  said "Plasticity Link Auto UV…" refused false
+  error Kit plasticity_link (Plasticity Link Auto UV): operandi.CommandError: Auto UV: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 1
+run plasticity_link.mirror
+  said "Plasticity Link Mirror (Live Instance)…" refused false
+  finished true undo steps ["Plasticity Link Mirror (Live Instance)"] items 2
+run plasticity_link.mergeCoplanar
+  said "Plasticity Link Merge Coplanar…" refused false
+  finished true undo steps ["Plasticity Link Merge Coplanar"] items 2
+run plasticity_link.bakePair
+  said "Plasticity Link Create Bake Pair…" refused false
+  error Kit plasticity_link (Plasticity Link Create Bake Pair): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.tagParts
+  said "Plasticity Link Tag Parts per CAD Face…" refused false
+  error Kit plasticity_link (Plasticity Link Tag Parts per CAD Face): operandi.CommandError: Tag Parts: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+run plasticity_link.selectionSets
+  said "Plasticity Link Selection Sets per CAD Face…" refused false
+  error Kit plasticity_link (Plasticity Link Selection Sets per CAD Face): operandi.CommandError: Selection Sets: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+run plasticity_link.connect
+  said "Plasticity Link Connect…" refused false
+  finished true undo steps [] items 2
+run plasticity_link.refresh
+  said "Plasticity Link Refresh…" refused false
+  error Kit plasticity_link (Plasticity Link Refresh): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.refresh selected:true
+  said "Plasticity Link Refresh…" refused false
+  error Kit plasticity_link (Plasticity Link Refresh): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.push
+  said "Plasticity Link Push…" refused false
+  error Kit plasticity_link (Plasticity Link Push): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.pushOutbox
+  said "Plasticity Link Push Outbox…" refused false
+  error Kit plasticity_link (Plasticity Link Push Outbox): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.liveLink on:true
+  said "Plasticity Link Live Link…" refused false
+  error Kit plasticity_link (Plasticity Link Live Link): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.liveLink on:true selected:true
+  said "Plasticity Link Live Link…" refused false
+  error Kit plasticity_link (Plasticity Link Live Link): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.liveLink on:false
+  said "Plasticity Link Live Link…" refused false
+  error Kit plasticity_link (Plasticity Link Live Link): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.refacet
+  said "Plasticity Link Refacet…" refused false
+  error Kit plasticity_link (Plasticity Link Refacet): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.selectFaces
+  said "Plasticity Link Select CAD Faces…" refused false
+  error Kit plasticity_link (Plasticity Link Select CAD Faces): operandi.CommandError: Select CAD Faces: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+run plasticity_link.selectFaces fillets:true
+  said "Plasticity Link Select CAD Faces…" refused false
+  error Kit plasticity_link (Plasticity Link Select CAD Faces): operandi.CommandError: Select CAD Faces: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+run plasticity_link.selectBorders
+  said "Plasticity Link Select CAD Borders…" refused false
+  error Kit plasticity_link (Plasticity Link Select CAD Borders): operandi.CommandError: Select CAD Borders: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+run plasticity_link.bevelBorders
+  said "Plasticity Link Bevel CAD Borders…" refused false
+  error Kit plasticity_link (Plasticity Link Bevel CAD Borders): operandi.CommandError: Bevel CAD Borders: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+run plasticity_link.autoUV
+  said "Plasticity Link Auto UV…" refused false
+  error Kit plasticity_link (Plasticity Link Auto UV): operandi.CommandError: Auto UV: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 2
+run plasticity_link.tagParts
+  said "Plasticity Link Tag Parts per CAD Face…" refused false
+  error Kit plasticity_link (Plasticity Link Tag Parts per CAD Face): operandi.CommandError: Tag Parts: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+run plasticity_link.selectionSets
+  said "Plasticity Link Selection Sets per CAD Face…" refused false
+  error Kit plasticity_link (Plasticity Link Selection Sets per CAD Face): operandi.CommandError: Selection Sets: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+run plasticity_link.selectFaceId
+  said "Plasticity Link Select Face ID…" refused false
+  error Kit plasticity_link (Plasticity Link Select Face ID): operandi.CommandError: Select Face ID: the mesh has no CAD face 0 (its faces: none known, Refresh first)
+  finished true undo steps [] items 2
+run plasticity_link.selectHidden
+  said "Plasticity Link Select Hidden…" refused false
+  error Kit plasticity_link (Plasticity Link Select Hidden): operandi.CommandError: Select Hidden: Select polygons before Assign Selection Set. This mesh has a Mesh Stack: use Edit Base Mesh to edit its Base Mesh, or Freeze the stack
+  finished true undo steps ["Plasticity Link Select Hidden"] items 2
+run plasticity_link.defeature
+  said "Plasticity Link Defeature…" refused false
+  error Kit plasticity_link (Plasticity Link Defeature): operandi.CommandError: Defeature: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 2
+run plasticity_link.qrGuides
+  said "Plasticity Link QR Guides…" refused false
+  error Kit plasticity_link (Plasticity Link QR Guides): operandi.CommandError: QR Guides: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 2
+run plasticity_link.quadDiagnose
+  said "Plasticity Link Quad Layout Diagnose…" refused false
+  error Kit plasticity_link (Plasticity Link Quad Layout Diagnose): operandi.CommandError: Quad Layout Diagnose: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 2
+run plasticity_link.mirror axis:x
+  said "Plasticity Link Mirror (Live Instance)…" refused false
+  error Kit plasticity_link (Plasticity Link Mirror (Live Instance)): operandi.CommandError: Mirror: No mesh item 2 to instance
+  finished true undo steps [] items 2
+run plasticity_link.mirror axis:y
+  said "Plasticity Link Mirror (Live Instance)…" refused false
+  error Kit plasticity_link (Plasticity Link Mirror (Live Instance)): operandi.CommandError: Mirror: No mesh item 2 to instance
+  finished true undo steps [] items 2
+run plasticity_link.mirror axis:z
+  said "Plasticity Link Mirror (Live Instance)…" refused false
+  error Kit plasticity_link (Plasticity Link Mirror (Live Instance)): operandi.CommandError: Mirror: No mesh item 2 to instance
+  finished true undo steps [] items 2
+run plasticity_link.mergeCoplanar
+  said "Plasticity Link Merge Coplanar…" refused false
+  finished true undo steps ["Plasticity Link Merge Coplanar"] items 2
+run plasticity_link.bakePair
+  said "Plasticity Link Create Bake Pair…" refused false
+  error Kit plasticity_link (Plasticity Link Create Bake Pair): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+run plasticity_link.status
+  said "Plasticity Link Status…" refused false
+  finished true undo steps [] items 2
+run plasticity_link.disconnect
+  said "Plasticity Link Disconnect…" refused false
+  finished true undo steps [] items 2
+run layout.window hash:kit.plasticity_link.link
+  said "Plasticity Link opened" refused false
+  finished true undo steps [] items 2
+press plasticity_link.link "Connect"
+  said "Plasticity Link Connect…" refused false
+  finished true undo steps [] items 2
+press plasticity_link.link "Disconnect"
+  said "Plasticity Link Disconnect…" refused false
+  finished true undo steps [] items 2
+press plasticity_link.link "Show Status"
+  said "Plasticity Link Status…" refused false
+  finished true undo steps [] items 2
+press plasticity_link.link "Refresh"
+  said "Plasticity Link Refresh…" refused false
+  error Kit plasticity_link (Plasticity Link Refresh): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+press plasticity_link.link "Refresh Selected"
+  said "Plasticity Link Refresh…" refused false
+  error Kit plasticity_link (Plasticity Link Refresh): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+press plasticity_link.link "Push"
+  said "Plasticity Link Push…" refused false
+  error Kit plasticity_link (Plasticity Link Push): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+press plasticity_link.link "Push Outbox"
+  said "Plasticity Link Push Outbox…" refused false
+  error Kit plasticity_link (Plasticity Link Push Outbox): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+press plasticity_link.link "Start Live Link"
+  said "Plasticity Link Live Link…" refused false
+  error Kit plasticity_link (Plasticity Link Live Link): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+press plasticity_link.link "Live Link Selected Only"
+  said "Plasticity Link Live Link…" refused false
+  error Kit plasticity_link (Plasticity Link Live Link): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+press plasticity_link.link "Stop Live Link"
+  said "Plasticity Link Live Link…" refused false
+  error Kit plasticity_link (Plasticity Link Live Link): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+press plasticity_link.link "Refacet"
+  said "Plasticity Link Refacet…" refused false
+  error Kit plasticity_link (Plasticity Link Refacet): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+press plasticity_link.link "Select CAD Faces"
+  said "Plasticity Link Select CAD Faces…" refused false
+  error Kit plasticity_link (Plasticity Link Select CAD Faces): operandi.CommandError: Select CAD Faces: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+press plasticity_link.link "Select Faces + Fillets"
+  said "Plasticity Link Select CAD Faces…" refused false
+  error Kit plasticity_link (Plasticity Link Select CAD Faces): operandi.CommandError: Select CAD Faces: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+press plasticity_link.link "Select Face ID"
+  said "Plasticity Link Select Face ID…" refused false
+  error Kit plasticity_link (Plasticity Link Select Face ID): operandi.CommandError: Select Face ID: the mesh has no CAD face 0 (its faces: none known, Refresh first)
+  finished true undo steps [] items 2
+press plasticity_link.link "Select CAD Borders"
+  said "Plasticity Link Select CAD Borders…" refused false
+  error Kit plasticity_link (Plasticity Link Select CAD Borders): operandi.CommandError: Select CAD Borders: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+press plasticity_link.link "Bevel CAD Borders"
+  said "Plasticity Link Bevel CAD Borders…" refused false
+  error Kit plasticity_link (Plasticity Link Bevel CAD Borders): operandi.CommandError: Bevel CAD Borders: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+press plasticity_link.link "Tag Parts"
+  said "Plasticity Link Tag Parts per CAD Face…" refused false
+  error Kit plasticity_link (Plasticity Link Tag Parts per CAD Face): operandi.CommandError: Tag Parts: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+press plasticity_link.link "Selection Sets"
+  said "Plasticity Link Selection Sets per CAD Face…" refused false
+  error Kit plasticity_link (Plasticity Link Selection Sets per CAD Face): operandi.CommandError: Selection Sets: Block Mirror X has no PLFG tag (no face groups)
+  finished true undo steps [] items 2
+press plasticity_link.link "Mirror X (Live Instance)"
+  said "Plasticity Link Mirror (Live Instance)…" refused false
+  error Kit plasticity_link (Plasticity Link Mirror (Live Instance)): operandi.CommandError: Mirror: No mesh item 2 to instance
+  finished true undo steps [] items 2
+press plasticity_link.link "Mirror Y (Live Instance)"
+  said "Plasticity Link Mirror (Live Instance)…" refused false
+  error Kit plasticity_link (Plasticity Link Mirror (Live Instance)): operandi.CommandError: Mirror: No mesh item 2 to instance
+  finished true undo steps [] items 2
+press plasticity_link.link "Mirror Z (Live Instance)"
+  said "Plasticity Link Mirror (Live Instance)…" refused false
+  error Kit plasticity_link (Plasticity Link Mirror (Live Instance)): operandi.CommandError: Mirror: No mesh item 2 to instance
+  finished true undo steps [] items 2
+press plasticity_link.link "Merge Coplanar"
+  said "Plasticity Link Merge Coplanar…" refused false
+  finished true undo steps ["Plasticity Link Merge Coplanar"] items 2
+press plasticity_link.link "Auto UV"
+  said "Plasticity Link Auto UV…" refused false
+  error Kit plasticity_link (Plasticity Link Auto UV): operandi.CommandError: Auto UV: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 2
+press plasticity_link.link "Select Hidden"
+  said "Plasticity Link Select Hidden…" refused false
+  error Kit plasticity_link (Plasticity Link Select Hidden): operandi.CommandError: Select Hidden: Select polygons before Assign Selection Set. This mesh has a Mesh Stack: use Edit Base Mesh to edit its Base Mesh, or Freeze the stack
+  finished true undo steps ["Plasticity Link Select Hidden"] items 2
+press plasticity_link.link "Defeature"
+  said "Plasticity Link Defeature…" refused false
+  error Kit plasticity_link (Plasticity Link Defeature): operandi.CommandError: Defeature: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 2
+press plasticity_link.link "QR Guides"
+  said "Plasticity Link QR Guides…" refused false
+  error Kit plasticity_link (Plasticity Link QR Guides): operandi.CommandError: QR Guides: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 2
+press plasticity_link.link "Quad Layout Diagnose"
+  said "Plasticity Link Quad Layout Diagnose…" refused false
+  error Kit plasticity_link (Plasticity Link Quad Layout Diagnose): operandi.CommandError: Quad Layout Diagnose: no CAD faces on the mesh (Refresh first)
+  finished true undo steps [] items 2
+press plasticity_link.link "Create Bake Pair"
+  said "Plasticity Link Create Bake Pair…" refused false
+  error Kit plasticity_link (Plasticity Link Create Bake Pair): operandi.CommandError: Not connected to Plasticity: run plasticity_link.connect first
+  finished true undo steps [] items 2
+after use:
+python command connect "Connect" ["server"]
+python command disconnect "Disconnect" []
+python command refresh "Refresh" ["visible", "selected"]
+python command liveLink "Live Link" ["on", "selected"]
+python command push "Push" []
+python command pushOutbox "Push Outbox" []
+python command refacet "Refacet" ["facets", "preset", "shape"]
+python command selectFaceId "Select Face ID" ["face_id", "fillets"]
+python command selectHidden "Select Hidden" []
+python command qrGuides "QR Guides" []
+python command quadDiagnose "Quad Layout Diagnose" []
+python command defeature "Defeature" []
+python command option "Set Option" ["key", "value"]
+python command options "Options" []
+python command status "Status" []
+python command selectFaces "Select CAD Faces" ["fillets"]
+python command selectBorders "Select CAD Borders" []
+python command bevelBorders "Bevel CAD Borders" []
+python command autoUV "Auto UV" []
+python command mirror "Mirror (Live Instance)" ["axis"]
+python command mergeCoplanar "Merge Coplanar" []
+python command bakePair "Create Bake Pair" []
+python command tagParts "Tag Parts per CAD Face" []
+python command selectionSets "Selection Sets per CAD Face" []
+menu Plasticity/Connect -> plasticity_link.connect
+menu Plasticity/Refresh -> plasticity_link.refresh
+menu Plasticity/Refresh Selected -> plasticity_link.refresh selected:true
+menu Plasticity/Push -> plasticity_link.push
+menu Plasticity/Push Outbox -> plasticity_link.pushOutbox
+menu Plasticity/Live Link On -> plasticity_link.liveLink on:true
+menu Plasticity/Live Link Selected -> plasticity_link.liveLink on:true selected:true
+menu Plasticity/Live Link Off -> plasticity_link.liveLink on:false
+menu Plasticity/Refacet -> plasticity_link.refacet
+menu Plasticity/Utilities/Select CAD Faces -> plasticity_link.selectFaces
+menu Plasticity/Utilities/Select CAD Faces + Fillets -> plasticity_link.selectFaces fillets:true
+menu Plasticity/Utilities/Select CAD Borders -> plasticity_link.selectBorders
+menu Plasticity/Utilities/Bevel CAD Borders -> plasticity_link.bevelBorders
+menu Plasticity/Utilities/Auto UV -> plasticity_link.autoUV
+menu Plasticity/Utilities/Tag Parts per CAD Face -> plasticity_link.tagParts
+menu Plasticity/Utilities/Selection Sets per CAD Face -> plasticity_link.selectionSets
+menu Plasticity/Utilities/Select Face ID -> plasticity_link.selectFaceId
+menu Plasticity/Remesh Prep/Select Hidden -> plasticity_link.selectHidden
+menu Plasticity/Remesh Prep/Defeature -> plasticity_link.defeature
+menu Plasticity/Remesh Prep/QR Guides -> plasticity_link.qrGuides
+menu Plasticity/Remesh Prep/Quad Layout Diagnose -> plasticity_link.quadDiagnose
+menu Plasticity/Utilities/Mirror X (Live Instance) -> plasticity_link.mirror axis:x
+menu Plasticity/Utilities/Mirror Y (Live Instance) -> plasticity_link.mirror axis:y
+menu Plasticity/Utilities/Mirror Z (Live Instance) -> plasticity_link.mirror axis:z
+menu Plasticity/Utilities/Merge Coplanar -> plasticity_link.mergeCoplanar
+menu Plasticity/Game Assets/Create Bake Pair -> plasticity_link.bakePair
+menu Plasticity/Status -> plasticity_link.status
+menu Plasticity/Disconnect -> plasticity_link.disconnect
+menu Plasticity/Plasticity Panel -> layout.window hash:kit.plasticity_link.link
+panel plasticity_link.link "Plasticity Link" status Some("Not connected")
+  value server text "Server" = Some(String("localhost:8980"))
+  value import_mode choice "Import" = Some(Number(0))
+  value only_visible check "Only Visible" = Some(Bool(false))
+  value auto_refresh check "Refresh on Save" = Some(Bool(false))
+  value instances check "Copies as Instances" = Some(Bool(false))
+  value facets choice "Facets" = Some(Number(0))
+  value preset choice "Quality" = Some(Number(1))
+  value facet_shape choice "Facet Shape" = Some(Number(0))
+  value advanced check "Advanced Tolerances" = Some(Bool(false))
+  value edge_tolerance number "Edge Tolerance" = Some(Number(0.005))
+  value edge_angle number "Edge Angle (rad)" = Some(Number(0.35))
+  value surface_tolerance number "Surface Tolerance" = Some(Number(0.005))
+  value surface_angle number "Surface Angle (rad)" = Some(Number(0.35))
+  value min_width number "Min Width" = Some(Number(0.0))
+  value max_width number "Max Width" = Some(Number(0.0))
+  value unit_scale number "Unit Scale" = Some(Number(1.0))
+  value z_up_to_y_up check "Z Up to Y Up" = Some(Bool(true))
+  value hard_edges check "Weld + Hard Edges" = Some(Bool(true))
+  value hard_edge_angle number "Hard Edge Angle (deg)" = Some(Number(25.0))
+  value materials check "Materials" = Some(Bool(true))
+  value center_pivots check "Centre Pivots" = Some(Bool(false))
+  value face_id number "Face ID" = Some(Number(0.0))
+  value uv_seam_angle number "UV Seam Angle (deg)" = Some(Number(45.0))
+  value uv_max_spread number "Island Max Curvature (deg)" = Some(Number(100.0))
+  value uv_sliver_ratio number "Sliver Merge Ratio" = Some(Number(0.05))
+  value uv_pack_gap number "Pack Gap (px)" = Some(Number(4.0))
+  value hidden_resolution number "Hidden Resolution" = Some(Number(64.0))
+  value feature_ratio number "Feature Ratio" = Some(Number(0.02))
+  value qr_materials check "QR Guides: also Materials" = Some(Bool(false))
+  value lp_tolerance number "Low-Poly Tolerance" = Some(Number(0.02))
+  value lp_angle number "Low-Poly Angle (rad)" = Some(Number(0.6))
+  button "Connect" -> plasticity_link.connect
+  button "Disconnect" -> plasticity_link.disconnect
+  button "Show Status" -> plasticity_link.status
+  button "Refresh" -> plasticity_link.refresh
+  button "Refresh Selected" -> plasticity_link.refresh selected:true
+  button "Push" -> plasticity_link.push
+  button "Push Outbox" -> plasticity_link.pushOutbox
+  button "Start Live Link" -> plasticity_link.liveLink on:true
+  button "Live Link Selected Only" -> plasticity_link.liveLink on:true selected:true
+  button "Stop Live Link" -> plasticity_link.liveLink on:false
+  button "Refacet" -> plasticity_link.refacet
+  button "Select CAD Faces" -> plasticity_link.selectFaces
+  button "Select Faces + Fillets" -> plasticity_link.selectFaces fillets:true
+  button "Select Face ID" -> plasticity_link.selectFaceId
+  button "Select CAD Borders" -> plasticity_link.selectBorders
+  button "Bevel CAD Borders" -> plasticity_link.bevelBorders
+  button "Tag Parts" -> plasticity_link.tagParts
+  button "Selection Sets" -> plasticity_link.selectionSets
+  button "Mirror X (Live Instance)" -> plasticity_link.mirror axis:x
+  button "Mirror Y (Live Instance)" -> plasticity_link.mirror axis:y
+  button "Mirror Z (Live Instance)" -> plasticity_link.mirror axis:z
+  button "Merge Coplanar" -> plasticity_link.mergeCoplanar
+  button "Auto UV" -> plasticity_link.autoUV
+  button "Select Hidden" -> plasticity_link.selectHidden
+  button "Defeature" -> plasticity_link.defeature
+  button "QR Guides" -> plasticity_link.qrGuides
+  button "Quad Layout Diagnose" -> plasticity_link.quadDiagnose
+  button "Create Bake Pair" -> plasticity_link.bakePair
+  listed as a panel: true
+turn off
+  said "Kit plasticity_link is off" refused false
+  finished true undo steps [] items 2
+after a restart: 1 kits: plasticity_link 0.4.0 (on, Python, commands plasticity_link.connect plasticity_link.disconnect plasticity_link.refresh plasticity_link.liveLink plasticity_link.push plasticity_link.pushOutbox plasticity_link.refacet plasticity_link.selectFaceId plasticity_link.selectHidden plasticity_link.qrGuides plasticity_link.quadDiagnose plasticity_link.defeature plasticity_link.option plasticity_link.options plasticity_link.status plasticity_link.selectFaces plasticity_link.selectBorders plasticity_link.bevelBorders plasticity_link.autoUV plasticity_link.mirror plasticity_link.mergeCoplanar plasticity_link.bakePair plasticity_link.tagParts plasticity_link.selectionSets, connects to localhost:8980)
+remove: Removed kit plasticity_link
+
+== operandi-kit-step
+install: Installed kit step_import, off. Turn it on with operandi.kit.enable id:step_import if you trust it: kits can run programs.
+list: 1 kits: step_import 1.2.0 (off, imports .step .stp)
+turn on
+  said "Kit step_import is on: File > Import reads .step, .stp" refused false
+  finished true undo steps [] items 1
+problems: []
+importer ["step", "stp"] options {"angle": Number(0.2007128639793479), "content": Number(0), "dedup": Bool(true), "dedup_tolerance": Number(0.00005), "planes": Number(2), "polys": Number(0), "proto_frame": Number(0), "split_solids": Bool(false), "tolerance": Number(0.00005), "up_axis": Number(0), "uvs": Number(0)}
+after use:
+importer ["step", "stp"] options {"angle": Number(0.2007128639793479), "content": Number(0), "dedup": Bool(true), "dedup_tolerance": Number(0.00005), "planes": Number(2), "polys": Number(0), "proto_frame": Number(0), "split_solids": Bool(false), "tolerance": Number(0.00005), "up_axis": Number(0), "uvs": Number(0)}
+turn off
+  said "Kit step_import is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: step_import 1.2.0 (on, imports .step .stp)
+remove: Removed kit step_import
+
+== operandi-lightwave-bridge/kits/lightwave_bridge
+install: Installed kit lightwave_bridge, off. Turn it on with operandi.kit.enable id:lightwave_bridge if you trust it: kits can run programs.
+list: 1 kits: lightwave_bridge 0.1.0 (off, Python, commands lightwave_bridge.run)
+turn on
+  said "Kit lightwave_bridge is on: commands lightwave_bridge.run" refused false
+  finished true undo steps [] items 1
+problems: []
+python command run "LightWave Bridge" ["action"]
+menu LightWave Bridge/Send to Layout -> lightwave_bridge.run action:send
+menu LightWave Bridge/Update Layout -> lightwave_bridge.run action:update
+menu LightWave Bridge/LightWave Bridge… -> layout.window hash:kit.lightwave_bridge.bridge
+panel lightwave_bridge.bridge "LightWave Bridge" status Some("Select meshes and click Send to Layout.")
+  value auto check "Update Layout as I Model" = Some(Bool(true))
+  button "Send to Layout" -> lightwave_bridge.run action:send
+  button "Update Layout" -> lightwave_bridge.run action:update
+  button "Reload All in Layout" -> lightwave_bridge.run action:reload
+  listed as a panel: true
+run lightwave_bridge.run
+  said "LightWave Bridge LightWave Bridge…" refused false
+  error Kit lightwave_bridge (LightWave Bridge LightWave Bridge): lightwave_bridge.bridge.BridgeError: Unknown action ''
+  finished true undo steps [] items 1
+run lightwave_bridge.run action:send
+  said "LightWave Bridge LightWave Bridge…" refused false
+  finished true undo steps ["LightWave Bridge LightWave Bridge"] items 1
+run lightwave_bridge.run action:update
+  said "LightWave Bridge LightWave Bridge…" refused false
+  finished true undo steps [] items 1
+run layout.window hash:kit.lightwave_bridge.bridge
+  said "LightWave Bridge opened" refused false
+  finished true undo steps [] items 1
+press lightwave_bridge.bridge "Send to Layout"
+  said "LightWave Bridge LightWave Bridge…" refused false
+  finished true undo steps [] items 1
+press lightwave_bridge.bridge "Update Layout"
+  said "LightWave Bridge LightWave Bridge…" refused false
+  finished true undo steps [] items 1
+press lightwave_bridge.bridge "Reload All in Layout"
+  said "LightWave Bridge LightWave Bridge…" refused false
+  finished true undo steps [] items 1
+after use:
+python command run "LightWave Bridge" ["action"]
+menu LightWave Bridge/Send to Layout -> lightwave_bridge.run action:send
+menu LightWave Bridge/Update Layout -> lightwave_bridge.run action:update
+menu LightWave Bridge/LightWave Bridge… -> layout.window hash:kit.lightwave_bridge.bridge
+panel lightwave_bridge.bridge "LightWave Bridge" status Some("Updated 1 mesh in Layout")
+  value auto check "Update Layout as I Model" = Some(Bool(true))
+  button "Send to Layout" -> lightwave_bridge.run action:send
+  button "Update Layout" -> lightwave_bridge.run action:update
+  button "Reload All in Layout" -> lightwave_bridge.run action:reload
+  listed as a panel: true
+turn off
+  said "Kit lightwave_bridge is off" refused false
+  finished true undo steps [] items 1
+after a restart: 1 kits: lightwave_bridge 0.1.0 (on, Python, commands lightwave_bridge.run)
+remove: Removed kit lightwave_bridge
+
+== operandi-lightwave-bridge/kits/lwo_link
+install: Panel create button Create Link from Selection: operandi.lwoLink is neither one of this kit's commands nor an Operandi command
+list: No kits installed (Kits folder: <data>/data/Kits)
+

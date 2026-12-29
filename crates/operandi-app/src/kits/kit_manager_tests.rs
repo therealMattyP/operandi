@@ -274,7 +274,8 @@ fn a_panel_button_runs_its_line_and_the_panel_shows_the_new_status() {
         serde_json::json!("Marked")
     );
     // Values are passed only to arguments the command takes.
-    let line = crate::kit_ui::button_line(&p, 0, &["note".into()]).unwrap();
+    let line = crate::kit_ui::button_line(&p, 0, &crate::kit_ui::Takes::untyped(&["note".into()]))
+        .unwrap();
     assert!(line.ends_with(" note:{hello}"), "{line}");
     let line = crate::kit_ui::button_line(&p, 0, &[]).unwrap();
     assert!(!line.contains("note:"), "{line}");
@@ -564,6 +565,7 @@ fn kit_panel_fields_sit_in_their_sections() {
         values: Default::default(),
         status: Some("Idle".into()),
         hidden: Default::default(),
+        waiting: Default::default(),
     };
     let (sections, _) = crate::kit_ui::panel_sections(&p);
     let names: Vec<Option<String>> = sections.iter().map(|s| s.name.clone()).collect();
@@ -585,6 +587,7 @@ fn hidden_kit_panel_values_and_their_empty_sections_go() {
         values: Default::default(),
         status: None,
         hidden: Default::default(),
+        waiting: Default::default(),
     };
     assert_eq!(crate::kit_ui::panel_sections(&p).0.len(), 2);
     p.hidden.insert("b".into());
@@ -817,6 +820,7 @@ fn the_example_kits_panel_runs_its_kit_command_with_the_values() {
 /// layer list), the first with "Status:".
 #[test]
 fn a_multi_line_status_is_a_row_per_line() {
+    let _turn = kit_table_turn();
     let root = temp("lines");
     let (mut a, _data) = app(&root);
     a.ask_install_kit(&package(&root, "toy_lines", "1.0.0"));
@@ -964,8 +968,13 @@ fn a_kit_s_notice_shows_before_it_is_turned_on() {
             .unwrap_or_else(|| panic!("{message}"));
         assert!(note < message.find("run programs").unwrap(), "{message}");
     }
-    let plain = KitManifest::parse(&toml("")).unwrap();
-    assert!(!crate::kit_manager::install_message(&plain, None).contains("Note:"));
+    let mut plain = KitManifest::parse(&toml("")).unwrap();
+    let message = crate::kit_manager::install_message(&plain, None);
+    assert!(!message.contains("Note:"));
+    assert!(message.contains("Adds nothing yet"));
+    // A worker's tools and callbacks are listed with its review instead.
+    plain.kit.api_version = 4;
+    assert!(!crate::kit_manager::turn_on_message(&plain).contains("Adds nothing"));
 }
 
 #[test]
@@ -1003,4 +1012,331 @@ fn kit_worker_kit_manager_installs_off_and_requires_review_of_current_bytes() {
     a.enable_reviewed_worker("loom_manager_test".into(), reviewed.digest);
     assert!(a.status.contains("review") || a.status.contains("Review"));
     assert!(!a.kit_pythons.workers.status("loom_manager_test").0);
+}
+
+/// An API 4 manifest with a command, menu entry and panel; `more` follows
+/// its `[kit]` fields.
+fn api_4_parts(id: &str, more: &str) -> String {
+    format!(
+        r#"
+[kit]
+id = "{id}"
+name = "One File"
+version = "1.0.0"
+api_version = 4
+licence = "MIT"
+{more}
+[[command]]
+name = "{id}.pair"
+help = "Adds two meshes."
+run = ["mesh.new name:A", "mesh.new name:B"]
+
+[[menu]]
+path = "One File/Add Pair"
+command = "{id}.pair"
+
+[[panel]]
+id = "main"
+label = "One File"
+[[panel.button]]
+label = "Add Pair"
+command = "{id}.pair"
+"#
+    )
+}
+
+/// Installs `manifest` as kit `id` and turns it on the way the Turn On
+/// Kit dialog does. Returns its installed folder.
+fn install_and_approve(a: &mut Operandi, root: &Path, id: &str, manifest: &str) -> PathBuf {
+    let source = root.join(format!("{id}-source"));
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("kit.toml"), manifest).unwrap();
+    a.execute(&format!(
+        "operandi.kit.install path:{{{}}}",
+        source.display()
+    ));
+    let installed = a.environment.paths().kits().join(id);
+    let package = operandi_core::kits::kit_worker_package::WorkerPackage::read(&installed).unwrap();
+    a.enable_reviewed_worker(id.into(), package.digest);
+    installed
+}
+
+/// What kit `id` has registered: commands, menu entries, panels.
+fn parts_on(a: &Operandi, id: &str) -> [usize; 3] {
+    [
+        a.kits.commands.iter().filter(|c| c.kit_id == id).count(),
+        a.kit_ui.menus.iter().filter(|m| m.kit == id).count(),
+        // This app's own list: the panel table is one per process, so an
+        // earlier app's panel may still be in it.
+        a.palettes
+            .list
+            .iter()
+            .filter(|p| p.hash == crate::kits::kit_ui::palette_hash(&format!("{id}.main")))
+            .count(),
+    ]
+}
+
+#[test]
+fn an_api_4_kit_without_a_worker_adds_its_parts_once_approved() {
+    let _turn = kit_table_turn();
+    let root = temp("one-file");
+    let (mut a, _) = app(&root);
+    let id = "one_file_test";
+    let installed = install_and_approve(&mut a, &root, id, &api_4_parts(id, ""));
+    assert_eq!(parts_on(&a, id), [1; 3], "{}", a.status);
+    assert_eq!(a.kit_pythons.workers.status(id), (true, "On"));
+    let before = a.editor.scene.items.len();
+    a.execute(&format!("{id}.pair"));
+    assert_eq!(a.editor.scene.items.len(), before + 2);
+
+    a.execute("operandi.kit.reload");
+    assert_eq!(parts_on(&a, id), [1; 3]);
+    // Files changed since the approval: everything it added goes.
+    let text = std::fs::read_to_string(installed.join("kit.toml")).unwrap();
+    std::fs::write(installed.join("kit.toml"), format!("{text}\n# edited")).unwrap();
+    a.execute("operandi.kit.reload");
+    assert_eq!(parts_on(&a, id), [0; 3]);
+    assert!(a.kit_pythons.workers.status(id).1.contains("Changed since"));
+
+    std::fs::write(installed.join("kit.toml"), &text).unwrap();
+    let package = operandi_core::kits::kit_worker_package::WorkerPackage::read(&installed).unwrap();
+    a.enable_reviewed_worker(id.into(), package.digest);
+    assert_eq!(parts_on(&a, id), [1; 3]);
+    a.execute(&format!("operandi.kit.disable id:{id}"));
+    assert_eq!(parts_on(&a, id), [0; 3]);
+}
+
+/// The test program isn't a kit worker, so starting it as one fails: the
+/// parts that need no worker stay.
+#[test]
+fn an_api_4_kits_parts_outlive_its_failed_worker() {
+    let _turn = kit_table_turn();
+    let root = temp("worker-fails");
+    let (mut a, _) = app(&root);
+    let id = "worker_fails_test";
+    let echo = "required_capabilities = [\"fixture.echo@1\"]";
+    install_and_approve(&mut a, &root, id, &api_4_parts(id, echo));
+    let ctx = Context::default();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while a.kit_pythons.workers.status(id).0 {
+        assert!(std::time::Instant::now() < end, "the worker never failed");
+        a.kit_worker_frame(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(parts_on(&a, id), [1; 3]);
+}
+
+/// A new app on the same data folder, once its kits' files are checked.
+fn next_start(data: &Path) -> Operandi {
+    let mut a = Operandi::empty_at(data.to_owned());
+    a.load_palettes();
+    a.load_kits();
+    let ctx = Context::default();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    a.kit_worker_frame(&ctx);
+    while a.kit_pythons.workers.checking() {
+        assert!(std::time::Instant::now() < end, "the check never ended");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        a.kit_worker_frame(&ctx);
+    }
+    a
+}
+
+#[test]
+fn an_approval_lasts_until_the_kits_files_change() {
+    let _turn = kit_table_turn();
+    let root = temp("remembered");
+    let (mut a, data) = app(&root);
+    let id = "remembered_test";
+    let text = api_4_parts(id, "");
+    let installed = install_and_approve(&mut a, &root, id, &text);
+    drop(a);
+
+    assert_eq!(parts_on(&next_start(&data), id), [1; 3]);
+    std::fs::write(installed.join("kit.toml"), format!("{text}\n# edited")).unwrap();
+    let mut changed = next_start(&data);
+    assert_eq!(parts_on(&changed, id), [0; 3]);
+    let (on, why) = changed.kit_pythons.workers.status(id);
+    assert!(
+        !on && why.contains("Changed since you approved it"),
+        "{why}"
+    );
+    // The approved files are back: they need no second review.
+    std::fs::write(installed.join("kit.toml"), &text).unwrap();
+    let mut back = next_start(&data);
+    assert_eq!(parts_on(&back, id), [1; 3]);
+    // Off is off at the next start too.
+    back.execute(&format!("operandi.kit.disable id:{id}"));
+    assert_eq!(parts_on(&next_start(&data), id), [0; 3]);
+}
+
+#[test]
+fn a_kit_being_developed_stays_approved_until_an_install_replaces_it() {
+    let _turn = kit_table_turn();
+    let root = temp("developing");
+    let (mut a, data) = app(&root);
+    let id = "developing_test";
+    let text = api_4_parts(id, "");
+    let installed = install_and_approve(&mut a, &root, id, &text);
+    a.ask_develop_kit(id);
+    assert!(
+        a.kit_manager
+            .ask_message()
+            .unwrap()
+            .contains("you write yourself")
+    );
+    a.set_kit_developing(id, true);
+    let edited = format!("{text}\n# edited");
+    std::fs::write(installed.join("kit.toml"), &edited).unwrap();
+    a.execute("operandi.kit.reload");
+    assert_eq!(parts_on(&a, id), [1; 3]);
+    assert_eq!(parts_on(&next_start(&data), id), [1; 3]);
+
+    // Somebody's package over it isn't the author's edit.
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("kit.toml"), format!("{text}\n# other")).unwrap();
+    let line = format!(
+        "operandi.kit.install path:{{{}}} replace:true",
+        other.display()
+    );
+    a.execute(&line);
+    assert!(!state(&data).developing.contains(id));
+    assert_eq!(parts_on(&a, id), [0; 3]);
+}
+
+#[test]
+fn switching_developing_off_stops_edits_nobody_reviewed() {
+    let _turn = kit_table_turn();
+    let root = temp("developing-off");
+    let (mut a, _) = app(&root);
+    let id = "developing_off_test";
+    let text = api_4_parts(id, "");
+    let installed = install_and_approve(&mut a, &root, id, &text);
+    a.set_kit_developing(id, true);
+    a.set_kit_developing(id, false);
+    assert_eq!(parts_on(&a, id), [1; 3]);
+    a.set_kit_developing(id, true);
+    std::fs::write(installed.join("kit.toml"), format!("{text}\n# edited")).unwrap();
+    a.execute("operandi.kit.reload");
+    assert_eq!(parts_on(&a, id), [1; 3]);
+    a.set_kit_developing(id, false);
+    assert_eq!(parts_on(&a, id), [0; 3]);
+}
+
+/// `navigate`: the 3D view's own navigation drag (Alt+drag orbits) on the
+/// picture turns the active 3D view, which a renderer that follows it then
+/// shows; the picture itself doesn't pan (Leo, 2026-12-17). Without
+/// `navigate` the same drag pans the picture as before.
+#[test]
+fn alt_drag_on_a_navigate_kit_view_orbits_the_3d_view() {
+    for navigate in [true, false] {
+        let kit = if navigate { "kv_nav" } else { "kv_nonav" };
+        let folder = std::env::temp_dir().join(kit);
+        std::fs::create_dir_all(&folder).unwrap();
+        image::RgbaImage::from_pixel(64, 36, image::Rgba([90, 90, 90, 255]))
+            .save(folder.join("a.png"))
+            .unwrap();
+        let text = manifest(kit, "1.0.0").replace(
+            "network = [\"localhost:9100\"]",
+            &format!("network = [\"localhost:9100\"]\nfolders = [\"{{temp}}/{kit}\"]"),
+        ) + &format!(
+            "\n[[view]]\nid = \"pic\"\nlabel = \"Picture\"\nimage = \"{{temp}}/{kit}/a.png\"\nnavigate = {navigate}\n"
+        );
+        let m = operandi_core::kit_manifest::KitManifest::parse(&text).unwrap();
+        assert_eq!(m.views[0].navigate, navigate);
+        operandi_core::kit_panel::set_kit_views(kit, "KV Nav", &m.views);
+        let root = temp(kit);
+        let (mut a, _) = app(&root);
+        let yaw = a.camera.yaw;
+        let ctx = egui::Context::default();
+        let key = 779u32;
+        let id = format!("{kit}.pic");
+        let alt = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let press = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: alt,
+        };
+        let frames: Vec<Vec<egui::Event>> = vec![
+            vec![],
+            vec![egui::Event::PointerMoved(egui::pos2(400., 250.))],
+            vec![press(egui::pos2(400., 250.), true)],
+            vec![egui::Event::PointerMoved(egui::pos2(420., 250.))],
+            vec![egui::Event::PointerMoved(egui::pos2(460., 250.))],
+            vec![egui::Event::PointerMoved(egui::pos2(500., 250.))],
+            vec![press(egui::pos2(500., 250.), false)],
+            vec![],
+        ];
+        for events in frames {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800., 500.),
+                )),
+                modifiers: alt,
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| a.kit_view_pane(ui, key, &id));
+            });
+        }
+        let pan = crate::kits::kit_view::state_of(key).pan;
+        if navigate {
+            assert!((a.camera.yaw - yaw).abs() > 1e-3, "the 3D view turned");
+            assert_eq!(pan, egui::Vec2::ZERO, "the picture stayed put");
+            assert!(
+                crate::kits::kit_view::state_of(key).nav.is_none(),
+                "the drag ended"
+            );
+        } else {
+            assert_eq!(a.camera.yaw, yaw, "the 3D view stays");
+            assert!(pan.x > 10., "the picture panned: {pan:?}");
+        }
+        operandi_core::kit_panel::forget_kit_views(kit);
+    }
+}
+
+/// What a kit remembers goes with it, unless the person ticks Keep Its
+/// Settings, which the dialog offers only for a kit that has some.
+#[test]
+fn removing_a_kit_forgets_its_settings_unless_they_are_kept() {
+    use operandi_core::kits::kit_settings;
+    let _turn = kit_table_turn();
+    let root = temp("settings");
+    let (mut a, data) = app(&root);
+    let folder = data.join("kit-settings");
+    for keep in [false, true] {
+        a.ask_install_kit(&package(&root, "toy_keeps", "1.0.0"));
+        a.answer_install_kit(true);
+        kit_settings::set(&folder, "toy_keeps", "path", Some("/a".into())).unwrap();
+        a.ask_remove_kit("toy_keeps");
+        let ctx = egui::Context::default();
+        let dialog = a.kit_manager.remove_dialog().unwrap();
+        assert!(!dialog.values.bool("keep-settings"));
+        dialog.values.set("keep-settings", form::Value::Bool(keep));
+        let ok = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [vec![], vec![ok]] {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| a.kit_manager_dialogs(ctx));
+        }
+        assert!(a.status.contains("Removed kit toy_keeps"), "{}", a.status);
+        assert_eq!(kit_settings::has_any(&folder, "toy_keeps"), keep);
+    }
+    a.execute("operandi.kit.remove id:toy_keeps keepSettings:maybe");
+    assert!(a.status.contains("true or false"), "{}", a.status);
 }

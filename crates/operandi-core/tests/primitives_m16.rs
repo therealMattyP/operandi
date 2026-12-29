@@ -7,8 +7,8 @@ fn fixture() -> Editor {
     let mut mesh = Mesh::box_mesh(DVec3::splat(-4.), DVec3::ONE, 0).unwrap();
     for (i, face) in mesh.faces.iter_mut().enumerate() {
         face.uv = Some(vec![DVec2::splat(i as f64); 4]);
-        face.part = Some(format!("part-{i}"));
-        face.material_label = Some(format!("mat-{i}"));
+        face.part = Some(format!("part-{i}").into());
+        face.material_label = Some(format!("mat-{i}").into());
     }
     mesh.uv_maps.insert(
         "original-seam".into(),
@@ -59,7 +59,9 @@ fn m16_replacement_history_attributes_cancel_and_committed_save_reopen() {
         // A preview that isn't a step yet: Redo would replace it.
         assert!(e.dispatch(Command::Redo).is_err());
         let valid = e.clone();
-        for invalid in [f64::NAN, f64::INFINITY, -1., 1e12] {
+        // A negative radius is valid: it mirrors the shape (research
+        // 2026-12-16, `signed_radius`).
+        for invalid in [f64::NAN, f64::INFINITY, 1e12] {
             let mut bad = p.clone();
             bad.radial.as_mut().unwrap().radius.y = invalid;
             assert!(e.dispatch(Command::Preview(bad)).is_err());

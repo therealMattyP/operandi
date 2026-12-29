@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "id": "bar.mode",
+  "label": "Mode Bar",
+  "style": "horizontal",
+  "controls": []
+}

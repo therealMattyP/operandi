@@ -19,7 +19,7 @@
 //! windows have drawn.
 use crate::Operandi;
 use crate::floating::Panel;
-use crate::panel_registry::{self, PanelKind};
+use crate::panel_registry::PanelKind;
 use eframe::egui::{self, Align2, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use operandi_layout::Pane;
 
@@ -46,7 +46,7 @@ impl Operandi {
     /// Close `kind` now (the dock tree must be in `views`, as it is between
     /// frames). Nothing to close is not an error.
     pub(crate) fn close_registry_panel(&mut self, kind: PanelKind) -> Result<(), String> {
-        let name = panel_registry::panel_type(kind).name;
+        let name = crate::window_layout::kit_panel_tab::label(kind);
         if let Some(pane) = self.registry_dock_pane(kind) {
             if self.panel_maximized == Some(pane) {
                 self.panel_maximized = None;
@@ -95,17 +95,18 @@ impl Operandi {
             })
     }
 
-    /// A floating window's close button was pressed: the Node View in it
-    /// closes with it (the window was its place). Returns whether the
+    /// A floating window's close button was pressed: the Schematic panel
+    /// in it closes with it (the window was its place; the Node View's
+    /// rule before #1953). Returns whether the
     /// window is gone, so nothing else in it needs a home.
     pub(crate) fn close_panels_with_window(&mut self, window: u32) -> bool {
-        let Some(pane) = self.registry_dock_pane(PanelKind::NodeView) else {
+        let Some(pane) = self.registry_dock_pane(PanelKind::Schematic) else {
             return false;
         };
         if self.views.window_of(pane) != Some(window) {
             return false;
         }
-        if let Err(e) = self.close_registry_panel(PanelKind::NodeView) {
+        if let Err(e) = self.close_registry_panel(PanelKind::Schematic) {
             self.status = e;
         }
         !self.views.windows.iter().any(|w| w.id == window)
@@ -114,7 +115,7 @@ impl Operandi {
     /// A docked registry panel's header controls (`header` is its name
     /// strip, `area` the whole panel): the × and the right-click Close
     /// Panel (UIC-156; the × is Jason's, 2026-11-21, so a big editor like
-    /// the Node View has a close you can see), and Esc over the panel
+    /// the Schematic has a close you can see), and Esc over the panel
     /// while it is maximised puts its group back (UIC-70: keys act on the
     /// panel under the pointer).
     pub(crate) fn registry_tab_close(
@@ -128,7 +129,7 @@ impl Operandi {
         if matches!(kind, PanelKind::Missing(_)) {
             return;
         }
-        let name = panel_registry::panel_type(kind).name;
+        let name = crate::window_layout::kit_panel_tab::label(kind);
         let id = egui::Id::new(("registry-tab-close", pane));
         let strip = ui.interact(header, id.with("header"), Sense::click());
         strip.context_menu(|ui| {
@@ -148,14 +149,9 @@ impl Operandi {
             pos2(header.right() - CLOSE_SIZE / 2. - 2., header.center().y),
             vec2(CLOSE_SIZE, CLOSE_SIZE),
         );
-        let key = if kind == PanelKind::NodeView {
-            self.shortcut("Node View")
-        } else {
-            String::new()
-        };
         let button = ui
             .interact(x, id.with("x"), Sense::click())
-            .on_hover_text(format!("Close {name}{key}"));
+            .on_hover_text(format!("Close {name}"));
         if button.hovered() {
             ui.painter()
                 .rect_filled(x, 3., crate::theme::workspace::tab());

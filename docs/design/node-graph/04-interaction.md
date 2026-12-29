@@ -1,6 +1,6 @@
 # Node graphs: interaction
 
-**Draft 31, 2026-12-13** (group A decided by Jason: Q4, Q14, Q19; Q47 settled: group to group in one drag; Q16, Q17, Q18, Q20 settled; Arrange packs nodes down to a safe zone; orientation per domain with a nodegraph override; wire elbows; notes; Q46 settled: Cmd on macOS; groups reached by Shift+drag move as one block; Ctrl+Shift+drag moves upstream; box and lasso select groups and nodegraph ports; Shift+drag a group; Ctrl+drag into and out of groups; Shift+drag moves downstream; attached nodegraph port instances; drop menu with nodegraph ports; paste makes another node of the same target (Q38); wire to add connector opens a searchable channel menu (Q40); zoom like the viewport; X cut tool; channel editing as in Properties; pinned nodes; Arrange: fewer crossings, groups as blocks; every button is a command; minimap gestures; double-click expands; Delete on reference nodes, Q15 settled; Alt+Shift+drag cuts; pan, box/lasso, cut line, port fan; Ctrl/Cmd+G; moving nodes in and out with a modifier; groups; targets; the user-built channel mapping; orientation and compact nodes). Part of the node graph specification. It covers
+**Draft 39, 2026-12-26** (a rig wire let go on a "+" inside an unfolded stack opens that node's menu, and the stack doesn't take the buttons away from its node, NG-178d; **Draft 38, 2026-12-26**: the "+" buttons of the nearest box stay shown while a wire is dragged, NG-178d; **Draft 37, 2026-12-26**: a wire dragged from a "+" menu row starts at the port it will make on the node, NG-178; **Draft 36, 2026-12-26**: double-click never opens a level, only the go-in mark does, NG-153, NG-216; a channel can be mapped on both sides, NG-179; a component under a whole wire takes no wire, NG-186; Delete or Backspace deletes a selected wire, NG-184; **Draft 35, 2026-12-25**: a step value's menu maps it on its step node, NG-178c; **Draft 34, 2026-12-21**: Add Node Port In / Out on a channel's menu in Properties and the Channels list, NG-178c; **Draft 33, 2026-12-20**: switching the flow arranges the whole graph, NG-156; Compact / Expanded arranges when nodes end up too close, NG-157; a wire dragged from the + menu, NG-178b; Arrange puts sources before what reads them, unwired nodes after the rest, and keeps room for the + buttons, NG-212f, NG-212g; opening and folding a group or stack arrange around it, NG-212h; right button: click opens the Add menu, drag pans, needs Jason's OK; adding on empty space places an unwired node; adding into a link: NG-455..458; group A decided by Jason: Q4, Q14, Q19; Q47 settled: group to group in one drag; Q16, Q17, Q18, Q20 settled; Arrange packs nodes down to a safe zone; orientation per domain with a nodegraph override; wire elbows; notes; Q46 settled: Cmd on macOS; groups reached by Shift+drag move as one block; Ctrl+Shift+drag moves upstream; box and lasso select groups and nodegraph ports; Shift+drag a group; Ctrl+drag into and out of groups; Shift+drag moves downstream; attached nodegraph port instances; drop menu with nodegraph ports; paste makes another node of the same target (Q38); wire to add connector opens a searchable channel menu (Q40); zoom like the viewport; X cut tool; channel editing as in Properties; pinned nodes; Arrange: fewer crossings, groups as blocks; every button is a command; minimap gestures; double-click expands; Delete on reference nodes, Q15 settled; Alt+Shift+drag cuts; pan, box/lasso, cut line, port fan; Ctrl/Cmd+G; moving nodes in and out with a modifier; groups; targets; the user-built channel mapping; orientation and compact nodes). Part of the node graph specification. It covers
 what the user does with a node graph: moving around, selecting, adding
 nodes, connecting, splitting a composed port, deleting, arranging, editing
 values, and how the graph links to the rest of Operandi. The words come
@@ -46,6 +46,15 @@ Default keys are *provisional*: every one lives in the editable Input Map.
   middle button free; otherwise X then drag cuts. The mockup pans with
   Alt+drag and right-drag as a stand-in for a preset. Panning is never an undo step.
   The right-click menu opens on a right-click that doesn't move.
+- **NG-455** **Right mouse button** (Sylvain, 2026-12-19; *needs Jason's
+  OK*, it adds to his Q14 answer in NG-150). A right click, released
+  **without moving**, opens the Add menu where it was clicked (NG-170),
+  or on a link, the Add menu into that link (NG-458); the menu opens on
+  the button's release, never on its press. A **right-drag pans** the
+  whole graph, like Alt+drag or middle-drag, starting on empty space, a
+  link or a node, and never opens the menu. If Jason keeps panning on
+  the navigation preset only, the right click still opens the menu on
+  release.
 - **NG-151** **Zoom** (Sylvain, 2026-12-13): the same controls as the
   3D viewport: the **mouse wheel**, **Alt+Shift+drag** (right or up zooms
   in), or pinch on a trackpad. Zooming is always **about the pointer**
@@ -60,20 +69,33 @@ Default keys are *provisional*: every one lives in the editable Input Map.
 - **NG-152a** **Minimap** (NG-135a): a click in it centres the view on
   that spot; dragging in it slides the view. Like panning, it's never an
   undo step.
-- **NG-153** **Going into a level:** double-click a node's go-in mark
-  (NG-81), or its menu's *Open*. **Going out:** a breadcrumb part
+- **NG-153** **Going into a level:** a click on a node's go-in mark
+  (NG-81), or its menu's *Open*; a double-click never goes in (page 03,
+  NG-76a; Sylvain, 2026-12-26). **Going out:** a breadcrumb part
   (NG-80), or the go-out key. The level you leave keeps its view (NG-82).
 - **NG-154** **Pages:** the page picker in the top bar switches pages.
   Creating, renaming and deleting a page are commands; deleting a page
   never deletes a node (NG-51).
-- **NG-156** **Switching orientation** (NG-44): a toggle in the level's
-  toolbar sets **this nodegraph's** orientation, with a *Use domain
-  default* entry to clear it; Preferences holds the default for each
-  domain (Sylvain, 2026-12-13, Q42). It turns the whole graph 90° (NG-40a). The
-  level's override is saved in the scene with its layout, and is one
-  undo step; changing a domain default in Preferences isn't.
+- **NG-156** **Switching orientation** (NG-44; Sylvain, 2026-12-20,
+  replaces the 90° turn and *Use domain default*): the toolbar's **Flow**
+  buttons, → and ↓, set **this nodegraph's** orientation and at once
+  **arrange the whole graph** along the new flow (NG-212), whatever is
+  selected, open groups and unfolded stacks included (each inside first,
+  then the page). The new orientation and the arrangement are **one undo
+  step**: Undo gives back the old flow and every node's old place. The
+  selection and the group or stack being edited are kept. Picking the
+  flow the graph already has does nothing. The orientation is saved in
+  the scene with the graph's layout. There is no "follow the default"
+  state: Preferences › Node Graph holds each domain's default, which only
+  sets the flow a **new** graph starts with (page 02, NG-44); changing it
+  isn't an undo step and moves nothing.
 - **NG-157** **Compact or expanded** (NG-75): a toggle in the toolbar for
-  the page. Layout, one undo step.
+  the page. Layout, one undo step. When the new node sizes bring two
+  nodes **closer than the safe zone** (NG-212f), or make them overlap,
+  the whole graph is **arranged again** (NG-212), in the same undo step,
+  as for the flow (NG-156); otherwise every node keeps its place
+  (Sylvain, 2026-12-20, Q59). Expanding or shrinking one node by
+  double-click (NG-76a) never arranges.
 - **NG-155** **Jump to a node:** a *Find* field (search by node name,
   kind or port) lists matches on the current level; picking one selects
   it, switches to a page that shows it, and frames it.
@@ -88,6 +110,10 @@ Default keys are *provisional*: every one lives in the editable Input Map.
   gesture is a Shift+drag instead (NG-210a) and the node stays selected.
   The same holds for Cmd: a Cmd-click toggles, a Cmd+drag moves nodes
   out of their group.
+- **NG-456** **Selecting a link** (Sylvain, 2026-12-19). Clicking a wire
+  selects it and clears the node selection; it's drawn as NG-454 says.
+  With a wire selected, **Tab** (the Add key) opens the Add menu into it
+  (NG-458), as a right-click on it would.
 - **NG-161** Nodes and wires can be **selected together**. Ports aren't
   selected; a port is a place to start or end a wire.
 - **NG-162** **Box or lasso** (Sylvain, 2026-12-13): left-drag on empty
@@ -140,6 +166,22 @@ Default keys are *provisional*: every one lives in the editable Input Map.
 - **NG-172** **The new node appears where the menu opened** (the pointer,
   or the middle of the view for the toolbar), is the only thing selected,
   and is one undo step.
+- **NG-457** **Added on empty space, a node is not wired** (Sylvain,
+  2026-12-19). From a right-click on empty space or Tab with no wire
+  selected, the new node lands where the click was (for Tab, under the
+  pointer), wired to nothing. On a Mesh Stack level a step added this way
+  stays **unplugged** until it's wired (page 05, NG-462).
+- **NG-458** **Add into a link** (Sylvain, 2026-12-19). A right-click on a
+  wire, or Tab with a wire selected, opens the Add menu showing only the
+  kinds that fit that wire: an input and an output of its type. The new
+  node goes **between the wire's two nodes**: the wire now ends at the
+  new node's input, and a new wire leaves its output for the old end.
+  It's placed between them; if the gap is too small, the old end node and
+  every node from there onwards along the flow move along by the room
+  needed, so nothing overlaps. One undo step, which also covers the
+  moves. A wire that runs backwards on screen gets the node with nothing
+  moved. A domain may refuse a node in some wires and says why (page 05,
+  NG-464).
 - **NG-173** **Add from a wire.** Dropping a dragged wire on empty space
   opens the **drop menu** at the pointer, with a search field
   (Sylvain, 2026-12-13):
@@ -187,12 +229,72 @@ Default keys are *provisional*: every one lives in the editable Input Map.
   - picking one maps it in that direction and connects the wire, in one
     undo step (`graph.map` plus `graph.connect`); Esc or a click outside
     cancels and nothing changes.
+- **NG-178d** **The "+" buttons wait for a dragged wire** (Sylvain,
+  2026-12-26). While a wire is dragged, the "+" buttons of the node,
+  closed group or unfolded stack nearest the pointer stay shown, so the
+  wire can be let go on them (NG-178). The pointer counts as near a box
+  within 44 screen points of its outline, which takes in its buttons. The
+  box chosen stays chosen while the pointer stays near it or over one of
+  its buttons, even when it crosses another box's margin on the way, so
+  the buttons don't vanish before the pointer reaches them. A box the
+  pointer is inside wins over one it is only near, the smallest first,
+  but a box that holds the chosen one (the unfolded stack a node sits in)
+  never takes over from it. Without a dragged wire, the buttons show on
+  hover as before. A rig wire let go on the "+" of a node inside an
+  unfolded stack opens that node's menu: a step lists its own values
+  (shown by their key, wired as the mesh's `op<id>.<key>` channel,
+  NG-288b), a rig item's node lists its channels.
 - **NG-178a** **Map without a wire.** Hovering a node shows its "+"
   (NG-115); clicking it opens the same channel menu, with search, for
   that side, and picking a channel maps it with no wire. One undo step.
-- **NG-179** Refusals while mapping say why: a channel already mapped the
-  other way (NG-17b), a channel the domain won't let the graph drive (a
-  read-only channel can only be an output).
+- **NG-178b** **A wire from the channel menu** (Sylvain, 2026-12-15; as
+  the app does, `schematic_menu_wire.rs`). Each row of the channel menu
+  has its channel's **port dot**, in its type's colour: on the right in
+  the OUT menu and on the left in the IN menu, as on a node, the names
+  lined up against it. Dragging from a row's dot draws a wire from that
+  channel (dashed while dragged, with its arrow, NG-130a). The wire starts
+  on the node, not on the menu row: while it is dragged the node shows
+  the channel's port where letting go would make it (its row on an
+  expanded node, its dot on a compact one), and the wire leaves from that
+  dot (Sylvain, 2026-12-26). The canvas
+  lights the ports that can take it. Letting go on a port maps the
+  channel and connects the wire, **one undo step** (`graph.map` plus
+  `graph.connect`). Letting go on another node's "+" opens that node's
+  channel menu to pick the other end (NG-178): channels whose type
+  doesn't fit are faded, with the reason. Letting go on empty space
+  changes nothing: the port shown during the drag goes away, and no
+  nodegraph port is made (NG-188 is for a wire dragged from a port on a
+  node). Clicking a row's name still maps the channel with no
+  wire (NG-178a). The menu works the same on a Mesh Stack's graph and in
+  a stack unfolded on a rig page (Sylvain's QA, 2026-12-27); from there a
+  step's value may also be let go on a rig node, as its mesh's channel.
+  Rows taken on that side, or that don't fit a wire the
+  menu was opened with, are grey, dot included, and can't be dragged.
+  An item's transform vectors (`pos`, `rot`, `scl`) are rows of their own,
+  each before its X, Y and Z: picked, one is mapped whole (NG-17d) and
+  opens on the node (NG-120). A side holds a vector or its parts, not
+  both, so the others are grey with the reason.
+- **NG-178c** **A node port from the Properties and Channels panels**
+  (Sylvain, 2026-12-20; plan 1.10). Right-clicking a channel's name in
+  **Properties**, or a channel row in the **Channels** list, offers
+  **Add Node Port In** and **Add Node Port Out**, after *Add Channel to
+  Schematic*. They run the same `graph.map` as the node's hover "+"
+  (NG-178a), mapping that channel on its item's node with no wire, in one
+  undo step, for any node tied to a scene item with channels. A row
+  holding a composed channel's parts (`pos.X`, `pos.Y`, `pos.Z`) maps the
+  group (`pos`, NG-17d). In the Channels list they act on the row
+  clicked, not on every selected channel. An entry is greyed, with the
+  map command's own reason as its hover text (NG-179), when the channel
+  is already mapped on that side, or when the row isn't an item's channel (a shader layer's
+  setting). *Provisional:* only the rig level maps channels so far, so
+  the port goes on the item's rig node; once an item has mappable nodes
+  on several levels, the entry maps it on the graph shown in the last
+  used Schematic panel. A row showing several selected items' channels
+  maps the first item's. A Mesh Stack step's value (`op<id>.<key>` of the mesh) maps on its **step node** instead, with the step's own line (`graph.map level:stack:<mesh> node:op:<id> channel:<key>`, NG-288c; Sylvain, plan 4.11); a row holding a value's parts (`size.X`, `size.Y`, `size.Z`) maps the value (`size`).
+- **NG-179** Refusals while mapping say why: a channel already mapped on
+  that side, a channel the domain won't let the graph drive (a
+  read-only channel can only be an output). Mapping a channel on the
+  side it isn't yet is allowed (NG-17b).
 
 ## 5. Connecting and disconnecting
 
@@ -210,9 +312,12 @@ Default keys are *provisional*: every one lives in the editable Input Map.
 - **NG-181** **Drop on a node's body** connects to its **first free
   compatible input**, top to bottom; if none is free, to the first
   compatible one, replacing its wire (NG-31).
-- **NG-182** **Replace.** Connecting into an input that already has a
-  wire replaces it (NG-31), in one undo step. The status bar names the
-  wire that was replaced.
+- **NG-182** **Replace.** An input takes one wire (NG-31). Connecting
+  into an input that already has a wire **asks first** (Sylvain,
+  2026-12-17): a Replace Wire confirmation names the input, the wire it
+  has and the new one; OK replaces it in one undo step, Cancel keeps the
+  wire that was there. Letting the same wire go on the same input again
+  does nothing.
 - **NG-183** **Lift a wire.** Dragging from a **connected input** picks
   up its wire: drop it on another input to move it, or on empty space to
   disconnect it. Dragging from an output always starts a **new** wire
@@ -250,8 +355,10 @@ Default keys are *provisional*: every one lives in the editable Input Map.
   NG-76a) never covers its own instance. Dragging an instance on its own
   changes its offset. Arrange routes other wires around an attached
   instance with elbows (NG-135c).
-- **NG-184** **Disconnect** also by selecting wires and pressing Delete
-  (NG-200), or with *Disconnect* in a wire's or an input's right-click
+- **NG-184** **Disconnect** also by selecting a wire (a left click on
+  it) and pressing **Delete or Backspace**, either key, on every level
+  and page, a stack's wires on the rig included (NG-200; Sylvain,
+  2026-12-26: both keys mean the same everywhere, NG-200); one undo step. Or with *Disconnect* in a wire's or an input's right-click
   menu. A disconnected input goes back to its own value (NG-24).
 - **NG-184a** **Cut line** (Sylvain, 2026-12-13): **middle-drag**
   anywhere, or on a trackpad or a mouse without a middle button, press
@@ -282,8 +389,10 @@ Default keys are *provisional*: every one lives in the editable Input Map.
   - hovering a **collapsed** composed port for about half a second while
     dragging opens it, so a component can be reached; it closes again if
     the wire leaves without a drop (*provisional* timing);
-  - a whole wire and component wires never share a port (NG-29a): the
-    connect replaces the others, and the status bar says which.
+  - a whole wire and component wires never share a port (NG-29a): a
+    whole wire replaces the component wires, and the status bar says
+    which; a component under a whole wire takes no wire (its dot is
+    faded, the drop is refused with the reason).
 - **NG-187** **Driving a single value from a composed one** (or the
   reverse) is never guessed. A `vector3` output dropped on a `number`
   input is refused with "Pick a component: open pos to wire x, y or z"
@@ -313,9 +422,9 @@ the material board; this section makes them one.
   - selected **wires** are disconnected (NG-184);
   - selected **stored nodes** (rig pieces, free material nodes) are
     deleted, with their wires;
-  - selected **reference nodes** (items, material layers) are deleted
-    as nodes: the reference, its mapped channels and its wires go, on
-    every page. The **target is never deleted**: the item or layer stays
+  - selected **reference nodes** (items, material layers) leave the
+    **current page only**, and their wires are deleted (Sylvain,
+    2026-12-17). The **target is never deleted**: the item or layer stays
     in the scene, and channels the node drove go back to their own
     values (NG-12). The status bar says so ("Camera 3: node deleted; the
     item stays in the scene"). Sylvain, 2026-12-13 (Q15);
@@ -417,8 +526,9 @@ the material board; this section makes them one.
   - **NG-212e Pinned nodes stay put** (Sylvain, 2026-12-13). **Pin**
     (P, the node menu, or the Pin button in its panel) marks the
     selected nodes as pinned on the current page (a layout flag, NG-40);
-    pressing it again unpins them. A pinned node shows a small pin in
-    its header and can still be dragged by hand. Arrange never moves a
+    pressing it again unpins them. A pinned node has a second, dashed
+    border just outside its own (Sylvain, 2026-12-17) and can still be
+    dragged by hand. Arrange never moves a
     pinned node: it lays everything out as usual, shifts the result so
     it lines up with the pins on average, then slides the other nodes in
     each column across the flow past any pin in their way. A group with
@@ -437,6 +547,43 @@ the material board; this section makes them one.
     Arrange button and in Preferences (`graph.arrangeSafeZone`); it's
     never saved in the scene and isn't an undo step, and it applies the
     next time Arrange runs.
+    **Room for the + buttons** (Sylvain, 2026-12-20). On a rig page the
+    gap **across the flow** between two nodes is the safe zone **plus**
+    the room the IN / OUT buttons take beside a node (page 03, NG-115):
+    their **height** in a horizontal flow (they sit under the node,
+    25 points with their pill and gap), their **width** in a vertical
+    one (they sit on its right, 56 points for the circle, the word "OUT"
+    and the pill), so one node's buttons never cover the next node. The
+    gap **along** the flow doesn't change. Inside a stack, in its tab or
+    in an unfolded frame, the nodes have no + buttons, so the safe zone
+    alone applies. Only boxes that share a column's span along the flow
+    count when Arrange slides a node across the flow past another, so a
+    wider gap across never pushes nodes of the next column aside.
+  - **NG-212g Where sources and unwired nodes go** (Sylvain, 2026-12-20).
+    A node with no input wired (a source) sits in the column **just
+    before the first node that reads it**, not in the first column, so
+    its wire stays short. A node shorter along the flow than its column
+    sits at the column's **far end** when it feeds the next column (its
+    wire stays short), at the **near end** when it only reads. The order
+    in a column takes each port's place on its node into account, so the
+    wires into one node's ports don't cross. Nodes with **no wire at
+    all** go after the rest, across the flow: in a row under everything
+    when the flow runs right, in a column beside everything when it runs
+    down, two safe zones away.
+  - **NG-212h Opening and folding arrange around it** (Sylvain,
+    2026-12-20). Opening a group in place (page 03, NG-127a) or
+    unfolding a Mesh Stack (page 05, NG-465) **arranges its inside**
+    (NG-212c), then **arranges everything wired to it**, directly or
+    through other nodes, around the frame, which stays where it opened.
+    Nodes not wired to it stay put, unless the frame now covers them:
+    those move across the flow past it (down when the flow runs right,
+    right when it runs down), keeping the safe zone, and push on any node
+    they land on, the way the frame pushed them. **Folding** it back
+    puts every node the opening moved back where it was, unless the user
+    moved it since. Opening and folding are one undo step each, the
+    moves included. The frame's padding inside is the safe zone's gaps:
+    along the flow, between the port banks and the first and last nodes,
+    the same gap as between two columns; across it, the safe zone.
 - **NG-213** **Copy, Cut, Paste and Duplicate** work on **stored nodes**
   and the wires between them. Pasted nodes get new keys (NG-13), land at
   the pointer, and become the selection. Wires to nodes that weren't copied
@@ -465,8 +612,12 @@ the material board; this section makes them one.
   multi-selection. **Ungroup** (Cmd+Shift+G, Ctrl+Shift+G) puts a group's
   members back in its parent and restores the direct wires. Each is one
   undo step; the result never changes (NG-57).
-- **NG-216** **Go in and out**: double-click a group (or its go-in mark)
-  to go in; the breadcrumb or the go-out key comes back out (NG-153).
+- **NG-216** **Go in and out**: a click on a group's go-in mark, left of
+  its ▾ / ▸ mark, goes in (a double-click on the title band does
+  nothing, NG-76a; Sylvain, 2026-12-26); the
+  breadcrumb or the go-out key comes back out (NG-153). Inside, the
+  group's ports are the port bars (NG-126), and `graph.openLevel
+  level:group:<id>` goes straight in.
 - **NG-217** **Adding ports.** Inside a group, drag a wire from a
   member's input to the **input bar's empty slot** to make a new group
   input wired to it (named and typed after that input); drag from a

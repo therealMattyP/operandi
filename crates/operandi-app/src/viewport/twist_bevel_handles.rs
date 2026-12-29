@@ -152,7 +152,7 @@ impl Operandi {
     }
 
     /// World radius of a ring of `pixels` on screen at `center`.
-    fn spine_ring_radius(&self, center: DVec3, pixels: f64, r: Rect) -> Option<f64> {
+    pub(super) fn spine_ring_radius(&self, center: DVec3, pixels: f64, r: Rect) -> Option<f64> {
         let (_, depth) = self.camera.project(center, r)?;
         let pixels = pixels * self.handle_scale_at(center) as f64;
         Some(
@@ -173,6 +173,11 @@ impl Operandi {
         let Some(l) = &self.editor.session.live else {
             return Vec::new();
         };
+        // #1823: with no Bend the Bend Direction ring has nothing to turn
+        // (its panel row greys out too), so it isn't shown or hit.
+        if id == TB_BEND_DIRECTION && l.params.twist_bevel.bend == 0. {
+            return Vec::new();
+        }
         let Some(view) = self.twist_bevel_spine(&l.params) else {
             return Vec::new();
         };
@@ -372,10 +377,13 @@ impl Operandi {
                 // Spec section 5: only the Shift arrow snaps, landing the
                 // cap centre P(1) on a target: Shift solves for it along
                 // the spine's reach.
+                // #1919: the snap aim follows the pointer from where the
+                // cap was at the press, off the spine.
+                let aim = self.snap_aim(view.cap(), p - start, r);
                 let mut moved = view;
                 moved.frame.shift = o.shift / moved.scale;
                 let reach = moved.reach();
-                if let Some(target) = self.snap_point(moved.cap(), None, r)
+                if let Some(target) = self.snap_point(aim.unwrap_or(moved.cap()), None, r)
                     && reach.length_squared() > 1e-18
                 {
                     let local = (target - moved.base()).dot(reach) / reach.length_squared();

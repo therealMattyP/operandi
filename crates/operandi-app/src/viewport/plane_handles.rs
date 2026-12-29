@@ -3,6 +3,7 @@
 //! rules). A circle lies flat in the plane of its two arrows, at their outer
 //! corner; dragging it moves (Scale: scales) along those two axes only.
 //! Scale also gets a larger circle at its center for uniform scale.
+use super::handle_drag::clamp_drag_scale;
 use super::*;
 use operandi_core::ExtendPlane;
 
@@ -29,7 +30,7 @@ pub(crate) const PLANE_HANDLE_PICK_SLACK: f32 = 2.;
 /// this close to along it (|plane normal · view direction| below this).
 pub(crate) const PLANE_HANDLE_EDGE_ON: f64 = 0.2;
 /// On-screen arrow length at Handle Scale 1, the same as the axis arrows.
-const ARROW_PIXELS: f32 = 72.;
+pub(super) const ARROW_PIXELS: f32 = 72.;
 /// Points per outline, enough for a smooth ellipse at these sizes.
 const RIM_SEGMENTS: usize = 32;
 
@@ -41,6 +42,10 @@ fn plane_axes_of(id: usize) -> (usize, usize, usize) {
     let n = id - PLANE_HANDLE_BASE;
     let (a, b) = ((n + 1) % 3, (n + 2) % 3);
     (n, a.min(b), a.max(b))
+}
+/// The axis circle `id` doesn't move along.
+pub(super) fn plane_normal_axis(id: usize) -> usize {
+    plane_axes_of(id).0
 }
 fn plane_name(id: usize) -> &'static str {
     ["YZ", "XZ", "XY"][id - PLANE_HANDLE_BASE]
@@ -111,6 +116,10 @@ impl Operandi {
             .is_some_and(|parts| !parts.translate)
         {
             return false;
+        }
+        // EMV-34: Element Move's show with its handle.
+        if tool == Tool::Tweak {
+            return self.element_handle_frame().is_some();
         }
         Self::tool_has_plane_handles(tool)
             || (tool == Tool::EdgeExtend && self.extend_plane() != ExtendPlane::None)
@@ -294,11 +303,30 @@ impl Operandi {
             format!("Plane handle: drag to move in the {} plane", plane_name(id))
         }
     }
+    /// How far a Scale plane-circle drag has gone, in px, measured along
+    /// the screen line from the gizmo's center out through the circle:
+    /// outward is positive (enlarges), inward negative. The XZ circle
+    /// sits below the center in a usual view, so "right or up" ran it
+    /// backwards (Jason's report 2026-12-18). Falls back to right/up when
+    /// the circle has no outward line on screen (edge-on or on top of the
+    /// center).
+    fn plane_scale_pixels(&self, id: usize, start: Pos2, p: Pos2, r: Rect) -> f64 {
+        let moved = p - start;
+        let outward = self.plane_ellipse(id, r).and_then(|e| {
+            let (origin, _) = self.camera.project(self.transform_handle_center(), r)?;
+            let out = e.center - origin;
+            (out.length() >= 1.).then(|| out.normalized())
+        });
+        match outward {
+            Some(dir) => f64::from(moved.dot(dir)),
+            None => f64::from(moved.x - moved.y),
+        }
+    }
     /// PH-20 (Move, Transform) and PH-31 (Scale): one sample of a circle
     /// drag (UIC-76 hauling). Move follows the pointer in the circle's
     /// plane, always on both axes: Ctrl and other modifiers change nothing
-    /// here (PH-22). Scale grows its two axes by one factor (right or up
-    /// enlarges, like the center).
+    /// here (PH-22). Scale grows its two axes by one factor: dragging the
+    /// circle away from the gizmo's center enlarges, toward it shrinks.
     pub(crate) fn update_plane_handle(
         &mut self,
         id: usize,
@@ -314,7 +342,7 @@ impl Operandi {
         // tutorial's even shrink in the view plane); its Move circles
         // move its Offset like Move's.
         if tool == Tool::EdgeExtend && self.extend_plane() == ExtendPlane::Scale {
-            let pixels = ((p.x - start.x) - (p.y - start.y)) as f64;
+            let pixels = self.plane_scale_pixels(id, start, p, r);
             let factor = (1. + pixels * 0.01).max(1e-3);
             let s = &mut params.scale_delta;
             s[a] = (s[a] * factor).max(0.001);
@@ -325,17 +353,18 @@ impl Operandi {
         if tool == Tool::Scale {
             // Scale's values are per handle axis: the circle scales the
             // two arrows it sits between (PH-21).
-            let pixels = ((p.x - start.x) - (p.y - start.y)) as f64;
+            let pixels = self.plane_scale_pixels(id, start, p, r);
             // #24: down to 0% (items 0.1%); an axis at 0 grows from 0.
             let floor = self.scale_floor();
-            let factor = (1. + pixels * 0.01).max(0.);
+            let factor = clamp_drag_scale(1. + pixels * 0.01, 0., params.negative_scale);
             for axis in [a, b] {
                 let v = params.delta[axis];
-                params.delta[axis] = if v.abs() <= 1e-9 {
-                    (pixels * 0.01).max(floor)
+                let scaled = if v.abs() <= 1e-9 {
+                    pixels * 0.01
                 } else {
-                    (v * factor).max(floor)
+                    v * factor
                 };
+                params.delta[axis] = clamp_drag_scale(scaled, floor, params.negative_scale);
             }
             self.publish_handle_params(tool, params);
             return;

@@ -276,3 +276,38 @@ fn slip_follows_smooth_too() {
     assert_centre_uv(&m, DVec2::new(0.5 + (at.x - 1.) / 4., at.y / 2.));
     assert_centre_uv(&smooth(false), DVec2::new(0.5, 0.5));
 }
+
+/// Drags point 4 by `delta` with Element Move, nothing selected, Range 0.
+fn element_move(slip: bool, delta: DVec3) -> Mesh {
+    let mut e = editor(grid([0., 1., 2.], [0., 0.5, 1.]), vec![]);
+    e.dispatch(Command::Activate(Tool::Tweak)).unwrap();
+    let mut p = params(&e);
+    p.slip_uvs = slip;
+    p.tweak = Some(TweakGrab {
+        item: e.scene.selection.item.unwrap(),
+        element: TweakElement::Vertex(4),
+    });
+    p.delta = delta;
+    e.dispatch(Command::Preview(p)).unwrap();
+    e.dispatch(Command::Drop).unwrap();
+    mesh(&e)
+}
+
+/// E3.5 (tool-recheck-2026-12-22): Slip UVs moves the dragged point's UV
+/// with it in all four polygons round it, so the texture stays in place.
+/// The part of the drag off the surface doesn't count, and off, no UV
+/// changes.
+#[test]
+fn slip_follows_element_move_too() {
+    // Half a UV unit a metre on this grid.
+    let drag = DVec3::new(0.3, 0., 0.1);
+    let m = element_move(true, drag);
+    assert_eq!(m.vertices[4], DVec3::new(1.3, 1., 0.1));
+    assert_centre_uv(&m, DVec2::new(0.65, 0.5));
+    let off = element_move(false, drag);
+    assert_eq!(off.uv_maps, grid([0., 1., 2.], [0., 0.5, 1.]).uv_maps);
+    // Only that point's UVs moved.
+    for v in [0, 1, 2, 3, 5, 6, 7, 8] {
+        assert_eq!(uvs_of(&m, v), uvs_of(&off, v));
+    }
+}

@@ -200,69 +200,93 @@ pub(crate) struct Surface {
     pub geo: Vec3,
 }
 
-/// For each pixel (rows top first, v up in UV space) the surface point at
-/// its centre, if a triangle covers it. A later triangle wins where UVs
-/// overlap.
+/// Calls `hit` for every pixel (rows top first, v up in UV space) whose
+/// centre the UV triangle `uv` covers, with the pixel's index and the
+/// weights of the three corners there. Every bake into UVs walks its
+/// pixels this way.
+pub fn uv_triangle_pixels(
+    uv: [Vec2; 3],
+    width: u32,
+    height: u32,
+    mut hit: impl FnMut(usize, [f32; 3]),
+) {
+    let (w, h) = (width as f32, height as f32);
+    // Pixel space: x right, y down.
+    let p = uv.map(|t| Vec2::new(t.x * w, (1.0 - t.y) * h));
+    let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+    if area.abs() < 1e-12 {
+        return;
+    }
+    let lo = p[0].min(p[1]).min(p[2]);
+    let hi = p[0].max(p[1]).max(p[2]);
+    let x0 = (lo.x - 0.5).ceil().max(0.0) as u32;
+    let y0 = (lo.y - 0.5).ceil().max(0.0) as u32;
+    let x1 = ((hi.x - 0.5).floor() as i64).min(width as i64 - 1);
+    let y1 = ((hi.y - 0.5).floor() as i64).min(height as i64 - 1);
+    if x1 < 0 || y1 < 0 {
+        return;
+    }
+    for y in y0..=y1 as u32 {
+        for x in x0..=x1 as u32 {
+            let c = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let b1 = (c - p[0]).perp_dot(p[2] - p[0]) / area;
+            let b2 = (p[1] - p[0]).perp_dot(c - p[0]) / area;
+            let b0 = 1.0 - b1 - b2;
+            const E: f32 = -1e-5;
+            if b0 < E || b1 < E || b2 < E {
+                continue;
+            }
+            hit(y as usize * width as usize + x as usize, [b0, b1, b2]);
+        }
+    }
+}
+
+/// For each pixel the surface point at its centre, if a triangle covers it
+/// ([`uv_triangle_pixels`]). A later triangle wins where UVs overlap.
 pub(crate) fn rasterise(mesh: &BakeMesh, width: u32, height: u32) -> Vec<Option<Surface>> {
     let mut out = vec![None; width as usize * height as usize];
-    let (w, h) = (width as f32, height as f32);
     for (tri, uv) in mesh.uvs.iter().enumerate() {
         let Some(uv) = uv else { continue };
-        // Pixel space: x right, y down.
-        let p = uv.map(|t| Vec2::new(t.x * w, (1.0 - t.y) * h));
-        let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
-        if area.abs() < 1e-12 {
-            continue;
-        }
-        let lo = p[0].min(p[1]).min(p[2]);
-        let hi = p[0].max(p[1]).max(p[2]);
-        let x0 = (lo.x - 0.5).ceil().max(0.0) as u32;
-        let y0 = (lo.y - 0.5).ceil().max(0.0) as u32;
-        let x1 = ((hi.x - 0.5).floor() as i64).min(width as i64 - 1);
-        let y1 = ((hi.y - 0.5).floor() as i64).min(height as i64 - 1);
-        if x1 < 0 || y1 < 0 {
-            continue;
-        }
         let corners = mesh.bvh.triangle(tri as u32);
         let normals = &mesh.normals[tri];
         let flat = (corners[1] - corners[0])
             .cross(corners[2] - corners[0])
             .normalize_or_zero();
-        for y in y0..=y1 as u32 {
-            for x in x0..=x1 as u32 {
-                let c = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let b1 = (c - p[0]).perp_dot(p[2] - p[0]) / area;
-                let b2 = (p[1] - p[0]).perp_dot(c - p[0]) / area;
-                let b0 = 1.0 - b1 - b2;
-                const E: f32 = -1e-5;
-                if b0 < E || b1 < E || b2 < E {
-                    continue;
-                }
-                let pos = corners[0] * b0 + corners[1] * b1 + corners[2] * b2;
-                let nrm = (normals[0] * b0 + normals[1] * b1 + normals[2] * b2)
-                    .try_normalize()
-                    .unwrap_or(flat);
-                let geo = if flat.dot(nrm) < 0.0 { -flat } else { flat };
-                out[(y * width + x) as usize] = Some(Surface {
-                    tri: tri as u32,
-                    pos,
-                    nrm,
-                    geo,
-                });
-            }
-        }
+        uv_triangle_pixels(*uv, width, height, |pixel, [b0, b1, b2]| {
+            let pos = corners[0] * b0 + corners[1] * b1 + corners[2] * b2;
+            let nrm = (normals[0] * b0 + normals[1] * b1 + normals[2] * b2)
+                .try_normalize()
+                .unwrap_or(flat);
+            let geo = if flat.dot(nrm) < 0.0 { -flat } else { flat };
+            out[pixel] = Some(Surface {
+                tri: tri as u32,
+                pos,
+                nrm,
+                geo,
+            });
+        });
     }
     out
 }
 
-/// Runs `f` over every pixel on all cores, in row bands.
+/// Runs `f` over every covered pixel; the others stay NaN.
 fn per_pixel(samples: &[Option<Surface>], f: impl Fn(usize, &Surface) -> f32 + Sync) -> Vec<f32> {
     let mut out = vec![f32::NAN; samples.len()];
+    for_each_pixel(&mut out, |i, v| {
+        if let Some(surface) = &samples[i] {
+            *v = f(i, surface);
+        }
+    });
+    out
+}
+
+/// Runs `f` over every pixel (its index and value) on all cores, in bands.
+pub fn for_each_pixel<T: Send>(pixels: &mut [T], f: impl Fn(usize, &mut T) + Sync) {
     let threads = std::thread::available_parallelism()
         .map_or(4, |n| n.get())
         .max(1);
-    let chunk = samples.len().div_ceil(threads * 8).max(1);
-    let bands: Vec<(usize, &mut [f32])> = out.chunks_mut(chunk).enumerate().collect();
+    let chunk = pixels.len().div_ceil(threads * 8).max(1);
+    let bands: Vec<(usize, &mut [T])> = pixels.chunks_mut(chunk).enumerate().collect();
     let bands = std::sync::Mutex::new(bands);
     std::thread::scope(|s| {
         for _ in 0..threads {
@@ -270,19 +294,16 @@ fn per_pixel(samples: &[Option<Surface>], f: impl Fn(usize, &Surface) -> f32 + S
                 while let Some((band, values)) = bands.lock().map(|mut b| b.pop()).ok().flatten() {
                     let start = band * chunk;
                     for (i, v) in values.iter_mut().enumerate() {
-                        if let Some(surface) = &samples[start + i] {
-                            *v = f(start + i, surface);
-                        }
+                        f(start + i, v);
                     }
                 }
             });
         }
     });
-    out
 }
 
 /// Two numbers in 0..1 from a pixel index, to turn each pixel's rays.
-fn rotation(i: usize) -> [f32; 2] {
+pub(crate) fn rotation(i: usize) -> [f32; 2] {
     let mut x = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     x ^= x >> 31;
     x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -291,6 +312,17 @@ fn rotation(i: usize) -> [f32; 2] {
         (x & 0xFFFF_FFFF) as f32 / 4_294_967_296.0,
         (x >> 32) as f32 / 4_294_967_296.0,
     ]
+}
+
+/// Ray `r` of `rays` spread by the cosine round +Z (a point of the unit disk
+/// raised onto the hemisphere), turned by `turn` ([`rotation`]).
+pub(crate) fn cosine_ray(r: u32, rays: u32, turn: [f32; 2]) -> Vec3 {
+    let a = (r as f32 / rays as f32 + turn[0]).fract();
+    let e = (r.reverse_bits() as f32 / 4_294_967_296.0 + turn[1]).fract();
+    let radius = e.sqrt();
+    let height = (1.0 - radius * radius).max(0.0).sqrt();
+    let angle = std::f32::consts::TAU * a;
+    Vec3::new(radius * angle.cos(), radius * angle.sin(), height)
 }
 
 /// Average distance through the mesh along cosine-spread rays into the
@@ -302,13 +334,8 @@ fn thickness(mesh: &BakeMesh, s: &Surface, rays: u32, max: f32, eps: f32, turn: 
     let (tangent, bitangent) = axis.any_orthonormal_pair();
     let (mut sum, mut count) = (0.0, 0);
     for r in 0..rays {
-        let a = (r as f32 / rays as f32 + turn[0]).fract();
-        let e = (r.reverse_bits() as f32 / 4_294_967_296.0 + turn[1]).fract();
-        let radius = e.sqrt();
-        let height = (1.0 - radius * radius).max(0.0).sqrt();
-        let angle = std::f32::consts::TAU * a;
-        let dir =
-            tangent * (radius * angle.cos()) + bitangent * (radius * angle.sin()) + axis * height;
+        let d = cosine_ray(r, rays, turn);
+        let dir = tangent * d.x + bitangent * d.y + axis * d.z;
         if dir.dot(geo) <= 0.0 {
             continue;
         }
@@ -369,22 +396,34 @@ pub fn bake(scene: &Scene, item: u64, options: &BakeOptions) -> Result<Baked> {
             )
         }
     };
-    let dilation = DilationMap::new(&covered, w, h, Some(options.padding));
-    dilation.apply(&mut pixels, 1);
-    if options.fill {
-        padding::fill_rest(&mut pixels, 1, &dilation);
-    }
-    for v in &mut pixels {
-        if !v.is_finite() {
-            *v = 0.0;
-        }
-    }
+    pad(&mut pixels, &covered, [w, h], options.padding, options.fill);
     Ok(Baked {
         width: w,
         height: h,
         pixels,
         covered: count,
     })
+}
+
+/// Pads the covered pixels' values out by `padding` pixels, then with
+/// `fill` over the rest of the picture; what is left without one gets 0.
+pub(crate) fn pad(
+    pixels: &mut [f32],
+    covered: &[bool],
+    [w, h]: [u32; 2],
+    padding: u32,
+    fill: bool,
+) {
+    let dilation = DilationMap::new(covered, w, h, Some(padding));
+    dilation.apply(pixels, 1);
+    if fill {
+        padding::fill_rest(pixels, 1, &dilation);
+    }
+    for v in pixels {
+        if !v.is_finite() {
+            *v = 0.0;
+        }
+    }
 }
 
 /// Covered values mapped to 0..1 over `range(min, max)`; a flat map gives

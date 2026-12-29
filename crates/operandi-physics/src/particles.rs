@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{PhysicsError, Result};
 use crate::setup::{Pose, Quat, Vec3};
+use crate::values::Values;
 
 /// A particle system's identity: core derives it from the item, in the same
 /// number space as bodies and forces (so a force's body list can name it).
@@ -57,6 +58,31 @@ pub enum EmitterSource {
     /// `rate` per break. Particles start with the broken piece's
     /// velocity times `inherit`.
     Breaks,
+    /// Where the elements of `from` (a particle system, cloth, material
+    /// body, liquid or the dynamic bodies) have `value` above 0 at the end
+    /// of the frame before: `rate × value` particles each, with the
+    /// element's velocity times `inherit` and, with `inherit_values`, its
+    /// values (element_emit.rs, PHYS-Q49).
+    Elements {
+        from: crate::rules::RuleTarget,
+        value: String,
+        #[serde(default = "yes")]
+        inherit_values: bool,
+    },
+    /// On the surface of `water`, over the frame's XZ square of these half
+    /// sizes, where its foam is above `threshold` (breaking crests): `rate`
+    /// particles a second where all of it foams, leaving along the
+    /// surface's normal with the water's velocity times `inherit`
+    /// (water_particles.rs).
+    Water {
+        water: crate::water_float::WaterRef,
+        half_extents: [f32; 2],
+        threshold: f32,
+    },
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl EmitterSource {
@@ -68,6 +94,7 @@ impl EmitterSource {
                 | EmitterSource::ParticleHits { .. }
                 | EmitterSource::ParticleDeaths { .. }
                 | EmitterSource::Breaks
+                | EmitterSource::Elements { .. }
         )
     }
 }
@@ -87,6 +114,10 @@ pub struct EmitterDesc {
     pub track_first_frame: i32,
     /// Particles per second (per event for event sources).
     pub rate: f32,
+    /// Its rate per whole frame from `track_first_frame` when keyed (an
+    /// animated Emission Rate channel); empty: `rate` throughout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rates: Vec<f32>,
     /// Particles at once on the first frame it emits.
     #[serde(default)]
     pub burst: u32,
@@ -113,6 +144,10 @@ pub struct EmitterDesc {
     pub spin: f32,
     /// Start every particle at a random rotation (else the frame's).
     pub random_rotation: bool,
+    /// Simulation values every particle it makes starts with
+    /// (values.rs); the rest start at their defaults.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<(String, f32)>,
 }
 
 /// A particle system: how its particles move and collide, and its emitters.
@@ -127,6 +162,10 @@ pub struct ParticleSystemDesc {
     pub mass: f32,
     /// How fast the air slows particles, 1/s.
     pub drag: f32,
+    /// Drag by size: `drag` is the rate at size 1, and a particle of
+    /// size `s` is slowed at `drag / s²`, as air slows a small drop more
+    /// than a big one (Stokes). Off, every size is slowed at `drag`.
+    pub drag_by_size: bool,
     /// How much of the solver's gravity pulls (1: all).
     pub gravity_scale: f32,
     /// Bounce off bodies (else particles pass through them).
@@ -144,6 +183,16 @@ pub struct ParticleSystemDesc {
     /// index below it, seeded by its id.
     pub prototypes: u32,
     pub seed: u64,
+    /// Particles push each other apart to their radius times their scale
+    /// (each substep, on the processor), so they spread out side by side
+    /// instead of passing through each other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_apart: bool,
+    /// Particles push the dynamic bodies they hit back
+    /// (`particle_couple.rs`); else bodies don't feel them. Needs
+    /// `collide`; runs on the processor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_bodies: bool,
 }
 
 impl ParticleSystemDesc {
@@ -155,6 +204,7 @@ impl ParticleSystemDesc {
             radius: 0.05,
             mass: 0.1,
             drag: 0.1,
+            drag_by_size: false,
             gravity_scale: 1.0,
             collide: true,
             bounce: 0.3,
@@ -164,6 +214,8 @@ impl ParticleSystemDesc {
             max_particles: 100_000,
             prototypes: 1,
             seed: 0,
+            keep_apart: false,
+            push_bodies: false,
         }
     }
 }
@@ -178,6 +230,7 @@ impl EmitterDesc {
             track: Vec::new(),
             track_first_frame: start,
             rate: 50.0,
+            rates: Vec::new(),
             burst: 0,
             start,
             end,
@@ -191,6 +244,7 @@ impl EmitterDesc {
             size_random: 0.0,
             spin: 0.0,
             random_rotation: false,
+            values: Vec::new(),
         }
     }
 
@@ -201,6 +255,15 @@ impl EmitterDesc {
         };
         let i = (i64::from(frame) - i64::from(self.track_first_frame)).clamp(0, last as i64);
         self.track[i as usize]
+    }
+
+    /// The rate at a whole frame, held at either end of `rates`.
+    pub(crate) fn rate_at(&self, frame: i32) -> f32 {
+        let Some(last) = self.rates.len().checked_sub(1) else {
+            return self.rate;
+        };
+        let i = (i64::from(frame) - i64::from(self.track_first_frame)).clamp(0, last as i64);
+        self.rates[i as usize]
     }
 }
 
@@ -231,6 +294,10 @@ pub struct ParticleFrame {
     /// this frame (event emitters of the next step read them).
     pub hits: Vec<Vec3>,
     pub deaths: Vec<Vec3>,
+    /// Each particle's simulation values (values.rs). Format 2 of the
+    /// cache file's particle chunk.
+    #[serde(default)]
+    pub values: Values,
 }
 
 impl ParticleFrame {
@@ -258,6 +325,7 @@ impl ParticleFrame {
         go(&mut self.ages, keep);
         go(&mut self.lifetimes, keep);
         go(&mut self.prototypes, keep);
+        self.values.retain(keep);
     }
     /// Whether every list has one entry per particle.
     pub(crate) fn is_consistent(&self) -> bool {
@@ -274,6 +342,7 @@ impl ParticleFrame {
         ]
         .iter()
         .all(|&l| l == n)
+            && self.values.is_consistent(n)
     }
 }
 
@@ -341,7 +410,8 @@ fn validate_emitter(
     if !pose_ok(&e.frame) || e.track.iter().any(|p| !pose_ok(p)) {
         return bad(format!("emitter {id} has a bad frame"));
     }
-    if !(e.rate >= 0.0 && e.rate <= MAX_RATE) || e.end < e.start {
+    let rate_ok = |r: f32| (0.0..=MAX_RATE).contains(&r);
+    if !rate_ok(e.rate) || !e.rates.iter().all(|&r| rate_ok(r)) || e.end < e.start {
         return bad(format!(
             "emitter {id}: rate is 0 or more and it ends after it starts"
         ));
@@ -368,6 +438,7 @@ fn validate_emitter(
     {
         return bad(format!("emitter {id} has a setting out of range"));
     }
+    crate::values::validate_given(&e.values, &format!("emitter {id}"))?;
     match &e.source {
         EmitterSource::Sphere { radius } | EmitterSource::Disc { radius }
             if !(*radius >= 0.0 && radius.is_finite()) =>
@@ -394,6 +465,25 @@ fn validate_emitter(
         EmitterSource::Impacts { min_impulse } if min_impulse.is_nan() || *min_impulse < 0.0 => {
             bad(format!("emitter {id}: min impulse is 0 or more"))
         }
+        EmitterSource::Elements { value, .. } if !crate::values::valid_name(value) => bad(format!(
+            "emitter {id}: emits by value {value:?}, which needs a name of letters, digits and _"
+        )),
+        EmitterSource::Water {
+            half_extents,
+            threshold,
+            ..
+        } if !finite(half_extents)
+            || half_extents.iter().any(|h| *h < 0.0)
+            || !(0.0..1.0).contains(threshold) =>
+        {
+            bad(format!(
+                "emitter {id}: its water square must be 0 or more and its foam threshold 0 to under 1"
+            ))
+        }
+        EmitterSource::Water {
+            water: crate::water_float::WaterRef::Ocean(o),
+            ..
+        } => o.validate(),
         _ => Ok(()),
     }
 }

@@ -23,15 +23,22 @@
 //! extensions; the order of decisions follows glTFKit's importer (MIT,
 //! © 2026 Leonard Billeke, ported to Rust; docs/DEPENDENCIES.md).
 //!
-//! Not yet (later glTF stages): skins, morph targets, animation,
+//! Morph targets come in as relative morph maps (morph_io.rs), their
+//! weights and `weights` animation as Morph Influences (morph_weights.rs,
+//! GLM-02).
+//!
+//! Not yet (later glTF stages): skins, other animation,
 //! KHR_materials_variants, Draco/meshopt compression, WebP and KTX2
 //! pictures, points and lines.
-use super::{RawFace, RawMesh, UV_MAP, build_mesh, gltf_io};
+mod mesh;
+mod morph_weights;
+
+use super::{UV_MAP, gltf_io};
 use crate::camera_light::{FilmFit, LightKind, LightSettings, Projection};
 use crate::materialx::import::{Img, Src, gltf_surface, surface_preset};
 use crate::shader_tree::BlendMode;
 use crate::{Result, RotationOrder, Scene, Transform};
-use glam::{DMat3, DMat4, DQuat, DVec2, DVec3, DVec4};
+use glam::{DMat3, DMat4, DQuat, DVec3};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -168,10 +175,14 @@ pub(super) fn import(
         ));
     }
     notes.extend(more);
-    let left_out = [
-        ("skins", "skins not imported yet"),
-        ("animations", "animation not imported yet"),
-    ];
+    if document
+        .animations()
+        .flat_map(|a| a.channels())
+        .any(|c| c.target().property() != gltf::animation::Property::MorphTargetWeights)
+    {
+        notes.push("glTF animation other than morph weights not imported yet".into());
+    }
+    let left_out = [("skins", "skins not imported yet")];
     for (key, note) in left_out {
         if root
             .get(key)
@@ -180,12 +191,6 @@ pub(super) fn import(
         {
             notes.push(format!("glTF {note}"));
         }
-    }
-    if document
-        .meshes()
-        .any(|m| m.primitives().any(|p| p.morph_targets().next().is_some()))
-    {
-        notes.push("glTF morph targets not imported yet".into());
     }
     if root.pointer("/extensions/KHR_materials_variants").is_some() {
         notes.push("glTF material variants not imported yet; the default materials came in".into());
@@ -243,6 +248,7 @@ impl Reader<'_> {
             None => Vec::new(),
         };
         let turn = DMat4::from_mat3(turn);
+        let mut seen = BTreeSet::new();
         if roots.is_empty() {
             // No scene: every mesh at the origin.
             for mesh in self.document.meshes() {
@@ -250,7 +256,6 @@ impl Reader<'_> {
                 self.place(id, None, turn);
             }
         } else {
-            let mut seen = BTreeSet::new();
             let mut visit: Vec<(gltf::Node, Option<u64>)> =
                 roots.into_iter().rev().map(|n| (n, None)).collect();
             while let Some((node, parent)) = visit.pop() {
@@ -274,6 +279,7 @@ impl Reader<'_> {
                 );
             }
         }
+        self.morph_weights(&seen)?;
         self.scene.select_item(self.first_mesh);
         Ok(())
     }
@@ -521,173 +527,6 @@ impl Reader<'_> {
             }
         }
         Ok(id)
-    }
-
-    /// The mesh in its own space: welded points, triangles with every
-    /// texture coordinate set and the first colour set per corner.
-    fn mesh(&mut self, mesh: &gltf::Mesh) -> Result<Option<crate::Mesh>> {
-        let name = mesh
-            .name()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("{} {}", self.stem, mesh.index() + 1));
-        let mut raw = RawMesh {
-            name: name.clone(),
-            ..Default::default()
-        };
-        let mut weld: HashMap<[u64; 3], u32> = HashMap::new();
-        // Per face: texture sets 1.. and the colour, kept beside `raw`
-        // (build_mesh keeps every face whose three corners differ).
-        let mut more_uvs: BTreeMap<usize, Vec<Option<[DVec2; 3]>>> = BTreeMap::new();
-        let mut colours: Vec<Option<[DVec4; 3]>> = Vec::new();
-        for primitive in mesh.primitives() {
-            use gltf::mesh::Mode;
-            if !matches!(
-                primitive.mode(),
-                Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan
-            ) {
-                self.skipped_primitives += 1;
-                continue;
-            }
-            let buffers = self.buffers;
-            let reader = primitive.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
-            let Some(positions) = reader.read_positions() else {
-                continue;
-            };
-            let points: Vec<u32> = positions
-                .map(|p| {
-                    let w = DVec3::from_array(p.map(f64::from));
-                    let next = raw.points.len() as u32;
-                    *weld
-                        .entry(w.to_array().map(f64::to_bits))
-                        .or_insert_with(|| {
-                            raw.points.push(w);
-                            next
-                        })
-                })
-                .collect();
-            let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(Iterator::collect);
-            let mut sets: Vec<Vec<[f32; 2]>> = Vec::new();
-            while let Some(t) = reader.read_tex_coords(sets.len() as u32) {
-                sets.push(t.into_f32().collect());
-                if sets.len() >= 8 {
-                    break;
-                }
-            }
-            let colour: Option<Vec<[f32; 4]>> =
-                reader.read_colors(0).map(|c| c.into_rgba_f32().collect());
-            let indices: Vec<u32> = match reader.read_indices() {
-                Some(i) => i.into_u32().collect(),
-                None => (0..points.len() as u32).collect(),
-            };
-            let tris: Vec<[u32; 3]> = match primitive.mode() {
-                Mode::Triangles => indices.as_chunks::<3>().0.to_vec(),
-                Mode::TriangleStrip => (0..indices.len().saturating_sub(2))
-                    .map(|i| {
-                        if i % 2 == 0 {
-                            [indices[i], indices[i + 1], indices[i + 2]]
-                        } else {
-                            [indices[i + 1], indices[i], indices[i + 2]]
-                        }
-                    })
-                    .collect(),
-                _ => (1..indices.len().saturating_sub(1))
-                    .map(|i| [indices[0], indices[i], indices[i + 1]])
-                    .collect(),
-            };
-            let material = self.tag(&primitive.material())?;
-            let flip = |u: [f32; 2]| DVec2::new(f64::from(u[0]), 1.0 - f64::from(u[1]));
-            for t in tris {
-                if t.iter().any(|&i| i as usize >= points.len()) {
-                    return Err(format!("glTF mesh '{name}' has an index out of range"));
-                }
-                let corners = t.map(|i| points[i as usize]);
-                // A triangle with a repeated (welded) point has no area to
-                // keep; skipping it here keeps faces and maps in step.
-                if corners[0] == corners[1] || corners[1] == corners[2] || corners[0] == corners[2]
-                {
-                    continue;
-                }
-                let smooth = normals.as_ref().is_some_and(|n| {
-                    let get = |i: u32| n.get(i as usize).copied().unwrap_or_default();
-                    get(t[0]) != get(t[1]) || get(t[0]) != get(t[2])
-                });
-                let corner_uv = |set: &Vec<[f32; 2]>| -> Option<[DVec2; 3]> {
-                    let a = set.get(t[0] as usize)?;
-                    let b = set.get(t[1] as usize)?;
-                    let c = set.get(t[2] as usize)?;
-                    Some([flip(*a), flip(*b), flip(*c)])
-                };
-                let face = raw.faces.len();
-                raw.faces.push(RawFace {
-                    vertices: corners.to_vec(),
-                    uv: sets.first().and_then(corner_uv).map(|u| u.to_vec()),
-                    material: material.clone(),
-                    smooth,
-                });
-                for (n, set) in sets.iter().enumerate().skip(1) {
-                    let rows = more_uvs.entry(n).or_default();
-                    rows.resize(face, None);
-                    rows.push(corner_uv(set));
-                }
-                if let Some(c) = &colour {
-                    colours.resize(face, None);
-                    let get = |i: u32| {
-                        c.get(i as usize)
-                            .map(|v| DVec4::from_array(v.map(f64::from)))
-                    };
-                    colours.push(match (get(t[0]), get(t[1]), get(t[2])) {
-                        (Some(a), Some(b), Some(c)) => Some([a, b, c]),
-                        _ => None,
-                    });
-                }
-            }
-        }
-        let faces = raw.faces.len();
-        let mut notes = Vec::new();
-        let built = build_mesh(raw, &mut notes)?;
-        self.notes.extend(notes);
-        let Some(mut built) = built else {
-            return Ok(None);
-        };
-        if built.faces.len() != faces {
-            // build_mesh dropped a face after all: leave the extra maps out
-            // rather than put them on the wrong polygons.
-            self.notes
-                .insert(format!("{name}: extra UV and colour sets left out"));
-            return Ok(Some(built));
-        }
-        for (n, mut rows) in more_uvs {
-            rows.resize(faces, None);
-            if rows.iter().any(Option::is_some) {
-                built.uv_maps.insert(
-                    uv_map_name(n),
-                    rows.into_iter()
-                        .map(|r| match r {
-                            Some(c) => c.map(Some).to_vec(),
-                            None => vec![None; 3],
-                        })
-                        .collect(),
-                );
-            }
-        }
-        if colours.iter().any(Option::is_some) {
-            colours.resize(faces, None);
-            built.attributes.corner_colors.insert(
-                COLOR_MAP.into(),
-                colours
-                    .into_iter()
-                    .map(|r| match r {
-                        Some(c) => c.map(Some).to_vec(),
-                        None => vec![None; 3],
-                    })
-                    .collect(),
-            );
-            self.notes.insert(format!(
-                "{name}: vertex colours kept as the '{COLOR_MAP}' map (not yet multiplied into the material)"
-            ));
-        }
-        built.validate().map_err(|e| format!("{name}: {e}"))?;
-        Ok(Some(built))
     }
 
     /// The polygon tag for a primitive's material, made the first time.
@@ -997,6 +836,7 @@ impl Reader<'_> {
             file,
             colorspace: Some(if colour { "srgb_texture" } else { "lin_rec709" }.into()),
             channel: None,
+            coverage: None,
             scale: 1.,
             invert: false,
             flip: [false; 3],
@@ -1016,7 +856,9 @@ impl Reader<'_> {
             if let Some(set) = t.get("texCoord").and_then(Value::as_u64) {
                 img.uv_map = (set > 0).then(|| uv_map_name(set as usize));
             }
-            if offset.iter().any(|o| (o - o.round()).abs() > 1e-6) {
+            if offset.iter().any(|o| (o - o.round()).abs() > 1e-6)
+                && !crate::shader_eval::UvRead::is_about_middle(repeat, rotate, offset)
+            {
                 self.notes.insert(format!(
                     "{tag}: {what} UV offset kept as Tile Offset (not shown yet)"
                 ));

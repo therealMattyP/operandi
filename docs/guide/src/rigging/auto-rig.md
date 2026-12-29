@@ -161,7 +161,7 @@ A **Panel** controller holds a part's settings as sliders in **Properties**. Sel
 | Shoulder | **Pin To Target** | Slides the shoulder so its tip sits on the target. | 0 |
 | Shoulder | **Auto Stretch Amount** | Lets the shoulder grow to reach its target, so the arm's root lands on it. | 0 |
 | Neck, fingers | **Show Controllers** | Turn off to hide that neck's or finger's own controllers. | On |
-| Base | **Cycle Mode** | Kept for ACS3 compatibility; nothing in the Biped uses it yet. | Off |
+| Base | **Cycle Mode** | With [Root Motion](#root-motion) on, keeps the character in place while the root-motion joint travels. Does nothing without Root Motion. | Off |
 
 ## Head, eye and shoulder targets
 
@@ -303,10 +303,20 @@ The import report lists what was left out and why.
 Root Motion gives a character its own animated export root. Its controller starts at the Base, and the joint follows the controller's position and rotation.
 
 1. Select the character rig. In the command entry, run `operandi.acs.rootMotion on:true`.
-2. Build the skeleton if you are still fitting guides. A built rig updates as soon as you run the command.
+2. Build the skeleton if you are still fitting guides. A built rig updates as soon as you run the command, and keeps its pose, keys and controller spaces.
 3. In Animate, select **Base_RootMotion (Ctrl)**. Move, rotate and key it to define the motion.
 4. Turn on **Cycle Mode** in the Base panel to counter the controller's movement on the character while the root-motion joint keeps moving.
 5. Run Skeleton Bake to key the root-motion joint along with the other joints. The Unreal presets name this joint `root`.
+
+### Bring planted feet along in Cycle Mode
+
+Cycle Mode carries everything that follows the Base. A foot planted in **World** space stays where it is on the floor, so the body slides away from it and the leg stretches until the ankle lifts. Let the feet follow the character first:
+
+1. Turn on Root Motion and leave **Cycle Mode** off.
+2. Run `operandi.acs.spaceAdd controller:leg.L.ikHeel parent:base.C.rootMotionCounter`, then the same for `leg.R.ikHeel`. The feet keep their keys, and the walk looks the same.
+3. Turn on **Cycle Mode**. The feet now slide back under the body, as they should in a walk on the spot.
+
+This works when **Base_Main** and the heel's space have no keys of their own. If either has, key the heels again after the switch. The heel's **Default** space follows the body, so switching to that one instead changes the walk.
 
 Run `operandi.acs.rootMotion on:false` to remove the controller and joint. Undo restores both, including the controller's keys.
 

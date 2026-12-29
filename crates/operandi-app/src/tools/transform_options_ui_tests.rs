@@ -107,6 +107,15 @@ fn slip_uvs_and_negative_scale_show_in_component_modes() {
 }
 
 #[test]
+fn element_move_has_one_live_slip_uvs_row() {
+    let mut a = live(Tool::Tweak, Mode::Vertex);
+    let slips = rows(&a).into_iter().filter(|r| r.1 == "Slip UVs").count();
+    assert_eq!((slips, row(&a, "slip_uvs")), (1, Some(None)));
+    toggle(&mut a, "slip_uvs");
+    assert!(a.editor.session.live.as_ref().unwrap().params.slip_uvs);
+}
+
+#[test]
 fn smooth_has_slip_uvs_but_no_morph() {
     // LO-06: Smooth's Slip UVs row, without the transform tools' Morph.
     let a = live(Tool::Smooth, Mode::Vertex);
@@ -178,4 +187,22 @@ fn negative_scale_greys_with_scale_off() {
         row(&a, "negative_scale"),
         Some(Some("Turn on Scale first".into()))
     );
+}
+
+/// EMV-30, EMV-56, EMV-57: Element Move's Pivot and Child Compensate work
+/// in Items mode and are greyed with why in the others.
+#[test]
+fn element_move_has_its_item_rows() {
+    for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon, Mode::Item] {
+        let a = live(Tool::Tweak, mode);
+        let why = (mode != Mode::Item).then(|| "Only applies to items".to_string());
+        for key in ["element_pivot", "element_child_compensate"] {
+            assert_eq!(row(&a, key), Some(why.clone()), "{mode:?} {key}");
+        }
+        assert_eq!(row(&a, "transform_morph").is_none(), mode == Mode::Item);
+    }
+    let mut a = live(Tool::Tweak, Mode::Item);
+    toggle(&mut a, "element_child_compensate");
+    let hands_on = a.editor.session.live.as_ref().unwrap().params.hands_on;
+    assert!(hands_on.compensation && !hands_on.pivot);
 }

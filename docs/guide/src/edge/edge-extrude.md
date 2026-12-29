@@ -12,9 +12,11 @@
 3. Drag in the view, or type **Extrude** and **Width**. Dragging up
    changes **Extrude** and sideways changes **Width**; a slanted drag
    changes both. Each moves at about a quarter of the pointer's distance.
-4. Middle-click to extrude again from the new edges with the same
+4. **Shift**-drag to keep this extrusion and start a new one from the new
+   edges, from zero.
+5. Middle-click to extrude again from the new edges with the same
    **Extrude** and **Width**; a middle drag then shapes the new one.
-5. Press **Q**, or click **Drop Tool**, to keep the result. **Cancel** takes it back.
+6. Press **Q**, or click **Drop Tool**, to keep the result. **Cancel** takes it back.
 
 ## Properties
 

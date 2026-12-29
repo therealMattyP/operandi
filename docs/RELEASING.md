@@ -48,9 +48,11 @@ Publish on GitHub; `--platforms mac,linux` builds only those. A version with
 a dash (`v0.2.0-beta.1`) is marked as a pre-release.
 
 To release a new version: change `version = "..."` in
-`crates/operandi-app/Cargo.toml`, rename `## Unreleased` in `CHANGELOG.md`
-to `## <version> (<date>)`, commit, push, then run the script with the
-same number.
+`crates/operandi-app/Cargo.toml`, run `scripts/notes.py release <version>`
+(it moves the notes in `docs/notes/` into `CHANGELOG.md`, under that version,
+and into `docs/PROGRESS.md`), read the new section over, commit, push, then
+run the script with the same number. It stops if `CHANGELOG.md` has no
+section for the version.
 
 **Discord:** once the release is published (a `--draft` one when you press
 Publish), the "Changelog to Discord" workflow

@@ -35,7 +35,7 @@ fn grid(side: u32, size: f64, at: DVec3) -> operandi_core::Mesh {
                     y * row + x + 1,
                 ],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: true,
                 part: None,
                 material_label: None,

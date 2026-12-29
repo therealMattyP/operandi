@@ -17,7 +17,7 @@ pub struct SolverUses {
     pub smoke: bool,
     /// Liquid material bodies (FLIP).
     pub flip: bool,
-    /// Sand, snow, soil and slurry (MPM).
+    /// Sand, snow, soil, slurry and jelly (MPM).
     pub mpm: bool,
 }
 

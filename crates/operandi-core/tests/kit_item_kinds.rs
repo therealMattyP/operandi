@@ -208,3 +208,37 @@ fn a_kit_value_change_settles_a_dragged_tool() {
     e.dispatch(Command::Undo).unwrap();
     assert!(e.scene.item(mesh).unwrap().transform != moved);
 }
+
+#[test]
+fn an_api3_item_kind_cant_draw_itself() {
+    let drawn = MANIFEST.replace(
+        "size = [0.5, 0.5, 0.5]",
+        "size = [0.5, 0.5, 0.5]\ndraw = \"draw_light\"",
+    );
+    let error = KitManifest::parse(&drawn).unwrap_err();
+    assert!(error.contains("API 4"), "{error}");
+    let timed = MANIFEST.replace(
+        "size = [0.5, 0.5, 0.5]",
+        "size = [0.5, 0.5, 0.5]\ndraw_time = true",
+    );
+    assert!(KitManifest::parse(&timed).is_err());
+}
+
+#[test]
+fn an_api4_kits_kinds_join_the_table_while_its_worker_is_on() {
+    let m = KitManifest::parse(MANIFEST).unwrap();
+    let kinds: Vec<_> = m
+        .items
+        .iter()
+        .map(|d| KitItemKind::new("worker_kinds_test", "Worker", d))
+        .collect();
+    kit_items::set_worker_item_kinds("worker_kinds_test", kinds);
+    assert!(kit_items::kind("worker_kinds_test.light").is_some());
+    assert!(
+        kit_items::kit_item_kinds()
+            .iter()
+            .any(|k| k.id == "worker_kinds_test.light")
+    );
+    kit_items::set_worker_item_kinds("worker_kinds_test", Vec::new());
+    assert!(kit_items::kind("worker_kinds_test.light").is_none());
+}

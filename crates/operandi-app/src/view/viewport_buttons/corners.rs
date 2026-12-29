@@ -45,7 +45,11 @@ impl Operandi {
         // ends (egui drops the drag on Esc too).
         if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             if let Some(drag) = self.corner.drag.take() {
+                // The lock keeps where the drag got to, so the views
+                // locked to this one follow it back (LV-33).
+                let lock = self.camera.lock;
                 self.camera = drag.before.clone();
+                self.camera.lock = lock;
                 self.status = "View change cancelled".into();
                 end_corner_drag(ui, &drag);
             }
@@ -168,16 +172,11 @@ impl Operandi {
     /// alone. (Scaling the lens instead widened a Perspective view's field
     /// of view each time it was maximised, to about 95° from half the
     /// height, and the layout saved the wide lens.) Camera and Light view
-    /// keep their item's placement.
+    /// keep their item's placement. A locked flat view keeps its scale
+    /// through any resize (LV-30).
     pub(crate) fn keep_world_scale(&mut self, r: Rect) {
-        let Some(before) = self.corner.rescale.remove(&self.drawing_view) else {
-            return;
-        };
-        if !self.camera.looks_through() && before > 1. && r.height() > 1. {
-            let factor = f64::from(r.height()) / f64::from(before);
-            self.camera.distance = (self.camera.distance * factor)
-                .min(crate::camera::MAX_DISTANCE.max(self.camera.distance));
-        }
+        let before = self.corner.rescale.remove(&self.drawing_view);
+        self.keep_locked_scale(r.height(), before);
     }
 
     /// View > Tear Off View: the dot menu's Detach (the view into its own

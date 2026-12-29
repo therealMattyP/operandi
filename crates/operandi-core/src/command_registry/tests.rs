@@ -103,16 +103,38 @@ fn map_names() -> BTreeSet<String> {
 /// transform.reset and transform.freeze are named by the admitted spec
 /// freeze-transforms-2026-11-14 (section 8); layout.restore by
 /// layouts-2026-11-16 (LAY-30); the history commands by
-/// ui-architecture-2026-11-16 (CMD-40, HIS-11, HIS-22, HIS-50).
+/// ui-architecture-2026-11-16 (CMD-40, HIS-11, HIS-22, HIS-50);
+/// componentMode.autoSelect by selection-mode-buttons-2026-12-20 (SMB-40);
+/// the three select.item* instance commands by instance-select-2026-12-21
+/// (IS-02); the stitchPtGen.* commands by STITCH-MESH 2026-12-22 (STM-13);
+/// the hardedge.* commands by KIT-COMMANDS 2026-12-25 (KC-61, KC-62).
 const RECORDED: &[&str] = &[
+    "componentMode.autoSelect",
     "transform.reset",
     "transform.freeze",
     "layout.restore",
     "cmds.batch",
     "cmds.undoTo",
+    "hardedge.select",
+    "hardedge.set",
     "history.clear",
     "history.max",
     "history.resultsMax",
+    "select.itemInstances",
+    "select.itemSource",
+    "select.itemSourceSelected",
+    "stitchPtGen.addBBall",
+    "stitchPtGen.addCross",
+    "stitchPtGen.addDouble",
+    "stitchPtGen.addEyes",
+    "stitchPtGen.addNew",
+    "stitchPtGen.addV",
+    "stitchPtGen.freeze",
+    "stitchPtGen.remBBall",
+    "stitchPtGen.remCross",
+    "stitchPtGen.remDouble",
+    "stitchPtGen.remEyes",
+    "stitchPtGen.remV",
 ];
 
 /// UIC-165: every command is a Modo name (or a phrase whose Modo
@@ -205,69 +227,10 @@ fn headless_entries_carry_their_arguments() {
             assert!(!json.about.is_empty(), "{}", e.name);
         }
     }
-    // Main's 362, operandi.kit.check (kits step 2), the three renderer-kit
-    // commands (operandi.render.renderer/renderers/snapshot), the five
-    // operandi.muscle.* commands, the three skin influence commands (MU-61,
-    // MU-62, MU-64), operandi.muscle.addBodyMuscles and .mirror (MU-80,
-    // MU-82), the 29 render pass commands (#102), the falloff rows'
-    // meshop.falloffLinkSet and meshop.falloffMove (#118),
-    // operandi.acs.controllerTurn, .controllerMove, .ikfk, .controllerScale
-    // and .panelSet (ACS3 port phase 2),
-    // operandi.render.rendererSetting (Hydra H2),
-    // operandi.passGroup.addItems / removeItems (#188), cable.simulate,
-    // cable.assignSlots,
-    // operandi.kit.panelGet, operandi.item.list (kit Python parts),
-    // operandi.groups.* (4), operandi.scene.snapshot and
-    // operandi.scene.sample and operandi.itemGroup.add/remove (exporters),
-    // operandi.curveDeformer.setCurve / clearCurve / query (curve items),
-    // operandi.cage.add / bind / query (Cage Deformer),
-    // operandi.acs.animSpace and the five operandi.acs.space* commands
-    // (ACS3 space switching).
-    // operandi.acs.meshAssign / meshUnassign / unbind / bindFromMap /
-    // bindMap / bindCopy / bindTransfer / mirrorWeights / optimize /
-    // selectDeforming (ACS3 bind tools), operandi.acs.rigidAttach /
-    // detach / proxyAutoSetup / boxProxyAutoSetup / resolutionAdd /
-    // resolutionRemove / resolutionRename / resolutionSet /
-    // resolutionAssign / resolutionUnassign (ACS3 attachments),
-    // operandi.acs.retarget* (9) and presetSave / presetLoad (ACS3 phase 3).
-    // operandi.shader.create (kit materials). operandi.acs.mergeRigid
-    // (ACS3 leftovers batch 3). selop.group / ungroup and
-    // meshop.falloffGroup / falloffUngroup (group rows from scripts).
-    // operandi.physics.* (11, physics handoff stages 0 and 1),
-    // operandi.channel.applyPreset (Properties presets), and
-    // operandi.shader.addGroup and operandi.shader.tree (kits converting
-    // scenes into their materials), eight Set to Work Plane commands
-    // including the explicit item, center and pivot variants (#858), and
-    // operandi.material.rename (#299).
-    // Center and Pivot modes plus five frame placement commands (#844).
-    // Four additional headless commands for Replicators 2.0 (#896).
-    // operandi.physics.constraint.add / constraint.set / glue (stage 2).
-    // operandi.physics.force.add / force.set / events (stage 3).
-    // operandi.physics.particles.add / set / replicate, emitter.add / set
-    // (stage 4). operandi.physics.replicas.freeze (stage 5).
-    // operandi.physics.cloth.make / remove / set / pin / freeze (stage 6).
-    // operandi.physics.continuum.make / remove / set (stages 8 and 10).
-    // operandi.physics.smoke.add / source / set / sourceSet / remove /
-    // export (stage 9). operandi.physics.constraint.strength (bond
-    // strength by falloff, stage 8c). operandi.physics.asleep (Start
-    // Asleep). Falloff Curve adds its setter and query (#28).
-    // API 4 adds operandi.kit.edit, driverStack and driverWire.
-    // operandi.physics.surface.add / set / freeze (stage 11).
-    // Six operandi.transform.*Entry commands (transform stacks, #1074).
-    // operandi.channel.haulAssign / haulClear (Channel Haul assignments).
-    // operandi.acs.skeletonBake (ACS3 Skeleton Bake).
-    // operandi.acs.retargetSkeletonAttach / Detach (Retarget Biped).
-    // Six operandi.acs.module* commands (ACS3 lane 2f).
-    // operandi.cloud.set, operandi.scene.import and layer.mergeMeshes
-    // (scene building from scripts).
-    // operandi.acs.guideFlip (Quadruped/Rex).
-    // operandi.acs.eyelids / muscleDeform (Biped variants).
-    // Four operandi.acs.car* commands (Car).
-    // Includes Auto Rig Root Motion, schemes and four operandi.acs.clay* commands (Rig Clay).
-    // operandi.graph.map (node graph 2.2a, item nodes' channel maps).
-    // Ten operandi.graph.ngPort* commands (node graph 1.4, nodegraph ports).
-    // operandi.effector.mode / setRest (effector items).
-    assert_eq!(crate::command_exec::specs().count(), 602);
+    // No total here: every pull request that added a command changed the
+    // same number, so any two of them clashed. A command lost by accident
+    // still fails `guide_commands_reference_matches_the_code`: its row is
+    // on the guide's Commands page but no longer in this table.
 }
 
 #[test]

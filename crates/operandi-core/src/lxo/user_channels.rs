@@ -57,7 +57,7 @@ pub(super) fn read(r: &mut Reader<'_>, c: &mut Control<'_>) -> Result<UserDef> {
 }
 
 /// LXA-102: a type name as Operandi's user channel type.
-fn user_type(ty: &str) -> Option<UserType> {
+pub(super) fn user_type(ty: &str) -> Option<UserType> {
     Some(match ty {
         "float" => UserType::Float,
         "distance" => UserType::Distance,

@@ -111,6 +111,7 @@ fn live_renderer(dir: &Path, live: bool) -> KitRenderer {
         cache_dir: dir.join("cache"),
         env: Vec::new(),
         live,
+        renderer_displacement: false,
     }
 }
 

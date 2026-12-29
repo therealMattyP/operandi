@@ -58,6 +58,8 @@ struct View<'a> {
     nodes: Vec<GraphNode>,
     links: Vec<GraphLink>,
     done: BTreeMap<String, String>,
+    /// The nodegraph outputs being followed: one met again is a loop.
+    following: Vec<(String, String)>,
 }
 
 impl<'a> View<'a> {
@@ -86,7 +88,14 @@ impl<'a> View<'a> {
                 Some(o) => g.outputs.iter().find(|q| &q.name == o),
                 None => g.outputs.first(),
             }?;
-            return self.source(Scope::Graph(g), out);
+            let key = (g.name.clone(), out.name.clone());
+            if self.following.contains(&key) {
+                return None;
+            }
+            self.following.push(key);
+            let from = self.source(Scope::Graph(g), out);
+            self.following.pop();
+            return from;
         }
         let n = p.nodename.as_deref()?;
         let name = self.node(scope, n)?;
@@ -157,6 +166,7 @@ pub fn graph(doc: &Document, material: Option<&str>) -> Result<GraphMaterial> {
         nodes: Vec::new(),
         links: Vec::new(),
         done: BTreeMap::new(),
+        following: Vec::new(),
     };
     let out = v.box_of(Scope::Top, mat, mat.name.clone());
     v.nodes.push(out);
@@ -167,15 +177,131 @@ pub fn graph(doc: &Document, material: Option<&str>) -> Result<GraphMaterial> {
             v.node(Scope::Top, &name);
         }
     }
+    let (nodes, links) = fold_parts(v.nodes, v.links);
     Ok(GraphMaterial {
         name: mat.name.clone(),
         output: mat.name.clone(),
-        nodes: v.nodes,
-        links: v.links,
+        nodes,
+        links,
         exposed: Vec::new(),
         groups_used: Vec::new(),
         extra: Default::default(),
     })
+}
+
+/// The MaterialX type a view node gives (its `type` prop).
+fn node_type(n: &GraphNode) -> Option<&str> {
+    n.props.get("type").and_then(serde_json::Value::as_str)
+}
+
+/// A view value's first number.
+fn first_number(v: &SocketValue) -> Option<f64> {
+    v.value.as_f64().or_else(|| v.value.get(0)?.as_f64())
+}
+
+/// NG-270: extract and combine nodes read back as part wires. An
+/// `extract` becomes wires from its source's part (`out.g`); a
+/// `combine2/3/4` feeding exactly one input becomes wires into that
+/// input's parts (`fg.r`), its unwired parts' numbers becoming the
+/// input's value. Anything else stays as it is.
+fn fold_parts(
+    nodes: Vec<GraphNode>,
+    mut links: Vec<GraphLink>,
+) -> (Vec<GraphNode>, Vec<GraphLink>) {
+    let mut gone = Vec::new();
+    let mut values = Vec::new();
+    for n in &nodes {
+        match n.idname.strip_prefix(PREFIX) {
+            Some("extract") => {
+                if fold_extract(&nodes, &mut links, n) {
+                    gone.push(n.name.clone());
+                }
+            }
+            Some(c) if c.starts_with("combine") => {
+                if let Some(v) = fold_combine(&mut links, n) {
+                    gone.push(n.name.clone());
+                    values.push(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut nodes: Vec<GraphNode> = nodes
+        .into_iter()
+        .filter(|n| !gone.contains(&n.name))
+        .collect();
+    links.retain(|l| !gone.iter().any(|g| l.from.node() == g || l.to.node() == g));
+    for (node, port, ty, numbers) in values {
+        if let Some(n) = nodes.iter_mut().find(|n| n.name == node) {
+            n.inputs.insert(
+                port,
+                SocketValue {
+                    kind: kind(&ty),
+                    value: serde_json::json!(numbers),
+                },
+            );
+        }
+    }
+    (nodes, links)
+}
+
+/// Rewires what extract `n` feeds to its source's part; false when it
+/// can't tell the part (it then stays a node).
+fn fold_extract(nodes: &[GraphNode], links: &mut [GraphLink], n: &GraphNode) -> bool {
+    use crate::nodes::material_parts::parts;
+    let Some(src) = links
+        .iter()
+        .find(|l| l.to.node() == n.name && l.to.name() == "in")
+        .map(|l| l.from.clone())
+    else {
+        return false;
+    };
+    let k = n.inputs.get("index").and_then(first_number).unwrap_or(0.) as usize;
+    let ty = nodes
+        .iter()
+        .find(|m| m.name == src.node())
+        .and_then(node_type);
+    let Some(part) = ty.and_then(parts).and_then(|l| l.get(k)) else {
+        return false;
+    };
+    let from = SocketRef::new(src.node(), &format!("{}.{part}", src.key()));
+    for l in links.iter_mut().filter(|l| l.from.node() == n.name) {
+        l.from = from.clone();
+    }
+    true
+}
+
+/// Rewires combine `n`'s inputs into the parts of the one input it
+/// feeds; the input's value (node, port, type, numbers), or `None` when
+/// it feeds anything else.
+fn fold_combine(
+    links: &mut [GraphLink],
+    n: &GraphNode,
+) -> Option<(String, String, String, Vec<f64>)> {
+    use crate::nodes::material_parts::parts;
+    let ty = node_type(n)?;
+    let list = parts(ty)?;
+    let mut outs = links.iter().filter(|l| l.from.node() == n.name);
+    let out = outs.next()?;
+    if outs.next().is_some() {
+        return None;
+    }
+    let (node, port) = (out.to.node().to_string(), out.to.key().to_string());
+    let mut numbers = Vec::new();
+    for (k, part) in list.iter().enumerate() {
+        let input = format!("in{}", k + 1);
+        match links
+            .iter_mut()
+            .find(|l| l.to.node() == n.name && l.to.name() == input)
+        {
+            Some(l) => {
+                l.to = SocketRef::new(&node, &format!("{port}.{part}"));
+                numbers.push(0.);
+            }
+            None => numbers.push(n.inputs.get(&input).and_then(first_number).unwrap_or(0.)),
+        }
+    }
+    Some((node, port, ty.to_string(), numbers))
 }
 
 #[cfg(test)]
@@ -249,6 +375,7 @@ mod tests {
             thin_walled: false,
             glass_principled: false,
             node: None,
+            stack: None,
             values: Vec::new(),
         };
         let text = super::super::tree::write(&p, &crate::Scene::default(), "Wood");
@@ -280,5 +407,48 @@ mod tests {
         let g = graph(&d, Some("M")).unwrap();
         assert_eq!(g.nodes.len(), 4);
         assert!(graph(&d, Some("Nope")).is_err());
+    }
+
+    /// NG-270: extract and combine nodes read back as part wires.
+    #[test]
+    fn ng270_extract_and_combine_read_back_as_part_wires() {
+        let d = doc::parse(
+            r#"<materialx version="1.39">
+  <noise3d name="n" type="color3" />
+  <constant name="k" type="float"><input name="value" type="float" value="0.5" /></constant>
+  <extract name="x" type="float">
+    <input name="in" type="color3" nodename="n" />
+    <input name="index" type="integer" value="1" />
+  </extract>
+  <combine3 name="c" type="color3">
+    <input name="in1" type="float" value="0.2" />
+    <input name="in2" type="float" nodename="k" />
+    <input name="in3" type="float" value="0.6" />
+  </combine3>
+  <mix name="m" type="color3">
+    <input name="fg" type="color3" nodename="c" />
+    <input name="mix" type="float" nodename="x" />
+  </mix>
+  <standard_surface name="s" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="m" />
+  </standard_surface>
+  <surfacematerial name="M" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="s" />
+  </surfacematerial>
+</materialx>"#,
+        )
+        .unwrap();
+        let g = graph(&d, Some("M")).unwrap();
+        let names: Vec<&str> = g.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert!(!names.contains(&"x") && !names.contains(&"c"), "{names:?}");
+        let has = |from: (&str, &str), to: (&str, &str)| {
+            g.links
+                .iter()
+                .any(|l| (l.from.node(), l.from.key()) == from && (l.to.node(), l.to.key()) == to)
+        };
+        assert!(has(("n", "out.g"), ("m", "mix")), "{:?}", g.links);
+        assert!(has(("k", "out"), ("m", "fg.g")), "{:?}", g.links);
+        let m = g.nodes.iter().find(|n| n.name == "m").unwrap();
+        assert_eq!(m.inputs["fg"].value, serde_json::json!([0.2, 0.0, 0.6]));
     }
 }

@@ -180,7 +180,17 @@ fn weight_maps_are_created_and_selected() {
         operandi_core::uv_maps::current_map(mesh).as_deref(),
         Some("UV")
     );
-    assert!(command(&mut b, "vertMap.new", json!({"name": "M", "type": "morph"})).is_err());
+    // Morph maps (MRF-10): a new morph becomes the picked one.
+    command(&mut b, "vertMap.new", json!({"name": "M", "type": "morph"})).unwrap();
+    assert_eq!(b.editor.picked_morphs, ["M"]);
+    assert!(
+        command(
+            &mut b,
+            "vertMap.new",
+            json!({"name": "X", "type": "nonsense"})
+        )
+        .is_err()
+    );
     assert!(command(&mut b, "vertMap.new", json!({})).is_err());
     assert!(command(&mut b, "select.vertexMap", json!({"mode": "toggle"})).is_err());
 }
@@ -256,6 +266,13 @@ fn scene_save_as_exports_interchange_files_and_leaves_the_document_alone() {
     command(&mut b, "scene.saveAs", json!({"filename": obj})).unwrap();
     let text = std::fs::read_to_string(&obj).unwrap();
     assert_eq!(text.lines().filter(|l| l.starts_with("f ")).count(), 6);
+    // What the file couldn't take, and where a short name went, is said.
+    let short = json!({"filename": "short-name-export-test.stl"});
+    let answer = command(&mut b, "scene.saveAs", short).unwrap();
+    let note = answer["note"].as_str().unwrap();
+    let saved = std::path::absolute("short-name-export-test.stl").unwrap();
+    assert_eq!(note, format!("Saved to {}", saved.display()));
+    std::fs::remove_file(saved).unwrap();
     // format: names it (ASCII PLY), with or without export:true.
     let ply = temp("cube.ply");
     let _ = std::fs::remove_file(&ply);

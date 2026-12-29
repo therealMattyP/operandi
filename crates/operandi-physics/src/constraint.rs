@@ -1,5 +1,5 @@
 //! Constraints between bodies (stage 2): fixed (glue), ball, hinge,
-//! slider and spring joints, with limits, motors and a break force.
+//! slider, spring and custom (six-axis) joints, with limits, motors and a break force.
 //!
 //! Plain data like the rest of the setup. Each solver builds them its own
 //! way (Rapier's impulse joints, AVBD's joint rows in `avbd_joints.rs`),
@@ -16,6 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{PhysicsError, Result};
+use crate::joint_axes::JointAxes;
 use crate::setup::{BodyId, Pose, Vec3};
 
 /// A constraint's identity: core derives it from the constraint item and
@@ -77,6 +78,9 @@ pub enum ConstraintKind {
         stiffness: f32,
         damping: f32,
     },
+    /// Each of the six axes set on its own (joint_axes.rs): free, locked
+    /// or limited, with an optional motor or spring.
+    Custom { axes: JointAxes },
 }
 
 impl ConstraintKind {
@@ -111,6 +115,10 @@ pub struct ConstraintDesc {
     /// Whether the two bodies still collide with each other.
     #[serde(default)]
     pub collide_connected: bool,
+    /// Its motion follows another joint's by a factor (joint_couple.rs):
+    /// gears, racks, pulleys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<crate::joint_couple::Follow>,
 }
 
 impl ConstraintDesc {
@@ -189,6 +197,73 @@ pub(crate) fn validate_constraint(
         let numbers = [rest_length, stiffness, damping];
         if !finite(&anchor_b) || !finite(&numbers) || numbers.iter().any(|&n| n < 0.0) {
             return invalid(format!("constraint {id} has a bad spring"));
+        }
+    }
+    if let ConstraintKind::Custom { axes } = &c.kind
+        && let Some((k, problem)) =
+            (axes.iter().enumerate()).find_map(|(k, a)| a.problem().map(|p| (k, p)))
+    {
+        return invalid(format!("constraint {id}: axis {k} {problem}"));
+    }
+    Ok(())
+}
+
+/// A constraint's settings at every frame of the range, when they are
+/// animated: from `first_frame` on, the last held. Each entry keeps the
+/// constraint's own type; only its numbers and modes change, and whether
+/// it acts (constraint_drive.rs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConstraintTrack {
+    pub constraint: ConstraintId,
+    pub first_frame: i32,
+    pub kinds: Vec<ConstraintKind>,
+    /// Whether it acts at each frame; empty while it always does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enabled: Vec<bool>,
+}
+
+impl ConstraintTrack {
+    /// Its settings at `frame`, held at either end, and whether it acts.
+    pub fn at(&self, frame: i32) -> (ConstraintKind, bool) {
+        let pick = |len: usize| {
+            let i = i64::from(frame) - i64::from(self.first_frame);
+            i.clamp(0, len.saturating_sub(1) as i64) as usize
+        };
+        let kind = self.kinds[pick(self.kinds.len())].clone();
+        let enabled = self.enabled.is_empty() || self.enabled[pick(self.enabled.len())];
+        (kind, enabled)
+    }
+}
+
+/// Every track names a constraint (not a bond) once and keeps its type,
+/// and every setting it gives is one the constraint could have.
+pub(crate) fn validate_constraint_tracks(
+    tracks: &[ConstraintTrack],
+    constraints: &[ConstraintDesc],
+) -> Result<()> {
+    for (n, track) in tracks.iter().enumerate() {
+        let id = track.constraint.0;
+        let Some(c) = constraints.iter().find(|c| c.id == track.constraint) else {
+            return invalid(format!("a constraint track names missing constraint {id}"));
+        };
+        if c.kind == ConstraintKind::Bond {
+            return invalid(format!("constraint {id} is a bond and can't change"));
+        }
+        if tracks[..n].iter().any(|t| t.constraint == track.constraint) {
+            return invalid(format!("constraint {id} has two tracks"));
+        }
+        if track.kinds.is_empty() {
+            return invalid(format!("the track of constraint {id} is empty"));
+        }
+        for kind in &track.kinds {
+            if std::mem::discriminant(kind) != std::mem::discriminant(&c.kind) {
+                return invalid(format!("the track of constraint {id} changes its type"));
+            }
+            let at = ConstraintDesc {
+                kind: kind.clone(),
+                ..c.clone()
+            };
+            validate_constraint(&at, |_| true, |_| true)?;
         }
     }
     Ok(())

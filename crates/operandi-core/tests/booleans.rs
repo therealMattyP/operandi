@@ -290,11 +290,19 @@ fn open_input_is_refused_with_its_problem_edges() {
 
 #[test]
 fn self_intersecting_driver_is_refused() {
-    // BOOL-21: two overlapping cubes in one driver item.
+    // BOOL-21: one connected shape through itself, two overlapping cubes
+    // sharing a point. (Separate ones count as one solid, BTY-12.)
     let (mut e, ids) = reference();
     let item = e.scene.items.iter_mut().find(|i| i.id == ids[1]).unwrap();
     let mut m = cube_mesh(DVec3::ZERO, DVec3::splat(2.), "B");
     append_mesh(&mut m, cube_mesh(DVec3::splat(1.), DVec3::splat(3.), "B")).unwrap();
+    let at = |p: f64| m.vertices.iter().position(|&v| v == DVec3::splat(p));
+    let (near, far) = (at(0.).unwrap() as u32, at(3.).unwrap() as u32);
+    for v in m.faces.iter_mut().flat_map(|f| &mut f.vertices) {
+        if *v == far {
+            *v = near;
+        }
+    }
     item.mesh = m.into();
     let err = run(&mut e, BooleanOp::Union).unwrap_err();
     assert!(err.contains("passes through itself"), "{err}");
@@ -302,6 +310,39 @@ fn self_intersecting_driver_is_refused() {
         e.boolean_problem(&BooleanOptions::default()).unwrap().item,
         ids[1]
     );
+}
+
+#[test]
+fn boolean_cuts_overlapping_or_touching_target_islands() {
+    for (lo, hi, removed) in [
+        (DVec3::splat(0.5), DVec3::splat(2.5), 3.375),
+        (DVec3::splat(-0.5), DVec3::splat(1.5), 3.375),
+        (DVec3::new(1., -1., -1.), DVec3::new(3., 1., 1.), 1.),
+    ] {
+        for (op, expected) in [
+            (BooleanOp::Subtract, 15. - removed),
+            (BooleanOp::Intersect, 1. + removed),
+        ] {
+            let (mut e, ids) = reference();
+            let item = e.scene.active_mut().unwrap();
+            let mut m = (*item.mesh).clone();
+            append_mesh(&mut m, cube_mesh(lo, hi, "C")).unwrap();
+            item.mesh = m.into();
+            e.synchronize_identities().unwrap();
+            assert!(
+                e.boolean_problem(&BooleanOptions {
+                    op,
+                    ..Default::default()
+                })
+                .is_none()
+            );
+            run(&mut e, op).unwrap();
+            let m = mesh(&e, ids[0]);
+            assert!(close(volume(m), expected), "{op:?}: {}", volume(m));
+            assert!(watertight(m));
+            assert_eq!(operandi_core::item_merge::pieces(m).len(), 2);
+        }
+    }
 }
 
 #[test]
@@ -508,4 +549,68 @@ fn dense_subtract_timing() {
         mesh(&e, ids[0]).faces.len()
     );
     assert!(watertight(mesh(&e, ids[0])));
+}
+
+/// A 2 m tall prism whose top is turned by `turn` radians: four bent sides.
+fn twisted(turn: f64) -> Mesh {
+    let ring = |y: f64, turn: f64| {
+        (0..4).map(move |i| {
+            let a = turn + std::f64::consts::FRAC_PI_2 * (f64::from(i) + 0.5);
+            DVec3::new(a.cos(), y, -a.sin())
+        })
+    };
+    let mut m = cube_mesh(DVec3::splat(-1.), DVec3::ONE, "A");
+    let face = m.faces[0].clone();
+    m.vertices = ring(-1., 0.).chain(ring(1., turn)).collect();
+    let sides = (0..4).map(|i| vec![i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i]);
+    m.faces = sides
+        .chain([vec![3, 2, 1, 0], vec![4, 5, 6, 7]])
+        .map(|vertices| Face {
+            vertices,
+            ..face.clone()
+        })
+        .collect::<Vec<_>>()
+        .into();
+    m.attributes = Default::default();
+    m.uv_maps.clear();
+    m.validate().unwrap();
+    m
+}
+
+/// Cutting a bent polygon leaves flat pieces, so the result is the shape
+/// that was cut and takes another cut. It used to be one n-gon round
+/// pieces facing different ways, which tore the surface: the next Boolean
+/// said it "passes through itself".
+#[test]
+fn a_cut_bent_polygon_takes_another_cut() {
+    let (mut e, ids) = scene(&[
+        (DVec3::splat(-1.), DVec3::ONE),
+        (DVec3::new(-3., -0.2, -0.15), DVec3::new(3., 0.4, 0.4)),
+        (DVec3::new(-3., 0.1, -0.45), DVec3::new(3., 0.6, 0.2)),
+    ]);
+    e.scene.item_mut(ids[0]).unwrap().mesh = twisted(0.6).into();
+    for driver in &ids[1..] {
+        e.dispatch(Command::Boolean(BooleanOptions {
+            op: BooleanOp::Subtract,
+            drive: DriveMesh::Item,
+            item: Some(*driver),
+            children: false,
+        }))
+        .unwrap();
+        let m = mesh(&e, ids[0]);
+        assert!(watertight(m));
+        for f in m.faces.iter().filter(|f| f.vertices.len() > 3) {
+            let p: Vec<DVec3> = f.vertices.iter().map(|&v| m.vertices[v as usize]).collect();
+            let untouched = f.vertices.iter().all(|&v| v < 8);
+            let n = (0..p.len())
+                .map(|i| p[i].cross(p[(i + 1) % p.len()]))
+                .sum::<DVec3>()
+                .normalize();
+            let off = p
+                .iter()
+                .map(|q| (*q - p[0]).dot(n).abs())
+                .fold(0., f64::max);
+            assert!(untouched || off < 1e-3, "a bent piece, {off} off flat");
+        }
+    }
 }

@@ -234,3 +234,148 @@ fn the_solver_tab_draws_its_parts_and_changes_nothing() {
         );
     }
 }
+
+/// The Rules section draws a solver's rules; its rows run the rule
+/// commands, and a rule added there is one undo step.
+#[test]
+fn the_solver_tab_lists_rules() {
+    let (mut a, ctx, _body) = setup();
+    a.run_command_line("operandi.physics.particles.add position:[0,2,0]");
+    let system = a.editor.scene.particle_systems().next().unwrap().id;
+    let solver = a.editor.scene.dynamics_solvers().next().unwrap().id;
+    a.run_command_line(&format!(
+        "operandi.physics.rule.add item:{solver} target:{system} when:\"@y > 1\" set:heat to:1"
+    ));
+    let rules = |a: &Operandi| {
+        a.editor
+            .scene
+            .item(solver)
+            .unwrap()
+            .dynamics_solver()
+            .unwrap()
+            .rules
+            .clone()
+    };
+    assert_eq!(rules(&a).len(), 1);
+    a.editor.scene.select_item(Some(solver));
+    let _ = Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| a.dynamics_solver_tab(ui));
+    });
+    assert_eq!(rules(&a).len(), 1, "drawing changes nothing");
+    for (label, command) in [
+        ("Rule 1", "operandi.physics.rule.set"),
+        ("Target", "operandi.physics.rule.set"),
+        ("When", "operandi.physics.rule.set"),
+        ("To", "operandi.physics.rule.set"),
+        ("Add Rule", "operandi.physics.rule.add"),
+    ] {
+        assert_eq!(
+            physics_ui::control_command(physics_ui::SOLVER_TAB, label),
+            Some(command),
+            "{label}"
+        );
+    }
+    a.run_command_line("operandi.physics.rule.remove index:1");
+    assert!(rules(&a).is_empty());
+    a.run(Command::Undo);
+    assert_eq!(rules(&a)[0].when, "@y > 1");
+    draw(&mut a, &ctx, SIZE, vec![]);
+}
+
+/// The channel names (no item) of the rows a tab draws.
+fn row_channels(a: &mut Operandi, ctx: &Context, tab: fn(&mut Operandi, &mut Ui)) -> Vec<String> {
+    let mut seen = Vec::new();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            seen = crate::form::rows::capture_channels(|| tab(a, ui));
+        });
+    });
+    (seen.iter())
+        .filter_map(|key| key.split_once(':').map(|(_, name)| name.to_owned()))
+        .collect()
+}
+
+/// Every Solver and Force setting that is a channel has its key light in
+/// Properties (UIC-112), and the Channels list shows it under the item's
+/// own type.
+#[test]
+fn solver_and_force_rows_are_keyable_and_listed() {
+    use crate::anim::channels_list_rows::type_name;
+    use crate::anim::channels_list_ui::listed_channels;
+    let (mut a, ctx, _) = setup();
+    let solver = a.editor.scene.dynamics_solvers().next().unwrap().id;
+    a.editor.scene.select_item(Some(solver));
+    let rows = row_channels(&mut a, &ctx, Operandi::dynamics_solver_tab);
+    let of = |a: &Operandi, id: u64, prefix: &str| -> Vec<String> {
+        (listed_channels(&a.editor.scene, id).into_iter())
+            .filter(|n| n.starts_with(prefix))
+            .collect()
+    };
+    let listed = of(&a, solver, "solver");
+    assert_eq!(listed.len(), 11, "{listed:?}");
+    for name in &listed {
+        assert!(rows.contains(name), "{name} has no key light: {rows:?}");
+    }
+    assert_eq!(type_name(&a.editor.scene, solver), "Dynamics Solver");
+
+    a.run_command_line("operandi.physics.force.add type:directional");
+    let force = a.editor.scene.physics_forces().next().unwrap().id;
+    a.editor.scene.select_item(Some(force));
+    // Each type shows its own settings; together they are all of them.
+    let mut rows = Vec::new();
+    for kind in ["wind", "newton", "drag", "vortex", "turbulence", "water"] {
+        a.run_command_line(&format!(
+            "item.channel item:{force} name:forceType value:{kind}"
+        ));
+        rows.extend(row_channels(&mut a, &ctx, Operandi::physics_force_tab));
+    }
+    let listed = of(&a, force, "force");
+    assert_eq!(listed.len(), 19, "{listed:?}");
+    for name in &listed {
+        assert!(rows.contains(name), "{name} has no key light: {rows:?}");
+    }
+    assert_eq!(type_name(&a.editor.scene, force), "Dynamics Force");
+}
+
+/// Reshape Each Frame is a row on the Physics tab with its key light, and
+/// the command sets it on the body.
+#[test]
+fn reshape_each_frame_is_a_body_row() {
+    let (mut a, ctx, body) = setup();
+    a.editor.scene.select_item(Some(body));
+    let rows = row_channels(&mut a, &ctx, Operandi::physics_body_tab);
+    assert!(rows.iter().any(|r| r == "bodyReshape"), "{rows:?}");
+    a.run_command_line(&format!(
+        "operandi.physics.set item:{body} attr:reshape value:on"
+    ));
+    let b = a.editor.scene.item(body).unwrap().physics_body().unwrap();
+    assert!(b.reshape);
+    // Drawn with it on, the tab changes nothing.
+    let before = a.editor.scene.item(body).unwrap().physics_body().cloned();
+    row_channels(&mut a, &ctx, Operandi::physics_body_tab);
+    assert_eq!(
+        a.editor.scene.item(body).unwrap().physics_body().cloned(),
+        before
+    );
+}
+
+/// A Water force floats whole bodies by the water they push aside, so its
+/// tab leaves out the rows that do nothing for it: Ignore Mass and the
+/// Falloff (found in the app, 2026-12-25).
+#[test]
+fn a_water_force_shows_only_rows_that_work() {
+    let (mut a, ctx, _) = setup();
+    a.run_command_line("operandi.physics.force.add type:water");
+    let force = a.editor.scene.physics_forces().next().unwrap().id;
+    a.editor.scene.select_item(Some(force));
+    let rows = row_channels(&mut a, &ctx, Operandi::physics_force_tab);
+    assert!(rows.iter().any(|r| r == "forceStrength"), "{rows:?}");
+    for gone in [
+        "forceIgnoreMass",
+        "forceFalloff",
+        "forceCurve",
+        "forceInvert",
+    ] {
+        assert!(!rows.iter().any(|r| r == gone), "{gone} shown: {rows:?}");
+    }
+}

@@ -7,9 +7,9 @@
 //! handles look and where they sit, instead of each layer keeping its own
 //! list of tools. The match in [`card`] has no wildcard arm, so a new tool
 //! doesn't compile until someone fills in its card.
+//! A kit's tool gets its card from its manifest ([`kit_card`]).
 //!
-//! Cards are plain data (`Copy`, built at compile time), so a later tool
-//! registry can hold cards for tools that plugins add. The geometry itself
+//! Cards are plain data (`Copy`, built at compile time). The geometry itself
 //! (one arm per tool in `Editor::preview_one`) is not on the card yet.
 use crate::symmetry_support::SymmetrySupport;
 use crate::{Mode, Tool};
@@ -39,6 +39,8 @@ pub enum Family {
     /// UV tab tools (Project, Unwrap, Relax): any selection mode; they
     /// write the current UV map and never move points.
     Uv,
+    /// A kit's tool (kit_tools.rs): the modes its manifest names.
+    Kit,
 }
 
 /// The selection modes a tool starts in (others refuse it at activation).
@@ -191,6 +193,9 @@ pub enum HandleKind {
     /// and twist ring at the cap, bend arrow and Bend Direction ring at
     /// the base.
     Spine,
+    /// The handles a kit's manifest lists, each at its own anchor
+    /// (`[[tool.handle]]`).
+    Kit,
 }
 impl HandleKind {
     /// How many numbered axis handles the general layout draws.
@@ -198,6 +203,7 @@ impl HandleKind {
         match self {
             HandleKind::Normal | HandleKind::Single => 1,
             HandleKind::Pair => 2,
+            HandleKind::Kit => 0,
             _ => 3,
         }
     }
@@ -387,8 +393,60 @@ impl ToolCard {
 const FALLOFF: bool = true;
 const NO_FALLOFF: bool = false;
 
+/// The shared layers a kit's tool asks for.
+pub(crate) struct KitLayers {
+    pub action_centre: bool,
+    pub falloff: bool,
+    pub symmetry: SymmetrySupport,
+    pub snapping: bool,
+    /// Its manifest lists handles; the app draws them
+    /// (`viewport/kit_tool_handles.rs`).
+    pub handles: bool,
+    /// With several active meshes it runs on each.
+    pub multi_mesh: bool,
+}
+
+/// The card of a kit's tool.
+pub(crate) fn kit_card(tool: Tool, modes: Modes, takes: Takes, layers: KitLayers) -> ToolCard {
+    let card = ToolCard::new(tool, Family::Kit, modes);
+    let card = if layers.handles {
+        card.handles(
+            HandleKind::Kit,
+            HandleAnchor::ActionCentre,
+            HandleAxes::Tool,
+        )
+    } else {
+        card
+    };
+    let card = card
+        .takes(takes)
+        .layers(
+            if layers.action_centre {
+                ActionCentre::Frame
+            } else {
+                ActionCentre::Unused
+            },
+            layers.falloff,
+            layers.symmetry,
+            if layers.snapping {
+                Snap::Handle
+            } else {
+                Snap::None
+            },
+        )
+        .drag_anywhere();
+    if layers.multi_mesh {
+        card.multi_mesh()
+    } else {
+        card
+    }
+}
+
 /// The card of `tool`.
 pub fn card(tool: Tool) -> ToolCard {
+    if let Tool::Kit(tool) = tool {
+        return tool.info().card;
+    }
     primitive_or_transform_card(tool)
         .or_else(|| component_card(tool))
         .unwrap_or_else(|| other_card(tool))
@@ -440,9 +498,10 @@ fn primitive_or_transform_card(tool: Tool) -> Option<ToolCard> {
             .plane_circles()
             .transforms_items()
             .undo_per_drag(),
-        // Element Move grabs elements directly; its click-to-show handle is TWK-3.
+        // Element Move grabs elements directly; its handle shows on the one
+        // it holds. The falloff mixes with its own Range (EMV-41).
         Tool::Tweak => c(tool, F::Transform, Modes::ALL)
-            .layers(Unused, NO_FALLOFF, Built, Snap::Grab)
+            .layers(Unused, FALLOFF, Built, Snap::Grab)
             .undo_per_drag(),
         _ => return None,
     };
@@ -478,22 +537,20 @@ fn component_card(tool: Tool) -> Option<ToolCard> {
             .continues(),
         // Chamfer Edit works on the strips it finds, never about an action
         // centre, so it ignores the setting (Jason, 2026-12-14: under
-        // Automatic it refused to start at all). Falloff stays refused
-        // (falloff-more-tools: not measured).
+        // Automatic it refused to start at all). A falloff weighs Offset
+        // (SSF-06).
         Tool::Chamfer => c(tool, F::Polygon, Modes::POLYGON)
             .takes(Takes::Polygons)
-            .layers(Unused, NO_FALLOFF, ViaSelection, Snap::None)
+            .layers(Unused, FALLOFF, ViaSelection, Snap::None)
             .handles(K::Normal, At::ChamferStrip, Ax::Tool)
             .drag_anywhere()
             .multi_mesh(),
-        // Poly Haul hauls the patch under the pointer; Sketch Extrude
-        // follows a drawn path. Class C, phase 2 for Symmetry.
-        Tool::PolyHaul => c(tool, F::Polygon, Modes::POLYGON.or(Modes::VERTEX)).layers(
-            Neutral,
-            NO_FALLOFF,
-            Built,
-            Snap::None,
-        ),
+        // Poly Haul hauls what is under the pointer, in any component mode
+        // (#1932); Sketch Extrude follows a drawn path. Class C, phase 2 for
+        // Symmetry.
+        Tool::PolyHaul => {
+            c(tool, F::Polygon, Modes::COMPONENTS).layers(Neutral, NO_FALLOFF, Built, Snap::None)
+        }
         Tool::SketchExtrude => c(tool, F::Polygon, Modes::POLYGON)
             .takes(Takes::PolygonModeOnly)
             .layers(Neutral, NO_FALLOFF, Built, Snap::None),
@@ -548,16 +605,19 @@ fn component_card(tool: Tool) -> Option<ToolCard> {
             .handles(K::Single, At::EdgeRail, Ax::EdgeRail)
             .drag_anywhere()
             .multi_mesh(),
+        // SW-04/SW-07: Edge Weight works on edges from Edge mode and on
+        // the polygons' outline from Polygon mode; in Vertex mode it sets
+        // the points' own weights (VW-02, no inference); a sideways drag
+        // anywhere sets Weight, with no handle.
         Tool::EdgeCrease => c(tool, F::Edge, Modes::EDGE)
             .takes(Takes::Edges)
             .layers(Unused, NO_FALLOFF, ViaSelection, Snap::None)
-            .handles(K::Single, At::Edge, Ax::EdgeNormal)
             .drag_anywhere()
             .multi_mesh(),
         // Edge Bevel (2026-11-23): the bevel arrow follows the selected
         // edges' normal; the second handle, into the first edge's polygon,
-        // sets Support Edges. Edge Chamfer's one arrow still points into
-        // that polygon.
+        // sets Support Edges. Edge Chamfer's one arrow points the same way
+        // out of the shape as the bevel's (CSE-22, 27 Dec 2026).
         Tool::EdgeBevel => c(tool, F::Edge, Modes::EDGE)
             .takes(Takes::Edges)
             .layers(Unused, FALLOFF, ViaSelection, Snap::None)
@@ -567,7 +627,7 @@ fn component_card(tool: Tool) -> Option<ToolCard> {
         Tool::EdgeChamfer => c(tool, F::Edge, Modes::EDGE)
             .takes(Takes::Edges)
             .layers(Unused, FALLOFF, ViaSelection, Snap::None)
-            .handles(K::Single, At::Edge, Ax::EdgeSide)
+            .handles(K::Single, At::Edge, Ax::SelectionNormal)
             .drag_anywhere()
             .multi_mesh(),
         // No handle: drag anywhere (ACS-Q-HANDLE1). A falloff weighs
@@ -602,9 +662,10 @@ fn component_card(tool: Tool) -> Option<ToolCard> {
             .handles(K::Pair, At::Vertex, Ax::VertexNormal)
             .drag_anywhere()
             .multi_mesh(),
+        // A falloff only leaves out points of weight 0 (SSF-06).
         Tool::VertexMerge => c(tool, F::Vertex, Modes::VERTEX)
             .takes(Takes::Points)
-            .layers(Unused, NO_FALLOFF, ViaSelection, Snap::None)
+            .layers(Unused, FALLOFF, ViaSelection, Snap::None)
             .handles(K::Single, At::Vertex, Ax::VertexRail)
             .drag_anywhere()
             .multi_mesh(),
@@ -655,6 +716,12 @@ fn other_card(tool: Tool) -> ToolCard {
         Tool::Jitter | Tool::Quantize | Tool::RadialAlign => c(tool, F::Deform, Modes::COMPONENTS)
             .layers(Unused, FALLOFF, Built, Snap::None)
             .drag_anywhere()
+            .multi_mesh(),
+        // Vertex Color writes a colour map, never points; a symmetric
+        // selection colours both sides. Its panel does everything: no
+        // handle, no drag. A falloff blends the colour (CLR-26a).
+        Tool::VertexColor => c(tool, F::Deform, Modes::COMPONENTS)
+            .layers(Unused, FALLOFF, ViaSelection, Snap::None)
             .multi_mesh(),
         // A polygon border is a closed loop, which has no ends to line up
         // between (DFF-Q06), so Linear Align takes points and edges.

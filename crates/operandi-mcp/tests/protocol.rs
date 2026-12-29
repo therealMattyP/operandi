@@ -160,6 +160,47 @@ fn host_formats_structured_results_images_and_refusals() {
 }
 
 #[test]
+fn mcp_structured_content_wraps_non_object_results() {
+    let mut bridge = Bridge::new();
+    for name in ["graph_kinds", "graph_types"] {
+        for args in [json!({}), json!({"level": "rig"})] {
+            let value = bridge.call(name, &args).unwrap();
+            assert!(!value.as_array().unwrap().is_empty());
+            let request = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                 "params": {"name": name, "arguments": args}});
+            let response = protocol::handle(&mut bridge, &request).unwrap();
+            assert_eq!(response["result"]["isError"], false, "{name}");
+            assert_eq!(
+                response["result"]["structuredContent"],
+                json!({"value": value}),
+                "{name}"
+            );
+            assert_eq!(
+                response["result"]["content"][0]["text"],
+                value.to_string(),
+                "{name}"
+            );
+        }
+    }
+
+    // The running app's direct answers use the same MCP result contract.
+    let request = json!({"id": 10});
+    for value in [json!([1, 2]), json!(42), json!("text"), Value::Null] {
+        for response in [
+            protocol::answer(&request, Ok(value.clone())),
+            protocol::answer_with_image(&request, value.clone(), b"png"),
+        ] {
+            assert_eq!(
+                response["result"]["structuredContent"],
+                json!({"value": value})
+            );
+            assert_eq!(response["result"]["content"][0]["text"], value.to_string());
+            assert_eq!(response["result"]["isError"], false);
+        }
+    }
+}
+
+#[test]
 fn stdio_skips_blank_lines_and_notifications_and_recovers_after_parse_error() {
     use std::io::Write;
     use std::process::{Command, Stdio};

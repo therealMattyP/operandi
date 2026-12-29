@@ -11,12 +11,14 @@
 //! [OP, provisional] The strip is a bottom panel the bottom bar's clock
 //! button (and the Animate layout) opens, not yet a dockable panel kind
 //! (UIC-190..195): see SPECIFICATION_QUESTIONS TL-Q01.
+use crate::anim::sound::sound_ui::Strip;
 use crate::form::status::key_red;
 use crate::icons::Icon;
 use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::animation::{self, AutoKey, ChannelKey, EndBehavior, MarkerShape, TimeDisplay};
 use operandi_core::time_tick::Tick;
+use std::time::Instant;
 
 const LABEL_W: f32 = 120.;
 const RULER_H: f32 = 22.;
@@ -143,8 +145,8 @@ impl Timeline {
 type Handle = (usize, f64, Vec<(ChannelKey, Tick)>);
 
 /// One track row (TL-40).
-struct TrackRow {
-    label: String,
+pub(super) struct TrackRow {
+    pub(super) label: String,
     channels: Vec<ChannelKey>,
     indent: f32,
     /// An item row's expand triangle.
@@ -187,7 +189,10 @@ impl Operandi {
             return;
         }
         let r = ui
-            .add(crate::icons::button(ui, Icon::TimelineClock, "").selected(self.timeline.open))
+            .add(theme::lit::button(
+                crate::icons::mode_bar_button(ui, Icon::TimelineClock, ""),
+                self.timeline.open,
+            ))
             .on_hover_text("Timeline: show or hide the time strip (operandi.anim.timeline)");
         if r.clicked() {
             self.execute("operandi.anim.timeline");
@@ -385,12 +390,29 @@ impl Operandi {
     // ------------------------------------------------------------ ruler
 
     fn ruler(&mut self, ui: &mut Ui, rect: Rect, scale: Scale) {
-        let s = &self.editor.scene;
-        let rate = s.time.rate;
-        let display = s.animation.settings.display;
         let painter = ui.painter_at(rect);
         let band = Rect::from_min_max(pos2(scale.x0, rect.min.y), pos2(scale.x1, rect.max.y));
         painter.rect_filled(band, CornerRadius::ZERO, theme::field());
+        let frames = (scale.f0, scale.f1);
+        self.paint_waveform(&painter, Strip { band, frames });
+        self.ruler_ticks(&painter, rect, scale);
+        self.ruler_keys(&painter, rect, scale);
+        // TL-11 click/drag: time; TL-20 middle: key time; Shift+middle
+        // pan [OP]; wheel zoom around the pointer.
+        let response = ui.interact(
+            band,
+            crate::tree_list::copy_id(ui.ctx(), "timeline-ruler"),
+            Sense::click_and_drag(),
+        );
+        self.ruler_pointer(ui, &response, scale);
+        self.ruler_menu(&response, scale);
+    }
+
+    /// The ruler's ticks and their labels.
+    fn ruler_ticks(&self, painter: &egui::Painter, rect: Rect, scale: Scale) {
+        let s = &self.editor.scene;
+        let rate = s.time.rate;
+        let display = s.animation.settings.display;
         // Ticks: about one label per 50 px.
         let ppf = scale.per_frame().max(1e-3);
         let step = [
@@ -423,6 +445,11 @@ impl Operandi {
             }
             f += minor;
         }
+    }
+
+    /// The key ticks along the ruler's foot.
+    fn ruler_keys(&self, painter: &egui::Painter, rect: Rect, scale: Scale) {
+        let rate = self.editor.scene.time.rate;
         // TL-12: keys of the selected items (or channels), with a band
         // over the animated span.
         let times = self.editor.scope_key_times();
@@ -443,7 +470,7 @@ impl Operandi {
             let x = scale.x(animation::frames(rate, *t));
             if (scale.x0..=scale.x1).contains(&x) {
                 diamond(
-                    &painter,
+                    painter,
                     pos2(x, rect.max.y - 6.),
                     3.5,
                     key_red(),
@@ -451,13 +478,11 @@ impl Operandi {
                 );
             }
         }
-        // TL-11 click/drag: time; TL-20 middle: key time; Shift+middle
-        // pan [OP]; wheel zoom around the pointer.
-        let response = ui.interact(
-            band,
-            crate::tree_list::copy_id(ui.ctx(), "timeline-ruler"),
-            Sense::click_and_drag(),
-        );
+    }
+
+    /// The ruler's wheel, drags and clicks.
+    fn ruler_pointer(&mut self, ui: &Ui, response: &Response, scale: Scale) {
+        let rate = self.editor.scene.time.rate;
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
         let frame_at = |x: f32| scale.f(x);
         if response.hovered() {
@@ -484,6 +509,16 @@ impl Operandi {
                 None
             };
         }
+        // TA-52: the frame under the press is silent.
+        if matches!(self.timeline.drag, Some(Drag::Scrub))
+            && response.drag_started()
+            && let Some(p) = press_origin(ui)
+        {
+            let snap = self.editor.scene.animation.settings.snap;
+            let frame = frame_at(p.x);
+            let frame = if snap { frame.round() } else { frame.floor() };
+            self.anim_ui.sound.scrub_from(frame as i64);
+        }
         if let Some(p) = pointer
             && (response.dragged() || response.clicked() || response.middle_clicked())
         {
@@ -491,6 +526,8 @@ impl Operandi {
             match self.timeline.drag.clone() {
                 Some(Drag::Scrub) => {
                     let _ = self.editor.set_current_time(t, false);
+                    let scene = &self.editor.scene;
+                    self.anim_ui.sound.scrub(scene, Instant::now());
                 }
                 Some(Drag::KeyTime) => self.editor.set_key_time(Some(t)),
                 Some(Drag::Pan { last_x }) => {
@@ -524,8 +561,12 @@ impl Operandi {
                 _ => {}
             }
         }
-        // UIC-60/07: the ruler's right-click menu.
-        let at = pointer.map(|p| frame_at(p.x).round());
+    }
+
+    /// The ruler's right-click menu (UIC-60/07).
+    fn ruler_menu(&mut self, response: &Response, scale: Scale) {
+        let pointer = response.interact_pointer_pos().or(response.hover_pos());
+        let at = pointer.map(|p| scale.f(p.x).round());
         let mut picked: Option<String> = None;
         let mut whole = false;
         let (mut scene_range, mut auto_pan) =
@@ -1032,7 +1073,7 @@ impl Operandi {
 
     // ------------------------------------------------------------ tracks
 
-    fn track_list(&self) -> Vec<TrackRow> {
+    pub(super) fn track_list(&self) -> Vec<TrackRow> {
         let e = &self.editor;
         let scope = e.key_scope();
         let mut rows = vec![TrackRow {
@@ -1078,10 +1119,7 @@ impl Operandi {
             return rows;
         }
         for id in items {
-            let name = e
-                .scene
-                .item(id)
-                .map_or_else(|| id.to_string(), |i| i.name.clone());
+            let name = crate::anim::channel_panel_ui::owner_name(&e.scene, id);
             let ch: Vec<ChannelKey> = scope.iter().filter(|k| k.item == id).cloned().collect();
             rows.push(TrackRow {
                 label: name,
@@ -1534,7 +1572,7 @@ impl Operandi {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(d.label);
-                    let r = ui.text_edit_singleline(&mut d.text);
+                    let r = crate::controls::field_edit::add_singleline(ui, &mut d.text);
                     self.text_editors.insert(r.id);
                     r.request_focus();
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -1582,7 +1620,14 @@ impl Operandi {
 
     // ------------------------------------------------------------ buttons
 
-    fn tb(&mut self, ui: &mut Ui, text: &str, name: &str, action: &str, line: &str) -> Response {
+    pub(crate) fn tb(
+        &mut self,
+        ui: &mut Ui,
+        text: &str,
+        name: &str,
+        action: &str,
+        line: &str,
+    ) -> Response {
         let tip = format!("{name}{}\n{line}", self.shortcut(action));
         let r = ui
             .add(egui::Button::new(text).min_size(vec2(22., 20.)))
@@ -1656,6 +1701,7 @@ impl Operandi {
                 "operandi.render.cancelRange",
             );
         }
+        self.timeline_simulation(ui);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             self.time_settings_button(ui)
         });
@@ -1664,8 +1710,7 @@ impl Operandi {
     /// TL-03 Standard / Extended toggle and the Auto Key menu (TK-30 / TL-30).
     fn timeline_mode_and_auto_key(&mut self, ui: &mut Ui, auto: AutoKey) {
         // TL-03: Standard / Extended.
-        let ext = ui
-            .selectable_label(self.timeline.extended, if self.timeline.extended { "«" } else { "»" })
+        let ext = crate::theme::lit::label(ui, self.timeline.extended, if self.timeline.extended { "«" } else { "»" })
             .on_hover_text("Extended buttons: first/last key, insert/remove frame, key position/rotation/scale (TL-03)");
         if ext.clicked() {
             self.timeline.extended = !self.timeline.extended;
@@ -1675,16 +1720,10 @@ impl Operandi {
         let label = if auto == AutoKey::Off {
             label
         } else {
-            label.color(theme::on_orange())
+            label.color(theme::lit::ink())
         };
-        let button = crate::icons::button_with(ui, Icon::AutoKey, label.into()).fill(
-            if auto == AutoKey::Off {
-                theme::control()
-            } else {
-                theme::orange()
-            },
-        );
-        let r = ui.add(button).on_hover_text("Auto Key: Off, Animated (edits key channels that have keys) or All (operandi.key.autoKey)");
+        let button = crate::icons::button_with(ui, Icon::AutoKey, label.into());
+        let r = ui.add(theme::lit::button(button, auto != AutoKey::Off)).on_hover_text("Auto Key: Off, Animated (edits key channels that have keys) or All (operandi.key.autoKey)");
         let mut picked = None;
         egui::Popup::menu(&r).show(|ui| {
             for mode in [AutoKey::Off, AutoKey::Animated, AutoKey::All] {
@@ -1735,7 +1774,7 @@ impl Operandi {
         let shown = animation::time_text(display, rate, current);
         let mut text = self.timeline.frame_text.clone().unwrap_or(shown);
         let r = ui.add(
-            egui::TextEdit::singleline(&mut text)
+            crate::controls::field_edit::singleline(&mut text)
                 .desired_width(64.)
                 .horizontal_align(Align::Center),
         );
@@ -1882,11 +1921,10 @@ impl Operandi {
             // SK-01: the Setup toggle (lit while on).
             let on = self.editor.scene.animation.setup;
             if ui
-                .add(
-                    crate::icons::button(ui, Icon::SetupPose, "")
-                        .selected(on)
-                        .min_size(vec2(22., 20.)),
-                )
+                .add(theme::lit::button(
+                    crate::icons::button(ui, Icon::SetupPose, "").min_size(vec2(22., 20.)),
+                    on,
+                ))
                 .on_hover_text("Setup: show and edit the setup (rest) pose; keys are ignored\noperandi.anim.setup")
                 .clicked()
             {
@@ -2006,7 +2044,7 @@ impl Operandi {
             .show(ui, |ui| {
                 ui.label("Frame Rate");
                 let current = rate.label();
-                egui::ComboBox::from_id_salt("fps")
+                ComboBox::from_id_salt("fps")
                     .selected_text(current.clone())
                     .show_ui(ui, |ui| {
                         for (label, fps) in [
@@ -2039,7 +2077,7 @@ impl Operandi {
                 }
                 ui.end_row();
                 ui.label("Time Display");
-                egui::ComboBox::from_id_salt("display")
+                ComboBox::from_id_salt("display")
                     .selected_text(settings.display.label())
                     .show_ui(ui, |ui| {
                         for d in [
@@ -2068,7 +2106,7 @@ impl Operandi {
                     ui.end_row();
                 }
                 ui.label("Auto Key");
-                egui::ComboBox::from_id_salt("autokey")
+                ComboBox::from_id_salt("autokey")
                     .selected_text(settings.auto_key.label())
                     .show_ui(ui, |ui| {
                         for m in [AutoKey::Off, AutoKey::Animated, AutoKey::All] {
@@ -2082,7 +2120,7 @@ impl Operandi {
                     });
                 ui.end_row();
                 ui.label("End Behavior");
-                egui::ComboBox::from_id_salt("endb")
+                ComboBox::from_id_salt("endb")
                     .selected_text(settings.end.label())
                     .show_ui(ui, |ui| {
                         for b in [EndBehavior::Hold, EndBehavior::Repeat, EndBehavior::Wrap] {
@@ -2118,6 +2156,7 @@ impl Operandi {
                 lines.push(format!("operandi.time.settings {key}:{v}"));
             }
         }
+        self.sound_settings(ui);
         for line in lines {
             self.execute(&line);
         }

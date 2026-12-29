@@ -1,5 +1,6 @@
 //! Shading tab: command-line and MCP layer commands.
 use super::*;
+use crate::materials::image_sequence_ui::{ADD, SET};
 
 impl Operandi {
     /// Run a Node Material command line, or its help topic.
@@ -200,16 +201,79 @@ impl Operandi {
                 if paths.is_empty() {
                     self.status = format!("No scene image named {want}");
                 } else {
+                    // Files added to or gone from a sequence's folder count
+                    // from now on (IMS-20).
+                    self.editor.refresh_image_sequences();
                     for path in &paths {
                         self.resident_cache.reload_image(path);
                         self.sky_cache.forget(path);
                     }
+                    // IP-09: the Image Preview shows the new pixels too.
+                    self.image_preview.reloaded(&paths);
                     self.status = format!("Reloaded {}", paths.join(", "));
                 }
             }
+            (c, _) if [ADD, SET].iter().any(|n| n.eq_ignore_ascii_case(c)) => {
+                self.image_sequence_command(c, &args[1..], usage)
+            }
+            (c, _) if c.starts_with("operandi.clip.") => self.clip_command(c, &args[1..], usage),
             _ => self.status = usage,
         }
         true
+    }
+
+    /// `operandi.clip.rename` / `.delete` / `.replace` (Images panel).
+    fn clip_command(&mut self, name: &str, args: &[String], usage: String) {
+        use operandi_core::shader_tree::ClipEdit;
+        let arg = |key: &str| {
+            args.iter().find_map(|a| {
+                a.split_once(':')
+                    .filter(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map(|(_, v)| v.to_owned())
+            })
+        };
+        let Some(wanted) = arg("image") else {
+            self.status = usage;
+            return;
+        };
+        let Some(image) = self
+            .editor
+            .scene
+            .images
+            .iter()
+            .find(|i| i.name == wanted)
+            .map(|i| i.id)
+        else {
+            self.status = format!("No scene image named {wanted}");
+            return;
+        };
+        let edit = match (name, arg("name"), arg("filename")) {
+            ("operandi.clip.rename", Some(name), _) => ClipEdit::Rename { image, name },
+            ("operandi.clip.delete", ..) => ClipEdit::Delete { image },
+            ("operandi.clip.replace", _, Some(file)) => {
+                let path = self.adopt_file(
+                    crate::project_files::SOURCE_IMAGES,
+                    std::path::Path::new(&file),
+                );
+                match crate::backdrop_ui::decode(&path) {
+                    Ok((_, (width, height))) => ClipEdit::Replace {
+                        image,
+                        path: path.to_string_lossy().into_owned(),
+                        width,
+                        height,
+                    },
+                    Err(error) => {
+                        self.status = error;
+                        return;
+                    }
+                }
+            }
+            _ => {
+                self.status = usage;
+                return;
+            }
+        };
+        self.run(Command::ShaderTree(ShaderTreeEdit::Clip(edit)));
     }
 }
 

@@ -23,9 +23,12 @@ use crate::command_exec::AddedTable;
 use crate::command_registry::{self, Area, Arg, ArgType, Entry, JsonArg, Kind, Unit};
 use crate::command_runtime;
 use crate::kit_folder::{FoundKit, KitState};
+use crate::kits::kit_command_needs::Needs;
+use crate::numeric::Quantity;
 use crate::{Editor, Result};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -49,7 +52,47 @@ pub struct CommandDecl {
     pub args: Vec<ArgDecl>,
     /// The command lines it runs, in order. `{arg}` is the argument's value
     /// as typed (braced when it holds spaces); `{{` and `}}` are braces.
+    #[serde(default)]
     pub run: Vec<String>,
+    /// Instead of `run` (API 4): the function in the kit's own program that
+    /// runs it, with the arguments by name.
+    #[serde(default)]
+    pub callback: Option<String>,
+    /// What a `callback` command does (UIC-225); `edit` when left out.
+    #[serde(default)]
+    pub effect: Option<Effect>,
+    /// What a `callback` command's undo step and progress are called; its
+    /// name when left out.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// When it can run; its buttons are grey otherwise.
+    #[serde(default)]
+    pub needs: Needs,
+}
+
+impl CommandDecl {
+    pub fn effect(&self) -> Effect {
+        self.effect.unwrap_or_default()
+    }
+
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// The class of a `callback` command (UIC-225, CMD-01).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    /// Changes the scene: one undo step.
+    #[default]
+    Edit,
+    /// Changes only the interface.
+    Ui,
+    /// Acts outside the scene (writes a file, talks to a program).
+    SideEffect,
+    /// Changes nothing and answers.
+    Query,
 }
 
 fn yes() -> bool {
@@ -71,7 +114,7 @@ pub struct ArgDecl {
     /// The values a `choice` takes.
     #[serde(default)]
     pub choices: Option<Vec<String>>,
-    /// Shown in help (and in dialogs, later).
+    /// Shown in help and in the command's dialog.
     #[serde(default)]
     pub label: Option<String>,
 }
@@ -123,12 +166,23 @@ pub fn check_decls(api_version: u32, decls: &[CommandDecl]) -> Result<()> {
         if c.help.trim().is_empty() || c.help.contains('\n') {
             return Err(format!("Command {} needs one line of help", c.name));
         }
+        c.needs.check(&c.name)?;
         let mut arg_names = BTreeSet::new();
         for a in &c.args {
             check_arg(&c.name, a)?;
             if !arg_names.insert(a.name.to_ascii_lowercase()) {
                 return Err(format!("{}: argument {} is declared twice", c.name, a.name));
             }
+        }
+        if let Some(callback) = &c.callback {
+            check_callback(api_version, c, callback)?;
+            continue;
+        }
+        if c.effect.is_some() || c.label.is_some() {
+            return Err(format!(
+                "Command {}: effect and label belong to a command with a callback",
+                c.name
+            ));
         }
         if c.run.is_empty() {
             return Err(format!("Command {} runs no lines (run = [...])", c.name));
@@ -160,7 +214,62 @@ pub fn check_decls(api_version: u32, decls: &[CommandDecl]) -> Result<()> {
             }
         }
     }
+    check_callback_lines(decls)?;
     check_cycles(decls)
+}
+
+fn check_callback(api_version: u32, c: &CommandDecl, callback: &str) -> Result<()> {
+    let name = &c.name;
+    if api_version < 4 {
+        return Err(format!(
+            "Command {name}: callback needs kit API 4 (this kit says api_version = {api_version})"
+        ));
+    }
+    if !c.run.is_empty() {
+        return Err(format!("Command {name}: give run or callback, not both"));
+    }
+    if !c.undo {
+        return Err(format!(
+            "Command {name}: a callback command says what it does with effect, not undo"
+        ));
+    }
+    let shaped = callback.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
+        && callback
+            .chars()
+            .all(|c| c == '_' || c.is_ascii_alphanumeric());
+    if !shaped {
+        return Err(format!(
+            "Command {name}: callback must name a function (\"{callback}\")"
+        ));
+    }
+    if c.label
+        .as_ref()
+        .is_some_and(|l| l.trim().is_empty() || l.chars().any(char::is_control))
+    {
+        return Err(format!("Command {name}: its label is one line of text"));
+    }
+    Ok(())
+}
+
+/// A callback takes its own turn, after the command that asked for it: more
+/// lines would run before it.
+fn check_callback_lines(decls: &[CommandDecl]) -> Result<()> {
+    let is_callback = |line: &String| {
+        let first = line.split_whitespace().next().unwrap_or_default();
+        decls
+            .iter()
+            .any(|d| d.callback.is_some() && d.name.eq_ignore_ascii_case(first))
+    };
+    match decls
+        .iter()
+        .find(|c| c.run.len() > 1 && c.run.iter().any(is_callback))
+    {
+        Some(c) => Err(format!(
+            "Command {}: a command with a callback can only be the one line of another",
+            c.name
+        )),
+        None => Ok(()),
+    }
 }
 
 fn check_arg(command: &str, a: &ArgDecl) -> Result<()> {
@@ -339,6 +448,42 @@ fn check_value(command: &str, a: &ArgDecl, value: &str) -> Result<()> {
     ))
 }
 
+/// `text` as the plain value a callback gets.
+fn typed_value(command: &str, a: &ArgDecl, text: &str) -> Result<Value> {
+    if a.ty == "text" {
+        return Ok(Value::from(text));
+    }
+    let v = text.trim();
+    let bad = || format!("{command}: {} can't be \"{text}\"", a.name);
+    if v == "?" {
+        return Err(bad());
+    }
+    check_value(command, a, v)?;
+    // A plain number is metres, whatever unit the person's fields show: a
+    // recorded line means the same everywhere.
+    let number = |quantity| match v.parse::<f64>() {
+        Ok(n) => Ok(Value::from(n)),
+        Err(_) => crate::numeric::parse_quantity(v, quantity)
+            .map(Value::from)
+            .map_err(|e| format!("{command}: {}: {e}", a.name)),
+    };
+    match a.ty.as_str() {
+        "integer" => v.parse::<i64>().map(Value::from).map_err(|_| bad()),
+        "float" => v.parse::<f64>().map(Value::from).map_err(|_| bad()),
+        "percent" => number(Quantity::ScaleFactor),
+        "distance" => number(Quantity::Distance),
+        "angle" => number(Quantity::Angle),
+        "boolean" => crate::command_args::boolean(&a.name, v).map(Value::from),
+        _ => a
+            .choices
+            .iter()
+            .flatten()
+            .find(|c| c.eq_ignore_ascii_case(v))
+            .map(|c| Value::from(c.as_str()))
+            .ok_or_else(bad),
+    }
+}
+
 // ------------------------------------------------- loaded commands
 
 /// A command of a kit that's on.
@@ -398,6 +543,9 @@ impl KitCommand {
 
     /// Whether these values ask (`?`) rather than act.
     pub fn asks(&self, given: &[Option<String>]) -> bool {
+        if self.decl.callback.is_some() {
+            return false;
+        }
         self.decl.args.iter().enumerate().any(|(i, a)| {
             given
                 .get(i)
@@ -408,19 +556,47 @@ impl KitCommand {
         })
     }
 
+    /// Whether an argument without a default is left out.
+    pub fn lacks_argument(&self, given: &[Option<String>]) -> bool {
+        let mut args = self.decl.args.iter().enumerate();
+        args.any(|(i, arg)| arg.default.is_none() && !matches!(given.get(i), Some(Some(_))))
+    }
+
+    /// `text` as a plain value of `arg`, one of this command's arguments:
+    /// metres, degrees, fractions, true or false.
+    pub fn typed(&self, arg: &ArgDecl, text: &str) -> Result<Value> {
+        typed_value(&self.decl.name, arg, text)
+    }
+
+    /// The value of argument `i`, its default filled in.
+    fn value_of(&self, i: usize, given: &[Option<String>]) -> Result<String> {
+        let arg = &self.decl.args[i];
+        given
+            .get(i)
+            .cloned()
+            .flatten()
+            .or_else(|| arg.default.clone())
+            .ok_or_else(|| format!("{}: Missing required argument {}", self.decl.name, arg.name))
+    }
+
+    /// A callback's arguments as plain values: metres, degrees, fractions,
+    /// true or false, and a choice as the kit spells it.
+    pub fn values(&self, given: &[Option<String>]) -> Result<Map<String, Value>> {
+        let args = self.decl.args.iter().enumerate();
+        args.map(|(i, a)| {
+            let text = self.value_of(i, given)?;
+            Ok((a.name.clone(), typed_value(&self.decl.name, a, &text)?))
+        })
+        .collect()
+    }
+
     /// The lines to run for these values: defaults filled in, values
     /// checked, `{arg}`s replaced.
     pub fn lines(&self, given: &[Option<String>]) -> Result<Vec<String>> {
         let name = &self.decl.name;
         let mut values = BTreeMap::new();
         for (i, a) in self.decl.args.iter().enumerate() {
-            let value = match given.get(i).cloned().flatten() {
-                Some(v) => v,
-                None => match &a.default {
-                    Some(d) => d.clone(),
-                    None => return Err(format!("{name}: Missing required argument {}", a.name)),
-                },
-            };
+            let value = self.value_of(i, given)?;
             check_value(name, a, &value)?;
             values.insert(a.name.to_ascii_lowercase(), value);
         }
@@ -486,6 +662,8 @@ pub fn load(kits: &[FoundKit], state: &KitState) -> CommandLoad {
         if !state.is_on(found) || found.reference.as_ref().is_some_and(|r| !r.platform_ok) {
             continue;
         }
+        let left_out = found.problems.iter().map(|p| (id.clone(), p.clone()));
+        load.problems.extend(left_out);
         for decl in &manifest.commands {
             let key = decl.name.to_ascii_lowercase();
             if let Some(other) = owner.get(&key) {
@@ -524,7 +702,7 @@ pub fn load(kits: &[FoundKit], state: &KitState) -> CommandLoad {
 /// Every line of command `i` names a headless built-in or a headless kit
 /// command.
 fn runs_headless(i: usize, decls: &[(String, String, CommandDecl)], path: &mut Vec<usize>) -> bool {
-    if path.contains(&i) || path.len() > MAX_DEPTH {
+    if decls[i].2.callback.is_some() || path.contains(&i) || path.len() > MAX_DEPTH {
         return false;
     }
     path.push(i);
@@ -547,7 +725,14 @@ fn entry_for(decl: &CommandDecl, headless: bool) -> Entry {
     let mut entry = command_registry::script(intern(&decl.name), Area::Tools, intern(&decl.help))
         .example(intern(decl.example.as_deref().unwrap_or(&decl.name)))
         .args(intern_args(&decl.args));
-    if decl.undo {
+    if decl.callback.is_some() {
+        entry = match decl.effect() {
+            Effect::Edit => entry.undo(),
+            Effect::Ui => entry.ui(),
+            Effect::SideEffect => entry.side_effect(),
+            Effect::Query => entry.query(),
+        };
+    } else if decl.undo {
         entry = entry.undo();
     } else {
         // UIC-225 / CMD-01: every command has a class; lines that change
@@ -644,11 +829,20 @@ thread_local! {
 /// and leaves `e` as it was; its message is the command's error. A query
 /// (`?`) answers with its one line's answer.
 pub fn run(e: &mut Editor, kit: &KitCommand, given: &[Option<String>]) -> Result<Option<String>> {
+    if kit.decl.callback.is_some() {
+        return Err(format!(
+            "{} needs its kit's program, which isn't running here",
+            kit.decl.name
+        ));
+    }
     let lines = kit.lines(given)?;
     if kit.asks(given) {
         return answer_line(e, &lines[0])
             .unwrap_or_else(|| Err(format!("{} isn't a query", kit.decl.name)))
             .map(Some);
+    }
+    if let Some(why) = kit.decl.needs.unmet(&e.scene) {
+        return Err(format!("{}: {why}", kit.decl.name));
     }
     let depth = DEPTH.with(|d| d.get());
     if depth >= MAX_DEPTH {
@@ -742,10 +936,17 @@ struct Interned {
     choices: HashMap<Vec<&'static str>, &'static [&'static str]>,
     args: HashMap<String, &'static [Arg]>,
     json_args: HashMap<String, &'static [JsonArg]>,
-    bytes: usize,
 }
 
 static INTERNED: Mutex<Option<Interned>> = Mutex::new(None);
+
+thread_local! {
+    static INTERNED_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+fn count_interned(bytes: usize) {
+    INTERNED_BYTES.set(INTERNED_BYTES.get() + bytes);
+}
 
 fn with_interned<T>(f: impl FnOnce(&mut Interned) -> T) -> T {
     let mut guard = INTERNED.lock().unwrap_or_else(|e| e.into_inner());
@@ -757,7 +958,7 @@ fn intern_in(t: &mut Interned, s: &str) -> &'static str {
         return have;
     }
     let leaked: &'static str = Box::leak(s.to_owned().into_boxed_str());
-    t.bytes += s.len();
+    count_interned(s.len());
     t.strings.insert(leaked);
     leaked
 }
@@ -782,7 +983,7 @@ fn arg_of(t: &mut Interned, a: &ArgDecl) -> Arg {
                 Some(&s) => s,
                 None => {
                     let s: &'static [&'static str] = Box::leak(names.clone().into_boxed_slice());
-                    t.bytes += std::mem::size_of_val(s);
+                    count_interned(std::mem::size_of_val(s));
                     t.choices.insert(names, s);
                     s
                 }
@@ -814,7 +1015,7 @@ fn intern_args(args: &[ArgDecl]) -> &'static [Arg] {
             return have;
         }
         let leaked: &'static [Arg] = Box::leak(built.into_boxed_slice());
-        t.bytes += std::mem::size_of_val(leaked);
+        count_interned(std::mem::size_of_val(leaked));
         t.args.insert(key, leaked);
         leaked
     })
@@ -854,14 +1055,15 @@ fn intern_json_args(args: &[ArgDecl]) -> &'static [JsonArg] {
             return have;
         }
         let leaked: &'static [JsonArg] = Box::leak(built.into_boxed_slice());
-        t.bytes += std::mem::size_of_val(leaked);
+        count_interned(std::mem::size_of_val(leaked));
         t.json_args.insert(key, leaked);
         leaked
     })
 }
 
-/// Bytes kit commands have interned so far. Loading the same kits again
-/// adds nothing (a test reloads a kit 100 times).
+/// Bytes this thread has interned for kit commands so far. Loading the same
+/// kits again adds nothing (a test reloads a kit 100 times, while tests on
+/// other threads load theirs).
 pub fn interned_bytes() -> usize {
-    with_interned(|t| t.bytes)
+    INTERNED_BYTES.get()
 }

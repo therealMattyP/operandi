@@ -140,7 +140,7 @@ impl Operandi {
 
     /// Captures `handle` for a drag of `tool`; `keep_status` puts that
     /// text back on the status line after a successful capture.
-    fn capture_drag(
+    pub(super) fn capture_drag(
         &mut self,
         handle: usize,
         tool: Tool,

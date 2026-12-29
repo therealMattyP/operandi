@@ -452,6 +452,7 @@ pub fn element_weights(
         range: f.range,
         connect: f.connect,
         shape: f.shape,
+        ..Default::default()
     };
     if let Ok(plan) = crate::tweak_plan(mesh, world, grab, options, symmetry) {
         for &(v, w) in plan.moves.iter() {

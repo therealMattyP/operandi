@@ -305,6 +305,36 @@ fn automatic_drags_only_the_centre_in_item_mode() {
     assert!(placed.x > -3. + 1e-3, "{placed}: followed the drag");
 }
 
+#[test]
+fn item_action_center_snapping_respects_layers() {
+    use crate::snapping::Layers;
+
+    for (layers, active, background) in [
+        (Layers::Both, true, true),
+        (Layers::Active, true, false),
+        (Layers::Background, false, true),
+    ] {
+        for (target, should_snap) in [
+            (FIRST + DVec3::new(1., 5., 0.), active),
+            (SECOND + DVec3::new(-5., 5., 0.), background),
+        ] {
+            let mut rig = Rig::new(CenterMode::Automatic, AxisOrientation::World);
+            rig.a.run(Command::SelectItems(vec![rig.first]));
+            rig.a.snapping.enabled = true;
+            rig.a.snapping.layers = layers;
+            rig.activate(Tool::Move);
+            let near = target + DVec3::new(0.1, -0.1, 0.);
+            rig.press(near, Vec2::ZERO);
+            let landed = rig.held().center;
+            assert_eq!(
+                landed.abs_diff_eq(target, 1e-9),
+                should_snap,
+                "{layers:?}: target {target}, landed {landed}"
+            );
+        }
+    }
+}
+
 /// #697: the Action Center places the handle when the tool starts. After
 /// a Move drag in Item mode under Origin the handle stays with the moved
 /// items, and the next drag carries on from there.

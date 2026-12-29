@@ -440,7 +440,7 @@ pub(super) fn add_materials(
         }
     }
     let mut next = scene.next_id;
-    scene.give_layers_locators(&mut next)?;
+    scene.give_layers_locators(&mut next, true)?;
     scene.next_id = scene.next_id.max(next);
     scene.shader_tree.validate()
 }

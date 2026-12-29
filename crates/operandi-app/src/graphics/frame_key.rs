@@ -179,6 +179,7 @@ impl Key {
                 uses,
                 sides,
                 always,
+                crowded,
             } = v;
             self.floats(a);
             self.floats(b);
@@ -187,6 +188,7 @@ impl Key {
             self.floats(&sides[0]);
             self.floats(&sides[1]);
             self.flag(*always);
+            self.flag(*crowded);
         }
     }
     fn backdrops(&mut self, frame: &backdrop_gpu::Frame) {
@@ -245,6 +247,7 @@ impl Key {
             raster_samples,
             looks,
             items,
+            wire_colors,
             overlay,
             polygon_hover,
             overlay_look,
@@ -252,6 +255,7 @@ impl Key {
             replica_boxes,
             instances,
             seams,
+            kit_drawings,
             lights,
             shadows,
             display_override,
@@ -296,6 +300,11 @@ impl Key {
             self.0.write_u32(*group as u32);
             self.matrix(matrix);
         }
+        self.count(wire_colors.len());
+        for (id, color) in wire_colors {
+            self.word(*id);
+            self.bytes4(color.to_array());
+        }
         self.overlay(overlay);
         self.flag(polygon_hover.is_some());
         if let Some(face) = polygon_hover {
@@ -310,9 +319,19 @@ impl Key {
             self.0.write_u32(*first_selected);
         }
         self.count(replica_boxes.len());
-        for (id, generation, _strokes) in replica_boxes {
+        for list in replica_boxes {
+            let crate::viewport::replica_boxes::BoxList {
+                id,
+                generation,
+                strokes: _,
+                rep: _,
+                matrix,
+                mark,
+            } = list;
             self.word(*id);
             self.word(*generation);
+            self.matrix(matrix);
+            self.0.write_u32(*mark as u32);
         }
         self.count(instances.len());
         for list in instances {
@@ -325,11 +344,23 @@ impl Key {
             self.word(*generation);
             self.matrix(matrix);
         }
+        self.count(kit_drawings.len());
+        for (id, generation, _strokes, matrix) in kit_drawings {
+            self.word(*id);
+            self.word(*generation);
+            self.matrix(matrix);
+        }
         self.count(lights.len());
         for light in lights {
             self.flag(light.casts);
             for row in light.rows {
                 self.floats(&row);
+            }
+            // A different IES file changes the light without its record.
+            let table = light.profile.as_ref().map_or(&[][..], |t| &t.rows[..]);
+            self.count(table.len());
+            for row in table {
+                self.floats(row);
             }
         }
         self.flag(*shadows);
@@ -371,6 +402,7 @@ mod tests {
             raster_samples: None,
             camera: [0.5; 24],
             looks: [look, look],
+            wire_colors: Default::default(),
             items: vec![(
                 7,
                 100,
@@ -386,6 +418,7 @@ mod tests {
             replica_boxes: Vec::new(),
             instances: Vec::new(),
             seams: Vec::new(),
+            kit_drawings: Vec::new(),
             lights: Vec::new(),
             shadows: false,
             display_override: crate::view::advanced_view::DisplayOverride::None,
@@ -437,6 +470,53 @@ mod tests {
     }
 
     #[test]
+    fn mesh_draw_options_wire_color_updates_the_view() {
+        use crate::items::item_extras_ui::draw_options_color;
+        use operandi_core::item_extras::{DrawOptions, WireColor};
+        let mut scene = operandi_core::Scene::default();
+        scene.new_mesh().unwrap();
+        let item = scene.active_mut().unwrap();
+        for preset in crate::view_display::built_in()
+            .iter()
+            .filter(|p| matches!(p.name.as_str(), "Performance" | "Quality"))
+        {
+            let mut display = crate::view_display::ViewDisplay::default();
+            display.settings = preset.apply_to(display.settings);
+            let mut before = world();
+            before.items[0].0 = item.id;
+            before.looks = Look::pair(&display, operandi_core::Mode::Polygon);
+            item.common.extras.draw_options = None;
+            before.record_wire_color(item.id, draw_options_color(item));
+            let mut after = world();
+            after.items[0].0 = item.id;
+            after.looks = before.looks;
+            item.common.extras.draw_options = Some(DrawOptions {
+                wireframe: WireColor::User,
+                wire_color: [1., 0., 0.],
+                ..Default::default()
+            });
+            after.record_wire_color(item.id, draw_options_color(item));
+            assert_ne!(key(&before), key(&after), "{}", preset.name);
+            let color = after.wire_colors[&item.id];
+            assert_eq!(color, Color32::RED);
+            for look in after.looks {
+                let custom = look.with_wire_color(color);
+                assert_eq!(custom.colored, Color32::RED);
+                assert_eq!(custom.plain_wire, Some(Color32::RED));
+                assert_eq!(custom.style, look.style);
+                assert_eq!(custom.opacity, look.opacity);
+                assert_eq!(custom.overlay, look.overlay);
+            }
+            let mut disabled = world();
+            disabled.items[0].0 = item.id;
+            disabled.looks = before.looks;
+            item.common.extras.draw_options.as_mut().unwrap().enable = false;
+            disabled.record_wire_color(item.id, draw_options_color(item));
+            assert_eq!(key(&disabled), key(&before));
+        }
+    }
+
+    #[test]
     fn anything_a_draw_reads_changes_the_key() {
         let base = key(&world());
         let changed = |name: &str, change: &dyn Fn(&mut WorldDraw)| {
@@ -468,6 +548,7 @@ mod tests {
                 uses: 1.,
                 sides: [[0.; 3]; 2],
                 always: false,
+                crowded: false,
             });
         });
         changed("the light", &|w| {

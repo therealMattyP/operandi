@@ -135,17 +135,32 @@ const OWN_DRAGS: &[(Tool, &str, Axis)] = &[
     (Tool::VertexMerge, "shift", Axis::Sideways),
 ];
 
-/// The slots the tool's own left drag drives `key` with (`OWN_DRAGS`).
+/// The tool's own right drag in the view, coded in the tool rather than
+/// listed in the haul table: `(tool, field key, axis)`. The Cube's right
+/// drag changes Segments sideways (DT-13, measured): off the drawn box all
+/// three counts, on it (or with nothing drawn yet) X alone at the slower
+/// DT-24 rate (`create_tools/primitive_input.rs`). Its rows had no lit
+/// icon (Jason 2026-12-18).
+const OWN_RIGHT_DRAGS: &[(Tool, &str, Axis)] = &[
+    (Tool::Box, "segments0", Axis::Sideways),
+    (Tool::Box, "segments1", Axis::Sideways),
+    (Tool::Box, "segments2", Axis::Sideways),
+];
+
+/// The slots the tool's own drags drive `key` with (`OWN_DRAGS`, then
+/// `OWN_RIGHT_DRAGS`).
 pub(crate) fn own_drag_slots(owner: Owner, key: &str) -> Vec<Slot> {
     let Owner::Tool(tool) = owner else {
         return Vec::new();
     };
-    OWN_DRAGS
-        .iter()
-        .filter(|(t, k, _)| *t == tool && *k == key)
-        .map(|&(_, _, axis)| Slot {
-            button: Button::Left,
-            axis,
+    let tables = [(Button::Left, OWN_DRAGS), (Button::Right, OWN_RIGHT_DRAGS)];
+    tables
+        .into_iter()
+        .flat_map(|(button, table)| {
+            table
+                .iter()
+                .filter(move |(t, k, _)| *t == tool && *k == key)
+                .map(move |&(_, _, axis)| Slot { button, axis })
         })
         .collect()
 }

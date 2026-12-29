@@ -100,7 +100,7 @@ impl ViewportGpu {
         let counts = world
             .lights
             .iter()
-            .map(|light| shadows::layer_count(*light, options.shadow_cascades.count()));
+            .map(|light| shadows::layer_count(light, options.shadow_cascades.count()));
         let layers = counts.clone().sum();
         let (size, capacity) = shadows::allocation(
             options
@@ -170,9 +170,11 @@ impl ViewportGpu {
             self.resize_shadow_map(size, layers);
         }
         let max_bytes = self.state.device.limits().max_storage_buffer_binding_size as usize;
-        let light_limit = (max_bytes / 16 - 1 - layers as usize * 5) / 6;
+        // IES tables (viewport_ies.rs) follow the shadow projections.
+        let tables = crate::graphics::viewport_ies::rows_needed(&world.lights);
+        let light_limit = (max_bytes / 16).saturating_sub(1 + layers as usize * 5 + tables) / 6;
         let lights = &world.lights[..world.lights.len().min(light_limit)];
-        let rows = 1 + lights.len() * 6 + layers as usize * 5;
+        let rows = 1 + lights.len() * 6 + layers as usize * 5 + tables;
         if self.shadow.lights.size() < (rows * 16) as u64 {
             self.shadow.lights = ShadowMap::light_buffer(&self.state.device, (rows * 16) as u64);
             self.rebuild_scene_group();
@@ -180,6 +182,7 @@ impl ViewportGpu {
         let mut packet = vec![[lights.len() as f32, 1. / size as f32, 0., 0.]];
         if layers == 0 {
             packet.extend(lights.iter().flat_map(|light| light.rows));
+            crate::graphics::viewport_ies::append_tables(&mut packet, lights);
             self.write_lights(&packet);
             return;
         }
@@ -198,7 +201,7 @@ impl ViewportGpu {
                 let b = self.resident.get(id)?;
                 // VM-Q10: cut-outs (drawn in Advanced only) cast a shadow
                 // lighter by the share they cut away.
-                let lighter = look.advanced.textures
+                let lighter = look.shows_textures()
                     && ((b.clear && look.glass_on())
                         || (b.cut && look.style.shadows() && look.advanced.detail == Detail::Full));
                 (look.fills() && (b.fill_count > 0 || b.patches.is_some())).then(|| {
@@ -220,7 +223,7 @@ impl ViewportGpu {
         let mut projections = Vec::new();
         for light in lights {
             let mut rows = light.rows;
-            let count = shadows::layer_count(*light, cascades);
+            let count = shadows::layer_count(light, cascades);
             let first = projections.len() as u32;
             if let Some(bounds) = bounds
                 && count > 0
@@ -228,11 +231,12 @@ impl ViewportGpu {
             {
                 rows[5][2] = first as f32;
                 rows[5][3] = count as f32;
-                projections.extend(shadows::project(*light, bounds, &world.camera, count, size));
+                projections.extend(shadows::project(light, bounds, &world.camera, count, size));
             }
             packet.extend(rows);
         }
         packet.extend(projections.iter().flat_map(shadows::Projection::rows));
+        crate::graphics::viewport_ies::append_tables(&mut packet, lights);
         self.write_lights(&packet);
         for (layer, projection) in projections.iter().enumerate() {
             let (uniform, group) = &self.shadow.passes[layer];

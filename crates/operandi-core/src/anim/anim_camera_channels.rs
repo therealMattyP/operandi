@@ -66,4 +66,18 @@ pub static CAMERA: &[Channel] = &[
         CameraEdit::TargetDistance
     ),
     camera_channel!("fStop", Float, |c| c.dof.f_stop, CameraEdit::FStop),
+    // Film Offset (metres on the film, as the Camera panel's): a tool or a
+    // script can shift the picture, as a matchmove's principal point needs.
+    camera_channel!(
+        "filmOffsetX",
+        Distance,
+        |c| c.film_offset[0],
+        CameraEdit::FilmOffsetX
+    ),
+    camera_channel!(
+        "filmOffsetY",
+        Distance,
+        |c| c.film_offset[1],
+        CameraEdit::FilmOffsetY
+    ),
 ];

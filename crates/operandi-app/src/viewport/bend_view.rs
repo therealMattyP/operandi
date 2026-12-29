@@ -164,7 +164,7 @@ impl Operandi {
                 let Some(at) = self.bend_centre_at(pos, r, params.bend.base) else {
                     return input::GestureKind::Blocked;
                 };
-                let plane = self.actual_plane();
+                let plane = self.world_plane();
                 if !self.run_ok(Command::ToolClick { point: at, plane }) {
                     return input::GestureKind::Blocked;
                 }
@@ -189,7 +189,7 @@ impl Operandi {
                 let Some(at) = self.bend_centre_at(pos, r, params.bend.base) else {
                     return;
                 };
-                let plane = self.actual_plane();
+                let plane = self.world_plane();
                 self.run(Command::ToolClick { point: at, plane });
                 return;
             }

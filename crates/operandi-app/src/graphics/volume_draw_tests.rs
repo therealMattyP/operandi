@@ -17,7 +17,7 @@ fn floor(y: f64) -> operandi_core::Mesh {
     mesh.faces.push(Face {
         vertices: vec![0, 3, 2, 1],
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -42,7 +42,8 @@ fn deformed_picture(
 }
 
 /// The move and scale in `values` (`posX`.., `sclX`..), which now belong
-/// to the step's effector item (MFP-05), and the step's own values.
+/// to the step's effector item (MFP-05), and the step's other values
+/// (shaping settings are flushed onto the effector after, EFX-01).
 fn effector_moves(
     values: &serde_json::Value,
 ) -> (
@@ -110,7 +111,11 @@ fn op_picture(
             let step = &mut item.mesh_stack.as_mut().unwrap().ops[0];
             step.kind = step.kind.with_values(&own).unwrap();
             step.enabled = *on;
-            if let Some(fx) = operandi_core::meshop_effector::effector_of(&step.kind) {
+            let fx = operandi_core::meshop_effector::effector_of(&step.kind);
+            // Shaping settings (a Bend's angle) live on the effector item
+            // (EFX-01): move them there as opening or MeshOpSet would.
+            operandi_core::meshop_effector_settings::flush_all(&mut a.editor.scene);
+            if let Some(fx) = fx {
                 place_effector(&mut a, fx, moves);
             }
         }
@@ -310,5 +315,85 @@ fn a_deformer_changes_the_drawn_shape_not_only_its_place() {
     assert!(
         changed(&plain, &bent) > changed(&floor, &plain) / 10,
         "bending changes the picture"
+    );
+}
+
+/// The Top view of the fixture sphere's fire (its upper half is hot)
+/// over a dark floor far below, with `sets` channels set on the volume.
+fn fire_picture(sets: &[(&str, &str)]) -> Option<Vec<u8>> {
+    fire_picture_sized(sets).map(|(rgba, _)| rgba)
+}
+
+fn fire_picture_sized(sets: &[(&str, &str)]) -> Option<(Vec<u8>, [u32; 2])> {
+    let state = crate::performance_tests::headless_gpu()?;
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut a = Operandi::empty();
+    a.viewport_gpu = Some(gpu::ViewportGpu::new(state));
+    a.run(Command::NewMesh);
+    a.editor.scene.active_mut().unwrap().mesh = floor(-10.).into();
+    a.run(Command::AddItem(AddItemKind::Volume));
+    let id = a.editor.scene.selection.item.unwrap();
+    let t = Target::Item(id);
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/volumes/sphere.vdb"
+    );
+    channels::set(&mut a.editor, t, "vdbFile", file).unwrap();
+    for (name, value) in [("vdbEmission", "0.5"), ("vdbDensity", "0.05")]
+        .iter()
+        .chain(sets)
+    {
+        channels::set(&mut a.editor, t, name, value).unwrap();
+    }
+    a.editor.scene.selection.item = None;
+    let v = a.editor.scene.item(id).unwrap().volume.clone().unwrap();
+    let state = a.volumes.get_blocking(&v.source_key());
+    assert!(matches!(
+        state,
+        Some(crate::volume_cache::VolumeState::Ready(_))
+    ));
+    a.display.settings.drawing.grid = false;
+    a.display.settings.drawing.grid_axes = false;
+    a.camera.view = View::Top;
+    a.camera.target = DVec3::ZERO;
+    a.camera.distance = 3.;
+    for _ in 0..3 {
+        crate::tests::draw(&mut a, &ctx, vec2(600., 400.), vec![]);
+    }
+    let views = a.viewport_gpu.as_ref().unwrap().read_views();
+    views
+        .into_iter()
+        .max_by_key(|(_, [w, h], _)| w * h)
+        .map(|(_, size, rgba)| (rgba, size))
+}
+
+/// Red and blue summed over the picture.
+fn red_and_blue(rgba: &[u8]) -> [u64; 2] {
+    rgba.chunks(4).fold([0, 0], |[r, b], p| {
+        [r + u64::from(p[0]), b + u64::from(p[2])]
+    })
+}
+
+#[test]
+fn a_flame_core_turns_the_hottest_fire_its_colour() {
+    let Some((plain, size)) = fire_picture_sized(&[]) else {
+        eprintln!("skipped: no graphics device");
+        return;
+    };
+    keep_picture("fire_plain", &plain, size);
+    let cored = fire_picture(&[("vdbFlameCore", "100%"), ("vdbCoreColor", "0,0.3,1")]).unwrap();
+    let off = fire_picture(&[("vdbCoreColor", "0,0.3,1")]).unwrap();
+    keep_picture("fire_cored", &cored, size);
+    assert_eq!(
+        changed(&plain, &off),
+        0,
+        "a Core Color without a Flame Core draws as before"
+    );
+    let [r0, b0] = red_and_blue(&plain);
+    let [r1, b1] = red_and_blue(&cored);
+    assert!(
+        b1 > b0 && r1 < r0,
+        "the core is blue: red {r0} -> {r1}, blue {b0} -> {b1}"
     );
 }

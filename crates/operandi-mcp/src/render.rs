@@ -73,7 +73,7 @@ pub fn request(args: &Map<String, Value>) -> Result<Request> {
         _ => return Err("Give both width and height, or neither".into()),
     };
     let path = match args.get("path").filter(|v| !v.is_null()) {
-        Some(v) => PathBuf::from(v.as_str().ok_or("path is a file path")?),
+        Some(v) => absolute_path(Path::new(v.as_str().ok_or("path is a file path")?))?,
         None => default_path(),
     };
     if !path
@@ -118,6 +118,12 @@ pub fn request(args: &Map<String, Value>) -> Result<Request> {
         renderer,
         image: include.then_some(max_size),
     })
+}
+
+/// `path` in full, so the answer says where a relative one was saved: it
+/// starts from the folder the program runs in, which a client can't see.
+pub fn absolute_path(path: &Path) -> Result<PathBuf> {
+    std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A new file in the system's temporary folder: `operandi-render-<process>-<n>.png`.
@@ -294,7 +300,16 @@ fn job<'a>(b: &'a Bridge, request: &Request) -> Result<(Job<'a>, Option<u64>)> {
         .renderer
         .as_deref()
         .unwrap_or(&scene.render.renderer);
-    let kit = renderer_of(id)?;
+    job_with(b, request, renderer_of(id)?)
+}
+
+/// `job` with its renderer found: `kit`, or Cycles for `None`.
+fn job_with<'a>(
+    b: &'a Bridge,
+    request: &Request,
+    kit: Option<operandi_core::kit_render::KitRenderer>,
+) -> Result<(Job<'a>, Option<u64>)> {
+    let scene = &b.editor.scene;
     let evaluated = b.editor.evaluated(operandi_core::evaluate::Purpose::Final);
     let mut meshes = operandi_cycles::scene_meshes(&evaluated)?;
     let mut outputs = scene.shading_tree().render_outputs();
@@ -322,6 +337,10 @@ fn job<'a>(b: &'a Bridge, request: &Request) -> Result<(Job<'a>, Option<u64>)> {
     if let Some(plan) = &plan {
         settings.light_groups.clear();
         notes.extend(plan.notes.iter().cloned());
+    } else {
+        // Physics stage 7: smoke and fire (VDB Volume items), Cycles only.
+        notes.extend(settings.add_scene_volumes(&evaluated));
+        operandi_cycles::separate_overlaps(&mut meshes);
     }
     let kit = kit.zip(plan.map(|p| p.names));
     let job = Job {
@@ -343,8 +362,13 @@ fn run(job: &mut Job) -> Result<operandi_cycles::Image> {
     let control = operandi_cycles::RenderControl::default();
     let mut image = match &job.kit {
         Some((kit, names)) => {
-            let prepared =
-                operandi_cycles::snapshot::prepare(job.scene, &job.meshes, &job.settings, names);
+            let prepared = operandi_cycles::snapshot::prepare_for_renderer(
+                job.scene,
+                &job.meshes,
+                &job.settings,
+                names,
+                kit.renderer_displacement,
+            );
             let image = operandi_cycles::kit_renderer::render(
                 kit,
                 prepared,
@@ -387,18 +411,29 @@ fn run(job: &mut Job) -> Result<operandi_cycles::Image> {
     Ok(image)
 }
 
+/// Why a render took fewer samples than the call asked for.
+pub fn samples_note(asked: Option<u32>, taken: u32) -> Option<String> {
+    asked.filter(|&n| taken < n).map(|n| {
+        format!(
+            "Took {taken} of {n} samples: the noise threshold ended it early (adaptive_threshold in \
+             render_settings_set; 0 takes them all), or a time limit or Finish did"
+        )
+    })
+}
+
 /// `render`: renders the scene and saves the picture. Returns the answer
 /// and, when asked for, the picture as PNG bytes scaled to `max_size`.
 pub fn render(b: &Bridge, args: &Map<String, Value>) -> Result<(Value, Option<Vec<u8>>)> {
     let request = request(args)?;
     let (mut job, camera) = job(b, &request)?;
     let start = std::time::Instant::now();
+    let asked = request.samples;
     let image = run(&mut job)?;
     let seconds = start.elapsed().as_secs_f64();
     let srgb = operandi_cycles::srgb8(&image.rgba);
     save_png(&request.path, image.width, image.height, &srgb)?;
     let renderer = job.kit.as_ref().map_or("cycles", |(k, _)| k.id.as_str());
-    let answer = json!({
+    let mut answer = json!({
         "path": request.path.to_string_lossy(),
         "renderer": renderer,
         "width": image.width,
@@ -410,6 +445,9 @@ pub fn render(b: &Bridge, args: &Map<String, Value>) -> Result<(Value, Option<Ve
         "camera": camera,
         "notes": job.notes,
     });
+    if let Some(note) = samples_note(asked, image.samples) {
+        answer["samples_note"] = json!(note);
+    }
     let picture = match request.image {
         Some(max) => Some(shrunk_png(&srgb, image.width, image.height, max)?),
         None => None,
@@ -469,4 +507,49 @@ pub fn shrunk_png(rgba: &[u8], width: u32, height: u32, max_size: u32) -> Result
         }
     }
     png_bytes(w, h, &out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operandi_core::{Command, command_line};
+
+    /// A simulated Smoke Domain has no file of its own in the document:
+    /// only the evaluated scene names its current frame. The render took
+    /// the document's, so fire and smoke were missing from every still.
+    #[test]
+    fn a_simulated_fire_is_in_the_render() {
+        let mut b = Bridge::new();
+        let e = &mut b.editor;
+        e.dispatch(Command::NewMesh).unwrap();
+        let burner = e.scene.active_mut().unwrap();
+        burner.mesh = operandi_core::cube_geometry(glam::DVec3::ZERO, glam::DVec3::splat(0.3))
+            .unwrap()
+            .into();
+        burner.transform.translation = glam::dvec3(0., 0.3, 0.);
+        let burner = burner.id;
+        let source = format!("operandi.physics.smoke.source item:{burner} type:fire");
+        command_line::run_line(e, &source)
+            .expect("headless")
+            .unwrap();
+        let domain = e.scene.smoke_domains().next().unwrap().id;
+        let coarse = format!("operandi.physics.smoke.set item:{domain} attr:voxelSize value:0.2");
+        command_line::run_line(e, &coarse)
+            .expect("headless")
+            .unwrap();
+        if command_line::run_line(e, "operandi.physics.simulate frame:8")
+            .expect("headless")
+            .is_err()
+        {
+            return; // no physics in this build
+        }
+        let frame = e.scene.time.rate.tick_of(6);
+        e.set_current_time(frame, false).unwrap();
+
+        let args = json!({"path": std::env::temp_dir().join("fire.png")});
+        let request = request(args.as_object().unwrap()).unwrap();
+        let (job, _) = job_with(&b, &request, None).unwrap();
+        let volumes = job.settings.volumes.len();
+        assert_eq!(volumes, 1, "the fire's volume; notes: {:?}", job.notes);
+    }
 }

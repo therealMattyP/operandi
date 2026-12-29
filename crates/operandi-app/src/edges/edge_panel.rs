@@ -193,6 +193,9 @@ impl ToolFields for EdgeInsertFields {
     }
     fn publish(app: &mut Operandi, s: InsertSettings) -> Result<()> {
         let tool = app.edge_click.ok_or("The tool isn't active")?;
+        if tool == EdgeClick::AddLoop && !s.places_like(&app.add_loop_settings) {
+            return app.remake_add_loop(s);
+        }
         *app.insert_settings_mut(tool) = s;
         Ok(())
     }
@@ -272,6 +275,14 @@ impl Default for InsertSettings {
     }
 }
 impl InsertSettings {
+    /// Whether `other` makes the same cut: they differ at most in what the
+    /// readout shows.
+    fn places_like(&self, other: &Self) -> bool {
+        self.position == other.position
+            && self.middle == other.middle
+            && self.options == other.options
+    }
+
     /// Options for one placement: the middle (Ctrl or the checkbox) wins over
     /// Absolute Distance; Both Sides applies to Add Loop only.
     fn options_for(&self, tool: EdgeClick, middle: bool) -> EdgeInsertOptions {
@@ -304,6 +315,21 @@ impl EdgeClick {
     }
 }
 
+fn parse_split(words: &[String]) -> std::result::Result<operandi_core::EdgeSplitOptions, String> {
+    use operandi_core::command_args;
+    let args = command_args::bind(EdgeCommand::Split.verb(), words, &["caps", "gap"])?;
+    let caps = args[0]
+        .map(|v| command_args::boolean("caps", v))
+        .transpose()?;
+    let gap = args[1]
+        .map(|v| numeric::parse_quantity(v, numeric::Quantity::Distance))
+        .transpose()?;
+    Ok(operandi_core::EdgeSplitOptions {
+        caps: caps.unwrap_or(false),
+        gap: gap.unwrap_or(0.),
+    })
+}
+
 /// Input-map action of an Edge command row (distinct from Polygon actions
 /// that share a label, such as Remove and Collapse).
 pub(crate) fn edge_action(command: EdgeCommand) -> &'static str {
@@ -314,6 +340,40 @@ pub(crate) fn edge_action(command: EdgeCommand) -> &'static str {
         EdgeCommand::Spin => "Edge Spin",
         EdgeCommand::Split => "Edge Split",
         other => other.label(),
+    }
+}
+
+/// What `tool.attr edge.bevel|edge.chamfer <attr> ?` answers.
+fn edge_bevel_attribute(p: &operandi_core::Parameters, attr: &str) -> String {
+    use operandi_core::EdgeEnd;
+    let o = &p.edge_bevel;
+    match attr {
+        "mode" => format!("{:?}", o.mode).to_ascii_lowercase(),
+        "inset" | "offset" | "width" => format!("{} m", p.chamfer.offset),
+        "mitering" | "miteringoffset" => format!("{} m", o.support),
+        "level" => (p.chamfer.segments / 2).to_string(),
+        "segments" => p.chamfer.segments.to_string(),
+        "shape" => format!("{:?}", o.shape).to_ascii_lowercase(),
+        "depth" => format!("{} %", p.chamfer.depth),
+        "parallel" => (o.parallel as u8).to_string(),
+        "boundextend" | "boundaryextend" => (o.boundary_extend as u8).to_string(),
+        "miteringstyle" | "cornerpattern" => match o.corner {
+            operandi_core::CornerPattern::NoMitering => "neutral".into(),
+            operandi_core::CornerPattern::Balanced => "default".into(),
+            c => format!("{c:?}").to_ascii_lowercase(),
+        },
+        "stopatedge" => (o.stop_at_edge as u8).to_string(),
+        "autoweld" => (o.auto_weld as u8).to_string(),
+        "edgeend" => match o.edge_end {
+            EdgeEnd::Profile => "profile".into(),
+            EdgeEnd::TriangleFan => "triangleFan".into(),
+        },
+        "usemat" => (o.use_material as u8).to_string(),
+        "matname" => o.material.clone(),
+        "profile" => o.profile.shape.as_ref().map_or("none".into(), |p| p.key()),
+        "reversedirection" => (o.profile.reverse_direction as u8).to_string(),
+        "reversedepth" => (o.profile.reverse_inset as u8).to_string(),
+        _ => "Unknown attribute; use help tool.attr".into(),
     }
 }
 
@@ -334,33 +394,7 @@ impl Operandi {
         let mut p = live.params.clone();
         let o = &mut p.edge_bevel;
         if value == "?" {
-            self.status = match attr {
-                "mode" => format!("{:?}", o.mode).to_ascii_lowercase(),
-                "inset" | "offset" | "width" => format!("{} m", p.chamfer.offset),
-                "mitering" | "miteringoffset" => format!("{} m", o.support),
-                "level" => (p.chamfer.segments / 2).to_string(),
-                "segments" => p.chamfer.segments.to_string(),
-                "shape" => format!("{:?}", o.shape).to_ascii_lowercase(),
-                "depth" => format!("{} %", p.chamfer.depth),
-                "parallel" => (o.parallel as u8).to_string(),
-                "miteringstyle" | "cornerpattern" => match o.corner {
-                    operandi_core::CornerPattern::NoMitering => "neutral".into(),
-                    operandi_core::CornerPattern::Balanced => "default".into(),
-                    c => format!("{c:?}").to_ascii_lowercase(),
-                },
-                "stopatedge" => (o.stop_at_edge as u8).to_string(),
-                "autoweld" => (o.auto_weld as u8).to_string(),
-                "edgeend" => match o.edge_end {
-                    EdgeEnd::Profile => "profile".into(),
-                    EdgeEnd::TriangleFan => "triangleFan".into(),
-                },
-                "usemat" => (o.use_material as u8).to_string(),
-                "matname" => o.material.clone(),
-                "profile" => o.profile.shape.as_ref().map_or("none".into(), |p| p.key()),
-                "reversedirection" => (o.profile.reverse_direction as u8).to_string(),
-                "reversedepth" => (o.profile.reverse_inset as u8).to_string(),
-                _ => "Unknown attribute; use help tool.attr".into(),
-            };
+            self.status = edge_bevel_attribute(&p, attr);
             return;
         }
         let flag = || match value.to_ascii_lowercase().as_str() {
@@ -380,11 +414,12 @@ impl Operandi {
                 "inset" | "offset" | "width" => {
                     p.chamfer.offset = numeric::parse_quantity(value, numeric::Quantity::Distance)?
                 }
-                // Mitering: the second handle's edge on each side (2026-11-23).
-                "mitering" | "miteringoffset" if bevel => {
+                // Mitering: the added edge on each side (Edge Bevel's second
+                // handle, 2026-11-23; Edge Chamfer's ECO-03).
+                "mitering" | "miteringoffset" => {
                     let d = numeric::parse_quantity(value, numeric::Quantity::Distance)?;
                     if d.is_nan() || d < 0. {
-                        return Err("Mitering Offset is a distance of 0 or more".into());
+                        return Err("Mitering is a distance of 0 or more".into());
                     }
                     o.support = d;
                 }
@@ -418,6 +453,7 @@ impl Operandi {
                 // Script units: 0–1, or a value with % (map percent).
                 "depth" => p.chamfer.depth = operandi_core::command_names::script_percent(value)?,
                 "parallel" if !bevel => o.parallel = flag()?,
+                "boundextend" | "boundaryextend" if !bevel => o.boundary_extend = flag()?,
                 // Loop Slide was removed (Jason, 2026-12-03): old scripts
                 // that set it still run, and the bevel keeps its width.
                 "loopslide" if bevel => _ = flag()?,
@@ -484,18 +520,36 @@ impl Operandi {
         if self.run_ok(Command::Preview(p)) {
             self.sync_numeric_value("chamfer_offset", offset, " m");
             self.sync_numeric_value("chamfer_depth", depth, "");
-            if bevel {
-                self.sync_numeric_value("ebc_mitering", mitering, " m");
-            }
+            self.sync_numeric_value("ebc_mitering", mitering, " m");
             self.sync_numeric_value("chamfer_segments", segments as f64, "");
         }
     }
 
     /// Run an Edge command row (panel, shortcut and `edge.<verb>`).
     pub(crate) fn run_edge_command(&mut self, command: EdgeCommand) {
+        // Split… asks for Cap Sections and Gap first (MTS-04, UIC-80).
+        if command == EdgeCommand::Split {
+            return self.open_cut_dialog(cut_dialogs::CutKind::EdgeSplit);
+        }
         let succeeded = self.run_ok(Command::EdgeCommand(command));
         if succeeded {
             self.status = format!("{} done", command.label());
+        }
+    }
+
+    /// `edge.split [caps:<bool>] [gap:<distance>]` (MTS-04), by name or
+    /// position; `words` are the ones after the name.
+    pub(crate) fn edge_split_words(&mut self, words: &[String]) {
+        match parse_split(words) {
+            Ok(options) => {
+                if self.run_ok(Command::SplitEdges(options)) {
+                    self.status = format!("{} done", EdgeCommand::Split.label());
+                }
+            }
+            Err(why) => {
+                self.last_failure = Some(why.clone());
+                self.status = why;
+            }
         }
     }
 
@@ -526,7 +580,7 @@ impl Operandi {
             .editor
             .scene
             .active()
-            .filter(|i| self.editor.scene.shows(i))?;
+            .filter(|i| self.editor.scene.shows_to_edit(i))?;
         let matrix = self.editor.scene.world_matrix(item.id).ok()?;
         let surface = self.pick_surface();
         // Edges pick where they show: on a smooth surface, traced in
@@ -810,6 +864,44 @@ impl Operandi {
         }
     }
 
+    /// A changed value in Add Loop's Tool Properties: the loop just made is
+    /// made again with it, as its one undo step (UIC-78, #2666). Without a
+    /// loop that is still live, the value waits for the next one. A value
+    /// that can't be used leaves the loop and the settings as they were.
+    fn remake_add_loop(&mut self, mut settings: InsertSettings) -> Result<()> {
+        self.flush_camera_view();
+        let Some((edge, _)) = self.current_add_loop() else {
+            self.add_loop_settings = settings;
+            return Ok(());
+        };
+        let (tool, (a, b)) = (EdgeClick::AddLoop, edge);
+        let middle = settings.middle;
+        let t = if middle {
+            0.5
+        } else {
+            settings.position / 100.
+        };
+        let options = settings.options_for(tool, middle);
+        let mark = self.editor.history_mark();
+        let refused = |app: &Self| app.last_failure.clone().unwrap_or(app.status.clone());
+        if !self.run_ok(Command::Undo) {
+            return Err(refused(self));
+        }
+        if !self.run_ok(tool.command(a, b, t, options.clone())) {
+            let why = refused(self);
+            // Put the loop back. It is the same undo step, so it stays live.
+            let _ = self.run_ok(Command::Redo);
+            return Err(why);
+        }
+        self.remember_add_loop(edge, mark);
+        let placed = self.placed_t(a, b, t, &options);
+        settings.position = placed * 100.;
+        self.add_loop_settings = settings;
+        let text = self.insert_readout(tool, a, b, placed);
+        self.status = format!("{}: {text}", tool.label());
+        Ok(())
+    }
+
     /// `edge.addLoop` / `edge.addPoint [position:<0–1 or %>]` on the selected
     /// edges of the active mesh (Edge mode).
     pub(crate) fn edge_insert_command(&mut self, tool: EdgeClick, args: &[String]) {
@@ -826,21 +918,20 @@ impl Operandi {
                     match operandi_core::command_names::script_percent(v) {
                         Ok(x) if x > 0. && x < 100. => percent = x,
                         _ => {
-                            self.status =
-                                "Position must be between 0 and 1 (or 0% and 100%)".into();
+                            let why = "Position must be between 0 and 1 (or 0% and 100%)";
+                            self.refuse_edge_insert(why);
                             return;
                         }
                     }
                 }
                 _ => {
-                    self.status = format!(
-                        "Use {} [position:<0–1 or %>]",
-                        if tool == EdgeClick::AddLoop {
-                            "edge.addLoop"
-                        } else {
-                            "edge.addPoint"
-                        }
-                    );
+                    let name = if tool == EdgeClick::AddLoop {
+                        "edge.addLoop"
+                    } else {
+                        "edge.addPoint"
+                    };
+                    let usage = format!("Use {name} [position:<0–1 or %>], or {name} a: b: t:");
+                    self.refuse_edge_insert(&usage);
                     return;
                 }
             }
@@ -848,7 +939,8 @@ impl Operandi {
         if self.editor.scene.selection.mode != Mode::Edge
             || self.editor.scene.selection.edges.is_empty()
         {
-            self.status = format!("Select edges in Edge mode for {}", tool.label());
+            let why = format!("Select edges in Edge mode for {}", tool.label());
+            self.refuse_edge_insert(&why);
             return;
         }
         // Each selected edge that still exists gets one edit; one undo step
@@ -873,6 +965,23 @@ impl Operandi {
         }
         self.status = format!("{}: {done} edge(s) at {percent}%", tool.label());
     }
+
+    /// Says why in the status bar, and to the script that ran the line.
+    fn refuse_edge_insert(&mut self, why: &str) {
+        self.status = why.into();
+        self.last_failure = Some(why.into());
+    }
+}
+
+/// Whether `edge.addLoop` / `edge.addPoint`'s words name an edge and a place
+/// on it (`a:4 b:5 t:0.5`, or the three values alone) instead of acting on
+/// the selected edges.
+pub(crate) fn names_one_edge(args: &[String]) -> bool {
+    let named = |word: &String| {
+        let key = word.split_once(':').map(|(key, _)| key);
+        key.is_some_and(|k| ["a", "b", "t"].iter().any(|n| n.eq_ignore_ascii_case(k)))
+    };
+    args.iter().any(named) || args.len() == 3 && args.iter().all(|w| !w.contains(':'))
 }
 
 /// AL-02/03, AL-PHY-01/02: the click and slide land on 0.5% steps (74.5%,

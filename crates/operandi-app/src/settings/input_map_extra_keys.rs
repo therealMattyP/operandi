@@ -353,7 +353,7 @@ fn new_key_scope_row(ui: &mut egui::Ui, form: &mut NewKey) {
             .iter()
             .find(|(p, _)| *p == form.panel)
             .map_or("Anywhere", |(_, name)| name);
-        egui::ComboBox::from_id_salt("input-map-new-key-panel")
+        crate::controls::dropdown::ComboBox::from_id_salt("input-map-new-key-panel")
             .selected_text(panel)
             .show_ui(ui, |ui| {
                 for (value, name) in PANELS {
@@ -371,7 +371,7 @@ fn new_key_scope_row(ui: &mut egui::Ui, form: &mut NewKey) {
             .iter()
             .find(|(t, _)| *t == form.tool)
             .map_or("", |(_, name)| name);
-        egui::ComboBox::from_id_salt("input-map-new-key-tool")
+        crate::controls::dropdown::ComboBox::from_id_salt("input-map-new-key-tool")
             .selected_text(tool)
             .show_ui(ui, |ui| {
                 for (value, name) in TOOL_STATES {
@@ -389,7 +389,7 @@ fn active_tool_picker(ui: &mut egui::Ui, form: &mut NewKey) {
     let mut labels: Vec<&str> = operandi_core::Tool::ALL.iter().map(|t| t.label()).collect();
     labels.sort_unstable();
     labels.dedup();
-    egui::ComboBox::from_id_salt("input-map-new-key-active-tool")
+    crate::controls::dropdown::ComboBox::from_id_salt("input-map-new-key-active-tool")
         .selected_text(form.active_tool.as_deref().unwrap_or("Any tool"))
         .show_ui(ui, |ui| {
             ui.selectable_value(&mut form.active_tool, None, "Any tool");

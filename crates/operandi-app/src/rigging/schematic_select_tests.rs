@@ -28,7 +28,7 @@ impl Rig {
         lines
     }
 
-    fn click_at(&mut self, p: Pos2) -> Vec<String> {
+    pub(super) fn click_at(&mut self, p: Pos2) -> Vec<String> {
         let mods = self.mods;
         let mut lines = vec![];
         for events in [
@@ -155,6 +155,58 @@ fn ng164_a_click_on_empty_space_drops_the_nodes_and_their_items_in_one_step() {
 }
 
 #[test]
+fn schematic_add_modifier_without_selected_item() {
+    use eframe::egui::epaint::Shape;
+
+    for select_math in [false, true] {
+        let mut rig = Rig::new();
+        let piece = rig.piece_key();
+        let page = rig.s.a.schematic.page.unwrap();
+        let empty = rig.below_right(&piece);
+        rig.click_at(empty);
+        if select_math {
+            let math = rig.on_node(&piece);
+            rig.click_at(math);
+        }
+        assert!(rig.s.a.editor.scene.selected_items().is_empty());
+        let selection = if select_math {
+            BTreeSet::from([piece])
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(rig.selected(), selection);
+
+        for text in ["Add ▾", "Clamp"] {
+            let (shapes, _) = rig.frame(vec![]);
+            let center = shapes
+                .iter()
+                .find_map(|s| match s {
+                    Shape::Text(t) if t.galley.text() == text => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| {
+                    panic!("{text} should be available with {selection:?} selected")
+                });
+            rig.click_at(center);
+        }
+
+        let added = rig.s.a.editor.scene.animation.rig.pieces.last().unwrap();
+        assert_eq!(added.kind, "mod.clamp");
+        let key = format!("piece:{}", added.id);
+        let view = rig.s.a.schematic_page(page);
+        assert!(view.saved.contains(&key));
+        assert!(
+            view.schematic
+                .wires
+                .iter()
+                .all(|w| w.from != key && w.to != key)
+        );
+    }
+}
+
+#[test]
 fn ng210_dragging_a_selected_node_moves_the_selection_in_one_undo_step() {
     let mut rig = Rig::new();
     let (piece, item) = (rig.piece_key(), rig.item(2));
@@ -201,7 +253,7 @@ fn ng210a_shift_drag_moves_the_nodes_a_node_drives() {
 }
 
 #[test]
-fn ng200_delete_takes_a_whole_selection_off_the_page_in_one_undo_step() {
+fn ng200_delete_takes_items_off_the_page_and_deletes_pieces_in_one_undo_step() {
     let mut rig = Rig::new();
     let (item, piece) = (rig.item(0), rig.piece_key());
     let from = rig.below_right(&piece);
@@ -211,9 +263,40 @@ fn ng200_delete_takes_a_whole_selection_off_the_page_in_one_undo_step() {
     let p = rig.on_node(&piece);
     rig.frame(vec![Event::PointerMoved(p)]);
     let (_, lines) = rig.frame(vec![key(Key::Delete)]);
-    assert_eq!(lines.len(), 2, "one unwire and one remove: {lines:?}");
+    // The item node leaves the page (the item stays); the piece is
+    // deleted for good, so it never shows up on an Unplaced page.
+    let piece_id = piece.trim_start_matches("piece:");
+    assert_eq!(
+        lines,
+        [
+            "operandi.rig.unwire piece:4 port:A".to_owned(),
+            format!("operandi.rig.schematicRemove workspace:6 nodes:{item}"),
+            format!("operandi.rig.remove piece:{piece_id}"),
+        ]
+    );
     assert_eq!(rig.undo_steps(), before + 1, "{lines:?}");
     assert!(rig.selected().is_empty());
+    let scene = &rig.s.a.editor.scene;
+    assert!(
+        !scene
+            .animation
+            .rig
+            .pieces
+            .iter()
+            .any(|p| p.id.to_string() == piece_id),
+        "the piece is gone"
+    );
+    assert!(
+        scene.items.iter().any(|i| format!("item:{}", i.id) == item),
+        "the item stays"
+    );
+    let pages = operandi_core::schematic_pages::pages(scene);
+    assert!(
+        !pages
+            .iter()
+            .any(|(p, _)| *p == operandi_core::schematic_pages::PageId::Unplaced),
+        "no Unplaced page: {pages:?}"
+    );
     rig.s.a.execute("Undo");
     rig.frame(vec![]);
     assert_eq!(rig.wires(), wires, "Undo brings the wire back");

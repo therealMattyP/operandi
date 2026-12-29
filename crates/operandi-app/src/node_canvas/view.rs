@@ -33,6 +33,19 @@ pub(crate) struct Transform {
 }
 
 impl Transform {
+    /// This transform with a whole-point offset, for drawing: while the
+    /// page scrolls every shape then moves in whole pixels together. egui
+    /// snaps boxes and text to pixels but not the icons, dots and wires on
+    /// them, and with a fractional offset those slid against each other by
+    /// up to half a pixel, a shimmer (Sylvain's QA, 2026-12-21).
+    pub(crate) fn snapped(self) -> Self {
+        Self {
+            origin: self.origin.round(),
+            pan: self.pan.round(),
+            zoom: self.zoom,
+        }
+    }
+
     pub(crate) fn to_screen(self, page: Pos2) -> Pos2 {
         (self.origin + self.pan + page.to_vec2() * self.zoom).to_pos2()
     }

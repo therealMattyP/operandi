@@ -8,12 +8,18 @@ use super::*;
 pub(super) const HIGHLIGHT_EDGE_WIDTH: f32 = 2.;
 /// EW-08: a weighted edge's brightness, as [at no weight, added at full
 /// weight].
-pub(super) const WEIGHTED_EDGE_BRIGHTNESS: [f32; 2] = [0.35, 0.65];
+const WEIGHTED_EDGE_BRIGHTNESS: [f32; 2] = [0.35, 0.65];
 /// EW-08: a weighted edge's width, as [at no weight, added at full weight].
 pub(super) const WEIGHTED_EDGE_WIDTH: [f32; 2] = [1.5, 2.];
 /// A highlighted cage edge is cut into this many pieces, each hidden or
 /// shown on its own, so an edge half behind the mesh draws half.
 const HIDDEN_LINE_STEPS: u32 = 32;
+
+/// EW-08: a weighted edge's colour, `w` its weight's size from 0 to 1.
+pub(crate) fn weighted_edge_color(w: f32) -> Color32 {
+    palette::edge_weight()
+        .gamma_multiply(WEIGHTED_EDGE_BRIGHTNESS[0] + WEIGHTED_EDGE_BRIGHTNESS[1] * w)
+}
 
 /// The frame's facts the component overlays read.
 pub(super) struct ComponentOverlay<'a> {
@@ -24,15 +30,33 @@ pub(super) struct ComponentOverlay<'a> {
     /// The picking surface, built on first use.
     pub surface: &'a dyn Fn() -> std::sync::Arc<picking::Surface>,
     /// Items the graphics card draws: it drew their points and edges too.
-    pub resident: &'a std::collections::BTreeSet<u64>,
+    pub resident: &'a operandi_core::fxhash::FxHashSet<u64>,
     /// The symmetry half of the selected points, drawn dimmer.
     pub mirror_vertices: &'a std::collections::BTreeSet<u32>,
     pub hover_pos: Option<Pos2>,
     /// Off during a playblast: nothing draws.
     pub hud: bool,
+    /// The graphics card drew the simulated points (particle_gpu.rs).
+    pub points_drawn: bool,
 }
 
 impl Operandi {
+    /// Whether this frame looks for the point or edge under the pointer.
+    /// Item and Polygon modes draw neither here (`view_hover` lights their
+    /// rollover), and nothing pre-highlights while the view orbits, pans or
+    /// zooms. The search ran on every frame anyway, so an orbit without a
+    /// tool dropped from 10 to 90 ms a frame wherever the pointer passed
+    /// over the copies of a scene with 88,667 of them.
+    pub(super) fn hovers_points_or_edges(&self) -> bool {
+        let mode = self.editor.scene.selection.mode;
+        (matches!(mode, Mode::Vertex | Mode::Edge) || self.closest_rollovers())
+            && self.editor.session.live.is_none()
+            && self.rollovers_on()
+            && !self
+                .navigation
+                .as_ref()
+                .is_some_and(|g| matches!(g.kind, input::GestureKind::Navigate(_)))
+    }
     /// Every shown active mesh's points and edges (multi_active.rs).
     pub(super) fn draw_component_overlays(&self, frame: &ComponentOverlay) {
         if self.advanced_widgets_hidden() || self.cycles_hides_overlays() {
@@ -46,11 +70,9 @@ impl Operandi {
             hud,
             ..
         } = *frame;
-        let hovered_component = if self.editor.session.live.is_none() && self.rollovers_on() {
-            hover_pos.and_then(|p| self.rollover_component_on(p, r, &surface()))
-        } else {
-            None
-        };
+        let hovered: Vec<(u64, Component)> = hover_pos
+            .filter(|_| self.hovers_points_or_edges())
+            .map_or_else(Vec::new, |p| self.rollover_hits(p, r, &surface()));
         // Every shown active mesh draws its points and edges
         // (multi_active.rs).
         // A set, for the same reason as `active_ids` above.
@@ -63,6 +85,8 @@ impl Operandi {
         if !hud {
             shown_active.clear();
         }
+        let shows_weights =
+            super::edge_weight_labels::edge_weights_shown(&self.editor, &self.display);
         // The drawn scene's meshes: a Mesh Stack's geometry at the
         // selected row while selecting on it (MSS-31). A Static Mesh has
         // no points or edges to show (HS-13), and reading them would open
@@ -70,10 +94,10 @@ impl Operandi {
         for item in display_scene.items.iter().filter(|i| {
             shown_active.contains(&i.id) && !i.is_static_mesh() && !self.gpu_memory.unloaded(i.id)
         }) {
-            self.draw_loose_points(frame, item, hovered_component);
-            self.draw_hovered_edge(frame, item, hovered_component);
-            if display_scene.selection.mode == Mode::Edge {
-                self.draw_edge_mode_edges(frame, item, hovered_component);
+            self.draw_loose_points(frame, item, &hovered);
+            self.draw_hovered_edge(frame, item, &hovered);
+            if display_scene.selection.mode == Mode::Edge || shows_weights {
+                self.draw_edge_mode_edges(frame, item, &hovered);
             }
         }
     }
@@ -85,7 +109,7 @@ impl Operandi {
         &self,
         frame: &ComponentOverlay,
         item: &operandi_core::Item,
-        hovered_component: Option<(u64, Component)>,
+        hovered: &[(u64, Component)],
     ) {
         let ComponentOverlay {
             painter,
@@ -107,12 +131,11 @@ impl Operandi {
         let on_gpu = resident.contains(&item.id);
         let count = item.mesh.vertices.len();
         let candidates: Vec<usize> = if on_gpu {
-            match hovered_component {
-                Some((id, Component::Vertex(h))) if id == item.id && (h as usize) < count => {
-                    vec![h as usize]
-                }
-                _ => Vec::new(),
-            }
+            let on_item = hovered.iter().filter_map(|&hit| match hit {
+                (id, Component::Vertex(h)) if id == item.id => Some(h as usize),
+                _ => None,
+            });
+            on_item.filter(|&h| h < count).collect()
         } else {
             (0..count).collect()
         };
@@ -154,32 +177,39 @@ impl Operandi {
             let selected_i = is_selected(i);
             // MV-C03: with Show Vertices off, Vertex mode draws
             // only the selected and pre-highlighted points.
-            let hovered = matches!(hovered_component,Some((id,Component::Vertex(v))) if id==item.id&&v==i as u32);
-            if !hovered && connected(i) {
+            // On the graphics card only rollover points get here.
+            let rolled = on_gpu || hovered.contains(&(item.id, Component::Vertex(i as u32)));
+            if !rolled && connected(i) {
                 continue;
             }
-            if s.mode == Mode::Vertex && !all_points && !selected_i && !hovered {
+            if s.mode == Mode::Vertex && !all_points && !selected_i && !rolled {
                 continue;
             }
-            if surface().visible(&self.camera, display_scene.world_point(item.id, v), r)
-                && let Some(p) = project(display_scene.world_point(item.id, v))
+            let at = display_scene.world_point(item.id, v);
+            // The rollover was tested when it was picked, far side or not.
+            if (rolled || surface().visible(&self.camera, at, r))
+                && let Some(p) = project(at)
             {
                 painter.circle_filled(
-                        p,
-                        if selected_i {
-                            self.selection_preferences.selected_point_radius()
-                        } else {
-                            self.selection_preferences.point_radius()
-                        },
-                        if matches!(hovered_component,Some((id,Component::Vertex(v))) if id==item.id&&v==i as u32) {palette::rollover()}
-                        else if selected_i && display_scene.selection.item == Some(item.id) && mirror_vertices.contains(&(i as u32)) {
-                            palette::mirror_selection()
-                        } else if selected_i {
-                            palette::selection()
-                        } else {
-                            palette::vertex()
-                        },
-                    );
+                    p,
+                    if selected_i {
+                        self.selection_preferences.selected_point_radius()
+                    } else {
+                        self.selection_preferences.point_radius()
+                    },
+                    if rolled {
+                        palette::rollover()
+                    } else if selected_i
+                        && display_scene.selection.item == Some(item.id)
+                        && mirror_vertices.contains(&(i as u32))
+                    {
+                        palette::mirror_selection()
+                    } else if selected_i {
+                        palette::selection()
+                    } else {
+                        palette::vertex()
+                    },
+                );
             }
         }
     }
@@ -190,7 +220,7 @@ impl Operandi {
         &self,
         frame: &ComponentOverlay,
         item: &operandi_core::Item,
-        hovered_component: Option<(u64, Component)>,
+        hovered: &[(u64, Component)],
     ) {
         let ComponentOverlay {
             painter,
@@ -201,7 +231,7 @@ impl Operandi {
         let s = &display_scene.selection;
         let project = |p| self.camera.project(p, r).map(|p| p.0);
         if s.mode != Mode::Edge
-            && let Some((id, Component::Edge(a, b))) = hovered_component
+            && let Some(&(id, Component::Edge(a, b))) = hovered.first()
             && id == item.id
             && let Ok(matrix) = display_scene.world_matrix(item.id)
         {
@@ -225,13 +255,13 @@ impl Operandi {
         }
     }
 
-    /// Edge mode's edges: the weighted ones, then the selected and
-    /// pre-highlighted ones.
+    /// The weighted edges (while the view shows edge weights, in any mode),
+    /// then Edge mode's selected and pre-highlighted ones.
     fn draw_edge_mode_edges(
         &self,
         frame: &ComponentOverlay,
         item: &operandi_core::Item,
-        hovered_component: Option<(u64, Component)>,
+        hovered: &[(u64, Component)],
     ) {
         let ComponentOverlay {
             painter,
@@ -242,6 +272,9 @@ impl Operandi {
             ..
         } = *frame;
         let s = &display_scene.selection;
+        let edge_mode = s.mode == Mode::Edge;
+        let shows_weights =
+            super::edge_weight_labels::edge_weights_shown(&self.editor, &self.display);
         let segment = |a, b, color: Color32, width: f32| {
             // Cut at the near clip, not dropped (as the GPU wire).
             if let Some((a, b)) = self.camera.project_segment(a, b, r) {
@@ -259,7 +292,7 @@ impl Operandi {
             .attributes
             .creases
             .iter()
-            .filter(|_| !on_gpu)
+            .filter(|_| shows_weights && !on_gpu)
             .map(|c| {
                 (
                     (c.a.min(c.b), c.a.max(c.b)),
@@ -268,21 +301,26 @@ impl Operandi {
             })
             .filter(|&(_, w)| w > 0.)
             .collect();
-        let pre = match hovered_component {
-            Some((id, Component::Edge(x, y))) if id == item.id => Some((x.min(y), x.max(y))),
-            _ => None,
-        };
+        let pre: Vec<(u32, u32)> = hovered
+            .iter()
+            .filter_map(|&hit| match hit {
+                (id, Component::Edge(x, y)) if edge_mode && id == item.id => {
+                    Some((x.min(y), x.max(y)))
+                }
+                _ => None,
+            })
+            .collect();
         let selected: std::collections::BTreeSet<(u32, u32)> = s
             .edges_of(item.id)
             .iter()
-            .filter(|_| !on_gpu)
+            .filter(|_| edge_mode && !on_gpu)
             .map(|&(a, b)| (a.min(b), a.max(b)))
             .collect();
         let wanted = weights
             .keys()
             .copied()
             .chain(selected.iter().copied())
-            .chain(pre)
+            .chain(pre.iter().copied())
             .collect();
         let paths = match display_scene.world_matrix(item.id) {
             Ok(matrix) => crate::subdivision_view::edge_segments(
@@ -308,16 +346,17 @@ impl Operandi {
                     segment(
                         va,
                         vb,
-                        palette::edge_weight().gamma_multiply(
-                            WEIGHTED_EDGE_BRIGHTNESS[0] + WEIGHTED_EDGE_BRIGHTNESS[1] * w,
-                        ),
+                        weighted_edge_color(w),
                         WEIGHTED_EDGE_WIDTH[0] + WEIGHTED_EDGE_WIDTH[1] * w,
                     );
                 }
             }
         }
+        // What a click takes through the mesh lights up there too.
+        let through = self.click_reaches_through();
         for (edge, segments) in &paths {
-            let pre = pre == Some(*edge);
+            let pre = pre.contains(edge);
+            let through = pre && through;
             if !pre && !selected.contains(edge) {
                 continue;
             }
@@ -331,11 +370,11 @@ impl Operandi {
                 for step in 0..HIDDEN_LINE_STEPS {
                     let t = step as f64 / HIDDEN_LINE_STEPS as f64;
                     let u = (step + 1) as f64 / HIDDEN_LINE_STEPS as f64;
-                    if surface().visible(&self.camera, va.lerp(vb, (t + u) * 0.5), r) {
+                    if through || surface().visible(&self.camera, va.lerp(vb, (t + u) * 0.5), r) {
                         segment(va.lerp(vb, t), va.lerp(vb, u), color, HIGHLIGHT_EDGE_WIDTH);
                     }
                 }
-            } else if shown(*edge) {
+            } else if through || shown(*edge) {
                 for &(va, vb) in segments {
                     segment(va, vb, color, HIGHLIGHT_EDGE_WIDTH);
                 }

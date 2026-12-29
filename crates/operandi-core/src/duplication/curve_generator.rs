@@ -25,17 +25,38 @@ use std::sync::Arc;
 const STEP_ROUNDING_EPSILON: f64 = 1e-9;
 
 /// One curve element drawn as a polyline, with its running length.
-struct Path {
-    face: u32,
+pub(super) struct Path {
+    pub(super) face: u32,
     /// The drawn points; a closed curve repeats its start at the end.
-    points: Vec<DVec3>,
+    pub(super) points: Vec<DVec3>,
     /// Length from the start to each point (`cumulative[0] == 0`).
-    cumulative: Vec<f64>,
-    closed: bool,
+    pub(super) cumulative: Vec<f64>,
+    pub(super) closed: bool,
 }
 
 impl Path {
-    fn length(&self) -> f64 {
+    /// The path through `points` (a closed one repeats its start at the
+    /// end); `None` when it has no length.
+    pub(super) fn through(face: u32, points: Vec<DVec3>, closed: bool) -> Option<Self> {
+        if points.len() < 2 || points.iter().any(|p| !p.is_finite()) {
+            return None;
+        }
+        let mut cumulative = Vec::with_capacity(points.len());
+        let mut total = 0.;
+        cumulative.push(0.);
+        for w in points.windows(2) {
+            total += w[0].distance(w[1]);
+            cumulative.push(total);
+        }
+        (total > 0.).then_some(Self {
+            face,
+            points,
+            cumulative,
+            closed,
+        })
+    }
+
+    pub(super) fn length(&self) -> f64 {
         *self.cumulative.last().unwrap_or(&0.)
     }
 
@@ -96,25 +117,7 @@ fn paths(mesh: &Mesh) -> Paths {
         if closed && let Some(&first) = points.first() {
             points.push(first);
         }
-        if points.len() < 2 || points.iter().any(|p| !p.is_finite()) {
-            continue;
-        }
-        let mut cumulative = Vec::with_capacity(points.len());
-        let mut total = 0.;
-        cumulative.push(0.);
-        for w in points.windows(2) {
-            total += w[0].distance(w[1]);
-            cumulative.push(total);
-        }
-        if total <= 0. {
-            continue;
-        }
-        out.push(Path {
-            face: f as u32,
-            points,
-            cumulative,
-            closed,
-        });
+        out.extend(Path::through(f as u32, points, closed));
     }
     Paths(out)
 }

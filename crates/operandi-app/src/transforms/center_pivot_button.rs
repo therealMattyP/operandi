@@ -110,6 +110,7 @@ impl Operandi {
         // UIC-01 / UIC-23: lit in the accent while the mode is on.
         ui.painter()
             .rect_filled(rect, 2., theme::chrome::button_fill(&button, active));
+        theme::chrome::button_rim(ui, rect, 2., &button, active);
         icons::paint(
             ui,
             Rect::from_center_size(rect.center(), vec2(ICON_SIZE, ICON_SIZE)),
@@ -150,7 +151,8 @@ impl Operandi {
         for (mode, label, icon) in MODES {
             let text = format!("{label}{}", self.shortcut(label));
             let button = icons::button(ui, icon, &text).selected(current == mode);
-            if ui.add(button).clicked() {
+            let (row, slid) = crate::controls::press_hold::slide_row(ui, |ui| ui.add(button));
+            if row.clicked() || slid {
                 chosen = Some(mode);
             }
         }

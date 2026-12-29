@@ -80,7 +80,7 @@ fn image_result(value: Value, png: &[u8]) -> Value {
             {"type": "text", "text": value.to_string()},
             {"type": "image", "data": base64(png), "mimeType": "image/png"},
         ],
-        "structuredContent": value,
+        "structuredContent": structured_content(value),
         "isError": false,
     })
 }
@@ -111,7 +111,7 @@ fn tool_result(result: Result<Value, String>) -> Value {
     match result {
         Ok(value) => json!({
             "content": [{"type": "text", "text": value.to_string()}],
-            "structuredContent": value,
+            "structuredContent": structured_content(value),
             "isError": false,
         }),
         // Tool failures are results, not protocol errors, so the agent sees them.
@@ -122,15 +122,30 @@ fn tool_result(result: Result<Value, String>) -> Value {
     }
 }
 
+/// MCP requires structuredContent to be an object. The text content
+/// still carries the original JSON for clients that read it directly.
+fn structured_content(value: Value) -> Value {
+    if value.is_object() {
+        value
+    } else {
+        json!({"value": value})
+    }
+}
+
 /// Tools that leave the scene, selection and history unchanged.
 /// Kept in sorted order (case-insensitive), so parallel branches add
 /// lines in different places (AGENTS.md, "Code"); a test checks it.
-pub const NON_EDITING_TOOLS: [&str; 20] = [
+pub const NON_EDITING_TOOLS: [&str; 25] = [
     "command_help",
+    "graph_can_connect",
+    "graph_kinds",
+    "graph_query",
+    "graph_types",
     "item_get",
     "layout_check",
     "layout_get",
     "material_get",
+    "mesh_check",
     "mesh_get",
     "panel_show",
     "preset_save",
@@ -166,7 +181,7 @@ fn initialize(params: &Value) -> Value {
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "operandi-mcp", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": "Operandi modeling session (headless, or the running app when attached). Read state with scene_info and mesh_get; edit with select, selection_op, tool_run and command_run; every edit is one undo step."
+        "instructions": "Operandi modeling session (headless, or the running app when attached). Read state with scene_info and mesh_get; edit with select, selection_op, tool_run and command_run; every edit is one undo step. For work on many items (building, moving or checking dozens of parts), prefer one python_run script over many single calls: it reaches the same commands, is one undo step, and costs one round trip. In a big scene, read scene_info in parts (under, name, kind, within, brief, offset and limit)."
     })
 }
 

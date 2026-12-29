@@ -26,6 +26,8 @@ pub(crate) const ENVIRONMENT_LAYER_TAB: &str = "Environment Layer";
 /// The Environment tab's sections under Intensity (HDRI stage 1).
 pub(crate) const ENVIRONMENT_IMAGE_SECTION: &str = "Environment Image";
 pub(crate) const ENVIRONMENT_VISIBILITY_SECTION: &str = "Environment Visibility";
+/// CP-37a..c (Jason J4): the Mist output's rows, last on the tab.
+pub(crate) const ENVIRONMENT_MIST_SECTION: &str = "Mist";
 
 /// The `item.channel` line a Properties row of an environment runs
 /// (UIC-160/165): (tab, row label) to channel name. The Name rows run
@@ -39,6 +41,9 @@ pub(crate) fn row_channel(tab: &str, label: &str) -> Option<&'static str> {
         (ENVIRONMENT_TAB, "Visible to Reflection Rays") => "visReflection",
         (ENVIRONMENT_TAB, "Visible to Refraction Rays") => "visRefraction",
         (ENVIRONMENT_TAB, "Light Path Expression Label") => "lpeLabel",
+        (ENVIRONMENT_TAB, "Mist Start") => "mistStart",
+        (ENVIRONMENT_TAB, "Mist Depth") => "mistDepth",
+        (ENVIRONMENT_TAB, "Mist Falloff") => "mistFalloff",
         (ENVIRONMENT_MATERIAL_TAB | ENVIRONMENT_LAYER_TAB, "Enable") => "enable",
         (ENVIRONMENT_MATERIAL_TAB | ENVIRONMENT_LAYER_TAB, "Invert") => "invert",
         (ENVIRONMENT_MATERIAL_TAB | ENVIRONMENT_LAYER_TAB, "Blend Mode") => "blend",
@@ -231,7 +236,7 @@ impl Operandi {
     }
 
     /// ENV §7: Intensity, the four Visible to … switches, then the LPE
-    /// label.
+    /// label; then the Mist rows (CP-37a..c).
     pub(crate) fn environment_item_rows(&mut self, ui: &mut Ui, id: u64) {
         let Some(env) = self.environment(id).cloned() else {
             ui.weak("Select an environment");
@@ -295,7 +300,10 @@ impl Operandi {
                     ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| env.lpe_label.clone()));
                 crate::form::rows::status(!env.lpe_label.is_empty());
                 let r = crate::option_row::row(ui, "Light Path Expression Label", |ui| {
-                    ui.add(TextEdit::singleline(&mut text).desired_width(ui.available_width()))
+                    ui.add(
+                        crate::controls::field_edit::singleline(&mut text)
+                            .desired_width(ui.available_width()),
+                    )
                 })
                 .inner
                 .on_hover_text("Saved with the scene; renders don't use it yet");
@@ -310,6 +318,66 @@ impl Operandi {
                         self.env_edit(id, EnvironmentEdit::LpeLabel(text.trim().to_owned()));
                     }
                 }
+            });
+        });
+        self.environment_mist_rows(ui, id, &env);
+    }
+
+    /// CP-37a..c: Mist Start, Depth and Falloff. Every Mist output uses
+    /// the environment the camera sees (Cycles has one mist per scene).
+    fn environment_mist_rows(&mut self, ui: &mut Ui, id: u64, env: &Environment) {
+        use operandi_core::environment::{EnvironmentMist, MAX_MIST_DISTANCE, MIST_FALLOFF_RANGE};
+        let (m, d) = (env.mist, EnvironmentMist::default());
+        const WHO: &str = "Mist outputs use the environment the camera sees";
+        crate::form::rows::section(ui, ENVIRONMENT_MIST_SECTION, false, |ui| {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                self.env_number(
+                    ui,
+                    id,
+                    "env-mist-start",
+                    "Mist Start",
+                    m.start,
+                    d.start,
+                    0.0..=MAX_MIST_DISTANCE,
+                    " m",
+                    1.0,
+                    EnvironmentEdit::MistStart,
+                )
+                .on_hover_text(format!(
+                    "How far from the camera a Mist output starts (0, clear). {WHO}"
+                ));
+                self.env_number(
+                    ui,
+                    id,
+                    "env-mist-depth",
+                    "Mist Depth",
+                    m.depth,
+                    d.depth,
+                    0.001..=MAX_MIST_DISTANCE,
+                    " m",
+                    1.0,
+                    EnvironmentEdit::MistDepth,
+                )
+                .on_hover_text(format!(
+                    "How far past Mist Start the mist is full (1, white). {WHO}"
+                ));
+                self.env_number(
+                    ui,
+                    id,
+                    "env-mist-falloff",
+                    "Mist Falloff",
+                    m.falloff,
+                    d.falloff,
+                    MIST_FALLOFF_RANGE,
+                    "",
+                    1.0,
+                    EnvironmentEdit::MistFalloff,
+                )
+                .on_hover_text(format!(
+                    "How the mist rises: 1 evenly, 2 slowly then fast, 0.5 fast then \
+                     slowly. {WHO}"
+                ));
             });
         });
     }
@@ -483,7 +551,10 @@ impl Operandi {
         let key = Id::new(("env-material-name", id));
         let mut text: String = ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| name.to_owned()));
         let r = crate::option_row::row(ui, "Name", |ui| {
-            ui.add(TextEdit::singleline(&mut text).desired_width(ui.available_width()))
+            ui.add(
+                crate::controls::field_edit::singleline(&mut text)
+                    .desired_width(ui.available_width()),
+            )
         })
         .inner
         .on_hover_text("The layer's name; Enter renames it");
@@ -1097,19 +1168,20 @@ impl Operandi {
             ui.weak("Select an environment layer");
             return;
         };
-        ui.strong(node.type_label());
+        if !self.property_pages.shared_rows_elsewhere {
+            ui.strong(node.type_label());
+        }
         // A texture layer's Properties have the shader tree's two tabs
         // (env-texture-locator), in the panel's vertical strip (UIC-100,
         // #140; `property_tabs`).
-        if let NodeKind::Texture(t) = &node.kind {
-            use crate::shading_panel::LayerTab;
-            if self.shading.layer_tab == LayerTab::TextureLocator {
-                let locator = t.locator;
-                ui.scope(|ui| {
-                    self.environment_locator_rows(ui, locator);
-                });
-                return;
-            }
+        if let NodeKind::Texture(t) = &node.kind
+            && self.properties_tab == crate::shading_panel::LOCATOR_TAB
+        {
+            let locator = t.locator;
+            ui.scope(|ui| {
+                self.environment_locator_rows(ui, locator);
+            });
+            return;
         }
         let mut edited = node.clone();
         let mut continuing = false;
@@ -1120,7 +1192,10 @@ impl Operandi {
             let mut text: String =
                 ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| node.name.clone()));
             let r = crate::option_row::row(ui, "Name", |ui| {
-                ui.add(TextEdit::singleline(&mut text).desired_width(ui.available_width()))
+                ui.add(
+                    crate::controls::field_edit::singleline(&mut text)
+                        .desired_width(ui.available_width()),
+                )
             })
             .inner;
             self.text_editors.insert(r.id);

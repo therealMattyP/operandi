@@ -42,6 +42,8 @@ pub(super) fn extend(out: &mut Schematic, scene: &Scene, catalog: &Catalog) {
             broken: problem.is_some(),
             detail: problem,
             column: 1,
+            value_w: 0.,
+            composed: Vec::new(),
             inputs: driver.inputs.clone(),
             outputs: driver.outputs.clone(),
         });
@@ -124,6 +126,8 @@ fn item_port(out: &mut Schematic, scene: &Scene, id: u64, channel: &str, input: 
                 broken: item.is_none(),
                 detail: None,
                 column: if input { 2 } else { 0 },
+                value_w: 0.,
+                composed: Vec::new(),
                 inputs: Vec::new(),
                 outputs: Vec::new(),
             });

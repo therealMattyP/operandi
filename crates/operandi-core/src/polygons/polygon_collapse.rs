@@ -600,7 +600,7 @@ impl Editor {
             return Err("Collapse requires Polygon selection mode".into());
         }
         let item = self.scene.active().ok_or("Select a mesh before Collapse")?;
-        if !self.scene.shows(item) {
+        if !self.scene.shows_to_edit(item) {
             return Err("Show the mesh before Collapse".into());
         }
         let faces = &self.scene.selection.faces;

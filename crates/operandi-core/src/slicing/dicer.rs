@@ -58,7 +58,7 @@ fn slab(n: DVec3, lo: DVec3, hi: DVec3, reach: f64, material: &str) -> Result<Me
         *v = place.transform_point3(*v);
     }
     for f in m.faces.iter_mut() {
-        f.material = material.to_owned();
+        f.material = material.into();
     }
     Ok(m)
 }
@@ -85,6 +85,7 @@ fn intersect(mesh: &Mesh, cutter: Mesh, what: &str) -> Result<Option<Mesh>> {
         combined,
         target,
         drivers: vec![driver],
+        aside: Vec::new(),
         to_world: DMat4::IDENTITY,
     };
     match boolean_gathered(&g, BooleanOp::Intersect, what) {
@@ -113,7 +114,7 @@ fn inner(mesh: &Mesh, material: &str) -> String {
     if material.is_empty() {
         mesh.faces
             .first()
-            .map(|f| f.material.clone())
+            .map(|f| f.material.to_string())
             .unwrap_or_default()
     } else {
         material.to_owned()

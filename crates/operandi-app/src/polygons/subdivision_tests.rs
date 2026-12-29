@@ -152,7 +152,7 @@ fn dragging_a_point_patches_the_surface_to_the_same_result() {
             mesh.faces.push(operandi_core::Face {
                 vertices: vec![q, q + 1, q + n + 2, q + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

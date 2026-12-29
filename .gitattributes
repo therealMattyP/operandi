@@ -3,7 +3,9 @@
 # default CRLF checkout broke about 20 of them (2026-12-08).
 crates/** text=auto eol=lf
 docs/guide/** text=auto eol=lf
+examples/** text=auto eol=lf
 fixtures/** text=auto eol=lf
+scripts/*.json text=auto eol=lf
 # Docs hold expected save bytes and tables the tests parse; generated icons
 # are compared as text.
 docs/** text=auto eol=lf

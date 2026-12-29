@@ -219,11 +219,11 @@ fn wrong_selections_refuse_with_what_was_found() {
         .unwrap_err();
     assert!(error.contains("1 on the centre line"), "{error}");
     assert_eq!(mesh(&e), before);
-    // Without Symmetry the old message stands.
+    // Without Symmetry one edge alone has nothing to pair with.
     let m = scene_mesh();
     let error =
-        edge_join_symmetric_geometry(&m, &side_pairs(&m), Symmetry::OFF, false).unwrap_err();
-    assert!(error.contains("exactly two selected edges"), "{error}");
+        edge_join_symmetric_geometry(&m, &side_pairs(&m)[..1], Symmetry::OFF, false).unwrap_err();
+    assert!(error.contains("two or more selected edges"), "{error}");
 }
 
 #[test]

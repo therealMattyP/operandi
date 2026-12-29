@@ -11,6 +11,8 @@ pub(crate) mod contour_ui;
 pub(crate) mod curve_hands_on;
 pub(crate) mod curve_tab;
 #[cfg(test)]
+pub(crate) mod curves_on_work_plane_tests;
+#[cfg(test)]
 pub(crate) mod draw_point_mode_tests;
 pub(crate) mod draw_tools;
 #[cfg(test)]
@@ -19,6 +21,9 @@ pub(crate) mod ellipsoid_panel;
 pub(crate) mod guides_ui;
 #[cfg(test)]
 pub(crate) mod leftover_parity_options_tests;
+pub(crate) mod patch_curves;
+#[cfg(test)]
+pub(crate) mod patch_curves_tests;
 #[cfg(test)]
 pub(crate) mod patch_safety_tests;
 #[cfg(test)]
@@ -46,6 +51,12 @@ pub(crate) mod radius_feedback;
 #[cfg(test)]
 pub(crate) mod radius_feedback_tests;
 pub(crate) mod shape_panel;
+pub(crate) mod shape_plane;
+#[cfg(test)]
+pub(crate) mod shape_plane_tests;
 pub(crate) mod solid_sketch_ui;
 #[cfg(test)]
 pub(crate) mod solid_sketch_ui_tests;
+pub(crate) mod work_plane_tool;
+#[cfg(test)]
+pub(crate) mod work_plane_tool_tests;

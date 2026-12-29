@@ -182,7 +182,7 @@ both_solvers! {
         let report = sim.save(&path, 1).unwrap();
         // 21 bodies x 240 frames x 61 bytes is about 300 kB uncompressed.
         let raw_frames = 21 * 240 * 61;
-        let checkpoints: usize = sim.cache.checkpoints.values().map(Vec::len).sum();
+        let checkpoints: usize = sim.cache.checkpoints.values().map(|c| c.len()).sum();
         assert!(
             (report.bytes as usize) < raw_frames + checkpoints,
             "{} bytes",

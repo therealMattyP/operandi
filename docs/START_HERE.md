@@ -123,8 +123,10 @@ These are the rules most likely to trip a newcomer. The full set is in
 - **One file per tool, one sorted line per shared list,** so parallel
   work merges cleanly.
 - **Every command has a class** (undoable, UI, side effect or quiet).
-- **File versions.** A new saved field means a new native version in
-  `persistence.rs`; scenes that don't use it keep their older number.
+- **File versions.** A new saved field means a new `.feature` file in
+  [scene-features](../crates/operandi-core/scene-features/README.md), which
+  gets its version when it lands; scenes that don't use it keep their older
+  number.
 - **UI changes follow the [UI bible](UI_BIBLE.md)** and ship their User
   Guide page in the same branch (UIC-300).
 - **Icons come from the icon studio.** Anything else is a placeholder.

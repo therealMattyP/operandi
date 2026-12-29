@@ -100,7 +100,7 @@ no reuse of the translator).
 5. **Shader Tree and Properties:** "Nodes (N)" row (NE-11), driven channels
    greyed in place with the UIC-112 driven light and a "driven by nodes"
    marker that opens the view on the driving node (NE-04). NE-T2.
-6. Full tier, QA app, `docs/NODE_EDITING_GUI_QA.md`.
+6. Full tier, QA app, `docs/qa/NODE_EDITING_GUI_QA.md`.
 
 ## Commands (UIC-160, placeholders in docs/NAMES-NEEDED.md)
 

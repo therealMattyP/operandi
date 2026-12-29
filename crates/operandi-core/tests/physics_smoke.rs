@@ -139,13 +139,17 @@ fn bad_input_is_refused_and_changes_nothing() {
     let before = e.scene.item(d).unwrap().smoke_domain().cloned();
     let too_fine = err(
         &mut e,
-        &format!("operandi.physics.smoke.set item:{d} attr:voxelSize value:0.005"),
+        &format!("operandi.physics.smoke.set item:{d} attr:voxelSize value:0.0002"),
     );
-    assert!(too_fine.contains("256"), "{too_fine}");
+    assert!(too_fine.contains("2048"), "{too_fine}");
     for bad in [
         "attr:size value:[1,0,1]",
         "attr:cooling value:-1",
         "attr:substeps value:0",
+        "attr:maxSubsteps value:0",
+        "attr:maxSubsteps value:65",
+        "attr:cfl value:0.1",
+        "attr:cfl value:17",
         "attr:nonsense value:1",
     ] {
         err(
@@ -207,6 +211,66 @@ fn smoke_rises_and_shows_through_the_domains_volume() {
     );
 }
 
+/// Playback reads a simulated frame from the cache, not back from its
+/// file: the same bricks, even with the file gone, until the cache has
+/// the frame no more.
+#[test]
+fn a_shown_frame_is_read_from_the_cache_while_it_holds_it() {
+    let (mut e, d, _) = simulated("fire");
+    // A setup of its own: the frame files are named by the setup, and the
+    // other tests read theirs at the same time.
+    ok(
+        &mut e,
+        &format!("operandi.physics.smoke.set item:{d} attr:size value:[1,1.4,1]"),
+    );
+    ok(&mut e, "operandi.physics.simulate frame:10");
+    go_to(&mut e, 10);
+    let file = e.scene.smoke_files.get(d).expect("frame 10").clone();
+    let opts = volume_bricks::LoadOptions::default();
+    let from_cache = volume_bricks::load(&file, &opts).unwrap();
+    // A fresh copy of the file, read through vdb-rs.
+    let copy = file.with_extension("copy.vdb");
+    std::fs::copy(&file, &copy).unwrap();
+    assert_eq!(volume_bricks::load(&copy, &opts).unwrap(), from_cache);
+    std::fs::remove_file(&copy).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(volume_bricks::load(&file, &opts).unwrap(), from_cache);
+    ok(&mut e, "operandi.physics.clearCache");
+    assert!(
+        volume_bricks::load(&file, &opts).is_err(),
+        "nothing holds it"
+    );
+}
+
+/// #1931: a frame shown while stale after a setup change keeps its old
+/// smoke out of the new setup's folder, so the next Simulate shows the
+/// new smoke there too.
+#[test]
+fn a_frame_shown_while_stale_shows_the_new_smoke_after_simulate() {
+    let (mut e, d, _) = simulated("smoke");
+    go_to(&mut e, 10);
+    let grown = e.scene.smoke_files.get(d).expect("frame 10").clone();
+    let grown_top = volume_bricks::file_bounds(&grown, "").unwrap()[1];
+    assert!(grown_top.x > 0.5, "it grew past the box: {grown_top}");
+    ok(
+        &mut e,
+        &format!("operandi.physics.smoke.set item:{d} attr:grow value:off"),
+    );
+    // Frame 10 is on screen, stale, while nothing is simulated yet.
+    go_to(&mut e, 9);
+    go_to(&mut e, 10);
+    let stale = e.scene.smoke_files.get(d).expect("stale frame 10").clone();
+    ok(&mut e, "operandi.physics.simulate frame:10");
+    go_to(&mut e, 10);
+    let held = e.scene.smoke_files.get(d).expect("frame 10").clone();
+    assert_ne!(held, stale, "the stale frame has a file of its own");
+    let [lo, hi] = volume_bricks::file_bounds(&held, "").unwrap();
+    assert!(
+        lo.x >= -0.5 - 1e-6 && hi.x <= 0.5 + 1e-6,
+        "the new smoke stays in the box: {lo} {hi}"
+    );
+}
+
 #[test]
 fn warm_smoke_does_not_emit_as_fire_with_the_automatic_grid() {
     let (mut e, d, _) = simulated("smoke");
@@ -264,7 +328,47 @@ fn fire_burns_and_exports_a_sequence() {
 
 #[test]
 fn smoke_saves_and_reopens() {
-    let (e, d, source) = simulated("fire");
+    let (mut e, d, source) = simulated("fire");
+    // A new fire burns a share of its fuel, which needs version 201
+    // (physics_fire_burn.rs); burning a fixed amount, its other settings
+    // decide.
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 201);
+    ok(
+        &mut e,
+        &format!("operandi.physics.smoke.set item:{d} attr:burnMode value:fixed"),
+    );
+    // A new domain's capped steps need a newer file.
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 158);
+    let new = e.scene.item(d).unwrap().smoke_domain().unwrap().clone();
+    assert_eq!((new.cfl, new.max_substeps), (4.0, 4));
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(back.item(d).unwrap().smoke_domain(), Some(&new));
+    doc["version"] = 156.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    assert!(persistence::decode(&older).unwrap_err().contains("158"));
+    for old in ["cfl value:2", "maxSubsteps value:64"] {
+        ok(
+            &mut e,
+            &format!("operandi.physics.smoke.set item:{d} attr:{old}"),
+        );
+    }
+    // A growing domain needs a newer file; one that holds its smoke doesn't.
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 155);
+    let back = persistence::decode(&bytes).unwrap();
+    assert!(back.item(d).unwrap().smoke_domain().unwrap().grow);
+    doc["version"] = 154.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    assert!(persistence::decode(&older).unwrap_err().contains("155"));
+    ok(
+        &mut e,
+        &format!("operandi.physics.smoke.set item:{d} attr:grow value:off"),
+    );
     let bytes = persistence::encode(&e.scene).unwrap();
     let doc: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(doc["version"], 107);
@@ -308,6 +412,28 @@ fn the_worker_writes_the_frames_and_play_knows_what_is_ready() {
 }
 
 #[test]
+fn smoke_rises_out_of_a_growing_domain_and_stays_in_a_held_one() {
+    let top = |grow: &str| {
+        let (mut e, d, _) = simulated("smoke");
+        for set in [
+            "size value:[1,0.6,1]".to_string(),
+            format!("grow value:{grow}"),
+        ] {
+            ok(
+                &mut e,
+                &format!("operandi.physics.smoke.set item:{d} attr:{set}"),
+            );
+        }
+        ok(&mut e, "operandi.physics.simulate frame:20");
+        go_to(&mut e, 20);
+        let file = e.scene.smoke_files.get(d).expect("frame 20").clone();
+        volume_bricks::file_bounds(&file, "").unwrap()[1].y
+    };
+    assert!(top("off") <= 0.6 + 1.0e-6);
+    assert!(top("on") > 0.8, "{}", top("on"));
+}
+
+#[test]
 fn scaling_the_domain_grows_its_box_and_keeps_the_smoke_unstretched() {
     let mut e = Editor::default();
     let source = add_box(&mut e, dvec3(0., 0.3, 0.), 0.3);
@@ -323,6 +449,10 @@ fn scaling_the_domain_grows_its_box_and_keeps_the_smoke_unstretched() {
     ok(
         &mut e,
         &format!("operandi.physics.smoke.set item:{d} attr:size value:[1,0.5,1]"),
+    );
+    ok(
+        &mut e,
+        &format!("operandi.physics.smoke.set item:{d} attr:grow value:off"),
     );
     e.scene.item_mut(d).unwrap().transform.scale = DVec3::new(2., 4., 2.);
     ok(&mut e, "operandi.physics.simulate frame:12");
@@ -342,4 +472,45 @@ fn scaling_the_domain_grows_its_box_and_keeps_the_smoke_unstretched() {
         item.volume.as_deref().unwrap().bounds,
         Some([dvec3(-1., 0., -1.), dvec3(1., 2., 1.)])
     );
+}
+
+/// Substeps and Max Substeps keep each other in order: the fewest steps
+/// are never more than the most. Each change is one undo step, and an
+/// old domain reads with the steps it was saved with.
+#[test]
+fn the_fewest_steps_stay_under_the_most() {
+    let mut e = Editor::default();
+    ok(&mut e, "operandi.physics.smoke.add");
+    let d = domain(&e);
+    let steps = |e: &Editor| {
+        let s = e.scene.item(d).unwrap().smoke_domain().unwrap();
+        (s.substeps, s.max_substeps)
+    };
+    let set = |attr: &str| format!("operandi.physics.smoke.set item:{d} attr:{attr}");
+    assert_eq!(steps(&e).1, 4);
+    ok(&mut e, &set("substeps value:6"));
+    assert_eq!(steps(&e), (6, 6), "the most went up with the fewest");
+    ok(&mut e, &set("maxSubsteps value:3"));
+    assert_eq!(steps(&e), (3, 3), "the fewest came down with the most");
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(steps(&e), (6, 6));
+    let answer = command_line::run_line(&mut e, "operandi.physics.query")
+        .expect("headless")
+        .expect("answers")
+        .expect("json");
+    let doc: Value = serde_json::from_str(&answer).unwrap();
+    let listed = &doc["smokeDomains"][0];
+    assert_eq!(
+        (listed["cfl"].as_f64(), listed["maxSubsteps"].as_u64()),
+        (Some(4.0), Some(6)),
+        "{listed}"
+    );
+
+    // A domain as a build before the cap wrote it: no step settings but
+    // Substeps.
+    let mut old = serde_json::to_value(e.scene.item(d).unwrap().smoke_domain().unwrap()).unwrap();
+    let fields = old.as_object_mut().unwrap();
+    assert!(fields.remove("cfl").is_some() && fields.remove("maxSubsteps").is_some());
+    let read: operandi_core::physics_smoke::SmokeDomain = serde_json::from_value(old).unwrap();
+    assert_eq!((read.cfl, read.max_substeps), (2.0, 64));
 }

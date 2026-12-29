@@ -125,7 +125,9 @@ pub(crate) fn control_id(key: &str) -> Option<String> {
 pub(crate) fn panel_help_id(kind: panel_registry::PanelKind) -> String {
     match kind {
         panel_registry::PanelKind::Items => "Items List".into(),
-        panel_registry::PanelKind::Missing(_) => INTERFACE.into(),
+        panel_registry::PanelKind::Kit(_) | panel_registry::PanelKind::Missing(_) => {
+            INTERFACE.into()
+        }
         kind => panel_registry::panel_type(kind).name.into(),
     }
 }

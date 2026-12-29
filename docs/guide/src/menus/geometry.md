@@ -15,12 +15,13 @@ The entries of the **Geometry** menu, in order. A **▸** opens a submenu. Keys 
   - **Toggle Catmull-Clark** (**Tab**) · `Toggle Catmull-Clark`
   - **Freeze** · `Freeze`
 - **Polygon ▸**
+  - **Make Polygon...** · `poly.make`
   - **Smooth Shift** · `Smooth Shift`
   - **Thicken** · `Thicken`
   - **Shift** · `Shift`
   - **Inset** · `Inset`
   - **Smart Inset** · `Smart Inset`
-  - **Bridge** · `Bridge`
+  - **Bridge** (**Ctrl+Shift+B**) · `Bridge`
   - **Set Part...** · `Set Part`
   - **Auto Part by Distance...** · `Auto Part by Distance...`
   - **Straight Skeleton...** · `Straight Skeleton...`
@@ -35,7 +36,7 @@ The entries of the **Geometry** menu, in order. A **▸** opens a submenu. Keys 
   - **Pack UVs...** · `Pack UVs`
 - **Duplicate ▸**
   - **Radial Sweep** (**Shift+L**) · `Radial Sweep`
-  - **Bridge** · `Bridge`
+  - **Bridge** (**Ctrl+Shift+B**) · `Bridge`
   - **Curve Extrude** · `Curve Extrude`
   - **Bezier Extrude** · `Bezier Extrude`
   - **B-Spline Extrude** · `B-Spline Extrude`
@@ -68,8 +69,8 @@ The entries of the **Geometry** menu, in order. A **▸** opens a submenu. Keys 
   - **Symmetrize** · `Symmetrize`
   - **Tack Tool** · `Tack Tool`
   - **Paste** · `Paste Tool`
-  - **Duplicate** · `Duplicate Item`
-  - **Duplicate Hierarchy** · `Duplicate Hierarchy`
+  - **Duplicate** (**Control+Alt+D**) · `Duplicate Item`
+  - **Duplicate Hierarchy** (**Control+D**) · `Duplicate Hierarchy`
 
 ## Related
 

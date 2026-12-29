@@ -167,10 +167,10 @@ impl Editor {
         let mut result = input.geometry()?;
         // Pen points are world positions; a moved mesh takes them in its
         // local space, as the interactive Pen does.
-        result.mesh = self.scene.mesh_world_to_local(target.id, result.mesh)?;
+        let to_item = self.scene.world_to_local(target.id)?;
         // Symmetry's creation path (SYM3-20..25), as the interactive Pen.
         // Input points stay first, so `input_vertices` still holds.
-        let (mesh, creation) = self.active_symmetry().welded(result.mesh)?;
+        let (mesh, creation) = self.welded_in_item(result.mesh, to_item)?;
         result.mesh = mesh;
         self.symmetry_note = creation.message().map(String::from);
         let vertex_start = target.mesh.vertices.len() as u32;

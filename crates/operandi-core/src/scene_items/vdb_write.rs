@@ -62,11 +62,24 @@ pub struct DenseVec3Grid<'a> {
     pub background: [f32; 3],
 }
 
+/// Float voxels in tiles of 8³ (OpenVDB's leaves): a sparse block, such
+/// as a smoke frame kept in tiles (physics plan section 12).
+#[derive(Clone, Copy, Debug)]
+pub struct TiledGrid<'a> {
+    pub name: &'a str,
+    /// Each tile's near voxel, a multiple of 8 on every axis.
+    pub tiles: &'a [[u32; 3]],
+    /// 512 values per tile, tile after tile, x fastest within one.
+    pub values: &'a [f32],
+    pub background: f32,
+}
+
 /// Any grid [`write_vdb_grids`] writes.
 #[derive(Clone, Copy, Debug)]
 pub enum VdbGrid<'a> {
     Float(DenseGrid<'a>),
     Vec3(DenseVec3Grid<'a>),
+    Tiled(TiledGrid<'a>),
 }
 
 /// Write float `grids` to an OpenVDB file at `path`.
@@ -111,58 +124,30 @@ pub fn write_vdb_grids(
     }
     let mut names = HashSet::new();
     for g in grids {
-        let (name, dims, len) = match g {
-            VdbGrid::Float(g) => (g.name, g.dims, g.values.len()),
-            VdbGrid::Vec3(g) => (g.name, g.dims, g.values.len()),
-        };
-        if name.is_empty() {
-            return Err("A grid has no name".into());
-        }
-        if !names.insert(name) {
-            return Err(format!("Two grids are called {name}"));
-        }
-        if dims.iter().any(|&d| d > i32::MAX as u32) {
-            return Err(format!("The grid {name} is too big for OpenVDB"));
-        }
-        let want = dims
-            .iter()
-            .try_fold(1usize, |n, &d| n.checked_mul(d as usize));
-        if want != Some(len) {
-            return Err(format!(
-                "The grid {name} is {}x{}x{} voxels but has {len} values",
-                dims[0], dims[1], dims[2]
-            ));
-        }
+        check_grid(g, &mut names)?;
     }
     let file_name = path
         .file_name()
         .ok_or_else(|| format!("{} isn't a file name", path.display()))?;
 
     let translation = origin + DVec3::splat(0.5 * voxel_size);
+    let place = (translation, voxel_size);
     let mut out = Vec::new();
     write_header(&mut out, grids.len() as u32);
     for g in grids {
         match g {
-            VdbGrid::Float(g) => write_grid(
-                &mut out,
-                g.name,
-                g.dims,
-                g.values,
-                g.background,
-                cutoff,
-                translation,
-                voxel_size,
-            ),
-            VdbGrid::Vec3(g) => write_grid(
-                &mut out,
-                g.name,
-                g.dims,
-                g.values,
-                g.background,
-                cutoff,
-                translation,
-                voxel_size,
-            ),
+            VdbGrid::Float(g) => {
+                let leaves = build_leaves(g.dims, g.values, g.background, cutoff);
+                write_grid(&mut out, g.name, leaves, g.background, place);
+            }
+            VdbGrid::Vec3(g) => {
+                let leaves = build_leaves(g.dims, g.values, g.background, cutoff);
+                write_grid(&mut out, g.name, leaves, g.background, place);
+            }
+            VdbGrid::Tiled(g) => {
+                let leaves = build_tiled_leaves(g.tiles, g.values, g.background, cutoff);
+                write_grid(&mut out, g.name, leaves, g.background, place);
+            }
         }
     }
 
@@ -182,6 +167,56 @@ pub fn write_vdb_grids(
         let _ = std::fs::remove_file(&tmp);
         format!("Can't write {}: {e}", path.display())
     })
+}
+
+/// Refuses grid `g` when it has no name, one of `names`, or values that
+/// don't fit its size; adds its name to `names`.
+fn check_grid<'a>(g: &VdbGrid<'a>, names: &mut HashSet<&'a str>) -> Result<(), String> {
+    let (name, len) = match g {
+        VdbGrid::Float(g) => (g.name, g.values.len()),
+        VdbGrid::Vec3(g) => (g.name, g.values.len()),
+        VdbGrid::Tiled(g) => (g.name, g.values.len()),
+    };
+    if name.is_empty() {
+        return Err("A grid has no name".into());
+    }
+    if !names.insert(name) {
+        return Err(format!("Two grids are called {name}"));
+    }
+    if let VdbGrid::Tiled(t) = g {
+        if t.tiles
+            .iter()
+            .flatten()
+            .any(|&c| c % 8 != 0 || c > i32::MAX as u32)
+        {
+            return Err(format!("The grid {name} has a tile off OpenVDB's leaves"));
+        }
+        if t.tiles.len().checked_mul(LEAF_VOXELS) != Some(len) {
+            return Err(format!(
+                "The grid {name} has {} tiles but {len} values",
+                t.tiles.len()
+            ));
+        }
+        return Ok(());
+    }
+    let dims = match g {
+        VdbGrid::Float(g) => g.dims,
+        VdbGrid::Vec3(g) => g.dims,
+        VdbGrid::Tiled(_) => unreachable!("checked above"),
+    };
+    if dims.iter().any(|&d| d > i32::MAX as u32) {
+        return Err(format!("The grid {name} is too big for OpenVDB"));
+    }
+    let want = dims
+        .iter()
+        .try_fold(1usize, |n, &d| n.checked_mul(d as usize));
+    if want != Some(len) {
+        return Err(format!(
+            "The grid {name} is {}x{}x{} voxels but has {len} values",
+            dims[0], dims[1], dims[2]
+        ));
+    }
+    Ok(())
 }
 
 /// A voxel value type OpenVDB stores.
@@ -265,19 +300,15 @@ fn child_offset(c: [i32; 3], node_log2: u32, child_log2: u32) -> usize {
     (x << (2 * n)) | (y << n) | z
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Writes one grid of `leaves` (in file order), placed as `(translation,
+/// voxel size)`.
 fn write_grid<T: Voxel>(
     out: &mut Vec<u8>,
     name: &str,
-    dims: [u32; 3],
-    values: &[T],
+    leaves: Vec<Leaf>,
     background: T,
-    cutoff: f32,
-    translation: DVec3,
-    voxel_size: f64,
+    (translation, voxel_size): (DVec3, f64),
 ) {
-    let leaves = build_leaves(dims, values, background, cutoff);
-
     // Grid descriptor: name, type, instance parent, then three offsets
     // (grid, blocks, end) patched once they are known.
     put_str(out, name);
@@ -376,34 +407,64 @@ fn build_leaves<T: Voxel>(dims: [u32; 3], values: &[T], bg: T, cutoff: f32) -> V
                     i / (blocks[0] * blocks[1]),
                 ];
                 let mut vals = [bg; LEAF_VOXELS];
-                let mut mask = [0u64; 8];
-                let mut keep = false;
                 for lz in 0..8.min(dz - b[2] * 8) {
                     let z = b[2] * 8 + lz;
                     for ly in 0..8.min(dy - b[1] * 8) {
                         let y = b[1] * 8 + ly;
                         let row = (z * dy + y) * dx + b[0] * 8;
                         for lx in 0..8.min(dx - b[0] * 8) {
-                            let v = values[row + lx];
-                            let at = (lx << 6) | (ly << 3) | lz;
-                            vals[at] = v;
-                            keep |= v.far(bg, cutoff);
-                            if v != bg {
-                                mask[at >> 6] |= 1 << (at & 63);
-                            }
+                            vals[(lx << 6) | (ly << 3) | lz] = values[row + lx];
                         }
                     }
                 }
-                if !keep {
-                    return None;
+                leaf_of(b.map(|c| (c * 8) as i32), &vals, bg, cutoff, zip)
+            },
+        )
+        .flatten()
+        .collect();
+    leaves.sort_by_key(Leaf::key);
+    leaves
+}
+
+/// The leaf at `origin` holding `vals` (OpenVDB's order, bit `x << 6 |
+/// y << 3 | z`), or `None` when no voxel is further than `cutoff` from the
+/// background. Voxels at the background are inactive.
+fn leaf_of<T: Voxel>(
+    origin: [i32; 3],
+    vals: &[T; LEAF_VOXELS],
+    bg: T,
+    cutoff: f32,
+    zip: &mut Compress,
+) -> Option<Leaf> {
+    if !vals.iter().any(|v| v.far(bg, cutoff)) {
+        return None;
+    }
+    let mut mask = [0u64; 8];
+    for (at, v) in vals.iter().enumerate() {
+        if *v != bg {
+            mask[at >> 6] |= 1 << (at & 63);
+        }
+    }
+    let mut data = Vec::with_capacity(LEAF_VOXELS * 4 + 16);
+    write_values(&mut data, vals, zip);
+    Some(Leaf { origin, mask, data })
+}
+
+/// Every tile of a tiled block that holds a voxel further than `cutoff`
+/// from the background, as a leaf, sorted in file order.
+fn build_tiled_leaves<T: Voxel>(tiles: &[[u32; 3]], values: &[T], bg: T, cutoff: f32) -> Vec<Leaf> {
+    let mut leaves: Vec<Leaf> = (0..tiles.len())
+        .into_par_iter()
+        .map_init(
+            || Compress::new(Compression::fast(), true),
+            |zip, t| {
+                let tile = &values[t * LEAF_VOXELS..(t + 1) * LEAF_VOXELS];
+                let mut vals = [bg; LEAF_VOXELS];
+                for (i, &v) in tile.iter().enumerate() {
+                    let (lx, ly, lz) = (i % 8, (i / 8) % 8, i / 64);
+                    vals[(lx << 6) | (ly << 3) | lz] = v;
                 }
-                let mut data = Vec::with_capacity(LEAF_VOXELS * 4 + 16);
-                write_values(&mut data, &vals, zip);
-                Some(Leaf {
-                    origin: b.map(|c| (c * 8) as i32),
-                    mask,
-                    data,
-                })
+                leaf_of(tiles[t].map(|c| c as i32), &vals, bg, cutoff, zip)
             },
         )
         .flatten()

@@ -64,7 +64,7 @@ fn cage(case: &Value) -> (Mesh, SubdivisionSettings) {
             .map(|vertices| Face {
                 vertices,
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -164,7 +164,7 @@ fn a_seam_splits_the_smoothing_and_unmapped_polygons_stay_unmapped() {
     let quad = |vertices: Vec<u32>| Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -283,7 +283,7 @@ fn patch_uv_grids_match_the_stored_surface() {
     let quad = |vertices: Vec<u32>| Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

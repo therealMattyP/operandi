@@ -19,39 +19,71 @@ fn write_png(path: &Path, (w, h): (u32, u32)) {
     e.write_header().unwrap().write_image_data(&pixels).unwrap();
 }
 
-/// A bundled kits folder with kit `fake` and its renderer `quick`.
+/// A bundled kits folder with kit `fake` and its renderer `quick`, and kit
+/// `relief`, whose listed renderer `own` displaces surfaces itself.
 fn bundled_kits(root: &Path) -> std::path::PathBuf {
     let kits = root.join("kits");
-    let kit = kits.join("fake");
-    std::fs::create_dir_all(&kit).unwrap();
+    write_kit(
+        &kits.join("fake"),
+        "fake",
+        "name = \"quick\"\nlabel = \"Quick\"",
+        "[ \"$1\" = render ] || exit 9",
+    );
+    write_kit(
+        &kits.join("relief"),
+        "relief",
+        "name = \"own\"\nlabel = \"Own\"\ndiscover = true",
+        r#"if [ "$1" = list ]; then
+  echo '{"protocol": 2, "renderers": [{"name": "own", "label": "Own", "renderer_displacement": true}]}'
+  exit 0
+fi"#,
+    );
+    kits
+}
+
+/// Kit `id` with one `renderer`. Its helper runs `first`, then keeps the
+/// scene it was sent as `sent.json` and writes the fixed picture.
+fn write_kit(kit: &Path, id: &str, renderer: &str, first: &str) {
+    std::fs::create_dir_all(kit).unwrap();
     std::fs::write(
         kit.join("kit.toml"),
-        r#"[kit]
-id = "fake"
-name = "Fake"
+        format!(
+            r#"[kit]
+id = "{id}"
+name = "{id}"
 version = "0.1.0"
 api_version = 3
 licence = "Apache-2.0"
 
 [[renderer]]
-name = "quick"
-label = "Quick"
+{renderer}
 
 [renderer.helper]
 any = "run.sh"
-"#,
+"#
+        ),
     )
     .unwrap();
     write_png(&kit.join("picture.png"), SIZE);
     let helper = kit.join("run.sh");
     std::fs::write(
         &helper,
-        "#!/bin/sh\n[ \"$1\" = render ] || exit 9\ncp \"$(dirname \"$0\")/picture.png\" \"$3/combined.png\"\n",
+        format!(
+            "#!/bin/sh\n{first}\nhere=\"$(dirname \"$0\")\"\n\
+             cp \"$2/scene.json\" \"$here/sent.json\"\n\
+             cp \"$here/picture.png\" \"$3/combined.png\"\n"
+        ),
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    kits
+}
+
+/// Whether the scene last sent to kit `id` leaves displacement to it.
+fn left_to_the_renderer(kits: &Path, id: &str) -> bool {
+    let sent = std::fs::read_to_string(kits.join(id).join("sent.json")).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    sent["render"]["renderer_displacement"].as_bool().unwrap()
 }
 
 #[test]
@@ -112,5 +144,14 @@ fn a_kit_renderer_renders_headless_and_unknown_ones_are_named() {
         )
         .unwrap();
     assert!(!lit["notes"].to_string().contains("no lights"), "{lit}");
+    // Only a renderer that asked to displace surfaces itself is left to.
+    assert!(!left_to_the_renderer(&kits, "fake"));
+    b.call(
+        "render",
+        &json!({"renderer": "relief.own", "path": out,
+        "width": SIZE.0, "height": SIZE.1}),
+    )
+    .unwrap();
+    assert!(left_to_the_renderer(&kits, "relief"));
     let _ = std::fs::remove_dir_all(&root);
 }

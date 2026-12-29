@@ -3,9 +3,11 @@
 //! 1. Add Item makes one item of the picked type at the origin with
 //!    factory defaults, named after the type with " (2)", " (3)" … on a
 //!    clash, alone selected (IL-03 1–3).
-//! 2. It lands directly after the selected item as its sibling, also for a
-//!    child selection; with nothing selected, at the end of the root list
-//!    (IL-03 4). Adding a camera never changes the render camera.
+//! 2. It lands beside the selected item as its sibling: directly before a
+//!    child, directly after a top-level item and its children; the item
+//!    picked first counts; with nothing selected, at the end of the root
+//!    list (IL-03 4, NI-13..18). Adding a camera never changes the render
+//!    camera.
 //! 3. One undo step removes it, redo brings it back, and save/reopen keeps
 //!    the list order (IL-03 5).
 //! 4. Recent is newest first, moves a repeat to the top and keeps 8
@@ -75,7 +77,7 @@ fn add_item_makes_one_defaulted_item_named_uniquely_and_alone_selected() {
 }
 
 #[test]
-fn add_item_goes_after_the_selected_item_as_a_sibling() {
+fn add_item_goes_beside_the_selected_item() {
     let mut e = editor_with(&["A", "B", "C"]);
     e.dispatch(Command::SelectItem(Some(id(&e, "A")))).unwrap();
     e.dispatch(Command::AddItem(AddItemKind::Mesh)).unwrap();
@@ -87,7 +89,7 @@ fn add_item_goes_after_the_selected_item_as_a_sibling() {
     e.scene.items.iter_mut().find(|i| i.id == c).unwrap().parent = Some(b);
     e.dispatch(Command::SelectItem(Some(c))).unwrap();
     e.dispatch(Command::AddItem(AddItemKind::Camera)).unwrap();
-    assert_eq!(names(&e), ["A", "Mesh", "B", "C", "Camera"]);
+    assert_eq!(names(&e), ["A", "Mesh", "B", "Camera", "C"]);
     assert_eq!(e.scene.active().unwrap().parent, Some(b));
 
     // Nothing selected: end of the root list.
@@ -95,6 +97,59 @@ fn add_item_goes_after_the_selected_item_as_a_sibling() {
     e.dispatch(Command::AddItem(AddItemKind::Backdrop)).unwrap();
     assert_eq!(names(&e).last().unwrap(), "Backdrop Item");
     assert_eq!(e.scene.active().unwrap().parent, None);
+}
+
+/// The list as text, children in brackets: "P[A B[B1] C] M".
+fn tree(e: &Editor, parent: Option<u64>) -> String {
+    let of = |i: &Item| match tree(e, Some(i.id)) {
+        s if s.is_empty() => i.name.clone(),
+        s => format!("{}[{s}]", i.name),
+    };
+    let level = e.scene.items.iter().filter(|i| i.parent == parent);
+    level.map(of).collect::<Vec<_>>().join(" ")
+}
+
+/// NI-18: the measured scene, with every item selected in turn and with
+/// two picked one after the other.
+#[test]
+fn add_item_goes_before_a_child_and_after_a_top_level_item() {
+    let start = || {
+        let mut e = editor_with(&["P", "A", "B", "B1", "C", "M", "Q", "N"]);
+        for (child, parent) in [("A", "P"), ("B", "P"), ("B1", "B"), ("C", "P")] {
+            let (child, parent) = (id(&e, child), id(&e, parent));
+            let child = e.scene.items.iter_mut().find(|i| i.id == child).unwrap();
+            child.parent = Some(parent);
+        }
+        e
+    };
+    for (picks, expected) in [
+        (&["A"][..], "P[+ A B[B1] C] M Q N"),
+        (&["B"], "P[A + B[B1] C] M Q N"),
+        (&["C"], "P[A B[B1] + C] M Q N"),
+        (&["B1"], "P[A B[+ B1] C] M Q N"),
+        (&["P"], "P[A B[B1] C] + M Q N"),
+        (&["M"], "P[A B[B1] C] M + Q N"),
+        (&["N"], "P[A B[B1] C] M Q N +"),
+        (&["A", "C"], "P[+ A B[B1] C] M Q N"),
+        (&["C", "A"], "P[A B[B1] + C] M Q N"),
+        (&["A", "M"], "P[+ A B[B1] C] M Q N"),
+        (&["M", "A"], "P[A B[B1] C] M + Q N"),
+    ] {
+        let mut e = start();
+        e.scene.select_item(None);
+        for pick in picks {
+            let pick = id(&e, pick);
+            e.scene.toggle_item(pick);
+        }
+        let before = tree(&e, None);
+        e.dispatch(Command::AddItem(AddItemKind::Locator)).unwrap();
+        let shown = tree(&e, None).replace("Locator", "+");
+        assert_eq!(shown, expected, "{picks:?} picked");
+        assert_eq!(e.scene.active().map(|i| i.id), e.scene.selection.item);
+        assert_eq!(e.scene.selected_items().len(), 1, "alone selected");
+        e.dispatch(Command::Undo).unwrap();
+        assert_eq!(tree(&e, None), before, "{picks:?} undone");
+    }
 }
 
 #[test]

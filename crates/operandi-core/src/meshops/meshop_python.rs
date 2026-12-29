@@ -65,10 +65,14 @@ pub enum ChannelKind {
     Xyz,
     /// A linear RGB colour, 0-1 each.
     Rgb,
+    /// A value curve: keys (input, output, shape), the shared gradient
+    /// keys (`materials/gradient.rs`); the script samples it with
+    /// `channels["lift"](x)`.
+    Gradient,
 }
 
 impl ChannelKind {
-    pub const ALL: [ChannelKind; 9] = [
+    pub const ALL: [ChannelKind; 10] = [
         Self::Float,
         Self::Integer,
         Self::Boolean,
@@ -78,6 +82,7 @@ impl ChannelKind {
         Self::Percent,
         Self::Xyz,
         Self::Rgb,
+        Self::Gradient,
     ];
     /// The type's saved and scripted name.
     pub fn word(self) -> &'static str {
@@ -91,6 +96,7 @@ impl ChannelKind {
             Self::Percent => "percent",
             Self::Xyz => "xyz",
             Self::Rgb => "rgb",
+            Self::Gradient => "gradient",
         }
     }
     /// The type a word names; `int`, `bool`, `str` and `color` too.
@@ -106,6 +112,7 @@ impl ChannelKind {
             "percent" => Self::Percent,
             "xyz" | "vector" => Self::Xyz,
             "rgb" | "color" | "colour" => Self::Rgb,
+            "gradient" | "curve" => Self::Gradient,
             _ => return None,
         })
     }
@@ -117,6 +124,8 @@ impl ChannelKind {
             Self::String => json!(""),
             Self::Xyz => json!([0.0, 0.0, 0.0]),
             Self::Rgb => json!([1.0, 1.0, 1.0]),
+            // A ramp from 0 to 1, so a new gradient channel does something.
+            Self::Gradient => gradient_json(&[(0.0, 0.0), (1.0, 1.0)]),
             _ => json!(0.0),
         }
     }
@@ -150,6 +159,7 @@ impl ChannelKind {
                 Value::String(s) => json!(s),
                 _ => return Err(format!("a string channel holds text, not {value}")),
             },
+            Self::Gradient => json!(gradient_keys(value)?.keys),
             Self::Xyz | Self::Rgb => match value {
                 Value::Array(a) if a.len() == 3 => {
                     json!([number(&a[0])?, number(&a[1])?, number(&a[2])?])
@@ -163,6 +173,56 @@ impl ChannelKind {
             _ => json!(number(value)?),
         })
     }
+}
+
+/// A linear gradient through `(input, output)` keys, as a channel holds it.
+pub fn gradient_json(keys: &[(f64, f64)]) -> Value {
+    json!(
+        keys.iter()
+            .map(|&(at, out)| json!({"at": at, "out": out, "shape": "Linear"}))
+            .collect::<Vec<_>>()
+    )
+}
+
+/// A gradient channel's value as keys: a list of `{at, out, shape}` keys
+/// (how it is saved) or of `(input, output)` / `(input, output, "shape")`
+/// pairs (how a header or the bridge writes it; pairs run linear). Keys
+/// are sorted by input; at most 256.
+pub fn gradient_keys(value: &Value) -> Result<crate::gradient::Curve<f64>> {
+    use crate::gradient::{Curve, Key, KeyShape};
+    let bad = || format!("a gradient channel holds keys like [(0, 0), (1, 1)], not {value}");
+    let list = value.as_array().ok_or_else(bad)?;
+    let mut keys = Vec::with_capacity(list.len());
+    for k in list {
+        let key = match k {
+            Value::Object(_) => serde_json::from_value::<Key<f64>>(k.clone()).map_err(|_| bad())?,
+            Value::Array(a) if a.len() == 2 || a.len() == 3 => {
+                let at = a[0].as_f64().ok_or_else(bad)?;
+                let out = a[1].as_f64().ok_or_else(bad)?;
+                let shape = match a.get(2).map(|s| s.as_str().unwrap_or_default()) {
+                    None => KeyShape::Linear,
+                    Some(w) => KeyShape::ALL
+                        .into_iter()
+                        .find(|s| s.label().eq_ignore_ascii_case(w))
+                        .ok_or_else(|| {
+                            format!("“{w}” isn't a key shape (Smooth, Linear or Stepped)")
+                        })?,
+                };
+                Key { at, out, shape }
+            }
+            _ => return Err(bad()),
+        };
+        keys.push(key);
+    }
+    let mut curve = Curve { keys };
+    curve.sort();
+    if !curve.valid() {
+        return Err(format!(
+            "a gradient channel holds at most {} keys of finite numbers",
+            crate::gradient::MAX_KEYS
+        ));
+    }
+    Ok(curve)
 }
 
 /// One user channel: a named value the script reads as
@@ -446,6 +506,14 @@ pub fn engine() -> Option<Arc<dyn ScriptEngine>> {
 /// and sandbox rules in the engine. Fails only without an engine.
 pub fn check(code: &str) -> Result<CheckReport> {
     let (_, mut header) = declared_channels(code);
+    let (history, mut history_issues) = crate::meshop_python_history::spec(code);
+    header.append(&mut history_issues);
+    if history.is_none() && (code.contains("history.") || code.contains("history[")) {
+        header.push(Issue::warning(
+            None,
+            "history is None without a '# history:' or '# watch:' header line",
+        ));
+    }
     let mut report = engine().ok_or(NO_PYTHON)?.check(code)?;
     header.append(&mut report.issues);
     report.issues = header;
@@ -487,8 +555,12 @@ pub fn declared_channels(code: &str) -> (Vec<Channel>, Vec<Issue>) {
         let Some(body) = t.strip_prefix('#') else {
             break;
         };
-        // A declaration is indented under the header; a bare comment ends it.
-        if !body.starts_with(char::is_whitespace) || body.trim().is_empty() {
+        // A declaration is indented under the header; a bare comment or
+        // another header (`# history:`, `# watch:`) ends it.
+        if !body.starts_with(char::is_whitespace)
+            || body.trim().is_empty()
+            || crate::meshop_python_history::keyword(body.trim()).is_some()
+        {
             break;
         }
         match parse_declaration(body.trim()) {
@@ -556,8 +628,8 @@ fn literal(text: &str) -> Result<Value> {
         .and_then(|s| s.strip_suffix(')'))
         .or_else(|| t.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
     {
-        let items: Result<Vec<Value>> = inner
-            .split(',')
+        let items: Result<Vec<Value>> = top_level_items(inner)
+            .into_iter()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(literal)
@@ -573,6 +645,29 @@ fn literal(text: &str) -> Result<Value> {
         .map(|i| json!(i))
         .or_else(|_| t.parse::<f64>().map(|x| json!(x)))
         .map_err(|_| format!("“{t}” isn't a value (a number, True/False, \"text\" or (x, y, z))"))
+}
+
+/// `text` split at its commas outside brackets and quotes, so a list of
+/// pairs (a gradient's keys) reads as pairs.
+fn top_level_items(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut quote, mut start) = (0i32, None::<char>, 0);
+    for (i, c) in text.char_indices() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                out.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&text[start..]);
+    out
 }
 
 /// `values` with the channels `code` declares added (existing ones keep
@@ -626,6 +721,11 @@ pub fn presets() -> Vec<Preset> {
             code: include_str!("python_presets/curve_deform.py"),
         },
         Preset {
+            name: "Detriangulate",
+            description: "Joins pairs of triangles that share an edge back into quads.",
+            code: include_str!("python_presets/detriangulate.py"),
+        },
+        Preset {
             name: "Falloff Weight",
             description: "Writes the op's falloff into a weight vertex map.",
             code: include_str!("python_presets/falloff_weight.py"),
@@ -641,14 +741,39 @@ pub fn presets() -> Vec<Preset> {
             code: include_str!("python_presets/flip_poly.py"),
         },
         Preset {
+            name: "Gradient Channel",
+            description: "Lifts points by a gradient of their distance from the centre.",
+            code: include_str!("python_presets/gradient_channel.py"),
+        },
+        Preset {
+            name: "Icosahedron",
+            description: "An icosahedron built from three golden rectangles (Info shows them).",
+            code: include_str!("python_presets/icosahedron.py"),
+        },
+        Preset {
             name: "Jitter",
             description: "Moves every point by a random offset (a deformer: maps and UVs stay).",
             code: include_str!("python_presets/jitter.py"),
         },
         Preset {
+            name: "Jiggle Follow",
+            description: "The mesh's middle lags behind the item's own motion and wobbles back (history and state).",
+            code: include_str!("python_presets/jiggle_follow.py"),
+        },
+        Preset {
             name: "Matrix",
             description: "Moves, turns and scales the selected polygons' points about their centre.",
             code: include_str!("python_presets/matrix.py"),
+        },
+        Preset {
+            name: "Particle to Vert",
+            description: "A point with rotation and scale on every particle under Inputs.",
+            code: include_str!("python_presets/particle_to_vert.py"),
+        },
+        Preset {
+            name: "Plexus",
+            description: "Lines between nearby particles of a point source under Inputs.",
+            code: include_str!("python_presets/plexus.py"),
         },
         Preset {
             name: "Pyramid",
@@ -661,6 +786,16 @@ pub fn presets() -> Vec<Preset> {
             code: include_str!("python_presets/rail_curve.py"),
         },
         Preset {
+            name: "Recaman's Sequence",
+            description: "Half-circle curves drawing Recaman's sequence.",
+            code: include_str!("python_presets/recamans_sequence.py"),
+        },
+        Preset {
+            name: "ReOrient Mesh",
+            description: "Turns the mesh so three of its points lie flat on the axes.",
+            code: include_str!("python_presets/reorient_mesh.py"),
+        },
+        Preset {
             name: "Replicator Merge",
             description: "A copy of a mesh linked under Inputs on every point, standing along the normal, merged into one mesh.",
             code: include_str!("python_presets/replicator_merge.py"),
@@ -669,6 +804,11 @@ pub fn presets() -> Vec<Preset> {
             name: "Spikes",
             description: "Pokes every polygon into a spike of triangles.",
             code: include_str!("python_presets/spikes.py"),
+        },
+        Preset {
+            name: "Spin Edge",
+            description: "Spins the edge between pairs of selected polygons.",
+            code: include_str!("python_presets/spin_edge.py"),
         },
         Preset {
             name: "Triangle",
@@ -764,7 +904,14 @@ impl OpDef for PythonMeshOp {
     fn uses_time_with(&self, values: &Value) -> bool {
         values["code"]
             .as_str()
-            .is_some_and(|c| c.contains("scene_time"))
+            .is_some_and(crate::meshop_python_history::uses_time)
+    }
+    /// The history window and the state's op and frame
+    /// (meshop_python_history.rs); nothing for other scripts.
+    fn scene_reads(&self, values: &Value, scene: &crate::Scene, item: u64) -> Vec<f64> {
+        values["code"].as_str().map_or_else(Vec::new, |code| {
+            crate::meshop_python_history::scene_reads(code, scene, item)
+        })
     }
     fn run(&self, ctx: &OpContext, values: &Value) -> Result<Mesh> {
         let v = PyOpValues::read(values)?;
@@ -781,30 +928,64 @@ impl OpDef for PythonMeshOp {
         }
         let engine = engine().ok_or(NO_PYTHON)?;
         let input = ctx.input;
+        let mut extra = crate::meshop_python_data::input_extra(ctx);
+        let channels = v.channel_map();
+        if let Value::Object(e) = &mut extra {
+            let history = crate::meshop_python_history::history_json(&v.code, ctx.reads)?;
+            e.insert("history".into(), history);
+            let state = crate::meshop_python_history::state_extra(
+                ctx,
+                &v.code,
+                &Value::Object(channels.clone()),
+            );
+            e.insert("state".into(), state);
+        }
         let run = engine.run(
             &v.code,
             &ScriptInput {
                 points: input.vertices.iter().map(|p| p.to_array()).collect(),
                 polygons: input.faces.iter().map(|f| f.vertices.clone()).collect(),
-                materials: input.faces.iter().map(|f| f.material.clone()).collect(),
-                channels: v.channel_map(),
+                materials: input.faces.iter().map(|f| f.material.to_string()).collect(),
+                channels,
                 time: ctx.time.seconds(),
-                extra: crate::meshop_python_data::input_extra(ctx),
+                extra,
             },
         );
-        if !run.printed.trim().is_empty() {
-            let mut text: String = run.printed.trim_end().chars().take(MAX_PRINTED).collect();
-            if text.len() < run.printed.trim_end().len() {
-                text.push_str(" …");
-            }
+        let printed = printed_text(&run.printed);
+        let result = match run.result {
+            // A failed run's notes are dropped: what it printed rides on
+            // its error, for the run log (meshop_python_log.rs).
+            Err(e) => match &printed {
+                Some(text) => Err(format!(
+                    "{e}{}{text}",
+                    crate::meshop_python_log::PRINTED_BEFORE
+                )),
+                None => Err(e),
+            },
+            Ok(mesh) => Ok(mesh),
+        };
+        if let Some(text) = printed {
             ctx.note(OpNote {
                 item: 0,
                 text: format!("Printed: {text}"),
                 problem: false,
             });
         }
-        to_mesh(input, run.result?)
+        to_mesh(input, result?)
     }
+}
+
+/// What a run printed, cut to [`MAX_PRINTED`]; `None` when nothing.
+fn printed_text(printed: &str) -> Option<String> {
+    let printed = printed.trim_end();
+    if printed.trim().is_empty() {
+        return None;
+    }
+    let mut text: String = printed.chars().take(MAX_PRINTED).collect();
+    if text.len() < printed.len() {
+        text.push_str(" …");
+    }
+    Some(text)
 }
 
 /// The script's mesh. Same polygons as the input: only the points move,
@@ -851,7 +1032,7 @@ pub fn to_mesh(input: &Mesh, out: ScriptMesh) -> Result<Mesh> {
         .faces
         .first()
         .map_or(crate::material::DEFAULT_MATERIAL.to_owned(), |f| {
-            f.material.clone()
+            f.material.to_string()
         });
     let faces: Vec<Face> = polygons
         .into_iter()
@@ -862,8 +1043,8 @@ pub fn to_mesh(input: &Mesh, out: ScriptMesh) -> Result<Mesh> {
             material: materials
                 .get(n)
                 .filter(|m| !m.is_empty())
-                .cloned()
-                .unwrap_or_else(|| fallback.clone()),
+                .unwrap_or(&fallback)
+                .into(),
             smooth: true,
             part: None,
             material_label: None,

@@ -23,7 +23,7 @@ fn grid() -> Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + N + 2, a + N + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -97,13 +97,14 @@ fn new_weight_map_is_selected_and_init_value_fills() {
     let (mut e, id) = editor();
     assert_eq!(e.selected_weight_map.as_deref(), Some("Mask"));
     assert!(map(&e, id).is_empty(), "no value anywhere (VM-03)");
-    assert!(
-        e.dispatch(Command::NewWeightMap {
-            name: "Mask".into(),
-            value: None
-        })
-        .is_err()
-    );
+    // A used name is numbered (VML-21).
+    e.dispatch(Command::NewWeightMap {
+        name: "Mask".into(),
+        value: None,
+    })
+    .unwrap();
+    assert_eq!(e.selected_weight_map.as_deref(), Some("Mask (2)"));
+    e.dispatch(Command::Undo).unwrap();
     e.dispatch(Command::NewWeightMap {
         name: "Full".into(),
         value: Some(0.5),

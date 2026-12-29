@@ -207,7 +207,7 @@ pub(super) fn values(v: &mut Values, drawing: &view_display::Drawing) {
     }
 }
 
-pub(super) const SECTION_NAME: &str = "Advanced";
+pub(super) const SECTION_NAME: &str = "Lux";
 
 pub(super) fn extend_tabs(tabs: &mut [panel::Tab]) {
     let sections = &mut tabs[Tab::Advanced.index()].sections;
@@ -254,7 +254,7 @@ pub(super) fn extend_tabs(tabs: &mut [panel::Tab]) {
             .tip("Samples per area or cylinder light. More samples improve highlights and take longer to shade")
             .when(When::All(vec![
                 When::ChoiceIn(DETAIL, vec![Detail::Basic.index(), Detail::Full.index()]),
-                When::ChoiceIn(LIGHTING, vec![Lighting::DefaultViewport.index(), Lighting::Scene.index(), Lighting::SceneEnvironment.index()]),
+                When::ChoiceIn(LIGHTING, vec![Lighting::Scene.index(), Lighting::SceneEnvironment.index()]),
             ]))
             .not_channel(),
         Row::check(
@@ -492,21 +492,25 @@ impl Operandi {
         {
             return false;
         }
-        self.status = match tokens.as_slice() {
+        let applied = match tokens.as_slice() {
             [_, name] => match operandi_core::command_args::choice(
                 "Preset",
-                name.strip_prefix("name:").unwrap_or(name),
+                Preset::current_label(name.strip_prefix("name:").unwrap_or(name)),
                 &names(Preset::CHOICES),
             ) {
                 Ok(index) => {
                     let (preset, label) = Preset::CHOICES[index];
-                    preset.apply(&mut self.display.settings);
-                    format!("Viewport preset: {label}")
+                    self.apply_lux_options(preset);
+                    Ok(format!("Viewport preset: {label}"))
                 }
-                Err(error) => error,
+                Err(error) => Err(error),
             },
-            _ => format!("Use {PRESET_COMMAND} <name>"),
+            _ => Err(format!("Use {PRESET_COMMAND} <name>")),
         };
+        match applied {
+            Ok(status) => self.status = status,
+            Err(why) => self.refuse_view3d(why),
+        }
         true
     }
 

@@ -145,7 +145,7 @@ pub(crate) fn outline_curves(p: &TextParameters) -> Result<Mesh> {
         mesh.faces.push(Face {
             vertices: (start..mesh.vertices.len() as u32).collect(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

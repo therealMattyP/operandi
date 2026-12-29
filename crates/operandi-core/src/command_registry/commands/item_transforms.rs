@@ -103,10 +103,20 @@ pub(super) const COMMANDS: &[Entry] = &[
                 "integer",
                 "The Mesh Light's item id; default the active item.",
             ),
-            jreq("mesh", "string", "The mesh item id, or \"none\"."),
+            jreq("mesh", "string", "The mesh item id, or \"none\". A Mesh Light that renders replaces this mesh in the render, so hiding the light from the camera hides the mesh too: give it a copy to keep the part."),
         ],
         )
         .example("light.mesh mesh:none"),
+    script("light.photometryFile", Items, "Loads an IES photometry file into a Photometric light: sets its file, Radiant Intensity, Width and Height.")
+        .undo()
+        .headless(
+            "Load an IES photometry file into a Photometric light (Light Properties > Photometry File > Browse...). Sets the light's file, Radiant Intensity, Width and Height in one undo step; a file that can't be read changes nothing.",
+            &[
+            jreq("filename", "string", "The IES file's path. A relative path counts from the working folder."),
+            JSON_ITEM,
+        ],
+        )
+        .example("light.photometryFile filename:{/lights/downlight.ies}"),
     script("texture.setIMap", Shading, "Sets an Image Map layer's Image (scene image name or path, or none).")
         .undo()
         .headless(
@@ -266,7 +276,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi()
         .undo()
         .headless(
-            "Set the smooth-shading rule (one for every mesh: the default material's smoothing). Fields not given keep their value. Viewport, exports and renders all use it.",
+            "Set the smooth-shading rule (one for every mesh: the default material's smoothing). Fields not given keep their value. Viewport, exports and renders all use it; a material's own smoothing and smoothing_angle are kept but not used yet.",
             &[
             jopt(
                 "amount",
@@ -282,6 +292,11 @@ pub(super) const COMMANDS: &[Entry] = &[
                 "crease_by_angle",
                 "boolean",
                 "Off blends every connected polygon (creases only from groups); default true.",
+            ),
+            jopt(
+                "crease_by_hard_edges",
+                "boolean",
+                "Smoothing breaks at hard edges (hardedge.set); default true.",
             ),
             jopt(
                 "groups",
@@ -335,6 +350,39 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("clip.addStill", Shading, "Loads a picture file as a scene image entry only (what dropping a picture outside a 3D view does, BD-60).")
         .args(&[arg("filename", ArgType::Path, N)])
         .undo(),
+    script("operandi.clip.rename", Shading, "Renames a scene image (Images list, MIT-39); layers still named after it follow. Refused when another image has the name.")
+        .args(&[arg("image", TEXT, N), arg("name", TEXT, N)])
+        .undo()
+        .operandi()
+        .example("operandi.clip.rename image:{uv-grid} name:{Checker}"),
+    script("operandi.clip.delete", Shading, "Deletes a scene image (Images list, MIT-42); layers, Backdrops and camera backgrounds that showed it keep their settings and show no image.")
+        .args(&[arg("image", TEXT, N)])
+        .undo()
+        .operandi()
+        .example("operandi.clip.delete image:{uv-grid}"),
+    script("operandi.clip.replace", Shading, "Points a scene image at another file (Images list, MIT-41): every user of the old image shows the new one, settings kept.")
+        .args(&[arg("image", TEXT, N), arg("filename", ArgType::Path, N)])
+        .undo()
+        .operandi()
+        .example("operandi.clip.replace image:{uv-grid} filename:{/path/brick.png}"),
+    script("operandi.clip.addSequence", Shading, "Loads numbered picture files as one moving scene image; name any one of them.")
+        .args(&[arg("filename", ArgType::Path, N)])
+        .undo()
+        .operandi()
+        .example("operandi.clip.addSequence filename:{/renders/fire.0001.png}"),
+    script("operandi.clip.sequence", Shading, "Changes an image sequence's settings, for everything showing it; what is left out stays.")
+        .args(&[
+            arg("image", TEXT, N),
+            opt("first", INT, N, None),
+            opt("last", INT, N, None),
+            opt("speed", FLOAT, N, None),
+            opt("start", INT, N, None),
+            opt("end", TEXT, N, None),
+            opt("hold", TEXT, N, None),
+        ])
+        .undo()
+        .operandi()
+        .example("operandi.clip.sequence image:{fire.[####]} start:24 end:repeat"),
     script("operandi.shader.tree", Shading, "Reads the Shader Tree's layers as JSON, top row first: id (layer), parent, depth, name, type, enable, library; a Material Group its tag_type and tag, a kit's material its kit kind.")
         .on_editor(
             "Read the Shader Tree as JSON: layers [{layer, parent, depth, name, type, enable, library, tag_type and tag (Material Groups), kit (a kit's material kind)}], top row first. The ids work with layer: arguments (operandi.shader.create, operandi.shader.addGroup, item.channel, mask.setPTag).",

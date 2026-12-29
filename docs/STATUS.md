@@ -1,8 +1,10 @@
 # What's built, and how close it is to the reference
 
 A summary for contributors and users, as of 2026-11-11. The day-by-day
-build log is [PROGRESS.md](PROGRESS.md); known gaps in built tools are in
-[TOOL_GAPS.md](TOOL_GAPS.md) and [SPECIFICATION_QUESTIONS.md](SPECIFICATION_QUESTIONS.md).
+build log is [PROGRESS.md](PROGRESS.md) and, for newer work, the files in
+[notes](notes/README.md); known gaps in built tools are in
+[TOOL_GAPS.md](TOOL_GAPS.md), [questions](questions/README.md) and
+[SPECIFICATION_QUESTIONS.md](SPECIFICATION_QUESTIONS.md).
 
 ## Read this before the numbers
 

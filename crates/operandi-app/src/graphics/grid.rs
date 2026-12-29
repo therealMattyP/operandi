@@ -29,52 +29,68 @@ pub fn set_fixed(size: Option<f64>) {
     FIXED.with(|f| f.set(size.filter(|s| s.is_finite() && *s > 0.)));
 }
 /// Plane and Grid Increments: which spacings the dynamic grid steps
-/// through as you zoom. Provisional (GRD-Q1): the reference's choices
-/// aren't listed; these are Operandi's.
+/// through as you zoom (GS-12/33). Each choice is a series repeated for
+/// every power of ten: "10, 20, 50" is ... 0.1, 0.2, 0.5, 1, 2, 5 ...
+/// The aliases are the names saved before 2026-12-25.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Increments {
-    /// 1, 2, 5, 10…: the grid so far.
+    #[serde(alias = "Tens")]
+    Ten,
+    TenTwenty,
+    TenTwentyFive,
+    TenTwentyAndTwentyFive,
+    #[serde(alias = "OneFive")]
+    TenFifty,
+    /// The old Powers of 2 has no series of its own here; this one steps
+    /// nearest to it.
     #[default]
-    OneTwoFive,
-    /// 1, 5, 10, 50…
-    OneFive,
-    /// Powers of ten only.
-    Tens,
-    /// Powers of two (…0.5, 1, 2, 4…).
-    Twos,
+    #[serde(alias = "OneTwoFive", alias = "Twos")]
+    TenTwentyFifty,
+    TenTwentyFiveFifty,
 }
 impl Increments {
-    pub const ALL: [Self; 4] = [Self::OneTwoFive, Self::OneFive, Self::Tens, Self::Twos];
+    pub const ALL: [Self; 7] = [
+        Self::Ten,
+        Self::TenTwenty,
+        Self::TenTwentyFive,
+        Self::TenTwentyAndTwentyFive,
+        Self::TenFifty,
+        Self::TenTwentyFifty,
+        Self::TenTwentyFiveFifty,
+    ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::OneTwoFive => "1, 2, 5",
-            Self::OneFive => "1, 5",
-            Self::Tens => "Powers of 10",
-            Self::Twos => "Powers of 2",
+            Self::Ten => "10",
+            Self::TenTwenty => "10, 20",
+            Self::TenTwentyFive => "10, 25",
+            Self::TenTwentyAndTwentyFive => "10, 20, 25",
+            Self::TenFifty => "10, 50",
+            Self::TenTwentyFifty => "10, 20, 50",
+            Self::TenTwentyFiveFifty => "10, 25, 50",
+        }
+    }
+    /// The series within one power of ten, and the start of the next.
+    fn series(self) -> &'static [f64] {
+        match self {
+            Self::Ten => &[1., 10.],
+            Self::TenTwenty => &[1., 2., 10.],
+            Self::TenTwentyFive => &[1., 2.5, 10.],
+            Self::TenTwentyAndTwentyFive => &[1., 2., 2.5, 10.],
+            Self::TenFifty => &[1., 5., 10.],
+            Self::TenTwentyFifty => &[1., 2., 5., 10.],
+            Self::TenTwentyFiveFifty => &[1., 2.5, 5., 10.],
         }
     }
     /// The smallest step in this series at least `desired`.
     pub fn step(self, desired: f64) -> f64 {
-        if self == Self::Twos {
-            return 2_f64.powf(desired.log2().ceil());
-        }
         let decade = 10_f64.powf(desired.log10().floor());
         let fraction = desired / decade;
-        let steps: &[f64] = match self {
-            Self::OneTwoFive => &[1., 2., 5., 10.],
-            Self::OneFive => &[1., 5., 10.],
-            _ => &[1., 10.],
-        };
-        decade
-            * steps
-                .iter()
-                .copied()
-                .find(|&s| fraction <= s)
-                .unwrap_or(10.)
+        let step = self.series().iter().find(|&&s| fraction <= s);
+        decade * step.copied().unwrap_or(10.)
     }
 }
 thread_local! {
-    static INCREMENTS: std::cell::Cell<Increments> = const { std::cell::Cell::new(Increments::OneTwoFive) };
+    static INCREMENTS: std::cell::Cell<Increments> = const { std::cell::Cell::new(Increments::TenTwentyFifty) };
 }
 pub fn set_increments(increments: Increments) {
     INCREMENTS.with(|c| c.set(increments));
@@ -125,14 +141,16 @@ pub fn axis_view_plane(camera: &Camera) -> Option<u8> {
     if matches!(camera.view, View::Perspective | View::Orthographic) {
         return None;
     }
-    let f = camera.basis().3.abs();
-    Some(if f.y >= f.x && f.y >= f.z {
-        0
-    } else if f.x >= f.z {
-        1
-    } else {
-        2
-    })
+    Some(camera.plane_faced(DMat3::IDENTITY))
+}
+/// How a grid layer draws its plane's two axis lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axes {
+    Hidden,
+    /// In the X, Y and Z axis colours.
+    Colored,
+    /// In the grid's own grey (GS-31/32).
+    Grey,
 }
 pub struct Display {
     pub plane: u8,
@@ -140,7 +158,7 @@ pub struct Display {
     /// lies in its X-Z plane instead of on `plane`.
     pub turn: Option<DMat3>,
     pub center: DVec3,
-    pub axes: bool,
+    pub axes: Axes,
     pub workplane: bool,
     pub visible: bool,
     pub opacity: f32,
@@ -207,7 +225,11 @@ impl PlaneGrid {
         };
         push(
             DVec3::new(c.r() as f64, c.g() as f64, c.b() as f64) / 255.,
-            if axes || zero_axes { 1. } else { 0. },
+            if axes != Axes::Hidden || zero_axes {
+                1.
+            } else {
+                0.
+            },
         );
         for a in [u, v] {
             // The world axis this grid axis runs nearest (exact for a
@@ -222,6 +244,8 @@ impl PlaneGrid {
             };
             let c = if zero_axes {
                 palette::zero_axes()
+            } else if axes == Axes::Grey {
+                palette::grid()
             } else {
                 palette::grid_axes()[index]
             };

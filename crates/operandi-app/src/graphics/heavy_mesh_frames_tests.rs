@@ -42,7 +42,7 @@ fn grid(side: u32, size: f64) -> operandi_core::Mesh {
                     y * row + x + 1,
                 ],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: true,
                 part: None,
                 material_label: None,
@@ -166,6 +166,8 @@ fn posing(side: u32) {
     let item = e.scene.item_mut(mesh).unwrap();
     item.mesh = m.into();
     item.mesh_stack = Some(MeshStack {
+        layout: Default::default(),
+        elbows: Vec::new(),
         ops: vec![MeshOp {
             name: None,
             id: 0,
@@ -176,6 +178,8 @@ fn posing(side: u32) {
             },
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         }],
         next_id: 1,
     });

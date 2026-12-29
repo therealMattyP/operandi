@@ -62,10 +62,15 @@ fn title_follows_what_the_panel_shows() {
     a.activate(Tool::Move);
     assert_eq!(a.tool_properties_title(), "Move");
     // A utility tool's panel wins over the live tool's, so its name does too.
-    a.utility = Some(create_utility::Utility::Dimensions { orient: false });
-    assert_eq!(a.tool_properties_title(), "Dimensions");
+    a.utility = Some(create_utility::Utility::QuickAlign(Default::default()));
+    assert_eq!(a.tool_properties_title(), "Quick Align");
     a.utility = None;
+    // Dimensions runs beside the tool: its name shows once the tool is off.
+    a.utility_by_name("dimensions");
+    assert_eq!(a.tool_properties_title(), "Move");
     a.run(Command::Drop);
+    assert_eq!(a.tool_properties_title(), "Dimensions");
+    a.utility_by_name("dimensions");
     a.edge_click = Some(edge_panel::EdgeClick::AddLoop);
     assert_eq!(a.tool_properties_title(), "Add Loop");
 }

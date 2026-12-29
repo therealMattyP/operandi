@@ -169,9 +169,40 @@ impl<V: CurveOut> Curve<V> {
     }
 }
 
-/// Samples the renderer's ramp takes from a curve between its first and
-/// last key.
+/// Samples the renderer's ramp takes from a plain curve between its first
+/// and last key.
 pub const RAMP_SAMPLES: usize = 64;
+
+/// Most times finer a ramp gets than [`RAMP_SAMPLES`] for closely spaced
+/// keys and hard steps.
+const FINEST_RAMP: usize = 32;
+
+/// Ramp samples between two neighbouring keys at least, so what they draw
+/// keeps its width.
+const SAMPLES_PER_GAP: f64 = 8.;
+
+impl<V: CurveOut + PartialEq> Curve<V> {
+    /// How many samples the renderer's ramp takes from this curve: more when
+    /// keys sit close together or a value jumps, which even
+    /// [`RAMP_SAMPLES`] steps would blur or miss. The finer steps keep the
+    /// plain ramp's own among them.
+    pub fn ramp_samples(&self) -> usize {
+        let steps = RAMP_SAMPLES - 1;
+        let Some((lo, hi)) = self.span().filter(|(lo, hi)| hi > lo) else {
+            return RAMP_SAMPLES;
+        };
+        let changes = (self.keys.windows(2)).filter(|w| w[0].out != w[1].out);
+        let finer = changes.map(|w| {
+            let gap = (w[1].at - w[0].at) / (hi - lo);
+            if gap <= 0. || w[0].shape == KeyShape::Stepped {
+                return FINEST_RAMP;
+            }
+            let wanted = (SAMPLES_PER_GAP / gap / steps as f64).ceil();
+            wanted.clamp(1., FINEST_RAMP as f64) as usize
+        });
+        steps * finer.max().unwrap_or(1) + 1
+    }
+}
 
 macro_rules! inputs {
     ($($variant:ident => $label:literal, $group:literal, $unit:ident);+ $(;)?) => {

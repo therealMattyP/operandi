@@ -133,7 +133,8 @@ pub fn vertex_map_values(mesh: &Mesh, name: &str, f: VertexMapFalloff) -> Option
     match map_kind(mesh, name)? {
         MapKind::Weight => None,
         MapKind::Morph => {
-            let map = &mesh.attributes.relative_morphs[name];
+            let map = crate::morph_maps::offsets(mesh, name)?;
+            let map = &*map;
             let mut out = vec![0.; n];
             for (&v, d) in map {
                 if let Some(o) = out.get_mut(v as usize) {

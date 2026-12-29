@@ -254,7 +254,7 @@ fn ca_t18_numeric_apply_history_is_not_live_draw_history() {
     assert_eq!(e.scene, scene);
 }
 #[test]
-fn ca_t16_world_numeric_frame_and_transformed_target() {
+fn ca_t16_plane_numeric_frame_and_transformed_target() {
     let mut e = editor();
     e.session.cone = None;
     let id = e.scene.active().unwrap().id;
@@ -273,13 +273,13 @@ fn ca_t16_world_numeric_frame_and_transformed_target() {
     e.dispatch(Command::Apply).unwrap();
     let item = e.scene.active().unwrap();
     assert_eq!(item.transform, t);
-    close(
-        *item.mesh.vertices.last().unwrap(),
-        DVec3::new(1.375, 9., 3.),
-    );
+    // The values count along the fixed plane's axes from its centre
+    // (WPT-14, WPT-15); the turned, scaled item still gets that world shape.
+    let plane = e.scene.workplane_origin_frame();
     let expected = cone_geometry(&params()).unwrap();
     for (i, &v) in item.mesh.vertices.iter().enumerate() {
-        close(e.scene.world_point(id, v), expected.vertices[i]);
+        let on_plane = plane.transform_point3(expected.vertices[i]);
+        close(e.scene.world_point(id, v), on_plane);
     }
 }
 #[test]

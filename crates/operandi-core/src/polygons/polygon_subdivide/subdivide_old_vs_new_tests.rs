@@ -209,8 +209,17 @@ fn old_interpolate_point_data(out: &mut Mesh, first_new: usize, new_points: &[Ne
     for m in a.point_colors.values_mut() {
         blend(m, first_new, new_points);
     }
+    // Changed on purpose (MRF-41, morph part 2): a missing relative value
+    // counts as zero and a zero mean isn't stored. (These meshes have no
+    // absolute morphs.)
     for m in a.relative_morphs.values_mut() {
-        blend(m, first_new, new_points);
+        for (k, np) in new_points.iter().enumerate() {
+            let sum: DVec3 = np.sources.iter().filter_map(|s| m.get(s)).sum();
+            let mean = sum / np.sources.len() as f64;
+            if !np.sources.is_empty() && mean != DVec3::ZERO {
+                m.insert((first_new + k) as u32, mean);
+            }
+        }
     }
     for m in a.point_uvs.values_mut() {
         blend(m, first_new, new_points);

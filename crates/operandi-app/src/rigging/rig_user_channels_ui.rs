@@ -115,7 +115,8 @@ impl Operandi {
     ) {
         let key = egui::Id::new(("rig-user-text", item, &u.name));
         let mut text: String = ui.data_mut(|d| d.get_temp(key).unwrap_or_else(|| u.text.clone()));
-        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(TEXT_WIDTH));
+        let r =
+            ui.add(crate::controls::field_edit::singleline(&mut text).desired_width(TEXT_WIDTH));
         self.text_editors.insert(r.id);
         crate::numeric_tab::register(ui, &r, Some(&text));
         if r.changed() {

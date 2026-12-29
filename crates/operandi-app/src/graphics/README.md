@@ -18,6 +18,8 @@ watching.
 - `viewport_lighting.rs` and `viewport_lighting.wgsl`: the Advanced view's
   direct-light table and shading. `viewport_shadows.rs` fits the directional
   splits and local-light projections drawn by `gpu/advanced_shadows.rs`.
+  `viewport_ies.rs` packs photometric lights' IES files into that table
+  so the shader shapes them as Cycles does.
   The card watch budgets the shared depth array before planning mesh stand-ins.
 -   `gpu/screen_reflections.rs` captures the opaque color and depth for
   optional screen-space reflections. The material shader uses these
@@ -26,6 +28,7 @@ watching.
   Color Space (sRGB, Linear, OCIO). OCIO's display transform is baked once
   with the `ocio` crate into a table in the scene group; it is optional
   shading, so it yields to mesh residency like the snapshot above.
+- `gpu/wire_marks.rs`: selected polygons in a Wireframe view, as dots
 - `subd_gpu.rs`: subdivision drawn as patches
   ([SUBD_GPU_DESIGN.md](../../../../docs/SUBD_GPU_DESIGN.md)).
 - `material_gpu.rs`: image layers per pixel, from the shader tree's WGSL.
@@ -52,6 +55,8 @@ watching.
   per-style colour formula is there.
 - `environment_gpu.rs`, `backdrop_gpu.rs`, `grid.rs` (+ `grid.wgsl`),
   `matcap.rs`, `item_outline_gpu.rs`, `outline.rs`.
+- `onion_gpu.rs`: onion skins (`anim/onion_view.rs`), see-through copies
+  drawn over the scene through the item-kind hook.
 - `splat_*.rs`, `volume_*.rs`, `item_kinds_gpu.rs`: non-mesh items, read
   in the background.
 - `storm_gpu.rs`: Storm and Cycles pictures in a view. Storm supplies depth and Cycles uses raster depth.

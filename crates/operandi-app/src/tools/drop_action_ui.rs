@@ -48,7 +48,13 @@ impl crate::Operandi {
     /// entry checked. Changing it touches neither scene nor history (DA-3).
     pub(crate) fn drop_action_menu(&mut self, ui: &mut Ui) {
         let current = self.drop_action.action;
-        let button = Button::new(format!("Drop Action: {} ⏷", current.label()));
+        let button = crate::icons::mode_bar_button(
+            ui,
+            crate::icons::Icon::DropAction,
+            format!("Drop Action: {} ⏷", current.label()),
+        );
+        // UIC-01 / UIC-23: lit while an action is chosen (Jason, 2026-12-21).
+        let button = crate::theme::lit::rimmed(button, current != DropAction::None);
         egui::containers::menu::MenuButton::from_button(button)
             .ui(ui, |ui| {
                 self.menu_owned_input = true;
@@ -167,7 +173,7 @@ impl crate::Operandi {
     }
     /// The release: a click selects as usual; a release on another item
     /// applies the action; empty space or the source does nothing (DA-6).
-    pub(crate) fn drop_release(&mut self, ctx: &egui::Context, pos: Pos2, r: Rect) {
+    pub(crate) fn drop_release(&mut self, pos: Pos2, r: Rect) {
         let Some(drag) = self.drop_drag else {
             return;
         };
@@ -200,7 +206,7 @@ impl crate::Operandi {
         if pos.distance(drag.start) < CLICK_SLOP {
             // An ordinary click: select just this item.
             self.run(Command::BeginSelection);
-            self.click_at(Some(ctx), drag.start, r, Modifiers::NONE);
+            self.select_at(drag.start, r, Modifiers::NONE);
             self.run(Command::EndSelection { cancel: false });
             return;
         }

@@ -111,7 +111,8 @@ fn select_n_randomly_bevels_for_every_n() {
 fn a_selection_that_picks_nothing_still_changes_nothing() {
     // PG-04 (and Steve's note on #29): no selection means no selection.
     let (statuses, mesh, input) = bevelled(SelKind::VertexCount { min: 30, max: 40 });
-    assert_eq!(statuses, vec![OpStatus::Ok, OpStatus::Ok]);
+    assert_eq!(statuses[0], OpStatus::Ok);
+    assert!(crate::mesh_stack_tools::picks_nothing(&statuses[1]));
     assert_eq!(mesh.faces.len(), input.faces.len());
     assert_eq!(moved(&mesh, &input), 0);
 }

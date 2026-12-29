@@ -9,11 +9,11 @@ description: Diagnosis loop for hard bugs and performance regressions. Use when 
 
 A discipline for hard bugs. Skip phases only when explicitly justified.
 
-When exploring the codebase, start with `docs/CODEMAP.md` to find files, and `AGENTS.md` for the project rules. Check `docs/SPECIFICATION_QUESTIONS.md` for past decisions in the area you're touching.
+When exploring the codebase, start with `docs/CODEMAP.md` to find files, and `AGENTS.md` for the project rules. Check `docs/SPECIFICATION_QUESTIONS.md` and `docs/questions/` for past decisions in the area you're touching.
 
 ## Operandi rules that apply here
 
-- **Clean room.** Never look at Modo (the app, its files, its docs) to work out what "right" looks like. Use the behaviour spec in the private `Operandi-specs` checkout, or the repo's own code and docs. If the spec doesn't say, log a question in `docs/SPECIFICATION_QUESTIONS.md` and carry on with the most careful reading, marked provisional. See `docs/CLEAN_ROOM.md`.
+- **Clean room.** Never look at Modo (the app, its files, its docs) to work out what "right" looks like. Use the behaviour spec in the private `Operandi-specs` checkout, or the repo's own code and docs. If the spec doesn't say, don't guess: log a question in `docs/questions/`, ask the maintainer for research, leave that part as it is today, and carry on with the parts the spec covers. See `docs/CLEAN_ROOM.md`.
 - **User scene files stay local.** Scenes a user supplied (the bike, `test.opscene`, purchased models, a tester's scene) must never be committed, uploaded, attached, screenshotted or pasted into a PR or issue. Build a small fixture of your own for the repro instead (originals live in `fixtures/`).
 - **Fast drags and big scenes.** If the bug is "slow" or "freezes", read "Fast drags" in `AGENTS.md` first.
 - **Windows-only slowdowns** get tested on the Windows box first, not guessed at from the Mac.

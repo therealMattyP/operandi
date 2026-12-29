@@ -37,17 +37,6 @@ pub enum PathDrag {
     },
 }
 
-/// The work plane index (Operandi's 0 = XZ, 1 = YZ, 2 = XY) of a normal.
-fn plane_of(normal: DVec3) -> u8 {
-    if normal == DVec3::X {
-        1
-    } else if normal == DVec3::Z {
-        2
-    } else {
-        0
-    }
-}
-
 /// The world axis closest to `v`, with its sign, skipping `not`.
 fn nearest_axis(v: DVec3, not: Option<usize>) -> (usize, f64) {
     (0..3)
@@ -60,7 +49,7 @@ fn nearest_axis(v: DVec3, not: Option<usize>) -> (usize, f64) {
 impl Operandi {
     /// The drawing plane of Pen and Curve Slice: fixed by the first point
     /// (its normal is kept in the tool), else the plane the view draws on.
-    fn path_slice_plane(&self, p: &Parameters, tool: Tool) -> (u8, DVec3) {
+    fn path_slice_plane(&self, p: &Parameters, tool: Tool) -> DVec3 {
         let (points, normal) = match tool {
             Tool::PenSlice => (&p.slice.pen_slice.points, p.slice.pen_slice.plane_normal),
             _ => (
@@ -69,15 +58,9 @@ impl Operandi {
             ),
         };
         if points.is_empty() {
-            let plane = self.actual_plane();
-            let normal = match plane {
-                1 => DVec3::X,
-                2 => DVec3::Z,
-                _ => DVec3::Y,
-            };
-            (plane, normal)
+            self.camera.plane_normal(self.actual_plane())
         } else {
-            (plane_of(normal), normal)
+            normal
         }
     }
 
@@ -119,6 +102,15 @@ impl Operandi {
         self.snap_path_point(at, None, &own, &path, lock, r)
     }
 
+    /// CSN-01..05: a Curve Slice point at the work-plane point `at`,
+    /// snapped to the active targets in range (mesh and visible background
+    /// points, edges, the grid) with the target's full 3D position;
+    /// unchanged with snapping off or nothing in range. The curve's own
+    /// points aren't targets (not measured).
+    fn curve_slice_snap(&mut self, at: DVec3, r: Rect) -> DVec3 {
+        self.snap_draw_point(at, &[], &[], None, r).unwrap_or(at)
+    }
+
     pub(crate) fn path_slice_press(
         &mut self,
         tool: Tool,
@@ -143,8 +135,9 @@ impl Operandi {
                 if let Some((index, _)) = hit {
                     return Some(PathDrag::Point { index, start: pos });
                 }
-                let (plane, normal) = self.path_slice_plane(&p, tool);
-                let Some(at) = self.work_point(pos, r, plane, self.workplane_center()) else {
+                let normal = self.path_slice_plane(&p, tool);
+                let Some(at) = self.work_point_along(pos, r, normal, self.workplane_center())
+                else {
                     self.status =
                         format!("{}: the view is edge-on to the work plane", tool.label());
                     return None;
@@ -159,6 +152,9 @@ impl Operandi {
                     o.points.push(at);
                     o.points.len() - 1
                 } else {
+                    // CSN-02: each clicked point snaps on its own.
+                    self.snap_session = Default::default();
+                    let at = self.curve_slice_snap(at, r);
                     let o = &mut p.slice.curve_slice;
                     o.plane_normal = normal;
                     o.points.push(at);
@@ -187,6 +183,15 @@ impl Operandi {
                 })
             }
             Tool::AxisSlice => {
+                // AXR-02/06/07: a press starts the tool. A plain click cuts
+                // at the remembered values; a drag carries on from the
+                // remembered Offset.
+                if !p.slice.axis_slice.started {
+                    p.slice.axis_slice.started = true;
+                    if !self.slice_publish(p.clone()) {
+                        return None;
+                    }
+                }
                 let (_, right, up, _) = self.camera.basis();
                 let right = nearest_axis(right, None);
                 let up = nearest_axis(up, Some(right.0));
@@ -254,8 +259,9 @@ impl Operandi {
         let _ = mods;
         match *drag {
             PathDrag::Point { index, start } => {
-                let (plane, normal) = self.path_slice_plane(&p, tool);
-                let Some(at) = self.work_point(pos, r, plane, self.workplane_center()) else {
+                let normal = self.path_slice_plane(&p, tool);
+                let Some(at) = self.work_point_along(pos, r, normal, self.workplane_center())
+                else {
                     return;
                 };
                 if tool == Tool::PenSlice {
@@ -270,6 +276,9 @@ impl Operandi {
                         _ => return,
                     }
                 } else {
+                    // CSN-04/05: a new point dragged out, or an existing
+                    // one dragged, snaps where it is.
+                    let at = self.curve_slice_snap(at, r);
                     match p.slice.curve_slice.points.get_mut(index) {
                         Some(q) if *q != at => *q = at,
                         _ => return,
@@ -454,6 +463,11 @@ impl Operandi {
             }
             Tool::AxisSlice => {
                 let o = &p.slice.axis_slice;
+                // Planes only once a click or drag has cut them (#1694):
+                // before that, Drop keeps nothing, so none are drawn.
+                if !o.started {
+                    return;
+                }
                 let Some((lo, hi)) = self.axis_slice_box() else {
                     return;
                 };

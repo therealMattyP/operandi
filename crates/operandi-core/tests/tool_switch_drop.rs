@@ -534,12 +534,18 @@ fn changing_mode_drops_the_open_tool_first() {
             assert_eq!(e.session.active_task(), None, "{t:?} -> {mode:?}");
             assert!(!e.i2_active(), "{t:?} -> {mode:?}");
             assert_eq!(e.scene.selection.mode, mode, "{t:?} -> {mode:?}");
+            // A switch to another mode is a step of its own (UDM-01).
+            let switch = usize::from(mode != base.selection.mode);
             if matches!(t, T::Spike | T::Reduction) {
-                assert_eq!(e.history.undo.len(), steps, "{t:?} -> {mode:?}");
+                assert_eq!(e.history.undo.len(), steps + switch, "{t:?} -> {mode:?}");
             } else {
                 // The tool's work is kept as one undo step.
-                assert_eq!(e.history.undo.len(), steps + 1, "{t:?} -> {mode:?}");
-                let step = e.history.undo.last().unwrap();
+                assert_eq!(
+                    e.history.undo.len(),
+                    steps + 1 + switch,
+                    "{t:?} -> {mode:?}"
+                );
+                let step = &e.history.undo[steps];
                 assert_eq!(step.before.items, base.items, "{t:?} -> {mode:?}");
                 assert_ne!(step.after.items, base.items, "{t:?} -> {mode:?}");
             }
@@ -577,11 +583,12 @@ fn changing_mode_from_a_tool_that_cannot_drop_changes_nothing() {
     let before = e.clone();
     assert!(e.dispatch(Command::Mode(Mode::Edge)).is_err());
     assert!(e == before);
-    // A Pen draft with no points yet: Drop asks for one, so the mode stays.
+    // A Pen draft with no points yet drops cleanly (#1626), so the mode
+    // change ends the Pen and adds nothing.
     let mut e = editor();
     e.dispatch(Command::PenStart).unwrap();
-    let before = e.clone();
-    let err = e.dispatch(Command::Mode(Mode::Edge)).unwrap_err();
-    assert!(err.contains("Pen"), "{err}");
-    assert!(e == before);
+    let scene = e.scene.clone();
+    e.dispatch(Command::Mode(Mode::Edge)).unwrap();
+    assert!(e.session.pen_draft.is_none());
+    assert_eq!(e.scene.active().unwrap().mesh, scene.active().unwrap().mesh);
 }

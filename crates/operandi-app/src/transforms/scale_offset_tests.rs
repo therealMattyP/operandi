@@ -298,15 +298,14 @@ fn row_dialog_and_command_entry_apply_literal_square_results() {
     assert_scene(&a.editor.scene, &expected, 0.);
     a.execute("undo");
 
-    // The exact command opens the same dialog; the first Return commits
-    // the typed field, the next confirms once (UIC-85).
+    // The exact command opens the same dialog; one Return takes the
+    // typed field and confirms once (UIC-85).
     a.execute(ACTION);
     assert!(a.scale_offset.is_some(), "{}", a.status);
     frame(&mut a, &c, vec![]);
     type_inset(&mut a, &c, "-0.25 m");
     frame(&mut a, &c, vec![key(Key::Enter)]);
-    assert!(a.scale_offset.is_some(), "{}", a.status);
-    frame(&mut a, &c, vec![key(Key::Enter)]);
+    frame(&mut a, &c, vec![]);
     assert!(a.scale_offset.is_none(), "{}", a.status);
     assert_scene(
         &a.editor.scene,

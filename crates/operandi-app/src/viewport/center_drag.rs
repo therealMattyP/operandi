@@ -22,10 +22,7 @@ impl Operandi {
         let Some(point) = self.center_press_point(height_from, pos, r) else {
             return input::GestureKind::Blocked;
         };
-        if self.editor.session.live.as_ref().is_some_and(|l| l.applied) {
-            self.run(Command::Drop);
-            self.activate(tool);
-        }
+        self.keep_drags_before_press(tool);
         // One snap search for the whole drag, built at the press.
         self.snap_session = Default::default();
         if !self.move_dragged_center(point, pos, r) {

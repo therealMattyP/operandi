@@ -3,7 +3,8 @@
 //! Align makes the selected polygons face the same
 //! direction as the first polygon you select. With one polygon selected,
 //! its whole edge-connected piece is
-//! aligned to it; otherwise the selected polygons are aligned.
+//! aligned to it; otherwise the selected polygons are aligned. With no
+//! selection, all eligible polygons are aligned in face-slot order.
 //!
 //! Orientation spreads from the reference across edges shared by exactly two
 //! selected surface polygons. Each other edge-connected piece of the
@@ -43,9 +44,7 @@ fn has_authored_orientation_data(mesh: &Mesh, face: usize) -> bool {
 /// Face slots that must be reversed, empty when the selection is already
 /// consistent. Pure: never mutates `mesh`.
 pub(crate) fn align_plan(mesh: &Mesh, selected: &[u32]) -> Result<BTreeSet<usize>> {
-    if selected.is_empty() {
-        return Err("Select polygons before Align".into());
-    }
+    let all = selected.is_empty();
     let eligible = |fi: usize| {
         !mesh.is_polyline(fi)
             && !mesh
@@ -78,16 +77,23 @@ pub(crate) fn align_plan(mesh: &Mesh, selected: &[u32]) -> Result<BTreeSet<usize
     }
     let one: BTreeSet<usize> = selected.iter().map(|&f| f as usize).collect();
     let whole_piece = one.len() == 1;
-    let in_scope = |fi: usize| whole_piece || one.contains(&fi);
+    let in_scope = |fi: usize| all || whole_piece || one.contains(&fi);
     // flipped[f]: whether f is reversed in the result.
     let mut flipped: std::collections::BTreeMap<usize, bool> = Default::default();
     // Selection order: the first selected polygon of each piece is its
-    // reference.
-    let mut order: Vec<usize> = Vec::new();
+    // reference. With nothing selected, each piece starts at its lowest slot.
+    let mut order: Vec<usize> = if all {
+        (0..mesh.faces.len()).filter(|&fi| eligible(fi)).collect()
+    } else {
+        Vec::new()
+    };
     for &f in selected {
         if !order.contains(&(f as usize)) {
             order.push(f as usize);
         }
+    }
+    if order.is_empty() {
+        return Err("Align requires ordinary nondegenerate surface polygons".into());
     }
     for &start in &order {
         if flipped.contains_key(&start) {
@@ -217,7 +223,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh before Align")?;
         Ok((
             item.id,

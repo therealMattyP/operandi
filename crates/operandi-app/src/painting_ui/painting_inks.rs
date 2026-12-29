@@ -18,7 +18,8 @@ use operandi_core::brush_engine::TipShape;
 use operandi_core::command_registry::{self as table, Area, ArgType, Unit};
 use operandi_core::command_runtime::{Call, CommandState, HostHandler};
 use operandi_core::paint_inks::{
-    CameraSource, CurveConstraint, ImageInk, Ink, InkKind, InkRun, Inks, NO_CAMERA_IMAGE, Parameter,
+    CameraSource, CurveConstraint, ImageInk, Ink, InkKind, InkRun, Inks, NO_CAMERA_IMAGE,
+    Parameter, ParametricInk, ProjectionInk, RandomInk,
 };
 use operandi_core::paint_stroke::PaintTool;
 
@@ -869,249 +870,296 @@ impl Operandi {
         for ink in &self.painting.brush.ink.inks.0 {
             ui.separator();
             ui.strong(ink.kind().label());
-            let k = ink.kind().word();
-            let set = move |rest: String| format!("operandi.paint.inkSet kind:{k} {rest}");
-            let flag = |ui: &mut Ui, label: &str, on: bool, name: &str, lines: &mut Vec<String>| {
-                crate::option_row::field_row(ui, label, |ui| {
-                    let mut v = on;
-                    if ui.checkbox(&mut v, "").changed() {
-                        lines.push(set(format!("{name}:{v}")));
-                    }
-                });
+            let rows = InkRows {
+                kind: ink.kind().word(),
+                images: &images,
             };
-            let num = |ui: &mut Ui,
-                       label: &str,
-                       v: f64,
-                       factor: f64,
-                       range: std::ops::RangeInclusive<f64>,
-                       suffix: &str,
-                       name: &str,
-                       lines: &mut Vec<String>| {
-                crate::option_row::field_row(ui, label, |ui| {
-                    let mut x = v * factor;
-                    if ui
-                        .add(
-                            crate::numeric_tab::DragValue::new(&mut x)
-                                .range(range)
-                                .suffix(suffix),
-                        )
-                        .changed()
-                    {
-                        lines.push(set(format!("{name}:{}", x / factor)));
-                    }
-                });
-            };
-            let picker =
-                |ui: &mut Ui, label: &str, id: Option<u64>, name: &str, lines: &mut Vec<String>| {
-                    crate::option_row::field_row(ui, label, |ui| {
-                        let shown = id
-                            .and_then(|id| images.iter().find(|(i, _)| *i == id))
-                            .map_or("(none)".to_owned(), |(_, n)| n.clone());
-                        egui::ComboBox::from_id_salt(("paint-ink-image", name))
-                            .selected_text(shown)
-                            .show_ui(ui, |ui| {
-                                if ui.selectable_label(id.is_none(), "(none)").clicked() {
-                                    lines.push(set(format!("{name}:none")));
-                                }
-                                for (i, n) in &images {
-                                    if ui.selectable_label(id == Some(*i), n).clicked() {
-                                        lines.push(set(format!("{name}:{i}")));
-                                    }
-                                }
-                            });
-                    });
-                };
             match *ink {
-                Ink::Image(i) => {
-                    picker(ui, "Image", i.image, "image", lines);
-                    flag(ui, "Flip Horizontal", i.flip_h, "flipH", lines);
-                    flag(ui, "Flip Vertical", i.flip_v, "flipV", lines);
-                    flag(ui, "Stamp", i.stamp, "stamp", lines);
-                    flag(
-                        ui,
-                        "Pixel Blending",
-                        i.pixel_blending,
-                        "pixelBlending",
-                        lines,
-                    );
-                    flag(ui, "Repeat", i.repeat, "repeat", lines);
-                    flag(ui, "Auto Scale", i.auto_scale, "autoScale", lines);
-                    flag(ui, "Fit View", i.fit_view, "fitView", lines);
-                    num(
-                        ui,
-                        "Soft Border",
-                        i.soft_border,
-                        100.,
-                        0. ..=100.,
-                        " %",
-                        "softBorder",
-                        lines,
-                    );
-                    num(
-                        ui,
-                        "Scale",
-                        i.scale,
-                        100.,
-                        0.1..=100_000.,
-                        " %",
-                        "scale",
-                        lines,
-                    );
-                    let view = self.viewport_rect.size();
-                    let pos = i
-                        .pos
-                        .unwrap_or(glam::DVec2::new(f64::from(view.x), f64::from(view.y)) / 2.);
-                    num(
-                        ui,
-                        "Pos X",
-                        pos.x,
-                        1.,
-                        -100_000. ..=100_000.,
-                        " px",
-                        "posX",
-                        lines,
-                    );
-                    num(
-                        ui,
-                        "Pos Y",
-                        pos.y,
-                        1.,
-                        -100_000. ..=100_000.,
-                        " px",
-                        "posY",
-                        lines,
-                    );
-                    num(
-                        ui,
-                        "Rotation",
-                        i.rotation.to_degrees(),
-                        1.,
-                        -36_000. ..=36_000.,
-                        "°",
-                        "rotation",
-                        lines,
-                    );
-                    flag(
-                        ui,
-                        "Use Color as Mask",
-                        i.use_color_as_mask,
-                        "useColorAsMask",
-                        lines,
-                    );
-                    picker(ui, "UV Mask", i.uv_mask, "uvMask", lines);
-                    num(
-                        ui,
-                        "Mask Blur Radius",
-                        i.mask_blur,
-                        1.,
-                        0. ..=8.,
-                        "",
-                        "maskBlur",
-                        lines,
-                    );
-                    flag(ui, "Invert Mask", i.invert_mask, "invertMask", lines);
-                }
-                Ink::Parametric(p) => {
-                    crate::option_row::field_row(ui, "Parameter", |ui| {
-                        egui::ComboBox::from_id_salt("paint-ink-parameter")
-                            .selected_text(p.parameter.label())
-                            .show_ui(ui, |ui| {
-                                for q in Parameter::ALL {
-                                    let why = match q {
-                                        Parameter::Displacement => {
-                                            Some("Needs a displacement image on the surface")
-                                        }
-                                        Parameter::TangentPressure => {
-                                            Some("The pen doesn't report tangent pressure")
-                                        }
-                                        _ => None,
-                                    };
-                                    let b = egui::Button::selectable(p.parameter == q, q.label());
-                                    if ui.gated(why, b).clicked() {
-                                        lines.push(set(format!(
-                                            "parameter:{}",
-                                            q.label().replace(' ', "")
-                                        )));
-                                    }
-                                }
-                            });
-                    });
-                    flag(ui, "Use as Mask", p.use_as_mask, "useAsMask", lines);
-                    crate::option_row::field_row(ui, "Shape Preset", |ui| {
-                        egui::ComboBox::from_id_salt("paint-ink-shape")
-                            .selected_text(p.shape.label())
-                            .show_ui(ui, |ui| {
-                                for t in TipShape::ALL {
-                                    if ui.selectable_label(p.shape == t, t.label()).clicked() {
-                                        lines.push(set(format!(
-                                            "shape:{}",
-                                            t.label().replace(' ', "")
-                                        )));
-                                    }
-                                }
-                            });
-                    });
-                    num(ui, "In", p.inn, 100., 0. ..=100., " %", "in", lines);
-                    num(ui, "Out", p.out, 100., 0. ..=100., " %", "out", lines);
-                }
-                Ink::Random(rk) => {
-                    num(ui, "Hue", rk.hue, 100., 0. ..=100., " %", "hue", lines);
-                    num(
-                        ui,
-                        "Saturation",
-                        rk.saturation,
-                        100.,
-                        0. ..=100.,
-                        " %",
-                        "saturation",
-                        lines,
-                    );
-                    num(
-                        ui,
-                        "Brightness",
-                        rk.brightness,
-                        100.,
-                        0. ..=100.,
-                        " %",
-                        "brightness",
-                        lines,
-                    );
-                }
-                Ink::Projection(pj) => {
-                    flag(ui, "Show Image", pj.show_image, "showImage", lines);
-                    num(
-                        ui,
-                        "Image Distance",
-                        pj.distance,
-                        1.,
-                        0.001..=100_000.,
-                        " m",
-                        "distance",
-                        lines,
-                    );
-                    num(
-                        ui,
-                        "Image Opacity",
-                        pj.opacity,
-                        100.,
-                        0. ..=100.,
-                        " %",
-                        "opacity",
-                        lines,
-                    );
-                    flag(ui, "Stamp", pj.stamp, "stamp", lines);
-                    num(
-                        ui,
-                        "Exposure",
-                        pj.exposure,
-                        1.,
-                        -10. ..=10.,
-                        "",
-                        "exposure",
-                        lines,
-                    );
-                }
+                Ink::Image(i) => rows.image(ui, &i, self.viewport_rect.size(), lines),
+                Ink::Parametric(p) => rows.parametric(ui, &p, lines),
+                Ink::Random(rk) => rows.random(ui, &rk, lines),
+                Ink::Projection(pj) => rows.projection(ui, &pj, lines),
             }
         }
+    }
+}
+
+/// How a field row shows a stored value: times `factor`, within `range`,
+/// with `suffix` (an ink row's number field).
+struct FieldUnit {
+    factor: f64,
+    range: std::ops::RangeInclusive<f64>,
+    suffix: &'static str,
+}
+
+impl FieldUnit {
+    fn new(factor: f64, range: std::ops::RangeInclusive<f64>, suffix: &'static str) -> Self {
+        Self {
+            factor,
+            range,
+            suffix,
+        }
+    }
+}
+
+/// One ink's rows in the paint tools' panel, set as
+/// `operandi.paint.inkSet kind:<kind>` lines.
+struct InkRows<'a> {
+    kind: &'static str,
+    /// The scene's images, for the image pickers.
+    images: &'a [(u64, String)],
+}
+
+impl InkRows<'_> {
+    fn set(&self, rest: String) -> String {
+        format!("operandi.paint.inkSet kind:{} {rest}", self.kind)
+    }
+
+    fn flag(&self, ui: &mut Ui, label: &str, on: bool, name: &str, lines: &mut Vec<String>) {
+        crate::option_row::field_row(ui, label, |ui| {
+            let mut v = on;
+            if ui.checkbox(&mut v, "").changed() {
+                lines.push(self.set(format!("{name}:{v}")));
+            }
+        });
+    }
+
+    fn num(
+        &self,
+        ui: &mut Ui,
+        label: &str,
+        v: f64,
+        unit: FieldUnit,
+        name: &str,
+        lines: &mut Vec<String>,
+    ) {
+        crate::option_row::field_row(ui, label, |ui| {
+            let mut x = v * unit.factor;
+            if ui
+                .add(
+                    crate::numeric_tab::DragValue::new(&mut x)
+                        .range(unit.range)
+                        .suffix(unit.suffix),
+                )
+                .changed()
+            {
+                lines.push(self.set(format!("{name}:{}", x / unit.factor)));
+            }
+        });
+    }
+
+    fn picker(
+        &self,
+        ui: &mut Ui,
+        label: &str,
+        id: Option<u64>,
+        name: &str,
+        lines: &mut Vec<String>,
+    ) {
+        crate::option_row::field_row(ui, label, |ui| {
+            let shown = id
+                .and_then(|id| self.images.iter().find(|(i, _)| *i == id))
+                .map_or("(none)".to_owned(), |(_, n)| n.clone());
+            ComboBox::from_id_salt(("paint-ink-image", name))
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(id.is_none(), "(none)").clicked() {
+                        lines.push(self.set(format!("{name}:none")));
+                    }
+                    for (i, n) in self.images {
+                        if ui.selectable_label(id == Some(*i), n).clicked() {
+                            lines.push(self.set(format!("{name}:{i}")));
+                        }
+                    }
+                });
+        });
+    }
+
+    /// The Image ink's rows; `view` places an image not yet moved.
+    fn image(&self, ui: &mut Ui, i: &ImageInk, view: Vec2, lines: &mut Vec<String>) {
+        self.picker(ui, "Image", i.image, "image", lines);
+        self.flag(ui, "Flip Horizontal", i.flip_h, "flipH", lines);
+        self.flag(ui, "Flip Vertical", i.flip_v, "flipV", lines);
+        self.flag(ui, "Stamp", i.stamp, "stamp", lines);
+        self.flag(
+            ui,
+            "Pixel Blending",
+            i.pixel_blending,
+            "pixelBlending",
+            lines,
+        );
+        self.flag(ui, "Repeat", i.repeat, "repeat", lines);
+        self.flag(ui, "Auto Scale", i.auto_scale, "autoScale", lines);
+        self.flag(ui, "Fit View", i.fit_view, "fitView", lines);
+        self.num(
+            ui,
+            "Soft Border",
+            i.soft_border,
+            FieldUnit::new(100., 0. ..=100., " %"),
+            "softBorder",
+            lines,
+        );
+        self.num(
+            ui,
+            "Scale",
+            i.scale,
+            FieldUnit::new(100., 0.1..=100_000., " %"),
+            "scale",
+            lines,
+        );
+        let pos = i
+            .pos
+            .unwrap_or(glam::DVec2::new(f64::from(view.x), f64::from(view.y)) / 2.);
+        self.num(
+            ui,
+            "Pos X",
+            pos.x,
+            FieldUnit::new(1., -100_000. ..=100_000., " px"),
+            "posX",
+            lines,
+        );
+        self.num(
+            ui,
+            "Pos Y",
+            pos.y,
+            FieldUnit::new(1., -100_000. ..=100_000., " px"),
+            "posY",
+            lines,
+        );
+        self.num(
+            ui,
+            "Rotation",
+            i.rotation.to_degrees(),
+            FieldUnit::new(1., -36_000. ..=36_000., "°"),
+            "rotation",
+            lines,
+        );
+        self.flag(
+            ui,
+            "Use Color as Mask",
+            i.use_color_as_mask,
+            "useColorAsMask",
+            lines,
+        );
+        self.picker(ui, "UV Mask", i.uv_mask, "uvMask", lines);
+        self.num(
+            ui,
+            "Mask Blur Radius",
+            i.mask_blur,
+            FieldUnit::new(1., 0. ..=8., ""),
+            "maskBlur",
+            lines,
+        );
+        self.flag(ui, "Invert Mask", i.invert_mask, "invertMask", lines);
+    }
+
+    fn parametric(&self, ui: &mut Ui, p: &ParametricInk, lines: &mut Vec<String>) {
+        crate::option_row::field_row(ui, "Parameter", |ui| {
+            ComboBox::from_id_salt("paint-ink-parameter")
+                .selected_text(p.parameter.label())
+                .show_ui(ui, |ui| {
+                    for q in Parameter::ALL {
+                        let why = match q {
+                            Parameter::Displacement => {
+                                Some("Needs a displacement image on the surface")
+                            }
+                            Parameter::TangentPressure => {
+                                Some("The pen doesn't report tangent pressure")
+                            }
+                            _ => None,
+                        };
+                        let b = egui::Button::selectable(p.parameter == q, q.label());
+                        if ui.gated(why, b).clicked() {
+                            lines.push(
+                                self.set(format!("parameter:{}", q.label().replace(' ', ""))),
+                            );
+                        }
+                    }
+                });
+        });
+        self.flag(ui, "Use as Mask", p.use_as_mask, "useAsMask", lines);
+        crate::option_row::field_row(ui, "Shape Preset", |ui| {
+            ComboBox::from_id_salt("paint-ink-shape")
+                .selected_text(p.shape.label())
+                .show_ui(ui, |ui| {
+                    for t in TipShape::ALL {
+                        if ui.selectable_label(p.shape == t, t.label()).clicked() {
+                            lines.push(self.set(format!("shape:{}", t.label().replace(' ', ""))));
+                        }
+                    }
+                });
+        });
+        self.num(
+            ui,
+            "In",
+            p.inn,
+            FieldUnit::new(100., 0. ..=100., " %"),
+            "in",
+            lines,
+        );
+        self.num(
+            ui,
+            "Out",
+            p.out,
+            FieldUnit::new(100., 0. ..=100., " %"),
+            "out",
+            lines,
+        );
+    }
+
+    fn random(&self, ui: &mut Ui, rk: &RandomInk, lines: &mut Vec<String>) {
+        self.num(
+            ui,
+            "Hue",
+            rk.hue,
+            FieldUnit::new(100., 0. ..=100., " %"),
+            "hue",
+            lines,
+        );
+        self.num(
+            ui,
+            "Saturation",
+            rk.saturation,
+            FieldUnit::new(100., 0. ..=100., " %"),
+            "saturation",
+            lines,
+        );
+        self.num(
+            ui,
+            "Brightness",
+            rk.brightness,
+            FieldUnit::new(100., 0. ..=100., " %"),
+            "brightness",
+            lines,
+        );
+    }
+
+    fn projection(&self, ui: &mut Ui, pj: &ProjectionInk, lines: &mut Vec<String>) {
+        self.flag(ui, "Show Image", pj.show_image, "showImage", lines);
+        self.num(
+            ui,
+            "Image Distance",
+            pj.distance,
+            FieldUnit::new(1., 0.001..=100_000., " m"),
+            "distance",
+            lines,
+        );
+        self.num(
+            ui,
+            "Image Opacity",
+            pj.opacity,
+            FieldUnit::new(100., 0. ..=100., " %"),
+            "opacity",
+            lines,
+        );
+        self.flag(ui, "Stamp", pj.stamp, "stamp", lines);
+        self.num(
+            ui,
+            "Exposure",
+            pj.exposure,
+            FieldUnit::new(1., -10. ..=10., ""),
+            "exposure",
+            lines,
+        );
     }
 }

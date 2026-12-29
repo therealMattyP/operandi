@@ -547,3 +547,15 @@ fn zoom_during_pan_keeps_grabbed_point_under_cursor() {
         assert_near(drift, Vec2::ZERO, kind);
     }
 }
+
+#[test]
+fn ng270_part_rows_sit_under_their_port() {
+    use crate::nodes::node_graph_canvas::under_their_port;
+    let rows = ["mix.r", "fg.g", "bg", "fg", "fg.r"]
+        .map(String::from)
+        .to_vec();
+    assert_eq!(
+        under_their_port(rows),
+        ["bg", "fg", "fg.g", "fg.r", "mix.r"].map(String::from)
+    );
+}

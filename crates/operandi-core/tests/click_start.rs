@@ -372,3 +372,51 @@ fn tp19_the_click_is_taken_into_the_meshs_space() {
         f.center
     );
 }
+
+/// RAC-03, RAC-13: the first click puts Radial Align's centre on the
+/// average of the border points (the raised middle point doesn't count),
+/// whatever was set before it.
+#[test]
+fn radial_align_first_click_drops_a_center_set_before() {
+    let mut e = editor();
+    let mut mesh = Mesh {
+        vertices: (0..9)
+            .map(|i| DVec3::new((i % 3) as f64, (i / 3) as f64, 0.))
+            .collect(),
+        ..Default::default()
+    };
+    mesh.vertices[4].z = 3.;
+    for f in [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 7, 6], [4, 5, 8, 7]] {
+        mesh.faces.push(Face {
+            vertices: f.to_vec(),
+            uv: None,
+            material: "Default".into(),
+            smooth: false,
+            part: None,
+            material_label: None,
+        });
+    }
+    e.scene.active_mut().unwrap().mesh = mesh.into();
+    e.scene.selection.mode = Mode::Polygon;
+    e.scene.selection.faces = vec![0, 1, 2, 3].into();
+    e.dispatch(Command::Activate(Tool::RadialAlign)).unwrap();
+    assert_eq!(e.armed_tool(), Some(Tool::RadialAlign));
+    let mut p = params(&e);
+    p.hands_on.radial_center = Some(DVec3::splat(9.));
+    p.radial_align.radius = 7.;
+    e.dispatch(Command::Preview(p)).unwrap();
+    e.dispatch(Command::ToolClick {
+        point: DVec3::new(5., 5., 0.),
+        plane: 2,
+    })
+    .unwrap();
+    let center = params(&e).hands_on.radial_center.unwrap();
+    assert!(center.distance(DVec3::new(1., 1., 0.)) < 1e-12, "{center}");
+    // The border points' average distance: 4 corners and 4 sides.
+    let far = points(&e)[0].distance(center);
+    assert!((far - (1. + 2f64.sqrt()) / 2.).abs() < 1e-9, "{far}");
+    // RAC-01: picked again, it waits for a first click of its own.
+    e.dispatch(Command::Drop).unwrap();
+    e.dispatch(Command::Activate(Tool::RadialAlign)).unwrap();
+    assert_eq!(params(&e).hands_on.radial_center, None);
+}

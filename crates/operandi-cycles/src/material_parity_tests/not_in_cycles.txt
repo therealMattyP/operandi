@@ -1,0 +1,78 @@
+# Settings that change nothing in the material Cycles is sent.
+Gradient by Group Mask
+Gradient by Layer Mask
+Gradient by Particle Age
+Gradient by Particle ID
+Gradient by Particle Velocity
+Gradient by Texture Particle ID
+Material: Blurry Reflection
+Material: Clip Enable
+Material: Clip Value
+Material: Coat Anisotropy
+Material: Coat Darkening
+Material: Double Sided
+Material: Exit Color
+Material: Flatness
+Material: GL Color
+Material: GL Color Override
+Material: GL Display
+Material: Importance
+Material: Matte
+Material: Matte Color
+Material: Reflection Color
+Material: Reflection Rays
+Material: Refraction Rays
+Material: Round Same Surface Only
+Material: Rounded Edge Angle
+Material: Same Surface
+Material: Sheen Tint
+Material: Smoothing
+Material: Smoothing Angle
+Material: Specular Fresnel
+Material: Specular Tint
+Material: Subsurface Depth
+Material: Subsurface Samples
+Material: Volume Absorption
+Material: Volume Density
+Material: Volume Level
+Material: Volume Luminous
+Material: Volume Scattering
+Occlusion: Cache Filter Size
+Occlusion: Cutoff Angle
+Occlusion: Max Cavity Angle
+Occlusion: Spread Angle
+Occlusion: Use Vertex Cache
+Occlusion: Variance
+Occlusion: Variance Scale
+Picture on Anisotropy Direction
+Picture on Driver A
+Picture on Driver B
+Picture on Driver C
+Picture on Driver D
+Picture on Environment Color
+Picture on Flatness
+Picture on Group Mask
+Picture on Object Normal
+Picture on Reflection Color
+Picture on Sheen Tint
+Picture on Specular Fresnel
+Picture on Specular Tint
+Picture on Texture Offset
+Picture on Vector Displacement
+Picture: Antialiasing
+Picture: Antialiasing Strength
+Picture: Minimum Spot
+Shader: Alpha Value
+Shader: Compute Shading
+Shader: Control Light Linking
+Shader: Control Quality
+Shader: Control Visibility
+Shader: Direct Illum Multiplier
+Shader: GL Display
+Shader: Incoming Indirect Saturation
+Shader: Indirect Illum Multiplier
+Shader: Outgoing Indirect Saturation
+Shader: Receive Shadows
+Shader: Shading Rate
+Shader: Visible to Occlusion Rays
+Variation by Texture Particle

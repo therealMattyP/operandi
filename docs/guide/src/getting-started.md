@@ -93,6 +93,9 @@ open.
 Choose **File > Import…** to add a model to the current scene. Supported
 formats include OBJ, STL, glTF, FBX, USD and [Alembic](reference/abc-files.md).
 
+If Operandi says a file is **probably damaged**, nothing was imported and
+your scene is as it was. Export or download the file again.
+
 A scene saved by a newer Operandi than the one you are running may not
 open: Operandi then says the scene was saved by a newer version. Update
 Operandi to open it. Scenes from older versions always open.
@@ -139,17 +142,25 @@ its window any more. It writes the recovery copy at once, says so in a
 message, and starts again; the new window asks **Recover Scene** as above.
 Saved scenes with no unsaved changes open again by themselves.
 
+After a crash, the next launch also asks **Report Crash**. **OK** opens
+a crash report on GitHub in your browser with the details already filled
+in, so all you need to do is press **Submit new issue**. Nothing is sent
+until you do. **Cancel** asks again next time; **Don't Ask** forgets this
+crash.
+
 If Operandi stopped because the computer ran out of memory, the next
 launch says so: **Report Crash** reads "Operandi crashed last time:
-Operandi ran out of memory". **OK** opens a bug report in your browser
-and shows the report file to attach. Closing other programs, or opening
+Operandi ran out of memory". **OK** opens a crash report in your
+browser with the details already filled in: press **Submit new issue**
+and you're done (saying what you were doing helps, but it's optional).
+Closing other programs, or opening
 a smaller scene, may help; on Windows a bigger page file lets the
 computer lend Operandi more.
 
 On Windows, a crash inside a graphics driver or the renderer is caught
 the same way: the next launch says "Operandi stopped unexpectedly", with
-which program file it happened in. Attach that report; updating the
-graphics driver often helps.
+which program file it happened in. **OK** sends you to the same
+filled-in crash report; updating the graphics driver often helps.
 
 ## Move around the 3D view
 
@@ -166,6 +177,12 @@ You move around with the **Alt** key held down and a mouse drag in the
 | Look around (turn the view on the spot) | **Alt** + right drag |
 | Pan up and down only | **Alt+Shift** + right drag |
 | Zoom to a box | **Alt+Control** + right drag a rectangle |
+
+**Top**, **Bottom**, **Front**, **Back**, **Left** and **Right** views
+always face the same way: there the orbit drag slides the view instead,
+and the look around drag does nothing. To turn, switch the view to
+**Perspective** or **Orthographic** in its view menu. **Bottom** is
+**Top** seen from below: X points left and Z points down.
 
 As soon as you hold the keys over a view, and while you drag, the
 pointer shows what the drag does: a circular arrow to orbit (also for
@@ -186,9 +203,13 @@ These keys help you find your model again:
 |---|---|
 | Fit the whole scene in the view | **A** (**View > Frame All**) |
 | Fit the selection in the view | **Shift+A** (**View > Frame Selection**) |
-| Zoom in or out a step | **.** (period) or **,** (comma) |
+| Zoom in or out twice as far | **Shift+.** or **Shift+,** in **Vertices**, **Edges** or **Polygons** mode |
+| Zoom in or out a step | **.** (period) or **,** (comma), except in **Items** mode, where they step through time |
 | Top, Front or Right view | **Numpad 1**, **Numpad 2** or **Numpad 3** |
+| Bottom, Back or Left view | **Shift+Numpad 1**, **Shift+Numpad 2** or **Shift+Numpad 3** |
 | Back to the perspective view; again to look through the scene's camera, and again to come back to where you were | **Numpad .** |
+| Draw the active meshes shaded, textured, with a matcap, as wireframe, solid or by vertex map | **Numpad 4**, **5**, **6**, **7**, **8** or **9** |
+| Show or hide the work plane in this view | **Numpad \*** |
 | Show the active meshes' wireframe: none, light or dark | **Numpad /**, **Shift+Numpad /** or **Ctrl+Numpad /** |
 | Fill the window with this view, and back | **Numpad 0** or **Alt+0** |
 
@@ -196,6 +217,9 @@ With nothing to fit (an empty scene, or every mesh hidden), **A** frames
 a 2 m box at the middle of the world, so you're back at a normal view
 without losing your viewing angle. **Shift+A** with nothing selected fits
 the whole scene, like **A**.
+
+Operandi always opens, and every new scene starts, at the normal perspective
+angle, however you left the view last time.
 
 **View > Navigation Help** shows these gestures in the message line at the
 bottom of the window.
@@ -227,4 +251,6 @@ drag is its own undo step.
   frame your model.
 - How to undo and redo.
 
-Next, meet the rest of the window in [Interface](interface/window.md).
+Next, meet the rest of the window in [Interface](interface/window.md), or make
+something move, bend or shine: [Animation basics](animation/basics.md),
+[Rigging basics](rigging/basics.md), [Rendering basics](rendering/basics.md).

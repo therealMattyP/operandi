@@ -1,7 +1,7 @@
 //! The canvas's pointer and key handling as a pure state machine: one
 //! `PointerFrame` in, the view updated and `CanvasEvent`s out. `canvas.rs`
 //! fills the frame from egui; tests fill it by hand.
-use super::dots::{FAN_REACH, Fan};
+use super::dots::{FAN_REACH, Fan, PLUS_REACH, WIRE_REACH};
 use super::events::{CancelReason, CanvasEvent, MoveEnd, WireDrop};
 use super::geometry::ScreenGeometry;
 use super::marking::{self, CanvasTool, SelectOp};
@@ -9,7 +9,7 @@ use super::model::{BoxId, CanvasModel, Interaction, PortDrag, PortRef};
 use super::nav::{CanvasNav, NavKind};
 use super::style::{CanvasStyle, DragHit, FitMargin, FitStyle};
 use super::view::CanvasView;
-use eframe::egui::{Modifiers, PointerButton, Pos2, Rect, Vec2, pos2};
+use eframe::egui::{Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use std::collections::BTreeMap;
 
 /// A box-zoom rectangle smaller than this many points either way is a
@@ -37,6 +37,11 @@ pub(crate) struct PointerFrame {
     /// Modifiers held (when a drag starts, they pick its kind).
     pub mods: Modifiers,
     pub scroll_y: f32,
+    /// This frame's scroll split by where it came from: a mouse wheel's
+    /// (lines and pages, in points, up/down only) and a trackpad's
+    /// two-finger swipe (points, which way the content moves).
+    pub wheel_y: f32,
+    pub swipe: Vec2,
     /// The pinch's zoom factor; 1 when there is none.
     pub pinch: f32,
     pub hovered: bool,
@@ -63,6 +68,8 @@ impl Default for PointerFrame {
             secondary_clicked: false,
             mods: Modifiers::NONE,
             scroll_y: 0.,
+            wheel_y: 0.,
+            swipe: Vec2::ZERO,
             pinch: 1.,
             hovered: false,
             focused: false,
@@ -89,15 +96,20 @@ pub(crate) struct StepInput<'a> {
     /// The boxes whose port fan is up, with the ports each shows (NG-78):
     /// their fan dots can be hit like any other.
     pub fan: &'a BTreeMap<BoxId, Vec<PortRef>>,
+    /// The box held to a screen rectangle (`CanvasInput::pinned`): pressed
+    /// and dropped on where it is drawn.
+    pub pinned: Option<&'a (BoxId, Rect)>,
 }
 
 /// No port fan: for canvases without one, and tests.
 pub(crate) static NO_FAN: BTreeMap<BoxId, Vec<PortRef>> = BTreeMap::new();
 
 impl StepInput<'_> {
-    /// This frame's screen geometry, with the fan.
+    /// This frame's screen geometry, with the pinned box and the fan.
     pub(crate) fn geometry(&self, t: &super::view::Transform) -> ScreenGeometry<'_> {
-        ScreenGeometry::new(self.model, self.style, t).with_fan(self.fan.clone())
+        ScreenGeometry::new(self.model, self.style, t)
+            .with_pinned(self.pinned)
+            .with_fan(self.fan.clone())
     }
 }
 
@@ -136,6 +148,22 @@ enum Gesture {
     /// A press on a port the level handles itself (`PortDrag::Hold`):
     /// nothing happens until it is let go.
     Hold,
+    /// A wire's elbow being dragged (NG-184b): its page point now.
+    MoveElbow {
+        wire: String,
+        index: usize,
+        from: [f32; 2],
+        now: [f32; 2],
+    },
+    /// A drag on a resizable box's corner (NG-184c): its size at the
+    /// start, the pointer's page point then, and the size now.
+    Resize {
+        id: BoxId,
+        from: [f32; 2],
+        anchor: Pos2,
+        now: [f32; 2],
+        min: [f32; 2],
+    },
     /// `at` is the loose end on screen.
     DrawWire {
         from: PortRef,
@@ -166,6 +194,17 @@ pub(crate) enum Preview {
         from: Pos2,
         at: Pos2,
     },
+    /// A box being resized: its `[width, height]` now, in page units.
+    Resize {
+        id: BoxId,
+        size: [f32; 2],
+    },
+    /// A wire's elbow being dragged, at `at` in page units.
+    Elbow {
+        wire: String,
+        index: usize,
+        at: [f32; 2],
+    },
 }
 
 /// A canvas's gesture between frames; one per canvas, kept by the level
@@ -175,8 +214,12 @@ pub(crate) struct CanvasState {
     gesture: Gesture,
     /// The compact box whose port fan is up (NG-78).
     fan_box: Option<BoxId>,
+    /// The box whose "+" buttons a dragged wire keeps up (NG-178d).
+    wire_box: Option<BoxId>,
     /// Where the last frame drew its fan pills and ✕ marks (NG-128b).
     pub(crate) marks: super::paint_fan::FanMarks,
+    /// The boxes the last drag moved, drawn on top (NG-76b, `lift.rs`).
+    pub(super) lifted: std::collections::BTreeSet<BoxId>,
 }
 
 impl CanvasState {
@@ -187,22 +230,35 @@ impl CanvasState {
     /// Which port fans are up this frame (NG-78), given where the
     /// pointer is (`None` off the canvas) on `geo`, drawn without a fan:
     /// while a wire is drawn, every compact box's that can take it; while
-    /// idle, the compact box under the pointer's, kept while the pointer
-    /// stays within `FAN_REACH` of it; during any other gesture, none.
+    /// idle, the compact box (or expanded box with "+" buttons) under the
+    /// pointer's, kept while the pointer stays within `FAN_REACH` of it;
+    /// during any other gesture, none.
     pub(crate) fn next_fan(&mut self, geo: &ScreenGeometry, pointer: Option<Pos2>) -> Fan {
         if !geo.style().port_fan {
             return Fan::None;
         }
-        if let Gesture::DrawWire { from, .. } = &self.gesture {
-            return Fan::Accepting(from.clone());
+        if let Gesture::DrawWire { from, at, .. } = &self.gesture {
+            let (from, at) = (from.clone(), *at);
+            return self.accepting(geo, from, Some(at));
         }
+        self.wire_box = None;
+        // A compact box fans all its ports; an expanded one only its "+"
+        // buttons, which show while the pointer is over it (NG-115).
         let compact = |id: &BoxId| {
             let m = geo.model();
-            m.index_of(id)
-                .is_some_and(|i| m.boxes[i].display == super::model::Display::Compact)
+            m.index_of(id).is_some_and(|i| {
+                let b = &m.boxes[i];
+                match b.display {
+                    super::model::Display::Compact => true,
+                    super::model::Display::Expanded => b.ports.iter().any(|p| p.button),
+                    _ => false,
+                }
+            })
         };
         let under = pointer.and_then(|p| geo.box_at(p)).filter(|id| compact(id));
-        let reach = FAN_REACH * geo.transform().zoom;
+        // The buttons keep their screen size and distance at any zoom, so
+        // the reach never shrinks below what crosses over to them.
+        let reach = (FAN_REACH * geo.transform().zoom).max(PLUS_REACH);
         let kept = self.fan_box.take().filter(|id| {
             // Near the box, or on one of its pills or ✕ marks.
             let near = |p: Pos2| {
@@ -215,6 +271,54 @@ impl CanvasState {
             Some(id) => Fan::Box(id.clone()),
             None => Fan::None,
         }
+    }
+
+    /// The fans while a wire is drawn from `from`, the pointer at `at`.
+    pub(super) fn accepting(
+        &mut self,
+        geo: &ScreenGeometry,
+        from: PortRef,
+        at: Option<Pos2>,
+    ) -> Fan {
+        self.wire_box = at.and_then(|p| self.wire_near(geo, &from.node, p));
+        Fan::Accepting {
+            from,
+            near: self.wire_box.clone(),
+        }
+    }
+
+    /// The box whose "+" buttons stay up for a wire dragged to `p`
+    /// (NG-178d): the smallest one `p` is inside, else the nearest within
+    /// `WIRE_REACH`. The one chosen before stays while `p` is near it or on
+    /// its buttons, unless `p` goes inside another box that doesn't hold it.
+    fn wire_near(&mut self, geo: &ScreenGeometry, source: &BoxId, p: Pos2) -> Option<BoxId> {
+        let boxes: Vec<(&BoxId, Rect)> = geo
+            .model()
+            .boxes
+            .iter()
+            .filter(|b| !b.hidden && b.id != *source && b.ports.iter().any(|q| q.button))
+            .filter_map(|b| Some((&b.id, geo.rect(&b.id)?)))
+            .collect();
+        let inside = boxes
+            .iter()
+            .filter(|(_, r)| r.contains(p))
+            .min_by(|a, b| a.1.area().total_cmp(&b.1.area()));
+        let kept = self.wire_box.take().and_then(|id| {
+            let (_, r) = boxes.iter().find(|(b, _)| **b == id)?;
+            let on_button = self.marks.holds(&id, p);
+            let taken_over = inside.is_some_and(|(b, i)| **b != id && !i.contains_rect(*r));
+            let near = r.expand(WIRE_REACH).contains(p) && !taken_over;
+            (on_button || near).then_some(id)
+        });
+        kept.or_else(|| {
+            let nearest = || {
+                boxes
+                    .iter()
+                    .filter(|(_, r)| r.expand(WIRE_REACH).contains(p))
+                    .min_by(|a, b| a.1.distance_to_pos(p).total_cmp(&b.1.distance_to_pos(p)))
+            };
+            inside.or_else(nearest).map(|(id, _)| (*id).clone())
+        })
     }
 
     pub(crate) fn preview(&self) -> Preview {
@@ -241,7 +345,26 @@ impl CanvasState {
                 from: *from,
                 at: *at,
             },
+            Gesture::Resize { id, now, .. } => Preview::Resize {
+                id: id.clone(),
+                size: *now,
+            },
+            Gesture::MoveElbow {
+                wire, index, now, ..
+            } => Preview::Elbow {
+                wire: wire.clone(),
+                index: *index,
+                at: *now,
+            },
             _ => Preview::None,
+        }
+    }
+
+    /// The box being dragged, if one is.
+    pub(super) fn dragged_box(&self) -> Option<BoxId> {
+        match &self.gesture {
+            Gesture::MoveBox { id, .. } => Some(id.clone()),
+            _ => None,
         }
     }
 
@@ -290,7 +413,7 @@ impl CanvasState {
             // nothing (a cut still reports, so the level's tool resets).
             Gesture::Mark { .. } => vec![],
             Gesture::Cut { .. } => vec![CanvasEvent::Cut { wires: vec![] }],
-            Gesture::Hold => vec![],
+            Gesture::Hold | Gesture::Resize { .. } | Gesture::MoveElbow { .. } => vec![],
         }
     }
 
@@ -394,6 +517,19 @@ impl CanvasState {
         let t = view.transform(cx.panel, cx.style.anchor);
         let geo = cx.geometry(&t);
         let hits = geo.hits(origin);
+        // An elbow under the press moves (NG-184b).
+        if let (Some(wire), Some(index)) = (&hits.wire, hits.elbow)
+            && let Some(w) = cx.model.wires.iter().find(|w| &w.id == wire)
+        {
+            let from = w.elbows[index];
+            self.gesture = Gesture::MoveElbow {
+                wire: wire.clone(),
+                index,
+                from,
+                now: from,
+            };
+            return vec![];
+        }
         if let Some(port) = &hits.port {
             match port_drag(cx.model, port) {
                 PortDrag::None => {}
@@ -414,7 +550,7 @@ impl CanvasState {
                     return vec![];
                 }
                 PortDrag::Refuse(message) => {
-                    self.gesture = pan;
+                    self.gesture = Gesture::Hold;
                     return vec![CanvasEvent::Refused(message)];
                 }
                 PortDrag::Pan => {
@@ -427,6 +563,10 @@ impl CanvasState {
                 }
             }
         }
+        if let Some(resize) = resize_start(cx, &t, origin, hits.node.as_ref()) {
+            self.gesture = resize;
+            return vec![];
+        }
         let movable = hits
             .node
             .as_ref()
@@ -434,6 +574,13 @@ impl CanvasState {
             .map(|i| &cx.model.boxes[i])
             .filter(|b| b.movable);
         let Some(b) = movable else {
+            if let Some(why) = cx.style.locked_drag
+                && hits.node.is_some()
+                && button == PointerButton::Primary
+            {
+                self.gesture = Gesture::Hold;
+                return vec![CanvasEvent::Refused(why.to_owned())];
+            }
             self.gesture = match (cx.tool, hits.node.is_some(), button) {
                 (Some(tool), false, PointerButton::Primary) => Gesture::Mark {
                     lasso: tool == CanvasTool::Lasso,
@@ -499,6 +646,24 @@ impl CanvasState {
                 }
             }
             Gesture::Cut { at, .. } => *at = f.pos.unwrap_or(*at),
+            Gesture::MoveElbow { now, .. } => {
+                if let Some(p) = f.pos {
+                    let at = t.to_page(p);
+                    *now = [at.x, at.y];
+                }
+            }
+            Gesture::Resize {
+                from,
+                anchor,
+                now,
+                min,
+                ..
+            } => {
+                if let Some(p) = f.pos {
+                    let d = t.to_page(p) - *anchor;
+                    *now = [(from[0] + d.x).max(min[0]), (from[1] + d.y).max(min[1])];
+                }
+            }
             Gesture::Hold => {}
         }
         vec![]
@@ -538,13 +703,48 @@ impl CanvasState {
             }
             Gesture::DrawWire { from, lifted, at } => {
                 let t = view.transform(cx.panel, cx.style.anchor);
-                let target = cx.geometry(&t).drop_port_at(at);
+                let target = cx.geometry(&t).drop_port_at(at, &from);
                 let drop = wire_drop(cx, &from, lifted.as_ref(), target);
                 vec![CanvasEvent::WireDropped { from, lifted, drop }]
             }
+            Gesture::Resize { id, from, now, .. } if now != from => {
+                vec![CanvasEvent::Resized { id, size: now }]
+            }
+            Gesture::MoveElbow {
+                wire,
+                index,
+                from,
+                now,
+            } if now != from => vec![CanvasEvent::ElbowMoved {
+                wire,
+                index,
+                to: now,
+            }],
             _ => vec![],
         }
     }
+}
+
+/// A press on a resizable box's grip starts a resize (NG-184c).
+fn resize_start(
+    cx: &StepInput,
+    t: &super::view::Transform,
+    origin: Pos2,
+    hit: Option<&BoxId>,
+) -> Option<Gesture> {
+    let b = &cx.model.boxes[cx.model.index_of(hit?)?];
+    let min = b.resize_min?;
+    let [x, y, w, h] = b.rect;
+    let r = t.rect_to_screen(Rect::from_min_size(pos2(x, y), vec2(w, h)));
+    super::paint_note::grip_rect(r)
+        .contains(origin)
+        .then(|| Gesture::Resize {
+            id: b.id.clone(),
+            from: [w, h],
+            anchor: t.to_page(origin),
+            now: [w, h],
+            min,
+        })
 }
 
 /// Wheel and pinch zoom about the pointer while it is over the canvas.
@@ -552,7 +752,17 @@ fn wheel_zoom(view: &mut CanvasView, cx: &StepInput, f: &PointerFrame) {
     let Some(p) = f.pos.filter(|_| f.hovered) else {
         return;
     };
-    let factor = cx.nav.wheel_factor(f.scroll_y, f.pinch);
+    // NG-150: a trackpad swipe pans the page, as dragging it would; with
+    // Cmd or Ctrl held it zooms, as egui makes it a pinch then.
+    let scroll = if cx.style.swipe_pans {
+        if !f.mods.command && !f.mods.ctrl {
+            view.pan += f.swipe;
+        }
+        f.wheel_y
+    } else {
+        f.scroll_y
+    };
+    let factor = cx.nav.wheel_factor(scroll, f.pinch);
     if factor != 1. {
         view.zoom_about(cx.panel, cx.style.anchor, p, factor, cx.style.zoom);
     }
@@ -566,14 +776,20 @@ fn clicks(view: &CanvasView, cx: &StepInput, f: &PointerFrame) -> Vec<CanvasEven
     let edit = cx.model.interaction == Interaction::Edit;
     let mut events = vec![];
     if let Some(p) = f.pos {
-        if f.clicked {
-            events.push(CanvasEvent::Clicked(geo.hits(p)));
-        }
-        if f.double_clicked {
-            events.push(match geo.go_in_at(p) {
-                Some(id) => CanvasEvent::OpenLevel(id),
-                None => CanvasEvent::DoubleClicked(geo.hits(p)),
-            });
+        // One click on a go-in mark opens its level (NG-153); a second one
+        // in a row opens nothing more, and no double-click comes from it.
+        let go_in = geo.go_in_at(p).filter(|_| f.clicked || f.double_clicked);
+        match go_in {
+            Some(id) if !f.double_clicked => events.push(CanvasEvent::OpenLevel(id)),
+            Some(_) => {}
+            None => {
+                if f.clicked {
+                    events.push(CanvasEvent::Clicked(geo.hits(p)));
+                }
+                if f.double_clicked {
+                    events.push(CanvasEvent::DoubleClicked(geo.hits(p)));
+                }
+            }
         }
         if f.secondary_clicked && edit {
             events.push(CanvasEvent::ContextMenu {
@@ -688,7 +904,7 @@ fn move_ended(
 /// rest of the selection when `id` is selected. None without the style's
 /// `group_moves`.
 fn movers(cx: &StepInput, id: &BoxId, mods: Modifiers) -> Vec<(BoxId, [f32; 2])> {
-    if !cx.style.group_moves {
+    if !cx.style.group_moves || cx.model.moves_alone.contains(id) {
         return vec![];
     }
     let ids: Vec<BoxId> = if mods.shift {
@@ -707,6 +923,21 @@ fn movers(cx: &StepInput, id: &BoxId, mods: Modifiers) -> Vec<(BoxId, [f32; 2])>
     } else {
         vec![]
     };
+    // A box that carries others brings them too (a group's frame, NG-127).
+    let mut ids = ids;
+    let mut i = 0;
+    let mut todo: Vec<BoxId> = std::iter::once(id.clone()).chain(ids.clone()).collect();
+    while i < todo.len() {
+        for c in cx.model.carries.get(&todo[i]).into_iter().flatten() {
+            if !todo.contains(c) {
+                todo.push(c.clone());
+                ids.push(c.clone());
+            }
+        }
+        i += 1;
+    }
+    ids.sort();
+    ids.dedup();
     ids.iter()
         .filter(|o| *o != id)
         .filter_map(|o| cx.model.index_of(o).map(|i| &cx.model.boxes[i]))

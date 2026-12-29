@@ -1,0 +1,126 @@
+//! A Smoke Domain's Flame Life (PHYS-Q62): seconds the flame lasts once
+//! fuel burns. The setting is one undo step, a channel and a command attr,
+//! refused out of range, it reaches the solver, and it saves as its own
+//! native version (`scene-features/flame_life.feature`).
+#![cfg(feature = "physics")]
+use glam::{DVec3, dvec3};
+use operandi_core::physics_smoke::MAX_FLAME_LIFE;
+use operandi_core::*;
+use serde_json::Value;
+
+fn ok(e: &mut Editor, text: &str) {
+    if let Err(err) = command_line::run_line(e, text).expect("headless") {
+        panic!("{text}: {err}");
+    }
+}
+
+fn err(e: &mut Editor, text: &str) -> String {
+    command_line::run_line(e, text)
+        .expect("headless")
+        .expect_err("should be refused")
+}
+
+/// A fire source box at y = 0.4 in a 1.26 m domain with 0.09 m voxels (not
+/// the 0.06 to 0.08 of the other fire tests: the same setup in a test
+/// running beside them would share their folder of shown frames); returns
+/// the domain.
+fn fire(e: &mut Editor) -> u64 {
+    e.dispatch(Command::NewMesh).unwrap();
+    let item = e.scene.active_mut().unwrap();
+    item.mesh = cube_geometry(DVec3::ZERO, DVec3::splat(0.2))
+        .unwrap()
+        .into();
+    item.transform.translation = dvec3(0., 0.4, 0.);
+    let source = item.id;
+    ok(
+        e,
+        &format!("operandi.physics.smoke.source item:{source} type:fire"),
+    );
+    let d = e.scene.smoke_domains().next().unwrap().id;
+    for set in ["voxelSize value:0.09", "size value:[1.26,1.26,1.26]"] {
+        ok(
+            e,
+            &format!("operandi.physics.smoke.set item:{d} attr:{set}"),
+        );
+    }
+    d
+}
+
+fn life(e: &Editor, d: u64) -> f64 {
+    e.scene.item(d).unwrap().smoke_domain().unwrap().flame_life
+}
+
+#[test]
+fn flame_life_is_one_undo_step_a_channel_and_refused_out_of_range() {
+    let mut e = Editor::default();
+    let d = fire(&mut e);
+    assert_eq!(life(&e, d), 0.0, "a new fire's flame is where it burns");
+    ok(
+        &mut e,
+        &format!("operandi.physics.smoke.set item:{d} attr:flameLife value:0.05"),
+    );
+    assert_eq!(life(&e, d), 0.05);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(life(&e, d), 0.0);
+    let too_long = MAX_FLAME_LIFE * 2.0;
+    for bad in ["-1".to_string(), too_long.to_string(), "nan".to_string()] {
+        err(
+            &mut e,
+            &format!("operandi.physics.smoke.set item:{d} attr:flameLife value:{bad}"),
+        );
+    }
+    assert_eq!(life(&e, d), 0.0);
+    ok(
+        &mut e,
+        &format!("item.channel item:{d} name:smokeFlameLife value:0.2"),
+    );
+    assert_eq!(life(&e, d), 0.2);
+}
+
+/// The bytes of frame `to`'s VDB file, simulated with `flame_life`.
+fn frame_bytes(flame_life: &str, to: i64) -> Vec<u8> {
+    let mut e = Editor::default();
+    let d = fire(&mut e);
+    if flame_life != "0" {
+        let set = format!("operandi.physics.smoke.set item:{d} attr:flameLife value:{flame_life}");
+        ok(&mut e, &set);
+    }
+    ok(&mut e, &format!("operandi.physics.simulate frame:{to}"));
+    let t = e.scene.time.rate.tick_of(to);
+    e.set_current_time(t, false).unwrap();
+    let file = e.scene.smoke_files.get(d).expect("simulated").clone();
+    std::fs::read(file).unwrap()
+}
+
+/// The setting reaches the solver. (How a lasting flame moves and fades
+/// is tested in the physics crate, `flame_life_tests.rs`.)
+#[test]
+fn a_flame_life_reaches_the_solver() {
+    assert_ne!(frame_bytes("0", 6), frame_bytes("0.1", 6));
+}
+
+#[test]
+fn flame_life_saves_as_its_version_and_older_files_refuse_it() {
+    let version = scene_features::version_of("flame_life").expect("a feature");
+    let mut e = Editor::default();
+    let d = fire(&mut e);
+    let plain: Value = serde_json::from_slice(&persistence::encode(&e.scene).unwrap()).unwrap();
+    assert!(plain["version"].as_u64().unwrap() < u64::from(version));
+    assert!(!plain.to_string().contains("flameLife"), "0 isn't written");
+    ok(
+        &mut e,
+        &format!("operandi.physics.smoke.set item:{d} attr:flameLife value:0.04"),
+    );
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], version);
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(
+        back.item(d).unwrap().smoke_domain(),
+        e.scene.item(d).unwrap().smoke_domain()
+    );
+    doc["version"] = (version - 1).into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    let refused = persistence::decode(&older).unwrap_err();
+    assert!(refused.contains(&version.to_string()), "{refused}");
+}

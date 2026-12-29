@@ -10,10 +10,19 @@
 
 /// The top level's domain: the rig workspaces (NG-360).
 pub(crate) const RIG: &str = "rig";
+/// A group on the rig, gone into (NG-216).
+pub(crate) const GROUP: &str = "group";
 /// A Material Group's board (NG-360).
 pub(crate) const MATERIAL: &str = "material";
 /// An imported node graph, read only (NG-360).
 pub(crate) const MTLX: &str = "mtlx";
+/// A group gone into on a Node Material graph (NG-311a):
+/// `mtlxgroup:<graph id>-<step>…`.
+pub(crate) const MTLXGROUP: &str = "mtlxgroup";
+/// A mesh item's Mesh Stack (NG-360, plan 4.1).
+pub(crate) const STACK: &str = "stack";
+/// A tool preset's graph (plan 5.2, NG-295): `preset:<id>`.
+pub(crate) const PRESET: &str = "preset";
 /// The breadcrumb's first part on every level (NG-81).
 pub(crate) const SCENE: &str = "Scene";
 /// The default page's name on every level (Jason, 2026-12-13, spec Q31).
@@ -58,6 +67,11 @@ impl LevelAddress {
     /// `domain:id`.
     pub(crate) fn of(domain: &str, id: u64) -> Self {
         Self(format!("{domain}:{id}"))
+    }
+
+    /// `domain:name`, for a level named by text (a tool preset's id).
+    pub(crate) fn named(domain: &str, name: &str) -> Self {
+        Self(format!("{domain}:{name}"))
     }
 
     pub(crate) fn domain(&self) -> &str {

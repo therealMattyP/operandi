@@ -7,13 +7,25 @@
 #include <Alembic/AbcGeom/All.h>
 
 #include <cmath>
+#include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace {
+
+int crash_code = 1;
+
+extern "C" void leave_on_crash(int) { std::_Exit(crash_code); }
 
 using namespace Alembic::AbcGeom;
 
@@ -322,4 +334,15 @@ extern "C" int oa_write(const char *path, const OaNode *nodes, size_t node_count
         set_error(error, error_len, "unknown Alembic error");
     }
     return 1;
+}
+
+extern "C" void oa_exit_on_crash(int code) {
+    crash_code = code;
+#ifdef _WIN32
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+    for (int signal : {SIGSEGV, SIGABRT, SIGFPE, SIGILL}) std::signal(signal, leave_on_crash);
+#ifdef SIGBUS
+    std::signal(SIGBUS, leave_on_crash);
+#endif
 }

@@ -250,7 +250,13 @@ impl TypedOp for BevelOp {
             }
             Err(e) => return Err(e),
         };
-        Ok(front_and_sides(ctx, r.mesh, &r.selected))
+        // Thicken's back copies count as fronts here, also with Group
+        // Polygons off, where the tool leaves them unselected.
+        let mut front = r.selected;
+        if !o.group {
+            front.extend(&r.back);
+        }
+        Ok(front_and_sides(ctx, r.mesh, &front))
     }
 }
 
@@ -270,6 +276,7 @@ fn bevel_by_region(
     let regions = edge_connected_regions(input, faces);
     let mut mesh = input.clone();
     let mut fronts = Vec::new();
+    let mut back = Vec::new();
     for region in regions {
         // Bevel keeps the input's points first, so the weights still line
         // up with them; points an earlier region added get full weight.
@@ -299,11 +306,13 @@ fn bevel_by_region(
             return None;
         }
         fronts.extend(r.selected);
+        back.extend(r.back);
         mesh = r.mesh;
     }
     Some(crate::BevelResult {
         mesh,
         selected: fronts,
+        back,
     })
 }
 

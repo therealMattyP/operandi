@@ -211,9 +211,11 @@ impl ShaderTree {
             synced.extras.instance = Some(link);
             updates.insert(id, synced);
         }
-        for node in &mut self.nodes {
-            if let Some(u) = updates.remove(&node.id) {
-                *node = u;
+        for (id, synced) in updates {
+            let at = self.index(id).expect("listed");
+            if self.nodes[at] != synced {
+                // Not `replace`: a source's new type is its instances' too.
+                self.nodes.replace_in_place(at, synced);
             }
         }
         Ok(())

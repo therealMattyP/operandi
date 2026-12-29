@@ -25,8 +25,8 @@ the tool's next stage is built against it and the section is updated.
 - **Spelling**: a command name chosen by Operandi (marked **P** in the M2/M3
   acceptance packets), not yet confirmed.
 
-Question IDs (SQ-…, BV-Q…, EX-Q…) point into `docs/SPECIFICATION_QUESTIONS.md`
-and the archived reports it links to; they already describe the exact setup.
+Question IDs (SQ-…, BV-Q…, EX-Q…) point into `docs/SPECIFICATION_QUESTIONS.md`,
+`docs/questions/` and the archived reports they link to; they already describe the exact setup.
 
 ## Suggested order
 
@@ -64,7 +64,7 @@ and the archived reports it links to; they already describe the exact setup.
 
 | Gap | Kind | Questions |
 |---|---|---|
-| Select Through and Previous/Next Loop are not available (the measured Previous/Next cases don't give a consistent rule yet). | Missing | SQ-009, SEL-LP-02..04 |
+| Previous/Next Loop are not available (the measured Previous/Next cases don't give a consistent rule yet). | Missing | SQ-009, SEL-LP-02..04 |
 | Fill refuses areas that reach an open border or don't split the mesh. | Basic limit | SEL-Q-M2 |
 | Selecting a row by clicking a second polygon (vs Fill on Shift+Cmd click). | Missing | SEL-Q-M4 |
 | Select Between now follows the measured behaviour (2026-11-02): one route on a tie, points supported, last pair of 3+ picks. Rectangle order and the tie rule's basis are inferred. | Provisional | SEL-Q-B1, SEL-Q-B2 |
@@ -94,7 +94,7 @@ and the archived reports it links to; they already describe the exact setup.
 | Bevel | Grouped non-coplanar faces match the measured geometry (2026-11-02); Auto Weld collapse and empty selection follow the reference. Still: polygon-weight providers, adaptive profiles, sparse maps; collapsing insets without Auto Weld and zero-size walls refused (Jason's choice); index order differs. | Missing / Basic limit | BV-Q01, BV-Q02, BV-Q04, M17-Q04, PB-Q03..Q06 |
 | Extrude | Measured 2026-11-02: Auto/Thick/Shift, non-planar, bowtie, two orientations, segments, zero shift and rotated items match the reference's geometry. Missing: merging points for an in-plane shift (PE-O-02), non-manifold input, empty selection in the app (PE-O-03); corner-only Weight/RGBA; Tool States. | Basic limit | EX-Q02–06, PE-Q01–03 |
 | Inset / Shift | Built 2026-11-06 as live Polygon tools (modeling popup, Geometry > Polygon menu and command line; no toolbox buttons). Inset follows its spec; Shift is Operandi's reading. Missing: falloff, symmetry, Tool States; Inset's open Q-IN-02..05. | Provisional | Q-IN-02..05, TA1-Q08, TA1-Q09 |
-| Chamfer Edit | Only quad strips with Source Segments 1; no Width or Absolute Size modes, profiles, side swapping or rounded sources; strips must have two clear outer polygons. | Basic limit / Missing | plan "later" |
+| Chamfer Edit | Only quad strips; no profiles (nor Reverse Direction/Depth, which need one); rings round leaning walls and tapered strips follow Operandi's own reading (Q-CE-08); strips must have two clear outer polygons. | Basic limit / Missing | plan "later" |
 | Smooth Shift | Pose-shape maps and one named-set case refused; angle weighting, corner options, curved patches. | Basic limit / Missing | Q-SS-01–12 |
 | Thicken | Complex junctions, weighting/scale combinations, self-intersection cases. | Missing | Q-SS-01–12 |
 | Spike | Hauling, modifiers and repeat; broader targets and transformed items; sparse non-UV maps. | Missing | SA-Q01–05 |
@@ -122,16 +122,16 @@ and the archived reports it links to; they already describe the exact setup.
 
 | Tool | Gap | Kind | Questions / plan "later" |
 |---|---|---|---|
-| Edge Bevel / Edge Chamfer | Built 2026-11-03: Inset/Width, Round/Square/Sharp, Round Level/Segments, Depth, Use Material, Parallel, Stop At Edge, Auto Weld, Edge End; junctions, border ends, corner patches. Missing: Mitering, Coplanar, Flatness, Sharp, Sharp Corner, Boundary Extend, Boundary Coplanar, Reverse X/Y (greyed out, unmeasured). Provisional: patch inner points, Chamfer Width at 60°, the unmeasured options' readings. B runs Edge Bevel in Edge mode (KEY-01). | Missing / Provisional | EBC-Q02, Q03, Q08, Q10 |
+| Edge Bevel / Edge Chamfer | Built 2026-11-03: Inset/Width, Round/Square/Sharp, Round Level/Segments, Depth, Use Material, Parallel, Stop At Edge, Auto Weld, Edge End, Mitering, Edge Chamfer's Boundary Extend; junctions, border ends, corner patches. Missing: Coplanar, Flatness, Sharp, Sharp Corner, Edge Bevel's Boundary Extend, Boundary Coplanar, Reverse X/Y (greyed out, unmeasured). Provisional: patch inner points, Chamfer Width at 60°, the unmeasured options' readings. B runs Edge Bevel in Edge mode (KEY-01). | Missing / Provisional | EBC-Q02, Q03, Q08, Q10 |
 | Edge Extrude | Only separate interior edges; general configurations and mapping. | Basic limit | plan "later" |
 | Extend | Open boundary edges only; complex handles, local offsets, propagation, UV modes. | Basic limit / Missing | plan "later" |
 | Edge Bridge | Curved and unequal-count bridges, automatic connections, guide curves. | Missing | M2 packet |
 | Slide | Built 2026-11-06: Stop Negative Slide, Preserve Curvature/Tension, Slip UVs. Missing: Duplicate (greyed), Mode Linear/Radial as one tool, Direction, Use Handle Vector, Snapping, Relax, Projection; complex junctions, propagated regions. Loop Slide / Merge Vertices fixed on for edges. | Provisional / Missing | TA1-Q04..Q07 |
-| Edge Relax | Simple strips only; propagation, custom falloff, added points, convergence. | Basic limit / Missing | M2 packet |
+| Edge Relax | Bevel rows: Offset only. Added points. | Basic limit / Missing | M2 packet |
 | Add Loop / Add Point | Built 2026-11-06: Split at the Middle, Both Sides, Absolute Distance / Offset from End / Distance 1–2, Preserve Curvature/Tension, Show Position/Distance. Missing: Keep Quads, Split, Cap Sections, Gap (greyed); branches, n-gon centre cuts. | Provisional / Missing | TA1-Q01..Q03 |
 | Edge Weight (was Edge Crease) | Built 2026-11-05 with evaluated subdivision (edge-weights-2026-11-05); new edges start at 0 %, split edges keep the weight. | Built | EW-09 |
-| Grow Quads | Background constraints, advanced smoothing. | Missing | plan "later" |
-| Fill Quads | Partial borders, corner detection, grid mode. | Missing | M2 packet |
+| Grow Quads | Background Constraint, Max. Smoothing Angle (shown greyed; not measured). | Missing | GQ-Q2 |
+| Fill Quads | Grid Pattern on L-shaped and odd-edged holes; Grid Pattern off cuts a 4x2 hole differently. | Missing | FQ-Q2, FQ-Q3 |
 | Split | Gap and cap variants. | Missing | M2 packet |
 | Split Normals | Intermediate hardness levels; normal-map creation and editing. | Missing | M2 packet |
 | Spin / Join / Join Averaged / Collapse / Remove | Quad/ngon spin; unequal or ambiguous pairs; region collapse; boundary and nonplanar removal. | Basic limit | plan "later" |
@@ -154,7 +154,7 @@ and the archived reports it links to; they already describe the exact setup.
 | Sync Index Order | Two-step capture (source, then target): Operandi's reading. | Provisional | M3 packet |
 | Show Vertices | Draws points in Edge/Polygon modes too: Operandi's reading. | Provisional | M3 packet |
 | Merge (command) | "Keep 1-Vertex Polygons" greyed out; other range modes. | Missing | M3 packet |
-| Make Polygon | Other polygon types, curves, mixed-neighbor Auto. | Missing | plan "later" |
+| Make Polygon | Closed Bezier, Spline Patch from loose points, Text, mixed-neighbor Auto. | Missing | plan "later" |
 | Align / Reorder Index / Collapse / Remove / Remove Edge / Join | Planar constraints, complex groups and valence, boundary/nonplanar cases. | Basic limit | plan "later" |
 | Vertex-only dialogs | Whether Vertex-tab dialogs should open outside Vertex mode. | Provisional | M3 packet F3–F5 |
 

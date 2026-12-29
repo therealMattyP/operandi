@@ -4,7 +4,7 @@
 //! except one edited back to the origin with no turn, which is automatic
 //! again (WP-14). The app turns each into one `Command::Workplane`, so
 //! each is an undo step.
-use crate::workplane_frame::{TINY, frame_from, major_frame};
+use crate::workplane_frame::{TINY, frame_from};
 use crate::{RotationOrder, Workplane};
 use glam::{DMat3, DQuat, DVec3};
 
@@ -18,7 +18,7 @@ pub fn effective(plane: &Workplane, view_plane: u8) -> Workplane {
     if plane.fixed {
         return plane.clone();
     }
-    Workplane::fixed_with_frame(plane.center, major_frame(view_plane.min(2)))
+    Workplane::unturned(plane.center, view_plane)
 }
 
 /// WP-30: turned by `degrees` about its own axis `axis` (0 X, 1 Y, 2 Z),
@@ -33,9 +33,11 @@ pub fn rotated(plane: &Workplane, axis: usize, degrees: f64) -> Workplane {
 
 /// WP-31: moved `distance` along its own axis `axis`.
 pub fn offset(plane: &Workplane, axis: usize, distance: f64) -> Workplane {
-    let frame = plane.frame();
-    let along = frame.col(axis.min(2));
-    Workplane::fixed_with_frame(plane.center + along * distance, frame)
+    Workplane {
+        fixed: true,
+        center: plane.center + plane.frame().col(axis.min(2)) * distance,
+        ..plane.clone()
+    }
 }
 
 /// WP-33: one step along its normal (Out positive, In negative).
@@ -43,9 +45,18 @@ pub fn walked(plane: &Workplane, step: f64) -> Workplane {
     offset(plane, 1, step)
 }
 
-/// WP-31 (Alt+O): the centre moved to `point`, the axes kept.
-pub fn moved_to(plane: &Workplane, point: DVec3) -> Workplane {
-    Workplane::fixed_with_frame(point, plane.frame())
+/// WP-88 (Alt+O): an unturned plane, whatever the plane was before. It
+/// faces the scene axis closest to `forward` (the view's direction), at
+/// `point`'s place along that axis; the centre's other two values are 0.
+pub fn unturned_at(point: DVec3, forward: DVec3) -> Workplane {
+    let plane = crate::workplane_fit::nearest_major_plane(forward);
+    let axis = crate::mesh::orient(DVec3::Y, plane).abs();
+    Workplane {
+        fixed: true,
+        plane,
+        center: point * axis,
+        rotation: None,
+    }
 }
 
 /// WP-29: through `point` on a surface whose normal there is `normal`;

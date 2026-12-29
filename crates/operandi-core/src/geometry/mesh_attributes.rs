@@ -78,6 +78,18 @@ pub struct MeshAttributes {
     /// specifies zero new Spike deltas, not a universal attribute-average rule.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub relative_morphs: BTreeMap<String, BTreeMap<u32, DVec3>>,
+    /// The maps in `relative_morphs` that are absolute morphs: they store
+    /// a position per point instead of an offset (MRF-01; morph_maps.rs).
+    /// Kept beside the offsets so every tool that carries morph values
+    /// carries both kinds. Native version 178.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub absolute_morphs: BTreeSet<String>,
+    /// The colour maps made as RGBA (CLR-01): their alpha is a value of its
+    /// own. Any other colour map is RGB and stores alpha 1. Kept as names
+    /// so an empty map keeps its kind (`color_maps::kind_of`). A name with
+    /// no map means nothing. Native version 181.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub rgba_colors: BTreeSet<String>,
     /// Optional per-face smoothing group labels. Empty is the legacy bool-only
     /// representation; this records identity without claiming evaluated shading.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -86,6 +98,11 @@ pub struct MeshAttributes {
     /// Empty denotes legacy all-Face. Otherwise one representation per face.
     pub representations: Vec<PolygonRepresentation>,
     pub creases: Vec<MeshCrease>,
+    /// Per-point SubD weights (VW-01): point index -> weight as a fraction
+    /// (1.0 = 100 %), kept as typed; 0 is never stored (absent = 0).
+    /// Native version 177.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vertex_weights: BTreeMap<u32, f64>,
     /// Per-map face/corner assignment identities. None means ownership is unknown
     /// for legacy assigned coordinates, or unassigned when the UV slot is absent.
     /// Coordinates remain in Mesh::uv_maps. Never merge records by equal values.
@@ -112,6 +129,12 @@ pub struct MeshAttributes {
     /// Native version 47.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_uv_map: Option<String>,
+    /// The kept order of vertex maps, per kind (`MapKind::word`: "uv",
+    /// "weight" ...): the order a file listed them in, or a person moved
+    /// them to (vertex_map_order.rs, VMO-01..08). Maps it doesn't name come
+    /// after, by name. Native version 144.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub map_order: BTreeMap<String, Vec<String>>,
 }
 impl MeshAttributes {
     pub fn has_typed_data(&self) -> bool {
@@ -289,11 +312,15 @@ impl MeshAttributes {
         {
             return Err("Invalid smoothing label face count".into());
         }
-        if self.relative_morphs.len() > 64
+        // MRF-04: no count limit on morph maps (no arbitrary limits).
+        if self
+            .relative_morphs
+            .keys()
+            .any(|name| name.len() > 1_048_576)
             || self
-                .relative_morphs
-                .keys()
-                .any(|name| name.len() > 1_048_576)
+                .absolute_morphs
+                .iter()
+                .any(|name| !self.relative_morphs.contains_key(name))
             || self
                 .smoothing_labels
                 .iter()
@@ -397,6 +424,14 @@ impl MeshAttributes {
 
     /// Point weights and colours, and the degenerate polygon list.
     fn validate_point_maps(&self, mesh: &(impl MeshRead + ?Sized)) -> Result<()> {
+        // VW-01: a weight on a point that exists, finite and never 0.
+        if self
+            .vertex_weights
+            .iter()
+            .any(|(&v, w)| v as usize >= mesh.point_count() || !w.is_finite() || *w == 0.)
+        {
+            return Err("Invalid vertex SubD weight".into());
+        }
         for map in self.point_weights.values() {
             for (&v, w) in map {
                 if v as usize >= mesh.point_count() || !w.is_finite() {

@@ -6,9 +6,10 @@
 //! one cut, applied in order to the mesh produced by the previous cuts:
 //!
 //! * A pair that is already joined by an edge is skipped. If the points
-//!   share no polygon, a straight cut can follow connected planar polygons,
-//!   adding a shared point where it crosses an edge. Without a continuous
-//!   cut between the points, the pair is skipped.
+//!   share no polygon, a cut can follow connected polygons, adding a shared
+//!   point where it crosses an edge. On curved surfaces, the cut is projected
+//!   onto the mesh using the endpoint normals. Without a continuous cut
+//!   between the points, the pair is skipped.
 //! * A pair on the same polygon must be nonadjacent corners of exactly one
 //!   surface polygon, which is divided into two polygons that keep its winding.
 //! * A cut is refused when its pieces would lose area or reverse orientation,
@@ -102,7 +103,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh before Split")?;
         let item_id = item.id;
         let source_mesh: Mesh = (*item.mesh).clone();

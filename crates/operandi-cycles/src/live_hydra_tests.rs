@@ -87,7 +87,7 @@ fn view_from(x: f64) -> LiveView {
 
 fn snapshot_of(e: &Editor) -> operandi_core::render_snapshot::Snapshot {
     let view = View::perspective(DVec3::new(0., 0., 4.), DVec3::X, DVec3::Y, -DVec3::Z, 0.4);
-    snapshot::live(&e.scene, view, 64, 48).unwrap()
+    snapshot::live(&e.scene, view, 64, 48).unwrap().0
 }
 
 /// The first picture that has drawn `view_seq` and `scene_seq`.

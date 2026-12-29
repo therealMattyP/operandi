@@ -4,9 +4,18 @@
 use crate::{Operandi, gpu_scene, view_display::Group};
 use glam::DMat4;
 use operandi_core::fxhash::{FxHashMap, FxHashSet};
+use operandi_core::scene_items::hidden_selected::ShownItems;
 use operandi_core::{PolygonRepresentation, Scene};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A number no other call returned: what the views work out from the items
+/// carries one, so a later frame can tell it is still the same.
+pub(super) fn next_generation() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 #[derive(PartialEq)]
 struct ViewKey {
@@ -20,27 +29,60 @@ struct ViewKey {
     selected: Option<u64>,
     also: operandi_core::SharedList<u64>,
     remembered: Option<u64>,
+    /// Hidden meshes drawn while selected: they follow the mode too.
+    held: BTreeSet<u64>,
 }
 
 #[derive(Default)]
 pub(crate) struct OrbitItems {
     key: Option<ViewKey>,
+    /// New whenever the lists below or an item's placement may have
+    /// changed; the view's sets built from them follow it
+    /// (view_item_sets.rs `ViewSets`).
+    pub(super) generation: u64,
     poses: Option<operandi_core::physics_items::PhysicsPoses>,
-    pivots: BTreeMap<u64, operandi_core::rig::Pivot>,
+    /// The document's items the lists were made for.
+    document: Option<operandi_core::stamped_items::StampedItems>,
     #[cfg(test)]
     placements_built: std::cell::Cell<u64>,
     matrices: RefCell<FxHashMap<u64, Option<DMat4>>>,
     look_groups: FxHashMap<u64, bool>,
     looks: [Option<Group>; 2],
     pub active: FxHashSet<u64>,
-    pub hidden: BTreeSet<u64>,
+    pub shown: ShownItems,
     pub lines: Vec<(usize, Vec<usize>)>,
     pub smooth: Vec<usize>,
-    pub resident: BTreeSet<u64>,
+    pub resident: FxHashSet<u64>,
+    /// Resident meshes big enough for a space of their own
+    /// (gpu_scene.rs `OWN_SPACE_POLYGONS`).
+    pub big: Vec<usize>,
+    /// Shown items with a look that the graphics card doesn't hold: the
+    /// projected path's. With thousands of copies on the card, asking each
+    /// of them every frame was a sixth of an orbit frame.
+    pub projected: Vec<usize>,
+    pub muscles: Vec<usize>,
+    /// The views' sets, made from these lists (taken while a view draws).
+    pub(super) sets: super::view_item_sets::ViewSets,
     pub park_candidates: Vec<usize>,
 }
 
 impl OrbitItems {
+    /// Swaps the kept copy of the document's items for the document's own
+    /// list when the two hold the same items (equal stamps). After the idle
+    /// packer packs a mesh and the scene sheds its open form
+    /// (`Editor::shed_open_copies`), this copy was the last holder of every
+    /// such open form until the next change to the view's key: the first
+    /// command after packing then freed them all in one frame (scene b:
+    /// a 0.25 s frame on entering Polygon mode), and the memory stayed
+    /// held until then (huge-scene E3e).
+    pub(crate) fn shed_open_copies(&mut self, document: &Scene) {
+        if let Some(kept) = &mut self.document
+            && kept.stamp() == document.items.stamp()
+        {
+            *kept = document.items.clone();
+        }
+    }
+
     pub(super) fn prepare(
         &mut self,
         app: &Operandi,
@@ -63,27 +105,34 @@ impl OrbitItems {
             selected: document.selection.item,
             also: document.selection.also.clone(),
             remembered: document.last_mesh.0,
+            held: document.held_in_view(),
         };
-        // Physics and rig pivots can move an entire branch without mutating
+        // Physics can move an entire branch without mutating
         // the item list, even twice at the same animation time.
         if self
             .poses
             .iter()
             .flat_map(|poses| poses.iter())
             .ne(scene.physics_poses.iter())
-            || self.pivots != scene.animation.rig.pivots
         {
             self.matrices.get_mut().clear();
+            self.generation = next_generation();
             self.poses = Some(scene.physics_poses.clone());
-            self.pivots.clone_from(&scene.animation.rig.pivots);
         }
         if self.key.as_ref() == Some(&key) {
             return;
         }
+        let only_moved = self.only_moved(&key, document);
+        self.document = Some(document.items.clone());
         self.key = Some(key);
+        if only_moved {
+            return;
+        }
+        crate::view::copy_walks::note(scene.items.len());
+        self.generation = next_generation();
         self.matrices.get_mut().clear();
         self.active = document.active_item_set();
-        self.hidden = scene.display_hidden();
+        self.shown = scene.shown_in_view();
         self.look_groups = document
             .items
             .iter()
@@ -94,10 +143,12 @@ impl OrbitItems {
         self.park_candidates.clear();
         self.lines.clear();
         self.smooth.clear();
+        self.big.clear();
+        self.projected.clear();
+        self.muscles.clear();
         for (index, item) in scene.items.iter().enumerate() {
             let held = resident
-                && item.visible
-                && !self.hidden.contains(&item.id)
+                && self.shown.has(item)
                 && !app.show_meshes_hides(item)
                 && live != Some(item.id);
             if held {
@@ -105,17 +156,23 @@ impl OrbitItems {
                 if operandi_core::subdivision::slot_has_smooth(&item.mesh) {
                     self.smooth.push(index);
                 }
+                if gpu_scene::shares_own_space(item) {
+                    self.big.push(index);
+                }
             }
             if resident && (!held || gpu_scene::hidden_whole(item)) {
                 self.park_candidates.push(index);
             }
+            if operandi_core::muscle::is_muscle(item) {
+                self.muscles.push(index);
+            }
             // The projected path uses the document's look. Generated copies
             // have none, including copies that draw through an instance batch.
-            if !item.visible
-                || self.hidden.contains(&item.id)
-                || !self.look_groups.contains_key(&item.id)
-            {
+            if !self.shown.has(item) || !self.look_groups.contains_key(&item.id) {
                 continue;
+            }
+            if !held && !app.show_meshes_hides(item) {
+                self.projected.push(index);
             }
             let mesh = item.mesh.read();
             let lines: Vec<_> = mesh
@@ -139,13 +196,38 @@ impl OrbitItems {
         self.looks[usize::from(*self.look_groups.get(&id)?)]
     }
 
+    /// A drag of an Instancer gives the view the same items again and what
+    /// to carry them by (`Scene::carried`, which `matrix` adds). The document
+    /// then differs by transforms alone, and no list here reads those.
+    fn only_moved(&self, key: &ViewKey, document: &Scene) -> bool {
+        let (Some(old), Some(items)) = (&self.key, &self.document) else {
+            return false;
+        };
+        let same = ViewKey {
+            document: key.document,
+            revision: key.revision,
+            also: old.also.clone(),
+            held: old.held.clone(),
+            ..*old
+        };
+        old.document != key.document && same == *key && document.items.moved_since(items).is_some()
+    }
+
+    /// Where shown item `id` is now.
     pub(super) fn matrix(&self, scene: &Scene, id: u64) -> Option<DMat4> {
+        let kept = self.kept_matrix(scene, id)?;
+        Some(scene.carried.of(id).map_or(kept, |step| step * kept))
+    }
+
+    /// Where the kept items put `id`, before a drag carries it along: what
+    /// lists built once for many copies are made from.
+    pub(super) fn kept_matrix(&self, scene: &Scene, id: u64) -> Option<DMat4> {
         // Lazy so batching 30,000 copies or hiding an item doesn't walk its
         // hierarchy. Invalid hierarchies are remembered too.
         *self.matrices.borrow_mut().entry(id).or_insert_with(|| {
             #[cfg(test)]
             self.placements_built.set(self.placements_built.get() + 1);
-            scene.world_matrix(id).ok()
+            scene.kept_world_matrix(id).ok()
         })
     }
 }
@@ -234,9 +316,14 @@ mod tests {
         assert!(saved.matrices.borrow().is_empty());
         // Simulation can also replace poses without touching items or time.
         let moved = DMat4::from_translation(DVec3::Y);
+        let before = saved.generation;
         app.editor.scene.physics_poses = PhysicsPoses::new([(parent, moved)].into());
         saved.prepare(&app, &app.editor.scene, None, true);
         assert_eq!(saved.matrix(&app.editor.scene, child), Some(moved));
+        assert_ne!(saved.generation, before, "the box lists follow a pose");
+        let posed = saved.generation;
+        saved.prepare(&app, &app.editor.scene, None, true);
+        assert_eq!(saved.generation, posed);
         app.editor.scene.physics_poses = Default::default();
         saved.prepare(&app, &app.editor.scene, None, true);
         assert_eq!(
@@ -265,6 +352,13 @@ mod tests {
         saved.prepare(&app, &app.editor.scene, None, true);
         assert!(saved.look(id).is_some());
         assert!(saved.lines.is_empty());
+        assert!(saved.projected.is_empty(), "the card draws it");
+        saved.prepare(&app, &app.editor.scene, Some(id), true);
+        let index = app.editor.scene.item_index(id).unwrap();
+        assert_eq!(saved.projected, [index], "a primitive tool draws it");
+        saved.prepare(&app, &app.editor.scene, None, false);
+        assert!(saved.projected.contains(&index), "no card");
+        saved.prepare(&app, &app.editor.scene, None, true);
         let mut evaluated = app.editor.scene.clone();
         let mut mesh = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0).unwrap();
         mesh.attributes

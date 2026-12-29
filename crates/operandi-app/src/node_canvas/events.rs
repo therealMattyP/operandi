@@ -80,8 +80,8 @@ pub(crate) enum CanvasEvent {
     /// reported instead of `Clicked`.
     RemovePort(PortRef),
     DoubleClicked(Hits),
-    /// A double-click on the go-in mark of a box that opens a level
-    /// (NG-81, NG-153), reported instead of `DoubleClicked`.
+    /// A click on the go-in mark of a box that opens a level
+    /// (NG-81, NG-153), reported instead of `Clicked`.
     OpenLevel(BoxId),
     /// A secondary click: the level opens its menu at `screen`.
     ContextMenu {
@@ -115,5 +115,18 @@ pub(crate) enum CanvasEvent {
     MovedWith {
         boxes: Vec<(BoxId, [f32; 2], [f32; 2])>,
         end: MoveEnd,
+    },
+    /// A wire's elbow was dragged to `to`, in page units (NG-184b); sent
+    /// only when it moved.
+    ElbowMoved {
+        wire: String,
+        index: usize,
+        to: [f32; 2],
+    },
+    /// A drag on a resizable box's corner ended with a new `[width,
+    /// height]` in page units (NG-184c); sent only when it changed.
+    Resized {
+        id: BoxId,
+        size: [f32; 2],
     },
 }

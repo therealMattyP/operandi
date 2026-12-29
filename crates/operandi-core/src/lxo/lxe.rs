@@ -4,8 +4,12 @@
 //! 17.0v8, recognized only when a file matches every LXE-IMP-01 rule. A file
 //! that matches only some of them is handed to the Modo profile rules
 //! unchanged; the two rule sets are never mixed in one file.
+use super::materials_own::{self, Found};
+use super::transform_stack_import::INVERSE_LINK;
+use super::vmap_read::{self, Domain, Gathered};
 use super::wire::{Chunk, Reader};
-use super::{Candidate, Control, Error, Report, Result};
+use super::{Candidate, Control, Error, Report, Result, lxe_stack};
+use crate::statistics::MapKind;
 use crate::{Face, Mesh, Scene};
 use glam::{DVec2, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,15 +69,24 @@ struct Layer {
     vmap: BTreeMap<String, BTreeMap<u32, DVec2>>,
     /// UV map name → (point, polygon, value) seam records (VMAD).
     vmad: BTreeMap<String, Vec<(u32, u32, DVec2)>>,
+    /// Maps in the order the file first lists them (VMO-02).
+    map_order: Vec<(MapKind, String)>,
+    /// The other vertex maps, sets and weights (LXV-03), put on the mesh
+    /// once it is complete.
+    gathered: Gathered,
     tagged: BTreeSet<([u8; 4], u32)>,
 }
 
-struct Item {
-    kind: String,
+pub(super) struct Item {
+    pub(super) kind: String,
     name: String,
     parent: Option<u32>,
     /// (target mesh id, ordinal) of an `xfrmCore` link.
-    core: Option<(u32, u32)>,
+    pub(super) core: Option<(u32, u32)>,
+    /// The inverse a pivot row links to (`xfrmLocal`).
+    pub(super) inverse: Option<u32>,
+    /// An added row's name (VNAM).
+    pub(super) visible_name: Option<String>,
     /// The COLR item tag (Editor Color, IC-Q1), if any.
     color: Option<crate::EditorColor>,
 }
@@ -83,7 +96,7 @@ struct Item {
 fn rank(id: &[u8; 4]) -> Option<u8> {
     match id {
         b"CHNM" | b"TAGS" => Some(0),
-        b"LAYR" | b"PNTS" | b"VMAP" | b"POLS" | b"VMAD" | b"PTAG" => Some(1),
+        b"LAYR" | b"PNTS" | b"VMAP" | b"POLS" | b"VMAD" | b"VMED" | b"PTAG" => Some(1),
         b"ITEM" => Some(2),
         b"ACTN" => Some(3),
         _ => None,
@@ -142,7 +155,7 @@ fn geometry_groups(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<(Vec<Strin
             b"CHNM" => {
                 let n = r.u32()? as usize;
                 if n > ch.data.len() / 2 {
-                    return refuse(ch, "resource_limit", "CHNM count exceeds payload");
+                    return refuse(ch, "truncated_payload", "CHNM count exceeds its payload");
                 }
                 for _ in 0..n {
                     names.push(r.string(c)?);
@@ -170,7 +183,7 @@ fn geometry_groups(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<(Vec<Strin
                 let item = shape(r.u32())?;
                 require(shape(r.take(22))? == LAYR_TAIL && r.done())?;
                 if layers.len() >= MAX_ITEMS {
-                    return refuse(ch, "resource_limit", "Too many meshes");
+                    return refuse(ch, "scene_size_limit", "Too many meshes");
                 }
                 layers.push(Layer {
                     item,
@@ -182,6 +195,7 @@ fn geometry_groups(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<(Vec<Strin
                     Some(l) => l,
                     None => return refuse(ch, "missing_geometry_scope", "Geometry before LAYR"),
                 };
+                note_map_order(ch, layer, c);
                 geometry(
                     ch,
                     &mut r,
@@ -213,26 +227,75 @@ fn geometry_groups(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<(Vec<Strin
     Ok((names, layers))
 }
 
+/// A Shader Tree item (LXM-01, LXM-02): its place under the render item and
+/// its texts.
+fn shading_item(
+    kind: String,
+    name: String,
+    subs: &[Chunk<'_>],
+    c: &mut Control<'_>,
+) -> Step<Found> {
+    let mut found = Found {
+        kind,
+        name,
+        ..Default::default()
+    };
+    for sub in subs {
+        let mut s = Reader::new(sub.data, sub.offset);
+        match &sub.id {
+            b"LINK" if found.parent.is_none() => {
+                require(shape(s.string(c))? == "parent")?;
+                found.parent = Some((shape(s.u32())?, shape(s.u32())?));
+            }
+            b"CHNS" => {
+                let channel = shape(s.string(c))?;
+                let value = shape(s.string(c))?;
+                require(matches!(channel.as_str(), "ptyp" | "ptag" | "effect"))?;
+                require(found.texts.insert(channel, value).is_none())?;
+            }
+            _ => return Err(Fail::NotProfile),
+        }
+        require(s.done())?;
+    }
+    require(found.parent.is_some())?;
+    Ok(found)
+}
+
+/// A file's items: the meshes with their transforms, and the Shader Tree's.
+type Items = (BTreeMap<u32, Item>, BTreeMap<u32, Found>);
+
 /// Items (LXE-09 to LXE-11), by their file id.
-fn read_items(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<BTreeMap<u32, Item>> {
+fn read_items(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<Items> {
+    let mut shading: BTreeMap<u32, Found> = BTreeMap::new();
     let mut items: BTreeMap<u32, Item> = BTreeMap::new();
     let mut renders = 0;
     for ch in chunks.iter().filter(|ch| &ch.id == b"ITEM") {
         c.check("LXE items")?;
         let mut r = Reader::new(ch.data, ch.offset);
         let kind = shape(r.string(c))?;
-        require(matches!(
-            kind.as_str(),
-            "mesh" | "translation" | "rotation" | "scale" | "polyRender"
-        ))?;
+        require(
+            matches!(
+                kind.as_str(),
+                "mesh" | "translation" | "rotation" | "scale" | "transform" | "polyRender"
+            ) || materials_own::KINDS.contains(&kind.as_str()),
+        )?;
         let name = r.string(c)?;
         let id = r.u32()?;
         let subs = shape(r.chunks(true, c))?;
+        if materials_own::KINDS.contains(&kind.as_str()) {
+            let found = shading_item(kind, name, &subs, c)?;
+            if items.contains_key(&id) || shading.insert(id, found).is_some() {
+                return refuse(ch, "duplicate_item_id", "Repeated ITEM id");
+            }
+            continue;
+        }
         let mut item = Item {
             kind,
             name,
             parent: None,
             core: None,
+            inverse: None,
+            visible_name: None,
             color: None,
         };
         let mut colr = 0;
@@ -253,18 +316,22 @@ fn read_items(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<BTreeMap<u32, I
                         ("parent", "mesh") if item.parent.is_none() && ordinal == 0 => {
                             item.parent = Some(target)
                         }
-                        ("xfrmCore", "scale" | "rotation" | "translation")
+                        ("xfrmCore", "scale" | "rotation" | "translation" | "transform")
                             if item.core.is_none() =>
                         {
-                            let expected = ["scale", "rotation", "translation"]
-                                .iter()
-                                .position(|k| *k == kind)
-                                .unwrap() as u32;
-                            require(ordinal == expected)?;
                             item.core = Some((target, ordinal));
+                        }
+                        (INVERSE_LINK, "rotation" | "translation")
+                            if item.inverse.is_none() && ordinal == 0 =>
+                        {
+                            item.inverse = Some(target);
                         }
                         _ => return Err(Fail::NotProfile),
                     }
+                }
+                (b"VNAM", "scale" | "rotation" | "translation") if item.visible_name.is_none() => {
+                    item.visible_name = Some(shape(s.string(c))?);
+                    require(s.done())?;
                 }
                 // Editor Color: one COLR item tag; unknown or "none" names
                 // read as none.
@@ -288,11 +355,24 @@ fn read_items(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<BTreeMap<u32, I
             }
             _ => item.core.is_some(),
         })?;
-        if items.insert(id, item).is_some() {
+        if shading.contains_key(&id) || items.insert(id, item).is_some() {
             return refuse(ch, "duplicate_item_id", "Repeated ITEM id");
         }
     }
-    Ok(items)
+    Ok((items, shading))
+}
+
+/// Whether the setup action may set `channel` on a mesh or transform item.
+fn allows(kind: &str, channel: &str) -> bool {
+    let known = match kind {
+        "mesh" => &["visible"][..],
+        "translation" => &["type", "pos.X", "pos.Y", "pos.Z"],
+        "rotation" => &["type", "order", "rot.X", "rot.Y", "rot.Z"],
+        "scale" => &["type", "scl.X", "scl.Y", "scl.Z"],
+        "transform" => &["type"],
+        _ => &[],
+    };
+    known.contains(&channel)
 }
 
 /// Setup channels (LXE-12, LXE-IMP-02): the only source of values.
@@ -300,6 +380,7 @@ fn setup_values(
     chunks: &[Chunk<'_>],
     c: &mut Control<'_>,
     items: &BTreeMap<u32, Item>,
+    shading: &BTreeMap<u32, Found>,
     names: &[String],
 ) -> Step<BTreeMap<u32, BTreeMap<String, Value>>> {
     let mut values: BTreeMap<u32, BTreeMap<String, Value>> = BTreeMap::new();
@@ -315,7 +396,7 @@ fn setup_values(
                 b"ITEM" => {
                     let id = s.u32()?;
                     s.end()?;
-                    if !items.contains_key(&id) {
+                    if !items.contains_key(&id) && !shading.contains_key(&id) {
                         return refuse(
                             ch,
                             "invalid_item_reference",
@@ -344,6 +425,7 @@ fn setup_values(
                         );
                     }
                     let value = match kind {
+                        1 if shading.contains_key(&id) => Value::Float(f64::from(s.u32()? as i32)),
                         2 => Value::Float(s.f32()?),
                         3 => Value::Text(s.string(c)?),
                         _ => {
@@ -355,14 +437,12 @@ fn setup_values(
                         }
                     };
                     s.end()?;
-                    let allowed = match items[&id].kind.as_str() {
-                        "mesh" => &["visible"][..],
-                        "translation" => &["type", "pos.X", "pos.Y", "pos.Z"],
-                        "rotation" => &["type", "order", "rot.X", "rot.Y", "rot.Z"],
-                        "scale" => &["type", "scl.X", "scl.Y", "scl.Z"],
-                        _ => &[],
+                    let allowed = match (items.get(&id), shading.get(&id)) {
+                        (Some(item), _) => allows(&item.kind, &name),
+                        (_, Some(found)) => materials_own::allows(&found.kind, &name),
+                        _ => false,
                     };
-                    if !allowed.contains(&name.as_str()) {
+                    if !allowed {
                         return refuse(
                             ch,
                             "unknown_modeling_channel",
@@ -415,7 +495,6 @@ fn build_meshes(
     }
     for mut layer in layers {
         c.check("LXE maps")?;
-        finish_maps(&mut layer)?;
         let item = items
             .get(&layer.item)
             .filter(|i| i.kind == "mesh")
@@ -426,6 +505,9 @@ fn build_meshes(
                     "LAYR must resolve to a mesh ITEM",
                 )
             })?;
+        let mut notes = Vec::new();
+        finish_maps(&mut layer, &item.name, &mut notes)?;
+        report.notes.extend(notes);
         let mut mesh = layer.mesh;
         // No keyhole polygons (Jason 2026-11-29): split them on the way in.
         let (split, done) = crate::split_keyholes(&mesh)
@@ -441,7 +523,7 @@ fn build_meshes(
         // item made so far (huge-scene B1).
         scene
             .new_mesh_named(Some(item.name.clone()))
-            .map_err(|e| Error::new("resource_limit", 0, &e))?;
+            .map_err(|e| Error::new("scene_size_limit", 0, &e))?;
         let new = scene.items.last_mut().unwrap();
         new.common.editor_color = item.color;
         new.transform.zxy = true;
@@ -477,7 +559,19 @@ fn place_items(
     values: &BTreeMap<u32, BTreeMap<String, Value>>,
     scene_id: &BTreeMap<u32, u64>,
     scene: &mut Scene,
+    report: &mut Report,
+    c: &mut Control<'_>,
 ) -> Step<()> {
+    let rows = lxe_stack::stacks(items, values).ok_or(Fail::NotProfile)?;
+    for (mesh, rows) in &rows {
+        // An unknown mesh is refused below.
+        let target = scene_id.get(mesh).and_then(|id| scene.item_mut(*id));
+        if let Some(target) = target {
+            let (transform, stack) = lxe_stack::transform(rows, c, report)?;
+            target.transform = transform;
+            target.transform_stack = stack.map(Box::new);
+        }
+    }
     let mut stacks: BTreeSet<(u32, u32)> = BTreeSet::new();
     for (id, item) in items {
         if let Some(parent) = item.parent {
@@ -501,6 +595,9 @@ fn place_items(
                 "Transform target is not a mesh",
             )
         })?;
+        if rows.contains_key(&target) {
+            continue;
+        }
         if !stacks.insert((target, ordinal)) {
             return Err(Error::new("duplicate_transform", 0, "Repeated transform ordinal").into());
         }
@@ -561,22 +658,28 @@ fn decode(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<Candidate> {
         ..Default::default()
     };
     let (names, layers) = geometry_groups(chunks, c)?;
-    let items = read_items(chunks, c)?;
-    let values = setup_values(chunks, c, &items, &names)?;
+    let (items, shading) = read_items(chunks, c)?;
+    let values = setup_values(chunks, c, &items, &shading, &names)?;
     let mut scene = Scene::default();
+    let render = items.iter().find(|(_, i)| i.kind == "polyRender");
+    let tree = materials_own::read(&shading, render.map(|(id, _)| *id), &values)
+        .map_err(|e| Error::new("invalid_materials", 0, &e))?;
+    if let Some(tree) = tree {
+        scene.shader_tree = tree.into();
+    }
     let scene_id = build_meshes(layers, &items, &values, c, &mut scene, &mut report)?;
-    place_items(&items, &values, &scene_id, &mut scene)?;
+    place_items(&items, &values, &scene_id, &mut scene, &mut report, c)?;
     // Labels for the result dialog.
     let mut materials = BTreeSet::new();
     let mut parts = BTreeSet::new();
     for item in &scene.items {
         for f in &item.mesh.faces {
-            materials.extend(f.material_label.clone());
-            parts.extend(f.part.clone());
+            materials.extend(f.material_label);
+            parts.extend(f.part);
         }
     }
-    report.materials = materials.into_iter().collect();
-    report.parts = parts.into_iter().collect();
+    report.materials = materials.into_iter().map(String::from).collect();
+    report.parts = parts.into_iter().map(String::from).collect();
     let first = scene.items.first().map(|i| i.id);
     scene.select_item(first);
     scene
@@ -586,7 +689,7 @@ fn decode(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Step<Candidate> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Value {
+pub(super) enum Value {
     Float(f64),
     Text(String),
 }
@@ -604,181 +707,268 @@ fn geometry(
     total_corners: &mut usize,
 ) -> Step<()> {
     match &ch.id {
-        b"PNTS" => {
-            if layer.points || layer.polygons {
-                return refuse(
-                    ch,
-                    "unsupported_repeated_geometry_block",
-                    "PNTS must come once, before POLS",
-                );
-            }
-            layer.points = true;
-            if !ch.data.len().is_multiple_of(12) {
-                return refuse(
-                    ch,
-                    "invalid_point_payload_size",
-                    "PNTS must contain F32 triples",
-                );
-            }
-            let n = ch.data.len() / 12;
-            *total_points += n;
-            if *total_points > MAX_POINTS {
-                return refuse(ch, "resource_limit", "Point budget");
-            }
-            c.charge(n * 24)?;
-            let mesh = &mut layer.mesh;
-            mesh.vertices.reserve_exact(n);
-            for _ in 0..n {
-                // LXE-IMP-05: file space negates Z.
-                let (x, y, z) = (r.f32()?, r.f32()?, r.f32()?);
-                mesh.vertices.push(DVec3::new(x, y, -z));
-            }
-        }
-        b"POLS" => {
-            if layer.polygons {
-                return refuse(ch, "unsupported_repeated_geometry_block", "Repeated POLS");
-            }
-            layer.polygons = true;
-            if r.id()? != *b"FACE" {
-                return Err(Fail::NotProfile);
-            }
-            let mesh = &mut layer.mesh;
-            while !r.done() {
-                c.check("LXE polygons")?;
-                let n = r.u16()? as usize;
-                if !(3..=1023).contains(&n) {
-                    return refuse(
-                        ch,
-                        "unsupported_polygon",
-                        "FACE polygons have 3 to 1023 corners",
-                    );
-                }
-                *total_polygons += 1;
-                *total_corners += n;
-                if *total_polygons > MAX_POLYGONS || *total_corners > MAX_CORNERS {
-                    return refuse(ch, "resource_limit", "Polygon budget");
-                }
-                c.charge(64 + n * 8)?;
-                let mut vertices = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let v = r.vx()?;
-                    if v as usize >= mesh.vertices.len() {
-                        return refuse(ch, "invalid_point_reference", "Polygon point out of range");
-                    }
-                    vertices.push(v);
-                }
-                // LXE-IMP-05: reverse keeping the first corner.
-                vertices[1..].reverse();
-                mesh.faces.push(Face {
-                    vertices,
-                    uv: None,
-                    material: String::new(),
-                    smooth: false,
-                    part: None,
-                    material_label: None,
-                });
-            }
-        }
-        b"VMAP" | b"VMAD" => {
-            if r.id()? != *b"TXUV" || r.u16()? != 2 {
-                return refuse(
-                    ch,
-                    "unsupported_map",
-                    "Only 2D TXUV maps are in this profile",
-                );
-            }
-            let name = r.string(c)?;
-            let vmad = ch.id == *b"VMAD";
-            if vmad && !layer.polygons {
-                return refuse(ch, "map_before_polygons", "VMAD must follow POLS");
-            }
-            let repeat = if vmad {
-                layer.vmad.contains_key(&name)
-            } else {
-                layer.vmap.contains_key(&name)
-            };
-            if repeat {
-                return refuse(ch, "duplicate_map", "Repeated map");
-            }
-            let mut known: BTreeSet<&String> = layer.vmap.keys().collect();
-            known.extend(layer.vmad.keys());
-            if !known.contains(&name) && known.len() >= MAX_MAPS {
-                return refuse(ch, "resource_limit", "64 maps per mesh");
-            }
-            let mut points = BTreeMap::new();
-            let mut seams = Vec::new();
-            while !r.done() {
-                c.check("LXE maps")?;
-                let point = r.vx()?;
-                let poly = if vmad { Some(r.vx()?) } else { None };
-                let uv = DVec2::new(r.f32()?, r.f32()?);
-                if point as usize >= layer.mesh.vertices.len() {
-                    return refuse(ch, "invalid_map_reference", "Map point out of range");
-                }
-                c.charge(48)?;
-                match poly {
-                    Some(f) => seams.push((point, f, uv)),
-                    None => {
-                        if points.insert(point, uv).is_some() {
-                            return refuse(ch, "duplicate_map_record", "Repeated VMAP point");
-                        }
-                    }
-                }
-            }
-            if vmad {
-                layer.vmad.insert(name, seams);
-            } else {
-                layer.vmap.insert(name, points);
-            }
-        }
-        b"PTAG" => {
-            let kind = r.id()?;
-            if !layer.polygons || !matches!(&kind, b"MATR" | b"PART") {
-                return refuse(
-                    ch,
-                    "unsupported_polygon_tag",
-                    "PTAG is MATR or PART after POLS",
-                );
-            }
-            while !r.done() {
-                let f = r.vx()?;
-                let label = tags
-                    .get(r.u16()? as usize)
-                    .ok_or_else(|| {
-                        Error::new(
-                            "invalid_tag_reference",
-                            ch.offset,
-                            "TAGS index out of range",
-                        )
-                    })?
-                    .clone();
-                if !layer.tagged.insert((kind, f)) {
-                    return refuse(ch, "duplicate_polygon_membership", "Repeated polygon tag");
-                }
-                let face = layer.mesh.faces.get_mut(f as usize).ok_or_else(|| {
-                    Error::new(
-                        "invalid_tag_reference",
-                        ch.offset,
-                        "PTAG polygon out of range",
-                    )
-                })?;
-                if kind == *b"MATR" {
-                    face.material = label.clone();
-                    face.material_label = Some(label);
-                } else {
-                    face.part = Some(label);
-                }
-            }
-        }
-        _ => {}
+        b"PNTS" => points_chunk(ch, r, layer, c, total_points),
+        b"POLS" => polygons_chunk(ch, r, layer, c, total_polygons, total_corners),
+        b"VMAP" | b"VMAD" | b"VMED" => map_chunk(ch, r, layer, c),
+        b"PTAG" => tag_chunk(ch, r, layer, tags),
+        _ => Ok(()),
+    }
+}
+
+/// PNTS: once, before POLS; Z negated (LXE-IMP-05).
+fn points_chunk(
+    ch: &Chunk<'_>,
+    r: &mut Reader<'_>,
+    layer: &mut Layer,
+    c: &mut Control<'_>,
+    total_points: &mut usize,
+) -> Step<()> {
+    if layer.points || layer.polygons {
+        return refuse(
+            ch,
+            "unsupported_repeated_geometry_block",
+            "PNTS must come once, before POLS",
+        );
+    }
+    layer.points = true;
+    if !ch.data.len().is_multiple_of(12) {
+        return refuse(
+            ch,
+            "invalid_point_payload_size",
+            "PNTS must contain F32 triples",
+        );
+    }
+    let n = ch.data.len() / 12;
+    *total_points += n;
+    if *total_points > MAX_POINTS {
+        return refuse(ch, "scene_size_limit", "Too many points");
+    }
+    c.charge(n * 24)?;
+    let mesh = &mut layer.mesh;
+    mesh.vertices.reserve_exact(n);
+    for _ in 0..n {
+        // LXE-IMP-05: file space negates Z.
+        let (x, y, z) = (r.f32()?, r.f32()?, r.f32()?);
+        mesh.vertices.push(DVec3::new(x, y, -z));
     }
     Ok(())
 }
 
+/// POLS: one FACE block, corners reversed keeping the first (LXE-IMP-05).
+fn polygons_chunk(
+    ch: &Chunk<'_>,
+    r: &mut Reader<'_>,
+    layer: &mut Layer,
+    c: &mut Control<'_>,
+    total_polygons: &mut usize,
+    total_corners: &mut usize,
+) -> Step<()> {
+    if layer.polygons {
+        return refuse(ch, "unsupported_repeated_geometry_block", "Repeated POLS");
+    }
+    layer.polygons = true;
+    if r.id()? != *b"FACE" {
+        return Err(Fail::NotProfile);
+    }
+    let mesh = &mut layer.mesh;
+    while !r.done() {
+        c.check("LXE polygons")?;
+        let n = r.u16()? as usize;
+        if !(3..=1023).contains(&n) {
+            return refuse(
+                ch,
+                "unsupported_polygon",
+                "FACE polygons have 3 to 1023 corners",
+            );
+        }
+        *total_polygons += 1;
+        *total_corners += n;
+        if *total_polygons > MAX_POLYGONS || *total_corners > MAX_CORNERS {
+            return refuse(ch, "scene_size_limit", "Too many polygons");
+        }
+        c.charge(64 + n * 8)?;
+        let mut vertices = Vec::with_capacity(n);
+        for _ in 0..n {
+            let v = r.vx()?;
+            if v as usize >= mesh.vertices.len() {
+                return refuse(ch, "invalid_point_reference", "Polygon point out of range");
+            }
+            vertices.push(v);
+        }
+        // LXE-IMP-05: reverse keeping the first corner.
+        vertices[1..].reverse();
+        mesh.faces.push(Face {
+            vertices,
+            uv: None,
+            material: Default::default(),
+            smooth: false,
+            part: None,
+            material_label: None,
+        });
+    }
+    Ok(())
+}
+
+/// VMAP and VMAD: 2D TXUV maps; the other kinds go to `other_map_chunk`.
+fn map_chunk(
+    ch: &Chunk<'_>,
+    r: &mut Reader<'_>,
+    layer: &mut Layer,
+    c: &mut Control<'_>,
+) -> Step<()> {
+    let (kind, dimension) = (r.id()?, r.u16()?);
+    if kind != *b"TXUV" || dimension != 2 || ch.id == *b"VMED" {
+        return other_map_chunk(ch, r, layer, (kind, dimension), c);
+    }
+    let name = r.string(c)?;
+    let vmad = ch.id == *b"VMAD";
+    if vmad && !layer.polygons {
+        return refuse(ch, "map_before_polygons", "VMAD must follow POLS");
+    }
+    let repeat = if vmad {
+        layer.vmad.contains_key(&name)
+    } else {
+        layer.vmap.contains_key(&name)
+    };
+    if repeat {
+        return refuse(ch, "duplicate_map", "Repeated map");
+    }
+    let mut known: BTreeSet<&String> = layer.vmap.keys().collect();
+    known.extend(layer.vmad.keys());
+    if !known.contains(&name) && known.len() >= MAX_MAPS {
+        return refuse(ch, "scene_size_limit", "More than 64 UV maps on a mesh");
+    }
+    let mut points = BTreeMap::new();
+    let mut seams = Vec::new();
+    while !r.done() {
+        c.check("LXE maps")?;
+        let point = r.vx()?;
+        let poly = if vmad { Some(r.vx()?) } else { None };
+        let uv = DVec2::new(r.f32()?, r.f32()?);
+        if point as usize >= layer.mesh.vertices.len() {
+            return refuse(ch, "invalid_map_reference", "Map point out of range");
+        }
+        c.charge(48)?;
+        match poly {
+            Some(f) => seams.push((point, f, uv)),
+            None => {
+                if points.insert(point, uv).is_some() {
+                    return refuse(ch, "duplicate_map_record", "Repeated VMAP point");
+                }
+            }
+        }
+    }
+    if vmad {
+        layer.vmad.insert(name, seams);
+    } else {
+        layer.vmap.insert(name, points);
+    }
+    Ok(())
+}
+
+/// Weight, colour, normal and morph maps, selection sets and subdivision
+/// weights (LXV-03): gathered here, put on the mesh by `vmap_read::apply`.
+/// VMAD and VMED follow POLS (LXV-01).
+fn other_map_chunk(
+    ch: &Chunk<'_>,
+    r: &mut Reader<'_>,
+    layer: &mut Layer,
+    (kind, dimension): ([u8; 4], u16),
+    c: &mut Control<'_>,
+) -> Step<()> {
+    let domain = Domain::of(&ch.id).ok_or(Fail::NotProfile)?;
+    if !vmap_read::supported(&kind, dimension, domain) {
+        return refuse(ch, "unsupported_map", "Map kind not in this profile");
+    }
+    if domain != Domain::Point && !layer.polygons {
+        return refuse(ch, "map_before_polygons", "VMAD and VMED must follow POLS");
+    }
+    let name = r.string(c)?;
+    let faces = layer.mesh.faces.len();
+    let face = |r: &Reader<'_>, f: u32| {
+        if (f as usize) < faces {
+            Ok(Some(f))
+        } else {
+            Err(r.error("invalid_map_reference", "VMAD polygon out of range"))
+        }
+    };
+    let head = (kind, dimension, name);
+    let points = layer.mesh.vertices.len();
+    let map = vmap_read::MapRecords::read(head, domain, r, points, &face, c)?;
+    layer.gathered.maps.push(map);
+    Ok(())
+}
+
+/// PTAG: material and part tags, and polygon selection sets (LXV-12),
+/// after POLS.
+fn tag_chunk(ch: &Chunk<'_>, r: &mut Reader<'_>, layer: &mut Layer, tags: &[String]) -> Step<()> {
+    let kind = r.id()?;
+    if !layer.polygons || !matches!(&kind, b"MATR" | b"PART" | b"PICK") {
+        return refuse(
+            ch,
+            "unsupported_polygon_tag",
+            "PTAG is MATR, PART or PICK after POLS",
+        );
+    }
+    while !r.done() {
+        let f = r.vx()?;
+        let label = tags
+            .get(r.vx()? as usize)
+            .ok_or_else(|| {
+                Error::new(
+                    "invalid_tag_reference",
+                    ch.offset,
+                    "TAGS index out of range",
+                )
+            })?
+            .clone();
+        if !layer.tagged.insert((kind, f)) {
+            return refuse(ch, "duplicate_polygon_membership", "Repeated polygon tag");
+        }
+        if kind == *b"PICK" && (f as usize) < layer.mesh.faces.len() {
+            layer.gathered.picks.push((f, label));
+            continue;
+        }
+        let face = layer.mesh.faces.get_mut(f as usize).ok_or_else(|| {
+            Error::new(
+                "invalid_tag_reference",
+                ch.offset,
+                "PTAG polygon out of range",
+            )
+        })?;
+        if kind == *b"MATR" {
+            face.material = label.as_str().into();
+            face.material_label = Some(label.into());
+        } else {
+            face.part = Some(label.into());
+        }
+    }
+    Ok(())
+}
+
+/// A VMAP or VMAD chunk's map joins the layer's file order (VMO-02).
+/// `geometry` reads and checks the chunk itself.
+fn note_map_order(ch: &Chunk<'_>, layer: &mut Layer, c: &mut Control<'_>) {
+    if ch.id != *b"VMAP" && ch.id != *b"VMAD" {
+        return;
+    }
+    let mut r = Reader::new(ch.data, ch.offset);
+    let (Ok(kind), Ok(_), Ok(name)) = (r.id(), r.u16(), r.string(c)) else {
+        return;
+    };
+    if let Some(kind) = vmap_read::order_kind(&kind)
+        && !layer.map_order.contains(&(kind, name.clone()))
+    {
+        layer.map_order.push((kind, name));
+    }
+}
+
 /// Build a layer's UV maps once all its chunks are read: VMAP values go to
 /// every corner on that point, then VMAD records override single corners
-/// (LXE-IMP-03: without VMAD, every corner takes its point's value).
-fn finish_maps(layer: &mut Layer) -> Result<()> {
+/// (LXE-IMP-03: without VMAD, every corner takes its point's value). Then
+/// the other maps, sets and weights (LXV-30), with notes on what couldn't
+/// be kept.
+fn finish_maps(layer: &mut Layer, name: &str, notes: &mut Vec<String>) -> Result<()> {
     let mesh = &mut layer.mesh;
     let mut names: BTreeSet<String> = layer.vmap.keys().cloned().collect();
     names.extend(layer.vmad.keys().cloned());
@@ -822,5 +1012,7 @@ fn finish_maps(layer: &mut Layer) -> Result<()> {
         }
         mesh.uv_maps.insert(name, map);
     }
+    vmap_read::apply(mesh, std::mem::take(&mut layer.gathered), name, notes);
+    crate::scene_items::vertex_map_order::record_file_orders(mesh, &layer.map_order);
     Ok(())
 }

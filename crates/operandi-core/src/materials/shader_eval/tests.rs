@@ -346,7 +346,7 @@ fn base_color_is_diffuse_color_except_physically_based() {
         m.shading_model = ShadingModel::PhysicallyBased;
     });
     assert!((input(&p, Input::BaseColor).unwrap() - 0.48).abs() < 1e-9);
-    // Traditional and Energy Conserving act as Principled (ST-Q28).
+    // Traditional and Energy Conserving color as Principled (ST-Q28).
     for model in [ShadingModel::Traditional, ShadingModel::EnergyConserving] {
         let p = translated(|m| {
             m.diffuse_color = [0.6; 3];
@@ -375,6 +375,71 @@ fn specular_amount_is_a_straight_line_at_ior_1_5() {
     });
     assert_eq!(input(&p, Input::Ior), Some(1.5));
     assert_eq!(input(&p, Input::SpecularIorLevel), Some(0.5));
+}
+
+/// What Cycles reflects straight on: ((n − 1) / (n + 1))² × 2 × level.
+fn rendered_f0(p: &Principled) -> f64 {
+    let n = input(p, Input::Ior).unwrap();
+    ((n - 1.) / (n + 1.)).powi(2) * 2. * input(p, Input::SpecularIorLevel).unwrap()
+}
+
+/// SPA-01: the three older models reflect Specular Amount itself, up to
+/// the 99 % Cycles can.
+#[test]
+fn other_models_reflect_the_specular_amount_itself() {
+    for model in [
+        ShadingModel::Traditional,
+        ShadingModel::EnergyConserving,
+        ShadingModel::PhysicallyBased,
+    ] {
+        for (amount, f0) in [(0., 0.), (0.04, 0.04), (0.25, 0.25), (0.5, 0.5), (1., 0.99)] {
+            let p = translated(|m| {
+                m.shading_model = model;
+                m.specular_amount = amount;
+            });
+            assert!((rendered_f0(&p) - f0).abs() < 1e-9, "{model:?} {amount}");
+        }
+        // Use Refractive Index still sets the reflection alone.
+        let p = translated(|m| {
+            m.shading_model = model;
+            m.specular_amount = 1.;
+            m.refractive_index = 1.5;
+            m.more.use_refractive_index = true;
+        });
+        assert!((rendered_f0(&p) - 0.04).abs() < 1e-9);
+    }
+}
+
+/// A textured Specular Amount reflects the same as a typed one.
+#[test]
+fn a_textured_specular_amount_reflects_the_same() {
+    let mut surface = ShaderTree::default().evaluate(&Context {
+        item: 0,
+        ancestors: &[],
+        material: crate::material::DEFAULT_MATERIAL,
+        part: None,
+        sets: &[],
+        locators: &[],
+    });
+    surface.shading_model = ShadingModel::PhysicallyBased;
+    surface.channels[Ch::SpecularAmount as usize] = Expr::Locator(Box::new([0.; 12]));
+    let p = surface.principled();
+    let level = &p
+        .inputs
+        .iter()
+        .find(|(i, _)| *i == Input::SpecularIorLevel)
+        .unwrap()
+        .1;
+    let n = input(&p, Input::Ior).unwrap();
+    let f0 = ((n - 1.) / (n + 1.)).powi(2);
+    assert_eq!(
+        *level,
+        Expr::times(
+            surface.get(Ch::SpecularAmount).clone(),
+            Expr::scalar(0.5 / 0.99)
+        )
+    );
+    assert!((f0 - 0.99).abs() < 1e-9);
 }
 
 #[test]
@@ -679,12 +744,17 @@ fn image_map_low_and_high_remap_scalar_effects() {
     assert!((at(0.) - 0.2).abs() < 1e-9);
     assert!((at(1.) - 0.6).abs() < 1e-9);
     assert!((at(0.5) - 0.4).abs() < 1e-9);
-    // Colour effects ignore Low/High.
-    let tree = image_tree(TextureEffect::DiffuseColor, |s| s.low_value = 0.5);
-    assert!(near(
-        image_eval(&tree, Ch::DiffuseColor, [0., 0., 0., 1.]),
-        [0.; 3]
-    ));
+    // Colours too (LTL-94), but not in scenes from before that was measured.
+    for (measured, want) in [(true, 0.5), (false, 0.)] {
+        let tree = image_tree(TextureEffect::DiffuseColor, |s| {
+            s.low_value = 0.5;
+            s.measured = measured;
+        });
+        assert!(near(
+            image_eval(&tree, Ch::DiffuseColor, [0., 0., 0., 1.]),
+            [want; 3]
+        ));
+    }
 }
 
 #[test]
@@ -692,7 +762,12 @@ fn image_map_invert_gamma_brightness_contrast_clamp() {
     let px = [0.25, 0.5, 0.8, 1.];
     let c = |f: fn(&mut ImageSettings)| {
         image_eval(
-            &image_tree(TextureEffect::DiffuseColor, f),
+            &image_tree(TextureEffect::DiffuseColor, |s| {
+                // Scenes from before the measurements (measured_tests.rs has
+                // the others).
+                s.measured = false;
+                f(s);
+            }),
             Ch::DiffuseColor,
             px,
         )

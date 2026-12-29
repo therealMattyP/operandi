@@ -5,12 +5,14 @@ use super::events::{CanvasEvent, MoveEnd};
 use super::geometry::{Hits, ScreenGeometry};
 use super::gesture::{CanvasState, PointerFrame, Preview, StepInput};
 use super::marking::CanvasTool;
-use super::model::{CanvasBox, CanvasModel, PortRef};
+use super::model::{BoxId, CanvasBox, CanvasModel, PortRef};
 use super::nav::CanvasNav;
 use super::paint::{Overlay, paint};
 use super::style::{CanvasStyle, KeyFocus};
 use super::view::{CanvasView, Transform};
-use eframe::egui::{Key, Painter, PointerButton, Pos2, Rect, Response, Sense, Ui};
+use eframe::egui::{
+    self, Event, Key, MouseWheelUnit, Painter, PointerButton, Pos2, Rect, Response, Sense, Ui, Vec2,
+};
 
 /// What a level hands the canvas each frame.
 pub(crate) struct CanvasInput<'a> {
@@ -27,10 +29,17 @@ pub(crate) struct CanvasInput<'a> {
     /// the ports that can take it, and `hover` follows the pointer over
     /// the canvas although the drag isn't the canvas's own.
     pub outside_wire: Option<PortRef>,
+    /// A box held to this screen rectangle whatever the view: the port
+    /// bars inside a group (NG-126). Placed from this frame's final view,
+    /// so they never trail the nodes while the page scrolls or zooms.
+    pub pinned: Option<(BoxId, Rect)>,
 }
 
 /// What the canvas reports back.
 pub(crate) struct CanvasOutput {
+    /// Where a wire from outside the canvas (`CanvasInput::outside_wire`)
+    /// leaves its port: the dot, and which way it points.
+    pub outside_start: Option<(Pos2, eframe::egui::Vec2)>,
     pub response: Response,
     pub events: Vec<CanvasEvent>,
     /// Everything under the pointer, for the level's hover highlight and
@@ -86,6 +95,30 @@ pub(crate) fn show_with_box_extras(
     fit: Option<Rect>,
     extras: &mut dyn FnMut(&mut Ui, BoxFrame),
 ) -> CanvasOutput {
+    // The boxes last dragged, or selected, are on top (NG-76b, NG-76c), for
+    // drawing and hits.
+    let up = state.on_top(input.model);
+    let Some(model) = super::lift::lifted_last(input.model, &up) else {
+        return show_in_order(ui, state, view, input, fit, extras);
+    };
+    let input = CanvasInput {
+        model: &model,
+        outside_wire: input.outside_wire.clone(),
+        pinned: input.pinned.clone(),
+        ..*input
+    };
+    show_in_order(ui, state, view, &input, fit, extras)
+}
+
+/// `show_with_box_extras`, with the model's boxes already in drawing order.
+fn show_in_order(
+    ui: &mut Ui,
+    state: &mut CanvasState,
+    view: &mut CanvasView,
+    input: &CanvasInput,
+    fit: Option<Rect>,
+    extras: &mut dyn FnMut(&mut Ui, BoxFrame),
+) -> CanvasOutput {
     let (panel, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     if let Some(bounds) = fit {
         view.fit(panel, input.style.anchor, bounds, input.style.fit);
@@ -104,13 +137,16 @@ pub(crate) fn show_with_box_extras(
     let fan_pointer = if held {
         frame.press_origin
     } else {
-        frame.pos.filter(|_| frame.hovered)
+        // Over a value cell too, which takes the canvas's hover: the node
+        // keeps its "+" buttons as the pointer crosses its values.
+        frame.pos.filter(|_| response.contains_pointer())
     };
-    let fan = {
-        let t = view.transform(panel, input.style.anchor);
-        let base = ScreenGeometry::new(input.model, input.style, &t);
-        fan_now(state, &base, fan_pointer, input)
-    };
+    // Drawn with a whole-point offset, so a scroll moves every shape in
+    // whole pixels together (`Transform::snapped`).
+    let initial_transform = view.transform(panel, input.style.anchor).snapped();
+    let base = ScreenGeometry::new(input.model, input.style, &initial_transform)
+        .with_pinned(input.pinned.as_ref());
+    let fan = fan_now(state, &base, (fan_pointer, frame.pos), input);
     let cx = StepInput {
         model: input.model,
         style: input.style,
@@ -119,6 +155,7 @@ pub(crate) fn show_with_box_extras(
         tool: input.tool,
         panel,
         fan: &fan,
+        pinned: input.pinned.as_ref(),
     };
     let mut events = state.step(view, &cx, &frame);
     // A click on a ✕ drawn last frame removes its port (NG-128b).
@@ -131,23 +168,46 @@ pub(crate) fn show_with_box_extras(
             }
         }
     }
-    let transform = view.transform(panel, input.style.anchor);
+    let transform = view.transform(panel, input.style.anchor).snapped();
     // A gesture that started this frame takes the fan down (a move) or
     // swaps it for the boxes that can take its wire.
-    let fan = {
-        let base = ScreenGeometry::new(input.model, input.style, &transform);
-        fan_now(state, &base, fan_pointer, input)
+    let base = if transform == initial_transform {
+        base
+    } else {
+        ScreenGeometry::new(input.model, input.style, &transform).with_pinned(input.pinned.as_ref())
     };
-    let mut geo = ScreenGeometry::new(input.model, input.style, &transform).with_fan(fan);
+    let fan = fan_now(state, &base, (fan_pointer, frame.pos), input);
+    // NG-127b: a Cmd (Ctrl) drag moves a node in or out of a group, so
+    // the frames stay put for it to cross their edge (and on the drop).
+    let held = input.style.group_moves && ui.input(|i| i.modifiers.command && !i.modifiers.shift);
+    state.lift_dragged(input.model);
+    let mut geo = base
+        .with_fan(fan)
+        .with_frames_held(held)
+        .with_lifted(state.on_top(input.model));
     let preview = state.preview();
     if let (Preview::Move { id, to }, true) = (&preview, input.style.preview_move) {
-        geo = geo.with_moved(id, *to);
-        for (other, at) in state.followers() {
-            geo = geo.with_moved(&other, at);
-        }
+        let followers = state.followers();
+        let moves = std::iter::once((id, *to)).chain(followers.iter().map(|(id, to)| (id, *to)));
+        geo = geo.with_moves(moves);
+    }
+    if let Preview::Resize { id, size } = &preview {
+        geo = geo.with_size(id, *size);
+    }
+    if let Preview::Elbow { wire, index, at } = &preview {
+        geo = geo.with_elbow(wire, *index, *at);
     }
     if input.style.preview_move {
         geo = with_dropped(geo, &events);
+    }
+    // The size just let go stays drawn until the level saves it.
+    for e in &events {
+        if let CanvasEvent::Resized { id, size } = e {
+            geo = geo.with_size(id, *size);
+        }
+        if let CanvasEvent::ElbowMoved { wire, index, to } = e {
+            geo = geo.with_elbow(wire, *index, *to);
+        }
     }
     let over = |p: &Pos2| frame.hovered || (input.outside_wire.is_some() && panel.contains(*p));
     let hover = frame
@@ -155,6 +215,20 @@ pub(crate) fn show_with_box_extras(
         .filter(over)
         .map(|p| geo.hits(p))
         .unwrap_or_default();
+    // A note's resize grip shows the resize pointer (NG-184c).
+    let on_grip = |p: Pos2| {
+        geo.boxes().any(|(b, r)| {
+            !b.hidden && b.resize_min.is_some() && super::paint_note::grip_rect(r).contains(p)
+        })
+    };
+    if matches!(preview, Preview::Resize { .. }) || frame.pos.filter(over).is_some_and(on_grip) {
+        ui.ctx()
+            .set_cursor_icon(eframe::egui::CursorIcon::ResizeNwSe);
+    }
+    // The wire under the pointer is drawn highlighted, unless a node or
+    // port is there or a gesture is under way.
+    let free = hover.node.is_none() && hover.port.is_none() && matches!(preview, Preview::None);
+    let geo = geo.with_hovered_wire(hover.wire.clone().filter(|_| free));
     let overlay = overlay(&geo, input, &preview, &hover);
     let painter = ui.painter_at(panel);
     state.marks = paint(&painter, &geo, input.style, &overlay, &mut |b, r| {
@@ -170,7 +244,14 @@ pub(crate) fn show_with_box_extras(
     if let Some(port) = &hover.port {
         super::paint_fan::paint_port_hover(&painter, &geo, &input.style.paint, port);
     }
+    super::paint::paint_elbows(&painter, &geo, &input.style.paint);
+    let outside_start = input
+        .outside_wire
+        .as_ref()
+        .and_then(|p| geo.port_dot(p))
+        .map(|d| (d.pos, d.edge.out()));
     CanvasOutput {
+        outside_start,
         response,
         events,
         hover,
@@ -179,15 +260,16 @@ pub(crate) fn show_with_box_extras(
 }
 
 /// The fans up this frame: the boxes that can take a wire drawn from
-/// outside the canvas, else what the gesture state says.
+/// outside the canvas (the pointer really `at`), else what the gesture
+/// state says for the fan's `pointer`.
 fn fan_now(
     state: &mut CanvasState,
     base: &ScreenGeometry,
-    pointer: Option<Pos2>,
+    (pointer, at): (Option<Pos2>, Option<Pos2>),
     input: &CanvasInput,
 ) -> std::collections::BTreeMap<super::model::BoxId, Vec<PortRef>> {
     let fan = match &input.outside_wire {
-        Some(from) => super::dots::Fan::Accepting(from.clone()),
+        Some(from) => state.accepting(base, from.clone(), at),
         None => state.next_fan(base, pointer),
     };
     fan_ports(input.model, &fan, input.accepts)
@@ -227,12 +309,54 @@ fn pointer_frame(ui: &Ui, response: &Response) -> PointerFrame {
         press_origin: i.pointer.press_origin(),
         mods: i.modifiers,
         scroll_y: i.smooth_scroll_delta.y,
+        wheel_y: wheel_y(i),
+        swipe: swipe(i),
         pinch: i.zoom_delta(),
         delete: i.key_pressed(Key::Delete),
         backspace: i.key_pressed(Key::Backspace),
         escape: i.key_pressed(Key::Escape),
         ..frame
     })
+}
+
+/// Points per wheel line: egui's own line scroll speed on the desktop.
+const LINE_POINTS: f32 = 40.;
+
+/// This frame's mouse-wheel scroll, up/down, in points.
+fn wheel_y(i: &egui::InputState) -> f32 {
+    i.raw
+        .events
+        .iter()
+        .map(|e| match e {
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta,
+                ..
+            } => delta.y * LINE_POINTS,
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Page,
+                delta,
+                ..
+            } => delta.y * i.content_rect().height(),
+            _ => 0.,
+        })
+        .sum()
+}
+
+/// This frame's trackpad swipe, in points: which way the content moves.
+fn swipe(i: &egui::InputState) -> Vec2 {
+    i.raw
+        .events
+        .iter()
+        .map(|e| match e {
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta,
+                ..
+            } => *delta,
+            _ => Vec2::ZERO,
+        })
+        .fold(Vec2::ZERO, |a, b| a + b)
 }
 
 /// What the gesture in progress draws on top, in screen terms.
@@ -246,7 +370,7 @@ fn overlay(geo: &ScreenGeometry, input: &CanvasInput, preview: &Preview, hover: 
             // otherwise), and never over a port that ignores drops (D2).
             let refused = hover.port.is_some()
                 && geo
-                    .drop_port_at(*at)
+                    .drop_port_at(*at, from)
                     .is_some_and(|to| &to != from && !(input.accepts)(from, &to));
             Overlay::Wire {
                 from: start.pos,
@@ -265,7 +389,9 @@ fn overlay(geo: &ScreenGeometry, input: &CanvasInput, preview: &Preview, hover: 
             from: *from,
             to: *at,
         },
-        Preview::Move { .. } | Preview::None => Overlay::None,
+        Preview::Move { .. } | Preview::Resize { .. } | Preview::Elbow { .. } | Preview::None => {
+            Overlay::None
+        }
     }
 }
 
@@ -274,9 +400,10 @@ fn overlay(geo: &ScreenGeometry, input: &CanvasInput, preview: &Preview, hover: 
 /// painted, so drawing the model as it is would show them back at their
 /// old places for one frame before they jump (Sylvain's QA of #1441).
 pub(super) fn with_dropped<'a>(
-    mut geo: ScreenGeometry<'a>,
+    geo: ScreenGeometry<'a>,
     events: &[CanvasEvent],
 ) -> ScreenGeometry<'a> {
+    let mut moves = Vec::new();
     for event in events {
         match event {
             CanvasEvent::MoveEnded {
@@ -284,17 +411,15 @@ pub(super) fn with_dropped<'a>(
                 to,
                 end: MoveEnd::Finished,
                 ..
-            } => geo = geo.with_moved(id, *to),
+            } => moves.push((id, *to)),
             CanvasEvent::MovedWith {
                 boxes,
                 end: MoveEnd::Finished,
             } => {
-                for (id, _, to) in boxes {
-                    geo = geo.with_moved(id, *to);
-                }
+                moves.extend(boxes.iter().map(|(id, _, to)| (id, *to)));
             }
             _ => {}
         }
     }
-    geo
+    geo.with_moves(moves)
 }

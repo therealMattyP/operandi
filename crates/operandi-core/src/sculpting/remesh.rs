@@ -619,7 +619,7 @@ fn build_mesh(
             .map(|vertices| Face {
                 vertices,
                 uv: None,
-                material: material.clone(),
+                material: material.as_str().into(),
                 smooth,
                 part: None,
                 material_label: None,
@@ -894,7 +894,7 @@ impl crate::Editor {
             .take()
             .filter(|p| p.revision == self.revision && p.item == item && p.op == op);
         let out = match prepared {
-            Some(p) => p.mesh,
+            Some(p) => std::sync::Arc::unwrap_or_clone(p).mesh,
             None => {
                 let mesh = &self.scene.active().ok_or("Select a mesh")?.mesh;
                 let scale = self.remesh_world_scale(item);
@@ -922,11 +922,12 @@ impl crate::Editor {
     ) -> Result<()> {
         let next = self.scene.next_id.max(self.next_item_id);
         self.scene.next_id = next;
-        let (name, transform, subdivision) = {
+        let (name, transform, stack, subdivision) = {
             let it = self.scene.item(source).ok_or("Select a mesh")?;
             (
                 it.name.clone(),
                 it.transform.clone(),
+                it.transform_stack.clone(),
                 it.subdivision.clone(),
             )
         };
@@ -941,11 +942,13 @@ impl crate::Editor {
         if let Some(it) = self.scene.items.last_mut() {
             it.name = new_name;
             it.transform = transform;
+            it.transform_stack = stack;
             it.subdivision = subdivision;
             it.mesh = mesh.into();
         }
         let id = self.scene.items.last().map(|i| i.id);
-        self.scene.place_new_item(Some(source), render_camera);
+        self.scene
+            .place_last_item(Some(source), false, render_camera);
         self.scene.select_item(id);
         self.next_item_id = self.scene.next_id;
         if let Err(e) = self.scene.validate() {
@@ -1238,7 +1241,7 @@ mod speed {
                     m.faces.push(Face {
                         vertices: v,
                         uv: None,
-                        material: String::new(),
+                        material: Default::default(),
                         smooth: true,
                         part: None,
                         material_label: None,

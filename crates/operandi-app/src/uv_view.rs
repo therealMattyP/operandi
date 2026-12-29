@@ -33,16 +33,22 @@ mod input_tests;
 mod seam_tests;
 #[cfg(test)]
 pub(crate) mod speed_tests;
+mod tool_view;
 mod tools;
+mod uv_bend;
 mod uv_cache;
 mod uv_context_menu;
 mod uv_copy_pick;
+mod uv_falloff;
 mod uv_gpu;
+mod uv_islands;
+pub(crate) use tool_view::ToolView;
 #[cfg(test)]
 pub(crate) use uv_gpu::UPLOAD_BYTES;
 mod uv_layers;
 mod uv_partners;
 mod uv_patch;
+mod uv_pointer;
 
 use uv_partners::UvMark;
 
@@ -101,6 +107,14 @@ pub(super) struct UvView {
     pub zoom: f64,
     pub show_overlap: bool,
     pub show_distortion: bool,
+    /// Tint each island its own soft colour (Jason 2026-12-17: a view
+    /// option, off by default).
+    pub show_islands: bool,
+    /// Show Image (#2622). `None` until the button is used: the image then
+    /// shows while a paint tool is on (PNT-215).
+    pub show_image: Option<bool>,
+    /// The image whose file couldn't be read, so it isn't tried every frame.
+    pub(super) unread_image: Option<u64>,
     /// UVT-114 Checker (approved Operandi extra, 2026-11-16): off by
     /// default.
     pub show_checker: bool,
@@ -201,6 +215,20 @@ enum Drag {
         start: f64,
         from: Pos2,
     },
+    /// A falloff handle in UV (UVT-132): what it moves, the falloff at
+    /// the press and where the press was.
+    FalloffHandle {
+        kind: crate::handle_ids::FalloffHandle,
+        start: operandi_core::Falloff,
+        from: Pos2,
+    },
+    /// Bend's ring, spine end or centre in UV (uv_bend.rs): the part, the
+    /// tool's values at the press and where the press was.
+    Bend {
+        part: uv_bend::UvBendPart,
+        base: Box<operandi_core::Parameters>,
+        start: Pos2,
+    },
     /// A press that does nothing (Element Move over empty space, TWK-23).
     Nothing,
 }
@@ -230,7 +258,7 @@ pub(super) enum Handle {
 
 /// Handle lengths in screen points.
 const ARROW: f32 = 80.;
-const RING: f32 = 58.;
+pub(crate) const RING: f32 = 58.;
 const SCALE_BOX: f32 = 44.;
 const GRAB: f32 = 7.;
 
@@ -241,6 +269,9 @@ impl Default for UvView {
             zoom: START_ZOOM,
             show_overlap: false,
             show_distortion: false,
+            show_islands: false,
+            show_image: None,
+            unread_image: None,
             show_checker: false,
             show_flipped: false,
             coverage: std::cell::Cell::new(None),
@@ -288,6 +319,9 @@ pub(super) struct UvGeometry {
     pub polygons: Vec<(u32, Vec<u32>, Vec<DVec2>)>,
     /// Discontinuous edges, as UV segments.
     pub seams: Vec<(DVec2, DVec2)>,
+    /// Open edges (one polygon side): the islands' outer outline, drawn a
+    /// little wider than the wire (uv_islands.rs).
+    pub borders: Vec<(DVec2, DVec2)>,
     /// Every edge of the map once, as UV segments: a side two polygons
     /// share with the same UVs once, a seam side once per polygon. It
     /// draws the same wireframe as every polygon's outline, with half the
@@ -297,6 +331,8 @@ pub(super) struct UvGeometry {
     wire_starts: Vec<((u32, u32), usize)>,
     /// First segment of each discontinuous edge in the seam layer.
     seam_starts: Vec<((u32, u32), usize)>,
+    /// Each open edge's segment in `borders`.
+    border_starts: Vec<((u32, u32), usize)>,
 }
 
 fn uv_positions_match(a: DVec2, b: DVec2) -> bool {
@@ -367,9 +403,14 @@ pub(super) fn uv_geometry(mesh: &operandi_core::Mesh, map: &str) -> UvGeometry {
     let (mut seams, mut wire) = (Vec::new(), Vec::with_capacity(sides.len() / 2 + 1));
     let mut wire_starts = Vec::with_capacity(wire.capacity());
     let mut seam_starts = Vec::new();
+    let (mut borders, mut border_starts) = (Vec::new(), Vec::new());
     for uses in sides.chunk_by(|x, y| x.0 == y.0) {
         let first = uses[0];
         wire_starts.push((first.0, wire.len()));
+        if uses.len() == 1 {
+            border_starts.push((first.0, borders.len()));
+            borders.push((first.1, first.2));
+        }
         let seam = uses.len() >= 2
             && uses
                 .iter()
@@ -385,9 +426,11 @@ pub(super) fn uv_geometry(mesh: &operandi_core::Mesh, map: &str) -> UvGeometry {
     UvGeometry {
         polygons,
         seams,
+        borders,
         wire,
         wire_starts,
         seam_starts,
+        border_starts,
     }
 }
 
@@ -783,6 +826,7 @@ impl Operandi {
         let painter = ui.painter_at(r);
         self.paint_uv_view(&painter, view, r, &uv);
         self.uv_view_header(ui, r, &mut uv);
+        self.show_uv_pointer(ui, &response, r, &uv);
         self.uv_views.insert(view, uv);
         if strip > 0. {
             self.uv_editor_strip(ui, whole);
@@ -796,7 +840,12 @@ impl Operandi {
         r: Rect,
         uv: &mut UvView,
     ) {
-        let sizing = matches!(uv.drag, Some(Drag::SoftSize { .. }));
+        // Soft Drag's circle and the falloff handles are falloff edits:
+        // one undo step each, and Escape puts the falloff back.
+        let sizing = matches!(
+            uv.drag,
+            Some(Drag::SoftSize { .. } | Drag::FalloffHandle { .. })
+        );
         if sizing && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             uv.drag = None;
             if let Err(error) = self.editor.cancel_falloff_edit() {
@@ -928,22 +977,29 @@ impl Operandi {
         at: Pos2,
         mods: Modifiers,
     ) -> Drag {
-        // UVS-1 §4: preserve the native UV chords, including Cmd zoom and
-        // the live UV tool's priority over Alt+left.
+        // UVS-1 §4 Navigation: Alt+drag pans and Ctrl/Cmd+Alt+drag zooms,
+        // with or without a tool on, as navigation comes first in the 3D
+        // views. A live UV tool used to take Alt+left, so the view couldn't
+        // move while Move, Slide, Bend ... were on (Greg, 2026-12-17).
         let native_navigation = self.uv_uses_native_navigation()
             && self
                 .input_preferences
                 .navigation
                 .navigation(PointerButton::Primary, mods)
                 .is_some();
-        if native_navigation && !self.uv_tool_live() {
+        if native_navigation {
             if mods.command || mods.ctrl {
                 uv_drag_zoom(r, uv, at)
             } else {
                 Drag::Pan { last: at }
             }
+        } else if let Some((kind, start)) = self.uv_falloff_hit(r, uv, at) {
+            // UVT-132: the falloff's handles before the tool's.
+            self.uv_begin_falloff_drag(kind, start, at)
         } else if !self.uv_start_armed_tool(r, uv, at) {
             Drag::Nothing
+        } else if self.uv_tool_is(Tool::Bend) {
+            self.uv_begin_bend(r, uv, at)
         } else if self.uv_tool_is(Tool::Tweak) {
             // UVT-131: press on a UV element and drag it; a press on a
             // clicked element's handles drags that one (UVT-Q13).
@@ -952,6 +1008,9 @@ impl Operandi {
                 Some((grab, axis)) => {
                     if handle.is_none() {
                         uv.tweak_clicked = None;
+                    } else {
+                        // Position keeps counting from the grab.
+                        self.run(Command::ContinueTransformStep);
                     }
                     let base = self
                         .editor
@@ -1019,7 +1078,9 @@ impl Operandi {
                 .expect("UV tool")
                 .params
                 .clone();
-            let tear = (mods.command || mods.ctrl) && mods.shift;
+            let tear = (mods.command || mods.ctrl)
+                && mods.shift
+                && self.editor.scene.selection.mode == Mode::Polygon;
             if let Some(space) = params.uv.as_mut()
                 && tear
                 && !space.tear_off
@@ -1028,6 +1089,7 @@ impl Operandi {
                 space.proxy = None;
             }
             self.hold_pointer();
+            self.twist_bevel_turn = None;
             Drag::Tool {
                 handle,
                 start: at,
@@ -1036,8 +1098,6 @@ impl Operandi {
                 constrain: (mods.command || mods.ctrl) && !tear,
                 step: mods.command || mods.ctrl,
             }
-        } else if native_navigation {
-            Drag::Pan { last: at }
         } else {
             // Paint selection: plain starts over, Shift adds, Ctrl removes.
             self.run(Command::BeginSelection);
@@ -1176,6 +1236,13 @@ impl Operandi {
                 }
                 uv.drag = Some(Drag::Lasso { path });
             }
+            Some(Drag::FalloffHandle { kind, start, from }) => {
+                self.uv_falloff_drag(r, uv, kind, start, from, p)
+            }
+            Some(Drag::Bend { part, base, start }) => {
+                let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+                self.uv_bend_drag(r, uv, part, &base, start, p, ctrl)
+            }
             Some(Drag::Nothing) | None => {}
         }
     }
@@ -1196,11 +1263,18 @@ impl Operandi {
                     .as_ref()
                     .is_some_and(|l| l.tool.is_transform())
                 {
-                    self.run(Command::CommitTransformStep);
+                    // #2621, EMV-61: Position, Angle and Scale keep showing
+                    // this drag, as in 3D.
+                    self.run(Command::CommitViewportTransformStep);
                 }
                 self.release_pointer()
             }
-            Some(Drag::Haul { .. }) | Some(Drag::Pin { .. }) => self.release_pointer(),
+            Some(
+                Drag::Haul { .. }
+                | Drag::Pin { .. }
+                | Drag::FalloffHandle { .. }
+                | Drag::Bend { .. },
+            ) => self.release_pointer(),
             Some(Drag::Brush { points, flip }) => {
                 self.uv_brush_stroke(points.into_iter().collect(), flip)
             }
@@ -1228,6 +1302,13 @@ impl Operandi {
         {
             return;
         }
+        if response.clicked()
+            && mods.is_none()
+            && let Some(p) = response.interact_pointer_pos()
+            && self.uv_place_tool_center(r, uv, p)
+        {
+            return;
+        }
         // Relax Interactive: a click pins a UV point (Ctrl/Cmd removes).
         if response.clicked()
             && let Some(p) = response.interact_pointer_pos()
@@ -1242,7 +1323,8 @@ impl Operandi {
             && let Some(p) = response.interact_pointer_pos()
         {
             uv.tweak_clicked = self.uv_tweak_pick(r, uv, p);
-            if uv.tweak_clicked.is_some() {
+            if let Some(grab) = uv.tweak_clicked {
+                self.uv_hold_element(grab);
                 self.status = "Element Move: drag the U or V arrow, or the centre square".into();
             }
         }
@@ -1259,7 +1341,7 @@ impl Operandi {
     }
 
     /// Whether a transform tool is open in UV space.
-    pub(super) fn uv_tool_live(&self) -> bool {
+    pub(crate) fn uv_tool_live(&self) -> bool {
         self.editor
             .session
             .live
@@ -1270,7 +1352,10 @@ impl Operandi {
     /// Put an open, untouched Move / Rotate / Scale / Transform in UV space
     /// while a UV view is active (`in_uv`), and back in 3D when a 3D view
     /// is; once it has changed something it stays where it started.
+    /// A transform tool goes by the view that decided for it instead
+    /// (tool_view.rs).
     pub(super) fn sync_uv_tool_space(&mut self, in_uv: bool) {
+        let in_uv = self.tool_belongs_in_uv(in_uv);
         let Some(live) = self.editor.session.live.as_ref() else {
             return;
         };
@@ -1283,12 +1368,10 @@ impl Operandi {
         {
             return;
         }
-        let has_map = self
-            .editor
-            .scene
-            .active()
-            .is_some_and(|i| !i.mesh.read().as_read().uv_map_names().is_empty());
-        match (in_uv && has_map, live.params.uv.is_some()) {
+        match (
+            in_uv && self.active_mesh_has_uvs(),
+            live.params.uv.is_some(),
+        ) {
             (true, false) => {
                 let _ = self.editor.dispatch(Command::UvToolSpace(Some(None)));
             }
@@ -1382,7 +1465,7 @@ impl Operandi {
     /// the values the tool had at the press (`base`).
     #[allow(clippy::too_many_arguments)]
     fn uv_drag_params(
-        &self,
+        &mut self,
         r: Rect,
         uv: &UvView,
         handle: Handle,
@@ -1402,6 +1485,15 @@ impl Operandi {
         if let Some(space) = out.uv.as_mut() {
             space.grid_snap = self.snapping.enabled.then_some(0.1);
         }
+        let turning = matches!(
+            (tool, handle),
+            (Tool::Rotate, _) | (Tool::Transform, Handle::Ring)
+        );
+        let swept = if turning {
+            self.swept_turn(a - centre, b - centre)
+        } else {
+            0.
+        };
         let turn = |out: &mut operandi_core::Parameters, degrees: f64| {
             let degrees = if step {
                 self.handle_preferences.round_to_snap_angle(degrees)
@@ -1412,13 +1504,6 @@ impl Operandi {
                 Tool::Rotate => out.delta.z = base.delta.z + degrees,
                 _ => out.rotation_delta.z = base.rotation_delta.z + degrees,
             }
-        };
-        let angle = || {
-            let (u, v) = (a - centre, b - centre);
-            if u.length() < 1e-12 || v.length() < 1e-12 {
-                return 0.;
-            }
-            v.y.atan2(v.x).to_degrees() - u.y.atan2(u.x).to_degrees()
         };
         let scale_by = |out: &mut operandi_core::Parameters, f: DVec2| {
             let f = f.max(DVec2::splat(1e-3));
@@ -1455,7 +1540,7 @@ impl Operandi {
             }
             (Tool::Move | Tool::Transform, Handle::MoveU) => out.delta.x = base.delta.x + offset.x,
             (Tool::Move | Tool::Transform, Handle::MoveV) => out.delta.y = base.delta.y + offset.y,
-            (Tool::Rotate, _) | (Tool::Transform, Handle::Ring) => turn(&mut out, angle()),
+            (Tool::Rotate, _) | (Tool::Transform, Handle::Ring) => turn(&mut out, swept),
             (Tool::Scale | Tool::Transform, Handle::ScaleU) => {
                 scale_by(&mut out, DVec2::new(ratio(0), 1.))
             }
@@ -1526,7 +1611,7 @@ impl Operandi {
 
     /// A click in a UV view selects the component under it (Shift adds,
     /// Ctrl removes), shared with the 3D views. The second click of a
-    /// double-click on a component then selects its UV island (#754).
+    /// double-click selects an edge loop (#2129) or its UV island (#754).
     fn uv_view_click(&mut self, r: Rect, uv: &UvView, p: Pos2, mods: egui::Modifiers) {
         let Some(item) = self.editor.scene.active() else {
             return;
@@ -1578,18 +1663,39 @@ impl Operandi {
             over_skipped_mesh: false,
         });
         if let Some(before) = before {
-            self.remember_uv_edge_picks(map, before, how, hit);
+            self.remember_uv_edge_picks(map.clone(), before, how, hit);
         }
         self.run(Command::EndSelection { cancel: false });
         if !uv.double_click {
             self.finish_polygon_click();
         }
-        if uv.double_click && hit.is_some() && !remove {
-            self.uv_island_double_click(Command::Selection(SelectionOperation::Connected));
+        if uv.double_click && !remove {
+            match hit {
+                Some((Component::Edge(a, b), face)) => {
+                    self.uv_edge_loop_double_click(map, (a, b), face);
+                }
+                Some(_) => {
+                    self.uv_island_double_click(Command::Selection(SelectionOperation::Connected));
+                }
+                None => {}
+            }
         }
     }
 
-    /// #754: a double-click on a point, edge or polygon selects every
+    /// UIC-243: the selection command follows the clicked UV edge's loop.
+    fn uv_edge_loop_double_click(&mut self, map: String, edge: (u32, u32), face: u32) {
+        let before = self.editor.scene.selection.component_count();
+        if self.run_ok(Command::SelectUvEdgeLoop { map, edge, face }) {
+            let after = self.editor.scene.selection.component_count();
+            self.status = if after > before {
+                format!("Select Loop: {after} selected Edge")
+            } else {
+                format!("Edge loop stops here; {after} selected Edge")
+            };
+        }
+    }
+
+    /// #754: a double-click on a point or polygon selects every
     /// component of its UV island, as Select Connected does in a UV view
     /// (UVV-04). The first click was an ordinary click and its own undo
     /// step; the island is one more "Select Connected" step. With Shift
@@ -1796,6 +1902,7 @@ impl Operandi {
             return;
         };
         let data = uv_cache::uv_data(item, &map);
+        data.prepare_smooth_wire(item, &self.subdivision_cache);
         if let Some(format) = self.uv_gpu_format(uv) {
             let sel = &self.editor.scene.selection;
             let paint = uv_gpu::UvPaint {
@@ -1835,7 +1942,9 @@ impl Operandi {
             self.paint_uv_checker(painter, r, uv);
         }
         // PNT-215: the paint target's image, flat behind the UV map.
-        self.paint_uv_backdrop(painter, tile);
+        if self.uv_shows_image(uv) {
+            self.paint_uv_backdrop(painter, tile);
+        }
         // Grid every 0.1 over the tile (spec §4 Grid, extent 0-1).
         let grid = Stroke::new(1.0_f32, palette::grid().gamma_multiply(0.35));
         for k in 0..=10 {
@@ -1955,8 +2064,16 @@ impl Operandi {
             let colours = data.distortion(mesh);
             tint(&|k| Some(colours[k]));
         }
+        if uv.show_islands {
+            let islands = data.islands();
+            tint(&|k| Some(uv_islands::island_tint(islands[k])));
+        }
         if sel.mode == Mode::Polygon {
-            tint(&|k| faces.contains(&polygons[k].0).then(palette::selection_fill));
+            tint(&|k| {
+                faces
+                    .contains(&polygons[k].0)
+                    .then(palette::uv_selection_fill)
+            });
         }
         if uv.show_overlap {
             let over = data.overlap();
@@ -1969,9 +2086,22 @@ impl Operandi {
             tint(&|k| flipped[k].then_some(FLIPPED));
         }
         let in_view = |a: DVec2, b: DVec2| uv_segment_visible(lo, hi, a, b);
+        let smooth = Stroke::new(1.0_f32, uv_layers::smooth_wire_colour());
+        for &(a, b) in data.smooth_wire().iter().filter(|(a, b)| in_view(*a, *b)) {
+            painter.line_segment([uv.to_screen(r, a), uv.to_screen(r, b)], smooth);
+        }
         let wire = Stroke::new(1.0_f32, palette::wireframe());
         for &(a, b) in data.geometry.wire.iter().filter(|(a, b)| in_view(*a, *b)) {
             painter.line_segment([uv.to_screen(r, a), uv.to_screen(r, b)], wire);
+        }
+        let border = Stroke::new(uv_islands::BORDER_WIDTH, palette::wireframe());
+        for &(a, b) in data
+            .geometry
+            .borders
+            .iter()
+            .filter(|(a, b)| in_view(*a, *b))
+        {
+            painter.line_segment([uv.to_screen(r, a), uv.to_screen(r, b)], border);
         }
         let seam = Stroke::new(uv_layers::SEAM_WIDTH, palette::uv_discontinuity());
         for &(a, b) in data.geometry.seams.iter().filter(|(a, b)| in_view(*a, *b)) {
@@ -2082,6 +2212,7 @@ impl Operandi {
             );
         }
         self.paint_uv_handles(painter, r, uv);
+        self.paint_uv_bend(painter, r, uv);
         self.paint_uv_tweak(painter, r, uv);
         self.paint_uv_falloff(painter, r, uv);
         self.paint_uv_soft_drag(painter, r);
@@ -2261,7 +2392,7 @@ impl Operandi {
             .editor
             .scene
             .active()
-            .map(|i| i.mesh.uv_maps.keys().cloned().collect())
+            .map(|i| operandi_core::vertex_map_order::ordered_uv_maps(&i.mesh))
             .unwrap_or_default();
         let shown = self.uv_view_map(uv);
         let dot_slot = if self.is_uv_editor(view) {
@@ -2282,7 +2413,7 @@ impl Operandi {
                 // map (the same as the UV Maps list) or makes a new one.
                 // UIC-307: the map list works with a tool on.
                 let mut pick: Option<UvMapEdit> = None;
-                egui::ComboBox::from_id_salt(("uv-map", self.drawing_view))
+                crate::controls::dropdown::ComboBox::from_id_salt(("uv-map", self.drawing_view))
                     .selected_text(title)
                     .show_ui(ui, |ui| {
                         for m in &maps {
@@ -2307,9 +2438,12 @@ impl Operandi {
                 if let Some(edit) = pick {
                     self.run(Command::UvMap(edit));
                 }
-                ui.toggle_value(&mut uv.show_overlap, "Overlap")
+                self.uv_show_image_button(ui, uv);
+                crate::theme::lit::toggle(ui, &mut uv.show_overlap, "Overlap")
                     .on_hover_text("Tint polygons whose UVs overlap another's red");
-                ui.toggle_value(&mut uv.show_flipped, "Flipped")
+                crate::theme::lit::toggle(ui, &mut uv.show_islands, "Islands")
+                    .on_hover_text("Tint each UV island its own soft colour");
+                crate::theme::lit::toggle(ui, &mut uv.show_flipped, "Flipped")
                     .on_hover_text("Tint UV polygons that face away (wound clockwise) yellow");
                 // UVT-70: the UV Symmetry layer.
                 let sym = self.editor.uv_symmetry;
@@ -2319,7 +2453,7 @@ impl Operandi {
                     Some(operandi_core::uv_edit::UvAxis::V) => "Sym: V",
                 };
                 let mut next = None;
-                egui::ComboBox::from_id_salt(("uv_symmetry", self.drawing_view))
+                crate::controls::dropdown::ComboBox::from_id_salt(("uv_symmetry", self.drawing_view))
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         for (axis, label) in [
@@ -2337,12 +2471,12 @@ impl Operandi {
                 if let Some(s) = next {
                     self.run(Command::UvSymmetry(s));
                 }
-                ui.toggle_value(&mut uv.show_distortion, "Distortion")
+                crate::theme::lit::toggle(ui, &mut uv.show_distortion, "Distortion")
                     .on_hover_text(
                         "Colour polygons by UV size against 3D size: red too small, blue too large",
                     );
                 // UVT-114: approved Operandi extra (Jason, 2026-11-16).
-                ui.toggle_value(&mut uv.show_checker, "Checker").on_hover_text(
+                crate::theme::lit::toggle(ui, &mut uv.show_checker, "Checker").on_hover_text(
                     "A numbered grey and white check, 8 × 8 per tile, behind the UVs; the 3D view's Checker shows it on the model",
                 );
                 // A UV panel stays UV; only a 3D view switched to UV
@@ -2363,6 +2497,49 @@ impl Operandi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uv_view_shows_smoothed_subdivision_uvs() {
+        use operandi_core::subdivision::{BoundaryRule, SubdivisionSettings, Toggle};
+
+        let mut app = Operandi::empty();
+        app.run(Command::NewMesh);
+        app.editor.scene.active_mut().unwrap().mesh = speed_tests::big_uv_grid(1).into();
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(600., 400.));
+        let uv = UvView::default();
+        let ctx = egui::Context::default();
+        let has_curved_wire = |app: &Operandi| {
+            ctx.run(egui::RawInput::default(), |ctx| {
+                let painter = ctx.layer_painter(egui::LayerId::background());
+                app.paint_uv_view(&painter, 0, r, &uv);
+            })
+            .shapes
+            .iter()
+            .any(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points: [a, b], .. } => {
+                    (a.x - b.x).abs() > 0.1 && (a.y - b.y).abs() > 0.1
+                }
+                _ => false,
+            })
+        };
+        assert!(!has_curved_wire(&app));
+        for kind in [Toggle::Subdivision, Toggle::CatmullClark] {
+            app.run(Command::ToggleSubdivision(kind));
+            let mut settings = SubdivisionSettings {
+                uv_boundary_rule: BoundaryRule::Smooth,
+                ..Default::default()
+            };
+            app.run(Command::SetSubdivision(settings.clone()));
+            assert!(has_curved_wire(&app), "smooth UV wire should round corners");
+            settings.linear_uvs = true;
+            app.run(Command::SetSubdivision(settings));
+            assert!(
+                !has_curved_wire(&app),
+                "Linear UVs should draw straight wire"
+            );
+            app.run(Command::ToggleSubdivision(kind));
+        }
+    }
 
     #[test]
     fn screen_and_uv_round_trip() {

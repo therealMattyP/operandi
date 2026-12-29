@@ -29,11 +29,19 @@ impl BooleanNotice {
 
 impl BooleanDialog {
     /// BOOL-23 rows, top to bottom. Surface Item and Include Children grey
-    /// in place when the Drive Mesh choice doesn't use them (UIC-92/93).
+    /// in place when the Drive Mesh choice doesn't use them (UIC-92/93), and
+    /// all three when the Operation is Union All, which has no driver
+    /// (BTY-03).
     fn rows(o: &BooleanOptions, names: &[String], chosen: usize) -> Vec<form::Row> {
         use form::{Row, When};
         let ops: Vec<&str> = BooleanOp::ALL.iter().map(|o| o.label()).collect();
         let drives: Vec<&str> = DriveMesh::ALL.iter().map(|d| d.label()).collect();
+        // Every operation but Union All takes a driver.
+        let driven = || {
+            let ops =
+                (0..BooleanOp::ALL.len()).filter(|&i| BooleanOp::ALL[i] != BooleanOp::UnionAll);
+            When::ChoiceIn("operation", ops.collect())
+        };
         let names: Vec<&str> = if names.is_empty() {
             vec!["(no other mesh items)"]
         } else {
@@ -46,18 +54,18 @@ impl BooleanDialog {
             .unwrap_or(0);
         vec![
             Row::choice("operation", "Operation", &ops, op).fresh().tip(
-                "Union: the outside of both · Intersect: only where they overlap · Subtract: the active mesh minus the drivers · Add: both surfaces kept and stitched where they cross",
+                "Union: the outside of both · Intersect: only where they overlap · Subtract: the active mesh minus the drivers · Add: both surfaces kept and stitched where they cross · Union All: joins the mesh's own overlapping pieces, with no driver; with several meshes selected, all go into the one picked first",
             ),
-            Row::choice("drive", "Drive Mesh", &drives, drive).fresh().tip(
-                "Background: every visible mesh that isn't selected cuts the active one (hide a mesh to leave it out) · Last Selected: the selected pieces of the active mesh cut the rest · Specific Surface Item: the item chosen below",
+            Row::choice("drive", "Drive Mesh", &drives, drive).fresh().when(driven()).tip(
+                "Background: every visible mesh that isn't selected cuts the active one (hide a mesh to leave it out) · Last Selected: with several meshes selected, the one picked last cuts each of the others; with one, its pieces with selected polygons cut the rest · Specific Surface Item: the item chosen below",
             ),
             Row::choice("item", "Surface Item", &names, chosen)
                 .fresh()
-                .when(When::ChoiceIn("drive", vec![2]))
+                .when(When::All(vec![driven(), When::ChoiceIn("drive", vec![2])]))
                 .tip("The mesh item, or the group whose meshes, drive the boolean (Specific Surface Item only)"),
             Row::check("children", "Include Children", o.children)
                 .fresh()
-                .when(When::ChoiceIn("drive", vec![0, 2]))
+                .when(When::All(vec![driven(), When::ChoiceIn("drive", vec![0, 2])]))
                 .tip("Also use the drivers' child mesh items"),
         ]
     }
@@ -65,7 +73,7 @@ impl BooleanDialog {
     fn options(&self) -> BooleanOptions {
         let v = &self.form.values;
         BooleanOptions {
-            op: BooleanOp::ALL[v.choice("operation").min(3)],
+            op: BooleanOp::ALL[v.choice("operation").min(BooleanOp::ALL.len() - 1)],
             drive: DriveMesh::ALL[v.choice("drive").min(2)],
             item: self.items.get(v.choice("item")).copied(),
             children: v.bool("children"),
@@ -195,7 +203,8 @@ impl Operandi {
             form::Outcome::Cancel => self.status = "Boolean canceled; nothing changed".into(),
             form::Outcome::Ok => {
                 let o = dialog.options();
-                if o.drive == DriveMesh::Item && o.item.is_none() {
+                let driven = o.op != BooleanOp::UnionAll;
+                if driven && o.drive == DriveMesh::Item && o.item.is_none() {
                     let e = "Choose the Surface Item that drives the boolean".to_string();
                     self.status = e.clone();
                     dialog.form.error = Some(e);
@@ -215,19 +224,21 @@ impl Operandi {
 
     /// Select Problem Edges: that item, Edges mode, just those edges.
     fn select_boolean_problem(&mut self, problem: &BooleanProblem) {
-        self.run(Command::SelectItem(Some(problem.item)));
-        self.run(Command::Mode(Mode::Edge));
-        self.run(Command::BeginSelection);
-        self.run(Command::ClearSelection);
-        for &(a, b) in &problem.edges {
-            self.run(Command::Select {
-                item: problem.item,
-                hit: operandi_core::Component::Edge(a, b),
-                replace: false,
-                remove: false,
-            });
-        }
-        self.run(Command::EndSelection { cancel: false });
+        self.as_one_step(|app| {
+            app.run(Command::SelectItem(Some(problem.item)));
+            app.run(Command::Mode(Mode::Edge));
+            app.run(Command::BeginSelection);
+            app.run(Command::ClearSelection);
+            for &(a, b) in &problem.edges {
+                app.run(Command::Select {
+                    item: problem.item,
+                    hit: operandi_core::Component::Edge(a, b),
+                    replace: false,
+                    remove: false,
+                });
+            }
+            app.run(Command::EndSelection { cancel: false });
+        });
         self.status = format!("Selected {} problem edges", problem.edges.len());
     }
 }
@@ -237,12 +248,7 @@ mod tests {
     use super::*;
 
     fn app() -> Operandi {
-        Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-            None,
-            None,
-            Vec::new(),
-            env!("CARGO_MANIFEST_DIR"),
-        ))
+        Operandi::empty()
     }
 
     /// Target cube -1..1 and driver cube 0..2, the target selected.
@@ -277,6 +283,25 @@ mod tests {
         assert!(a.status.starts_with("Boolean Subtract"), "{}", a.status);
         a.execute("poly.boolean 1");
         assert!(a.status.contains("Intersect"), "{}", a.status);
+    }
+
+    #[test]
+    fn union_all_greys_the_driver_rows() {
+        let mut o = BooleanOptions {
+            drive: DriveMesh::Item,
+            ..Default::default()
+        };
+        let live = |o: &BooleanOptions| {
+            let rows = BooleanDialog::rows(o, &["Cutter".into()], 0);
+            let values = form::Values::defaults(&rows);
+            (rows.iter())
+                .filter(|r| r.when.holds(&values))
+                .map(|r| r.key.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(live(&o), ["operation", "drive", "item", "children"]);
+        o.op = BooleanOp::UnionAll;
+        assert_eq!(live(&o), ["operation"]);
     }
 
     #[test]

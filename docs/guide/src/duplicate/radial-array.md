@@ -40,7 +40,7 @@ The line through the copies shows the ring or spiral they follow.
 | **Invert Polygons** | Turns the copies' normals the other way. | Off |
 | **Merge Vertices**, **Distance** | Welds copy points that land within **Distance** of another point. | Off, 0 m |
 
-**Alt**-click the button for the **Instance** version. The tab also has an **Instancer** and, for items, a **Transform** version; see [Duplicate tab](index.md).
+Hold **Alt** (**Option** on a Mac) and the button turns into the **Instance** version; click it while it shows. The tab also has an **Instancer** and, for items, a **Transform** version; see [Duplicate tab](index.md).
 
 ## Related
 

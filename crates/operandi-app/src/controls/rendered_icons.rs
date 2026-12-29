@@ -1,16 +1,11 @@
-//! Which set of rendered icons the interface uses (icon studio,
-//! `tools/icon-studio`). Every rendered icon comes in two sets with the
-//! same file names: a dark outline for light interface colours and a
-//! light outline for dark ones. Automatic picks by the colour scheme's
-//! Panel brightness; Preferences > Display > Colors can force either
-//! (Jason, 2026-11-20).
+//! Studio PNGs (UIC-23, UIC-139). Gold & Ice uses the same inset ink
+//! on both themes. Separate Mesh Stack artwork identifies operations.
 use crate::icons::Icon;
 use eframe::egui::{Color32, ColorImage};
-use serde::{Deserialize, Serialize};
 
 /// The pixel sizes installed per icon and set: the studio's 16, 20, 24 and
-/// 32 px renders, its 2× renders of 20, 24 and 32 (16 at 2× is the 32 px
-/// render) and 32 at 4×, so a 32-point toolbox icon at 3× or 4× density
+/// 32 px renders, its 2× renders of 20, 24 and 32 (16 at 2× has its own
+/// 32 px render) and 32 at 4×, so a 32-point toolbox icon at 3× or 4× density
 /// (a 4K or 5K display, or a large Interface Scale) is scaled down, never
 /// up.
 pub const PIXELS: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 128];
@@ -39,49 +34,18 @@ impl IconSet {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::DarkOutline => "Dark Outline",
-            Self::LightOutline => "Light Outline",
-        }
-    }
-}
-
-/// The Rendered Icon Outline preference.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OutlineChoice {
-    /// By the colour scheme's Panel colour.
-    #[default]
-    Automatic,
-    Dark,
-    Light,
-}
-
-impl OutlineChoice {
-    pub const ALL: [Self; 3] = [Self::Automatic, Self::Dark, Self::Light];
-
-    /// The set this choice gives with Panel colour `panel`.
-    pub fn set(self, panel: Color32) -> IconSet {
-        match self {
-            Self::Automatic if is_light(panel) => IconSet::DarkOutline,
-            Self::Automatic => IconSet::LightOutline,
-            Self::Dark => IconSet::DarkOutline,
-            Self::Light => IconSet::LightOutline,
-        }
-    }
-
-    /// Dropdown labels; Automatic names the set it gives now.
-    pub fn label(self, panel: Color32) -> String {
-        match self {
-            Self::Automatic => format!("Automatic ({})", self.set(panel).label()),
-            Self::Dark => IconSet::DarkOutline.label().into(),
-            Self::Light => IconSet::LightOutline.label().into(),
+    /// The set that reads best on Panel colour `panel`.
+    pub fn for_panel(panel: Color32) -> Self {
+        if is_light(panel) {
+            Self::DarkOutline
+        } else {
+            Self::LightOutline
         }
     }
 }
 
 /// WCAG relative luminance of an sRGB colour, 0 (black) to 1 (white).
-fn luminance(c: Color32) -> f64 {
+pub(crate) fn luminance(c: Color32) -> f64 {
     let lin = |v: u8| {
         let v = f64::from(v) / 255.;
         if v <= 0.04045 {
@@ -99,19 +63,10 @@ pub fn is_light(background: Color32) -> bool {
     luminance(background) > luminance(Color32::from_gray(0x77))
 }
 
-thread_local! {
-    static CHOICE: std::cell::Cell<OutlineChoice> = const { std::cell::Cell::new(OutlineChoice::Automatic) };
-}
-
-/// Follow the Rendered Icon Outline preference (at launch and on change).
-pub fn set_choice(choice: OutlineChoice) {
-    CHOICE.with(|c| c.set(choice));
-}
-
-/// The set rendered icons are drawn from now: the preference, with
-/// Automatic judged by the current Panel colour.
+/// The set rendered icons are drawn from now, judged by the current
+/// Panel colour.
 pub fn current_set() -> IconSet {
-    CHOICE.with(std::cell::Cell::get).set(crate::theme::panel())
+    IconSet::for_panel(crate::theme::panel())
 }
 
 /// `icon`'s render slug, if it is drawn from renders.
@@ -128,18 +83,80 @@ pub fn source_pixels(pixels: u32) -> u32 {
         .unwrap_or(PIXELS[PIXELS.len() - 1])
 }
 
-/// `icon` from `set` at `pixels` square, or `None` when it isn't a
-/// rendered icon. Exact installed sizes are used as rendered; others are
-/// scaled from the next size up.
+struct Picture {
+    key: (&'static str, &'static str, u32),
+    png: &'static [u8],
+    retina: Option<&'static [u8]>,
+}
+
+fn picture(folder: &str, slug: &str, pixels: u32) -> Option<&'static Picture> {
+    FILES
+        .binary_search_by_key(&(folder, slug, pixels), |p| p.key)
+        .ok()
+        .map(|i| &FILES[i])
+}
+
+/// Icon pack templates export the ordinary full-size artwork.
+pub fn png(icon: Icon, set: IconSet, pixels: u32) -> Option<&'static [u8]> {
+    Some(picture(set.folder(), slug(icon)?, pixels)?.png)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub(crate) struct Variant {
+    pub stack: bool,
+    pub compact: bool,
+    pub list: bool,
+}
+
+impl Variant {
+    pub fn new(points: f32, stack: bool) -> Self {
+        Self {
+            stack,
+            compact: points.round() <= 24.,
+            list: points.round() == 14.,
+        }
+    }
+}
+
+fn source(slug: &str, set: IconSet, pixels: u32, variant: Variant) -> Option<&'static [u8]> {
+    let folder = if variant.stack && picture("mesh-stack", slug, 16).is_some() {
+        "mesh-stack"
+    } else {
+        set.folder()
+    };
+    let mut from = source_pixels(pixels);
+    if variant.list
+        && let Some(px) = [14, 28].into_iter().find(|&p| p >= pixels && p < from)
+        && picture(folder, slug, px).is_some()
+    {
+        from = px;
+    }
+    let p = picture(folder, slug, from)?;
+    if variant.compact
+        && let Some(bytes) = p.retina
+    {
+        return Some(bytes);
+    }
+    Some(p.png)
+}
+
+#[cfg(test)]
 pub fn rasterize(icon: Icon, set: IconSet, pixels: u32) -> Option<Result<ColorImage, String>> {
+    let mut variant = Variant::new(pixels as f32, false);
+    variant.list = LIST_PIXELS.contains(&pixels);
+    rasterize_variant(icon, set, pixels, variant)
+}
+
+pub fn rasterize_variant(
+    icon: Icon,
+    set: IconSet,
+    pixels: u32,
+    variant: Variant,
+) -> Option<Result<ColorImage, String>> {
     let slug = slug(icon)?;
-    let from = source_pixels(pixels);
-    let bytes = FILES
-        .iter()
-        .find(|(s, n, p, _)| *s == set.folder() && *n == slug && *p == from)
-        .map(|f| f.3);
     Some((|| {
-        let bytes = bytes.ok_or_else(|| format!("Rendered icon {slug} {from} px is missing"))?;
+        let bytes = source(slug, set, pixels, variant)
+            .ok_or_else(|| format!("Rendered icon {slug} at {pixels} px is missing"))?;
         let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
             .map_err(|e| format!("Rendered icon {slug}: {e}"))?
             .into_rgba8();
@@ -167,18 +184,11 @@ mod tests {
     use crate::theme::presets::Preset;
 
     #[test]
-    fn automatic_follows_the_panel_and_the_others_force_a_set() {
+    fn the_set_follows_the_panel() {
         let dark = Color32::from_rgb(0x30, 0x32, 0x36);
         let light = Color32::from_rgb(0xE6, 0xE8, 0xEA);
-        let auto = OutlineChoice::Automatic;
-        assert_eq!(auto.set(dark), IconSet::LightOutline);
-        assert_eq!(auto.set(light), IconSet::DarkOutline);
-        for panel in [dark, light] {
-            assert_eq!(OutlineChoice::Dark.set(panel), IconSet::DarkOutline);
-            assert_eq!(OutlineChoice::Light.set(panel), IconSet::LightOutline);
-        }
-        assert_eq!(auto.label(dark), "Automatic (Light Outline)");
-        assert_eq!(OutlineChoice::Dark.label(dark), "Dark Outline");
+        assert_eq!(IconSet::for_panel(dark), IconSet::LightOutline);
+        assert_eq!(IconSet::for_panel(light), IconSet::DarkOutline);
     }
 
     #[test]
@@ -194,29 +204,13 @@ mod tests {
             } else {
                 IconSet::LightOutline
             };
-            assert_eq!(
-                OutlineChoice::Automatic.set(panel),
-                want,
-                "{}",
-                preset.name()
-            );
+            assert_eq!(IconSet::for_panel(panel), want, "{}", preset.name());
         }
         assert_eq!(
-            OutlineChoice::Automatic.set(ColorId::Panel.entry().default),
+            IconSet::for_panel(ColorId::Panel.entry().default),
             IconSet::LightOutline,
             "the default (Steel) is dark"
         );
-    }
-
-    #[test]
-    fn the_choice_saves_by_name() {
-        let json = serde_json::to_string(&OutlineChoice::Light).unwrap();
-        assert_eq!(json, "\"Light\"");
-        assert_eq!(
-            serde_json::from_str::<OutlineChoice>(&json).unwrap(),
-            OutlineChoice::Light
-        );
-        assert_eq!(OutlineChoice::default(), OutlineChoice::Automatic);
     }
 
     #[test]
@@ -250,26 +244,43 @@ mod tests {
             }
         }
         on_disk.sort();
-        let mut want: Vec<String> = Vec::new();
+        let mut embedded = Vec::new();
+        assert!(FILES.windows(2).all(|p| p[0].key < p[1].key));
+        for p in FILES {
+            let (set, slug, px) = p.key;
+            if set != "mesh-stack" {
+                embedded.push(format!("{set}/{slug}-{px}.png"));
+                if p.retina.is_some() {
+                    embedded.push(format!("{set}/{slug}-16@2x.png"));
+                }
+            }
+            assert_eq!(p.retina.is_some(), px == 32);
+            for bytes in std::iter::once(p.png).chain(p.retina) {
+                let img = image::load_from_memory(bytes).unwrap();
+                assert_eq!((img.width(), img.height()), (px, px), "{slug}");
+                // At compact sizes a bevel can reach the last pixel at low
+                // coverage. Require at least 90% background there, and a
+                // fully transparent pixel in every larger source.
+                let alpha = img.into_rgba8();
+                let clear = if px < 24 { u8::MAX / 10 } else { 0 };
+                assert!(alpha.pixels().any(|p| p[3] <= clear), "{slug} at {px}px");
+                assert!(alpha.pixels().any(|p| p[3] >= 230), "{slug} at {px}px");
+            }
+        }
         for (_, slug) in RENDERED {
             for set in ["dark-outline", "light-outline"] {
                 for px in PIXELS {
-                    want.push(format!("{set}/{slug}-{px}.png"));
+                    assert!(picture(set, slug, px).is_some(), "{slug} {px}");
                 }
             }
         }
-        want.sort();
-        // Every listed icon is installed; the folder may hold renders not
-        // in use yet (render-icons.sh --install copies them all).
-        for file in &want {
-            assert!(on_disk.contains(file), "{file} is listed but not installed");
-        }
-        let mut embedded: Vec<String> = FILES
-            .iter()
-            .map(|(s, n, p, _)| format!("{s}/{n}-{p}.png"))
-            .collect();
         embedded.sort();
-        assert_eq!(embedded, want, "FILES and RENDERED disagree");
+        for file in embedded {
+            assert!(
+                on_disk.binary_search(&file).is_ok(),
+                "{file} is listed but not installed"
+            );
+        }
         let slugs: Vec<_> = RENDERED.iter().map(|(_, s)| *s).collect();
         let mut sorted = slugs.clone();
         sorted.sort();
@@ -280,11 +291,16 @@ mod tests {
     fn rendered_icons_draw_at_every_size_from_either_set() {
         for &(icon, _) in RENDERED {
             for set in [IconSet::DarkOutline, IconSet::LightOutline] {
-                for pixels in [12, 16, 19, 24, 32, 36, 48, 64, 96] {
+                for pixels in [12, 14, 16, 19, 24, 28, 32, 36, 48, 64, 96] {
                     let image = rasterize(icon, set, pixels).unwrap().unwrap();
                     assert_eq!(image.size, [pixels as usize; 2]);
-                    assert!(image.pixels.iter().any(|p| p.a() > 0), "{icon:?}");
-                    assert!(image.pixels.iter().any(|p| p.a() == 0), "{icon:?}");
+                    // Triangle filtering blends edge pixels into the margin.
+                    // Both sides of the half-coverage contour must survive.
+                    let foreground = image.pixels.iter().filter(|p| p.a() >= 128).count();
+                    assert!(
+                        (1..image.pixels.len()).contains(&foreground),
+                        "{icon:?} at {pixels}px"
+                    );
                 }
             }
         }
@@ -321,20 +337,86 @@ mod tests {
     }
 
     #[test]
-    fn the_two_sets_differ_by_their_outline() {
-        let dark = rasterize(Icon::Cube, IconSet::DarkOutline, 32)
-            .unwrap()
-            .unwrap();
-        let light = rasterize(Icon::Cube, IconSet::LightOutline, 32)
-            .unwrap()
-            .unwrap();
-        let luma = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
-        // The outermost opaque pixel on the middle row is outline.
-        let edge = |img: &ColorImage| {
-            let row = &img.pixels[16 * 32..17 * 32];
-            *row.iter().find(|p| p.a() > 200).unwrap()
+    fn satin_icons_share_the_same_artwork_in_both_sets() {
+        for icon in [
+            Icon::AutoKey,
+            Icon::KeyActor,
+            Icon::Cube,
+            Icon::Sphere,
+            Icon::Ellipsoid,
+            Icon::Cone,
+            Icon::Cylinder,
+            Icon::Torus,
+            Icon::Capsule,
+            Icon::Text,
+            Icon::PrimPlane,
+            Icon::PrimTeapot,
+            Icon::Transform,
+            Icon::Move,
+            Icon::Rotate,
+            Icon::Scale,
+            Icon::BezierCurve,
+            Icon::BSpline,
+            Icon::Curve,
+            Icon::DrawPatch,
+            Icon::Pen,
+            Icon::Arc,
+            Icon::Tube,
+            Icon::Sketch,
+            Icon::SolidSketch,
+            Icon::TopologyPen,
+            Icon::EdgeBevel,
+        ]
+        .into_iter()
+        .chain(
+            RENDERED
+                .iter()
+                .filter(|(_, slug)| slug.starts_with("item-list-") || slug.starts_with("animate-"))
+                .map(|(icon, _)| *icon),
+        ) {
+            let list = LIST_PIXELS
+                .into_iter()
+                .filter(|_| icon.slug().starts_with("item-list-"));
+            for px in PIXELS.into_iter().chain(list) {
+                let dark = rasterize(icon, IconSet::DarkOutline, px).unwrap().unwrap();
+                let light = rasterize(icon, IconSet::LightOutline, px).unwrap().unwrap();
+                assert_eq!(dark.pixels, light.pixels, "{icon:?} at {px}px");
+            }
+        }
+    }
+
+    #[test]
+    fn shared_ink_matches_on_both_themes() {
+        for p in FILES.iter().filter(|p| p.key.0 == "dark-outline") {
+            let light = picture("light-outline", p.key.1, p.key.2).unwrap();
+            assert!(
+                p.png == light.png && p.retina == light.retina,
+                "{}",
+                p.key.1
+            );
+        }
+    }
+
+    #[test]
+    fn list_density_and_stack_art_follow_the_control() {
+        let art = |slug, px, pt, stack| {
+            source(slug, IconSet::LightOutline, px, Variant::new(pt, stack)).unwrap()
         };
-        assert!(luma(edge(&dark)) < luma(edge(&light)));
+        for p in FILES.iter().filter(|p| p.key.0 != "dark-outline") {
+            let (set, slug, px) = p.key;
+            let stack = set == "mesh-stack";
+            if px == 32 {
+                assert!(art(slug, 32, 16., stack) == p.retina.unwrap());
+                assert!(art(slug, 32, 32., stack) == p.png);
+            }
+            if LIST_PIXELS.contains(&px) {
+                assert!(art(slug, px, 14., stack) == p.png);
+            }
+        }
+        assert!(art("play", 32, 16., true) != art("play", 32, 16., false));
+        assert!(
+            art("animate-key-items", 32, 16., true) == art("animate-key-items", 32, 16., false)
+        );
     }
 
     #[test]
@@ -352,15 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn the_preference_picks_the_set_drawn() {
-        set_choice(OutlineChoice::Dark);
-        assert_eq!(current_set(), IconSet::DarkOutline);
-        set_choice(OutlineChoice::Light);
-        assert_eq!(current_set(), IconSet::LightOutline);
-        set_choice(OutlineChoice::Automatic);
-        assert_eq!(
-            current_set(),
-            OutlineChoice::Automatic.set(crate::theme::panel())
-        );
+    fn the_current_set_follows_the_panel() {
+        assert_eq!(current_set(), IconSet::for_panel(crate::theme::panel()));
     }
 }

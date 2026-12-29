@@ -121,6 +121,13 @@ pub struct CameraSettings {
     /// CP-V10 Set Focus Distance: Focus Distance follows the target.
     #[serde(default)]
     pub focus_from_target: bool,
+    /// CP-21..CP-25 Motion Blur (renders only; motion_blur.rs). Native
+    /// version 166; left out of the file at its defaults.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::motion_blur::MotionBlur::is_default"
+    )]
+    pub motion_blur: crate::motion_blur::MotionBlur,
 }
 
 /// Camera channels Operandi keeps and shows but doesn't use yet.
@@ -202,6 +209,7 @@ impl Default for CameraSettings {
             background: Default::default(),
             overlay: None,
             focus_from_target: false,
+            motion_blur: Default::default(),
         }
     }
 }
@@ -299,6 +307,7 @@ impl CameraSettings {
             return Err("Invalid camera settings".into());
         }
         self.dof.validate()?;
+        self.motion_blur.validate()?;
         if let Some(o) = &self.overlay {
             o.validate()?;
         }
@@ -1029,6 +1038,16 @@ impl LightSettings {
 impl LightSettings {
     /// Whether the light takes part in a render, given its item's
     /// visibility: Render Off never does, Default follows visibility.
+    /// How much the light material lets through: its Opacity when
+    /// Enable is on, else nothing (renders scale the light by it).
+    pub fn material_factor(&self) -> f64 {
+        if self.stored.material_enabled {
+            self.stored.opacity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     pub fn renders(&self, item_visible: bool) -> bool {
         match self.render {
             LightRender::Off => false,
@@ -1135,6 +1154,14 @@ pub enum CameraEdit {
     ShowOverlay(bool),
     Overlay(OverlayEdit),
     FocusFromTarget(bool),
+    /// CP-21..CP-25 Motion Blur rows.
+    MotionBlur(bool),
+    /// Frames.
+    Shutter(f64),
+    ShutterPosition(crate::motion_blur::ShutterPosition),
+    RollingShutter(crate::motion_blur::RollingShutter),
+    /// 0..1.
+    RollingShutterDuration(f64),
 }
 
 /// One Camera Overlay row (CP-O01..O14).
@@ -1218,6 +1245,11 @@ impl CameraEdit {
             CameraEdit::ShowOverlay(false) => "Hide Camera Overlay",
             CameraEdit::Overlay(e) => e.label(),
             CameraEdit::FocusFromTarget(_) => "Set Focus Distance",
+            CameraEdit::MotionBlur(_) => "Motion Blur",
+            CameraEdit::Shutter(_) => "Shutter",
+            CameraEdit::ShutterPosition(_) => "Shutter Position",
+            CameraEdit::RollingShutter(_) => "Rolling Shutter",
+            CameraEdit::RollingShutterDuration(_) => "Rolling Shutter Duration",
         }
     }
 }
@@ -1240,6 +1272,17 @@ pub fn tool_shows_item_channels(tool: crate::Tool) -> bool {
         tool,
         crate::Tool::Move | crate::Tool::Rotate | crate::Tool::Transform
     )
+}
+
+thread_local! {
+    static HIGHLIGHT_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has asked `Scene::highlighted_render_camera`,
+/// which goes over every item. Speed guards check that a view asks no more
+/// often when the scene has more items.
+pub fn highlight_lookups() -> u64 {
+    HIGHLIGHT_LOOKUPS.get()
 }
 
 impl Scene {
@@ -1519,7 +1562,13 @@ impl CameraSettings {
                 }
             }
             CameraEdit::FocusFromTarget(on) => next.focus_from_target = on,
+            CameraEdit::MotionBlur(on) => next.motion_blur.enable = on,
+            CameraEdit::Shutter(v) => next.motion_blur.shutter = v,
+            CameraEdit::ShutterPosition(p) => next.motion_blur.position = p,
+            CameraEdit::RollingShutter(r) => next.motion_blur.rolling = r,
+            CameraEdit::RollingShutterDuration(v) => next.motion_blur.rolling_duration = v,
         }
+        next.motion_blur.validate()?;
         next.validate().map_err(|_| {
             "Enter a value in range (above 0; Far Clip beyond Near Clip)".to_string()
         })?;
@@ -1684,6 +1733,7 @@ impl crate::ItemData {
             && self.kit.is_none()
             && self.volume.is_none()
             && self.splats.is_none()
+            && self.section_cut.is_none()
             && self.replicator.is_none()
             && self.generator.is_none()
             && self.push_apart.is_none()
@@ -1794,33 +1844,10 @@ impl Scene {
             name,
             visible: true,
             transform,
-            transform_stack: None,
             mesh: crate::Mesh::default().into(),
-            parent: None,
-            source_id: None,
-            source_display_name: None,
-            subdivision: None,
-            backdrop: None,
             camera,
             light,
-            texture: None,
-            locator: None,
-            environment: None,
-            common: Default::default(),
-            elements: Default::default(),
-            hides_children: false,
-            mesh_stack: None,
-            kit: None,
-            volume: None,
-            splats: None,
-            instance_of: None,
-            replicator: None,
-            falloff: None,
-            multires: None,
-            usd_origin: None,
-            reference: None,
-            generator: None,
-            push_apart: None,
+            ..Default::default()
         }));
         Ok(id)
     }
@@ -1871,6 +1898,20 @@ impl Scene {
             .or_else(|| self.items.iter().find(|i| i.camera.is_some()).map(|i| i.id))
     }
 
+    /// The render camera to highlight in the viewport and Items list
+    /// (Operandi addition, Jason 2026-12-22): the render camera when the
+    /// scene has two or more cameras. With one camera there is no choice
+    /// to show, so nothing is highlighted. It goes over every item, so a
+    /// loop over items asks once, before the loop.
+    pub fn highlighted_render_camera(&self) -> Option<u64> {
+        HIGHLIGHT_LOOKUPS.set(HIGHLIGHT_LOOKUPS.get() + 1);
+        let cameras = self.items.iter().filter(|i| i.camera.is_some());
+        if cameras.take(2).count() < 2 {
+            return None;
+        }
+        self.render_camera()
+    }
+
     pub fn set_render_camera(&mut self, id: u64) -> Result<()> {
         if !self.items.iter().any(|i| i.id == id && i.camera.is_some()) {
             return Err("Choose a camera".into());
@@ -1909,6 +1950,23 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_camera_highlights_only_with_two_or_more_cameras() {
+        let mut scene = Scene::default();
+        assert_eq!(scene.highlighted_render_camera(), None, "no camera");
+        let first = scene
+            .add_camera(Default::default(), Default::default())
+            .unwrap();
+        assert_eq!(scene.render_camera(), Some(first));
+        assert_eq!(scene.highlighted_render_camera(), None, "one camera");
+        let second = scene
+            .add_camera(Default::default(), Default::default())
+            .unwrap();
+        assert_eq!(scene.highlighted_render_camera(), Some(first));
+        scene.set_render_camera(second).unwrap();
+        assert_eq!(scene.highlighted_render_camera(), Some(second));
+    }
 
     #[test]
     fn look_at_points_minus_z_at_the_target() {

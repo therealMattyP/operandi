@@ -40,19 +40,16 @@ pub(crate) fn check_value(f: &MeshOpField, v: &Value) -> Result<()> {
             Some(x) if x.is_finite() => Ok(()),
             _ => bad(),
         },
-        "count" => match v.as_u64() {
-            Some(n)
-                if n >= u64::from(f.min.unwrap_or(0)) && n <= u64::from(f.max.unwrap_or(1000)) =>
-            {
-                Ok(())
+        "count" => {
+            let (least, most) = f.count_range();
+            match v.as_u64() {
+                Some(n) if (u64::from(least)..=u64::from(most)).contains(&n) => Ok(()),
+                _ => Err(format!(
+                    "{} must be a whole number {least} to {most}",
+                    f.key
+                )),
             }
-            _ => Err(format!(
-                "{} must be a whole number {} to {}",
-                f.key,
-                f.min.unwrap_or(0),
-                f.max.unwrap_or(1000)
-            )),
-        },
+        }
         "choice" => match v.as_u64() {
             Some(n) if (n as usize) < f.choices.len() => Ok(()),
             _ => bad(),

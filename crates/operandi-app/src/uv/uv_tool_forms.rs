@@ -15,7 +15,7 @@ use crate::*;
 use operandi_core::uv_project::{ProjectOptions, ProjectionKind};
 use operandi_core::uv_relax::{RelaxBoundary, RelaxMode, RelaxOptions};
 use operandi_core::uv_tools::{
-    Axis3, DEFAULT_UV_MAP, InitialProjection, SeamSource, UnwrapOptions, UnwrapSolver, UvAxis,
+    Axis3, InitialProjection, SeamSource, UnwrapOptions, UnwrapSolver, UvAxis,
 };
 
 type Form = ToolForm<Parameters>;
@@ -38,12 +38,12 @@ fn map_field(
     let mesh = app.editor.scene.active().map(|i| i.mesh.clone());
     let mut names: Vec<String> = mesh
         .as_ref()
-        .map(|m| m.uv_maps.keys().cloned().collect())
+        .map(|m| operandi_core::vertex_map_order::ordered_uv_maps(m))
         .unwrap_or_default();
     let fresh = mesh
         .as_ref()
-        .map(|m| operandi_core::uv_maps::free_name(m, "Texture"))
-        .unwrap_or_else(|| "Texture".into());
+        .map(|m| operandi_core::uv_maps::free_name(m, &operandi_core::user_defaults::texture_map()))
+        .unwrap_or_else(operandi_core::user_defaults::texture_map);
     let current = mesh
         .as_ref()
         .map(|m| operandi_core::uv_tools::target_uv_map(m, None));
@@ -95,12 +95,13 @@ fn project_map_fields(app: &Operandi, o: &ProjectOptions, f: &mut Form) {
         .as_ref()
         .map_or(&app.editor.scene, |live| &live.base);
     let mesh = scene.active().map(|item| &item.mesh);
-    let selected = o.uv_map.as_deref().unwrap_or(DEFAULT_UV_MAP);
-    let mut names = vec![DEFAULT_UV_MAP.to_owned(), selected.to_owned()];
+    let default = operandi_core::user_defaults::texture_map();
+    let selected = o.uv_map.as_deref().unwrap_or(&default);
+    let mut names = vec![default.clone(), selected.to_owned()];
     if let Some(mesh) = mesh {
         names.extend(mesh.uv_maps.keys().cloned());
         if o.create_new_map {
-            names.push(operandi_core::uv_maps::free_name(mesh, DEFAULT_UV_MAP));
+            names.push(operandi_core::uv_maps::free_name(mesh, &default));
         }
     }
     names.sort();
@@ -115,7 +116,7 @@ fn project_map_fields(app: &Operandi, o: &ProjectOptions, f: &mut Form) {
             "uvmap",
             "UV Map",
             &options,
-            |p| p.uv_project.uv_map.clone().unwrap_or_else(|| DEFAULT_UV_MAP.into()),
+            |p| p.uv_project.uv_map.clone().unwrap_or_else(operandi_core::user_defaults::texture_map),
             |p, name| p.uv_project.uv_map = Some(name),
         )
         .tip("Choose the UV map to write"),
@@ -355,6 +356,22 @@ fn unwrap_fields(
         (InitialProjection::UseCurrentMap, "Use Current Map"),
         (InitialProjection::GroupNormal, "Group Normal"),
     ];
+    // The method leads: it decides the result most (Greg, 2026-12-17).
+    // Labels name the algorithm (Jason OK'd the departure).
+    f.field(
+        pick(
+            "mode",
+            "Method",
+            &[
+                (UnwrapSolver::Conformal, "Conformal (LSCM)"),
+                (UnwrapSolver::AngleBased, "Angle Based (ABF++)"),
+                (UnwrapSolver::MinimumStretch, "Minimum Stretch (SLIM)"),
+            ],
+            move |p| get(p).method,
+            move |p, v| put(p).method = v,
+        )
+        .tip("LSCM is fastest; ABF++ keeps angles truer; SLIM spreads stretch evenly and never flips, and runs Iterations steps"),
+    );
     f.field(
         whole(
             "iter",
@@ -439,23 +456,13 @@ fn unwrap_fields(
         move |p| get(p).update_layout,
         move |p, on| put(p).update_layout = on,
     ))
-    .field(pick(
-        "mode",
-        "Method",
-        &[
-            (UnwrapSolver::Conformal, "Conformal"),
-            (UnwrapSolver::AngleBased, "Angle Based"),
-        ],
-        move |p| get(p).method,
-        move |p, v| put(p).method = v,
-    ))
     .unbuilt("Symmetrize", "off", "Comes with UV Symmetry (UV stage 4)");
     let mut seam_options: Vec<(SeamSource, String)> =
         vec![(SeamSource::SelectedEdges, "Selected Edges".into())];
     seam_options.extend(sources.iter().cloned());
     if !seam_options.iter().any(|(v, _)| *v == o.seams) {
         let missing = match &o.seams {
-            SeamSource::SeamMap(n) => format!("UV Seam Map: {n}"),
+            SeamSource::SeamMap(n) => format!("Seam Map: {n}"),
             SeamSource::SelectionSet(n) => format!("Selection Set: {n}"),
             SeamSource::SelectedEdges => "Selected Edges".into(),
         };
@@ -468,7 +475,7 @@ fn unwrap_fields(
     f.field(
         pick(
             "seam",
-            "UV Seam Type",
+            "Seams",
             &refs,
             move |p| get(p).seams.clone(),
             move |p, v| put(p).seams = v,
@@ -488,7 +495,7 @@ fn seam_sources(app: &Operandi) -> Vec<(SeamSource, String)> {
     let mesh = &item.mesh;
     operandi_core::uv_seams::seam_maps(mesh)
         .into_iter()
-        .map(|n| (SeamSource::SeamMap(n.clone()), format!("UV Seam Map: {n}")))
+        .map(|n| (SeamSource::SeamMap(n.clone()), format!("Seam Map: {n}")))
         .chain(
             operandi_core::selection_sets::set_names(mesh, operandi_core::SetKind::Edge)
                 .into_iter()
@@ -517,7 +524,29 @@ pub(crate) fn unwrap_form(app: &Operandi, p: &Parameters, f: &mut Form) {
         |p| &mut p.uv_unwrap,
         &seam_sources(app),
     );
-    f.note("Unwraps every visible polygon (hide polygons to keep their UVs); the selected edges are the seams. Drag left or right in a view for fewer or more Iterations.");
+    unwrap_apply_button(p, f);
+    f.note("Unwraps every visible polygon (hide polygons to keep their UVs); the selected edges are the seams. Set the options, then press Apply; dragging left or right in a view sets Iterations and applies them.");
+}
+
+/// The Unwrap tool solves only on Apply (Parameters::uv_unwrap_applied),
+/// so a click on a heavy mesh never hangs; the panel says when the
+/// settings differ from the last Apply (Greg, 2026-12-17).
+fn unwrap_apply_button(p: &Parameters, f: &mut Form) {
+    f.wide(
+        tf::Button::change("Apply", |p: &mut Parameters| {
+            p.uv_unwrap_applied = Some(p.uv_unwrap.clone());
+        })
+        .tip("Unwrap with these settings"),
+    );
+    match &p.uv_unwrap_applied {
+        None => {
+            f.note("Not unwrapped yet: press Apply.");
+        }
+        Some(done) if *done != p.uv_unwrap => {
+            f.note("Settings changed since the last Apply: press Apply to unwrap again.");
+        }
+        Some(_) => {}
+    }
 }
 
 /// UV Relax's fields (UVS-1 §3 table).
@@ -577,11 +606,10 @@ fn relax_fields(
             move |p| get(p).boundary,
             move |p, b| put(p).boundary = b,
         )
-        .enabled_if(
-            o.mode != RelaxMode::Spring,
-            "Spring relaxes borders and inside together",
-        )
-        .tip("Smooth, Locked, Maintain (slide along the border) or Straighten"),
+        .tip(
+            "Smooth, Locked, Maintain (slide along the border) or Straighten. Spring shrinks the \
+             island unless this is Locked, and relaxes the border with the others",
+        ),
     )
     .field(
         check(
@@ -819,7 +847,10 @@ impl Operandi {
         let step = |n: u32| (n as f64 + dx / PIXELS_PER_ITERATION).round().max(0.) as u32;
         let mut p = base.clone();
         match tool {
-            Tool::UvUnwrap => p.uv_unwrap.iterations = step(base.uv_unwrap.iterations),
+            Tool::UvUnwrap => {
+                p.uv_unwrap.iterations = step(base.uv_unwrap.iterations);
+                p.uv_unwrap_applied = Some(p.uv_unwrap.clone());
+            }
             Tool::UvRelax => p.uv_relax.iterations = step(base.uv_relax.iterations),
             Tool::UvPelt => p.uv_pelt.relax.iterations = step(base.uv_pelt.relax.iterations),
             _ => return None,

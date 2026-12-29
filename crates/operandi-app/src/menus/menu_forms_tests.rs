@@ -28,6 +28,54 @@ fn submenu<'a>(m: &'a Menu, title: &str) -> &'a Menu {
         .unwrap_or_else(|| panic!("no {title} submenu in {}", m.title))
 }
 
+#[test]
+fn duplicate_shortcuts_are_visible_and_work() {
+    use crate::tests::{box_app, draw};
+
+    let mut a = box_app();
+    a.run(Command::Mode(Mode::Item));
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    draw(&mut a, &ctx, size, vec![]);
+    let before = a.editor.scene.items.len();
+    draw(
+        &mut a,
+        &ctx,
+        size,
+        vec![Event::Key {
+            key: Key::D,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::CTRL,
+        }],
+    );
+    assert_eq!(a.editor.scene.items.len(), before + 1, "{}", a.status);
+
+    for (label, line, action) in [
+        ("Duplicate", "Duplicate Item", "Items: Duplicate"),
+        (
+            "Duplicate Hierarchy",
+            "Duplicate Hierarchy",
+            "Items: Duplicate Hierarchy",
+        ),
+    ] {
+        for binding in [a.bindings[action].clone(), "Shift+F9".into(), String::new()] {
+            a.bindings.insert(action.into(), binding.clone());
+            let menu = find_menu(&a, &ctx, "menu.geometry");
+            let expected = format!("{label}{}", a.menu_shortcut(action));
+            assert!(
+                submenu(&menu, "Duplicate")
+                    .leaves()
+                    .iter()
+                    .any(|item| item.title == expected),
+                "missing {expected}"
+            );
+            assert_eq!(a.shortcut(line), a.shortcut(action));
+        }
+    }
+}
+
 fn command(line: &str, label: &str) -> Control {
     Control {
         command: Some(line.into()),
@@ -354,6 +402,41 @@ fn dynamics_menu_follows_the_physics_feature() {
     );
 }
 
+/// Dynamics is sorted into short submenus, with a force of every type.
+#[cfg(feature = "physics")]
+#[test]
+fn dynamics_menu_is_sorted_into_submenus() {
+    let animate = find_menu(&Operandi::empty(), &Context::default(), "menu.animate");
+    let menu = submenu(&animate, "Dynamics");
+    let submenus: Vec<_> = (menu.entries.iter())
+        .filter_map(|e| match e {
+            Entry::Submenu(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    let titles: Vec<&str> = submenus.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Bodies",
+            "Constraints",
+            "Shatter",
+            "Forces",
+            "Particles",
+            "Cloth",
+            "Materials",
+            "Smoke and Fire"
+        ]
+    );
+    for sub in &submenus {
+        assert!(sub.entries.len() <= 11, "{} is long again", sub.title);
+    }
+    let forces = (submenus[3].entries.iter())
+        .filter(|e| matches!(e, Entry::Item(_)))
+        .count();
+    assert_eq!(forces, operandi_core::physics_forces::ForceType::ALL.len());
+}
+
 /// Menu `id`'s snapshot in every state.
 pub(crate) fn snapshot(id: &str) -> String {
     // #88: a Mac writes shortcuts its own way (⇧⌘Z); the snapshots keep
@@ -380,10 +463,6 @@ pub(crate) fn snapshot(id: &str) -> String {
 /// Checks (or, with OPERANDI_BLESS_MENUS=1, writes) menu `id`'s snapshot.
 fn check_snapshot(id: &str, golden: &str) {
     let now = snapshot(id);
-    // Snapshots are taken on macOS; where the MCP bridge has no transport
-    // yet (Windows, mcp.rs) its menu entry is greyed with this reason.
-    #[cfg(not(unix))]
-    let now = now.replace(" (greyed: The MCP bridge needs macOS or Linux)", "");
     if std::env::var_os("OPERANDI_BLESS_MENUS").is_some() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/menus/menu_snapshots")

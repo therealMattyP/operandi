@@ -294,7 +294,7 @@ fn output_modes() {
         .mesh
         .faces
         .iter()
-        .map(|f| f.part.clone().expect("every polygon has a part"))
+        .map(|f| f.part.expect("every polygon has a part"))
         .collect();
     assert_eq!(
         parts.into_iter().collect::<Vec<_>>(),
@@ -302,12 +302,8 @@ fn output_modes() {
     );
     // Parts per patch: the two sides of the strip are two patches.
     let per_patch = with(3);
-    let patches: std::collections::BTreeSet<_> = per_patch
-        .mesh
-        .faces
-        .iter()
-        .filter_map(|f| f.part.clone())
-        .collect();
+    let patches: std::collections::BTreeSet<_> =
+        per_patch.mesh.faces.iter().filter_map(|f| f.part).collect();
     assert!(
         patches.contains("Strips") && patches.contains("Patch 1") && patches.contains("Patch 2")
     );
@@ -713,4 +709,45 @@ fn a_too_wide_taper_is_narrowed_with_a_note() {
         "{:?}",
         b.notes
     );
+}
+
+/// A leaning bar that lies in a slab's top at a shallow angle:
+/// its strips fold back over the shape, which passes ST-10. The result says
+/// so instead of nothing (AI skills testing, second findings list).
+#[test]
+fn strips_that_fold_over_the_shape_say_so() {
+    let corners = |points: [[f64; 3]; 8]| {
+        let mut m = corpus::boxed([0.; 3], [1.; 3], [1; 3], false);
+        // Cube corners in the order x, y, z, whatever order the cube has.
+        for v in &mut m.vertices {
+            let i = usize::from(v.x > 0.) * 4 + usize::from(v.y > 0.) * 2 + usize::from(v.z > 0.);
+            *v = points[i].into();
+        }
+        m
+    };
+    let (x, y, z) = (0.594, 0.718, 0.849);
+    let slab = corners([
+        [-x, -y, -z],
+        [-x, -y, z],
+        [-x, y, -z],
+        [-x, y, z],
+        [x, -y, -z],
+        [x, -y, z],
+        [x, y, -z],
+        [x, y, z],
+    ]);
+    let bar = corners([
+        [-0.302, 0.697, -0.773],
+        [-0.08, 0.313, -0.646],
+        [-0.302, 1.327, 1.125],
+        [-0.08, 0.943, 1.253],
+        [0.006, 0.857, -0.826],
+        [0.228, 0.473, -0.699],
+        [0.006, 1.487, 1.072],
+        [0.228, 1.103, 1.2],
+    ]);
+    let b = evaluate(&recipe(&[1, 2], 0.05), &[input(1, slab), input(2, bar)]).unwrap();
+    assert!(strips(&b) > 0);
+    let note = b.notes.iter().find(|n| n.text.contains("fold over"));
+    assert!(note.is_some_and(|n| n.problem), "{:?}", b.notes);
 }

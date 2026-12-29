@@ -6,6 +6,8 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 operandi-core = { path = "../operandi-core" }
+# A kit view's shared frame is read through a mapping (shared.rs).
+operandi-files = { path = "../operandi-files" }
 operandi-kit-api = { path = "../operandi-kit-api" }
 # Big meshes' GPU vertices are built and packed on every core; MIT OR
 # Apache-2.0, already in the tree (docs/DEPENDENCIES.md).
@@ -19,6 +21,8 @@ operandi-mcp = { path = "../operandi-mcp" }
 # File > Render Viewport (Cycles); links Cycles only with the `cycles` feature.
 operandi-cycles = { path = "../operandi-cycles" }
 operandi-kit-worker = { path = "../operandi-kit-worker" }
+# Kits in their own processes: starting, watching and calling them.
+operandi-kit-host = { path = "../operandi-kit-host" }
 # Python scripting; embeds CPython only with the `python` feature (on by default).
 operandi-python = { path = "../operandi-python" }
 # File > Export ▸ USD; links OpenUSD only with the `usd` feature. Import
@@ -47,11 +51,14 @@ half = "=2.7.1"
 # Viewport colour management (gpu/view_colour.rs): a pure-Rust OpenColorIO.
 ocio = "=0.3.1"
 # Labels on the icon studio's contact sheet; already locked through egui.
-ab_glyph = "=0.2.32"
+ab_glyph = "=0.2.33"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "exr", "tiff", "hdr", "bmp", "tga"] }
 # OpenEXR multilayer render saves (Cryptomatte); the version `image` uses.
 exr = { version = "=1.74.3", default-features = false }
 sysinfo = { version = "0.40.3", default-features = false, features = ["system"] }
+# Checks a downloaded update against GitHub's SHA-256 before installing it
+# (files/update_install.rs); MIT OR Apache-2.0, RustCrypto.
+sha2 = "0.10"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # Reading the graphics card's memory through Vulkan (gpu_memory.rs). Already
@@ -67,6 +74,9 @@ ash = { version = "=0.38.0", default-features = false }
 # MIT OR Apache-2.0 (docs/DEPENDENCIES.md).
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", default-features = false, features = ["xinput"] }
+# The system's sound library, loaded when the timeline's sound first plays
+# (anim/sound/output_alsa.rs). ISC, already in the tree through wgpu.
+libloading = "=0.8.9"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
@@ -79,18 +89,26 @@ mimalloc = { version = "0.1", default-features = false }
 # wgpu, at this version.
 windows = { version = "=0.58.0", default-features = false, features = ["Win32_Graphics_Dxgi", "Wdk_Graphics_Direct3D"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# This process's footprint and its peak (graphics/process_memory.rs).
+[target.'cfg(unix)'.dependencies]
+# macOS: this process's footprint and its peak (graphics/process_memory.rs).
+# All Unix: swapping stdout/stderr for an app-owned pipe (files/stdio_guard.rs).
 # Already in the build through many crates, at this version.
-libc = "=0.2.191"
+libc = "=0.2.192"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.5.3"
 objc2-app-kit = { version = "=0.2.2", default-features = false, features = ["NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSCell", "NSColor", "NSColorPanel", "NSColorSpace", "NSPanel", "NSWindow", "NSResponder", "NSScreen", "NSAttributedString", "NSFont", "NSParagraphStyle", "NSStringDrawing", "NSText"] }
-objc2-foundation = { version = "=0.2.2", default-features = false, features = ["NSThread", "NSArray", "NSGeometry", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSString", "NSURL", "NSAttributedString", "NSDictionary", "NSRange"] }
+objc2-foundation = { version = "=0.2.2", default-features = false, features = ["NSThread", "NSArray", "NSGeometry", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSString", "NSURL", "NSAttributedString", "NSDictionary", "NSRange", "NSProcessInfo"] }
 
 # 3D mice (space_mouse/): raw HID, read on a background thread. macOS and
 # Windows for now; Linux needs libudev and comes with a later stage.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 hidapi = { version = "=2.6.7", default-features = false, features = ["macos-shared-device"] }
+
+# The default sound output for the timeline's sound (anim/sound/
+# output_cpal.rs). Apache-2.0 (docs/DEPENDENCIES.md). Not on Linux, where it
+# would need ALSA's development package to build.
+cpal = { version = "=0.18.2", default-features = false }
 
 # 3DxWare's client framework, loaded at run time when installed
 # (space_mouse/framework.rs). Already in the tree through wgpu.
@@ -117,3 +135,9 @@ default = ["physics", "python"]
 # Without it, scenes with physics bodies still open and save, and the
 # physics commands say the build has no physics.
 physics = ["operandi-core/physics"]
+
+# The program icon inside Operandi.exe (build.rs `embed_windows_icon`):
+# compiles windows/operandi.rc with the Windows SDK's rc.exe. Build-time
+# only, on Windows hosts. MIT (docs/DEPENDENCIES.md).
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0.12"

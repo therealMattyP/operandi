@@ -57,8 +57,13 @@ throwaway scene. Each line: do this → expect that.
 7. Operation Stencil, Material "Red" → the inside gets the Red material.
    Operation Core → only the inside stays. Operation Tunnel on the cube's
    top → square holes in the top and bottom, no walls between them.
-8. Lazy Apply off → the cut follows the drag live.
-9. Select Sliced Edges on → the new edges join the "Sliced Edges" edge set
+8. Operation Subtract → a pocket 1 m deep with walls and a floor.
+   Positive Depth 0.3 → a shallower one; Negative Depth 0.2 → no change
+   on a flat top. Union with Negative Depth 0.2 → a raised block. Undo
+   after Q takes the whole cut back.
+9. Corner Radius 0.2, Exponent 4 → the rounded corners get squarer.
+10. Lazy Apply off → the cut follows the drag live.
+11. Select Sliced Edges on → the new edges join the "Sliced Edges" edge set
    (Select tab, selection sets).
 
 ## Polygon Axis Slice

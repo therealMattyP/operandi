@@ -233,14 +233,51 @@ fn c_opens_the_haul_panel_at_the_views_bottom_and_turning_off_closes_it() {
 }
 
 #[test]
+fn the_haul_panel_is_narrower_and_see_through_by_preference() {
+    // Jason 2026-12-16: about 30% narrower than Mini Properties, 60%
+    // opaque by default, the opacity a preference.
+    use crate::tools::mini_properties::{WIDTH, width};
+    let (mut a, _) = app();
+    a.mini_properties = Some(crate::tools::mini_properties::MiniProperties {
+        at: Pos2::ZERO,
+        moved: Vec2::ZERO,
+        top_left: None,
+        by_haul: false,
+    });
+    assert_eq!(width(&a), WIDTH);
+    let solid = a.mini_properties_fill();
+    a.mini_properties = None;
+    a.execute("Channel Haul");
+    assert!((width(&a) - WIDTH * 0.7).abs() < 0.5, "{}", width(&a));
+    let see = a.mini_properties_fill();
+    assert!(see.a() < solid.a(), "{see:?} vs {solid:?}");
+    assert_eq!(a.handle_preferences.haul_panel_opacity, 60);
+    a.handle_preferences.haul_panel_opacity = 100;
+    assert_eq!(a.mini_properties_fill(), solid);
+}
+
+#[test]
 fn a_space_opened_mini_properties_stays_when_channel_haul_turns_off() {
     let (mut a, _) = app();
     a.execute(crate::tools::mini_properties::SPACE_LINE);
-    assert!(a.mini_properties.is_some_and(|m| !m.by_haul));
+    assert!(a.floating_props_shown());
     a.execute("Channel Haul");
+    assert!(a.mini_properties.is_none(), "one panel, not two");
     a.run(Command::Drop);
     a.channel_haul_panel_frame();
-    assert!(a.mini_properties.is_some(), "UIC-66: only Space closes it");
+    assert!(a.floating_props_shown(), "UIC-66: only Space closes it");
+}
+
+#[test]
+fn space_closes_the_haul_panel_first() {
+    let (mut a, _) = app();
+    a.execute("Channel Haul");
+    assert!(a.mini_properties.is_some_and(|m| m.by_haul));
+    a.execute(crate::tools::mini_properties::SPACE_LINE);
+    assert!(a.mini_properties.is_none());
+    assert!(!a.floating_props_shown());
+    a.execute(crate::tools::mini_properties::SPACE_LINE);
+    assert!(a.floating_props_shown(), "then the floating panel");
 }
 
 #[test]

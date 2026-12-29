@@ -301,3 +301,102 @@ fn the_tool_runs_from_edge_mode_and_cancel_keeps_the_mesh() {
     e.dispatch(Command::Cancel).unwrap();
     assert!(editor_mesh(&e) == before);
 }
+
+/// A flat 3x3 grid of unit quads in XY, facing +Z.
+fn grid3() -> Mesh {
+    let mut vertices = Vec::new();
+    for y in 0..4 {
+        for x in 0..4 {
+            vertices.push(DVec3::new(x as f64, y as f64, 0.));
+        }
+    }
+    let at = |x: u32, y: u32| y * 4 + x;
+    let mut faces = Vec::new();
+    for y in 0..3 {
+        for x in 0..3 {
+            faces.push(face(&[
+                at(x, y),
+                at(x + 1, y),
+                at(x + 1, y + 1),
+                at(x, y + 1),
+            ]));
+        }
+    }
+    Mesh {
+        vertices,
+        faces: faces.into(),
+        ..Default::default()
+    }
+}
+
+fn grouped(offset: f64) -> SmartInsetParameters {
+    SmartInsetParameters {
+        group: true,
+        ..params(SmartInsetMode::Safe, offset)
+    }
+}
+
+/// #1829: Group off (the kit's way) insets each selected polygon on its own.
+#[test]
+fn group_off_insets_each_polygon_alone() {
+    let all: Vec<u32> = (0..9).collect();
+    let r = smart_inset_geometry(&grid3(), &all, &params(SmartInsetMode::Safe, 0.1)).unwrap();
+    assert_eq!(r.mesh.faces.len(), 9 + 9 * 4);
+}
+
+/// #1829: Group on insets the selection as one: only its outline moves in,
+/// one side polygon per outline edge, and the inner points stay put.
+#[test]
+fn group_insets_the_selection_as_one() {
+    let all: Vec<u32> = (0..9).collect();
+    let r = smart_inset_geometry(&grid3(), &all, &grouped(0.25)).unwrap();
+    assert_eq!(r.mesh.faces.len(), 9 + 12, "nine caps and twelve sides");
+    assert_eq!(r.selected.len(), 9, "the caps stay selected");
+    for v in [5usize, 6, 9, 10] {
+        assert_eq!(
+            r.mesh.vertices[v],
+            grid3().vertices[v],
+            "inner point {v} stays"
+        );
+    }
+    let lowest = r
+        .selected
+        .iter()
+        .flat_map(|&f| r.mesh.faces[f as usize].vertices.clone());
+    let min_x = lowest
+        .map(|v| r.mesh.vertices[v as usize].x)
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        (min_x - 0.25).abs() < 1e-9,
+        "outline moved in by Offset: {min_x}"
+    );
+}
+
+/// #1829: two selected polygons that don't touch are two groups.
+#[test]
+fn group_keeps_separate_runs_apart() {
+    let r = smart_inset_geometry(&grid3(), &[0, 8], &grouped(0.1)).unwrap();
+    assert_eq!(r.mesh.faces.len(), 9 + 8);
+}
+
+/// #1829: Safe's promise holds for a group: a huge Offset stops before any
+/// polygon in the group turns over.
+#[test]
+fn group_stops_before_a_fold() {
+    let r = smart_inset_geometry(&grid3(), &[0, 1, 2], &grouped(5.0)).unwrap();
+    for &f in &r.selected {
+        assert!(area(&r.mesh, f as usize) > 0., "cap {f} turned over");
+    }
+}
+
+/// #1829: Group is a Safe option; Padding works polygon by polygon.
+#[test]
+fn padding_ignores_group() {
+    let p = SmartInsetParameters {
+        group: true,
+        ..params(SmartInsetMode::Padding, 0.1)
+    };
+    let all: Vec<u32> = (0..9).collect();
+    let r = smart_inset_geometry(&grid3(), &all, &p).unwrap();
+    assert_eq!(r.mesh.faces.len(), 9 + 9 * 4);
+}

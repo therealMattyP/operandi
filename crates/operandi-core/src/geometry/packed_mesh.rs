@@ -318,10 +318,10 @@ impl PackedMesh {
                     .get(f)
                     .then(|| uvs.values[self.corner_range(f)].to_vec())
             }),
-            material: self.material(f).to_owned(),
+            material: self.material(f).into(),
             smooth: self.smooth(f),
-            part: self.part(f).map(str::to_owned),
-            material_label: self.material_label(f).map(str::to_owned),
+            part: self.part(f).map(Into::into),
+            material_label: self.material_label(f).map(Into::into),
         };
         let parallel = count >= PARALLEL_OPEN_POLYGONS;
         let faces: Vec<Face> = if parallel {
@@ -626,13 +626,7 @@ pub fn full_heap_bytes(mesh: &Mesh) -> usize {
     let faces: usize = mesh
         .faces
         .iter()
-        .map(|f| {
-            f.vertices.capacity() * 4
-                + f.uv.as_ref().map_or(0, |u| u.capacity() * 16)
-                + f.material.capacity()
-                + f.part.as_ref().map_or(0, String::capacity)
-                + f.material_label.as_ref().map_or(0, String::capacity)
-        })
+        .map(|f| f.vertices.capacity() * 4 + f.uv.as_ref().map_or(0, |u| u.capacity() * 16))
         .sum();
     let uvs: usize = mesh
         .uv_maps
@@ -852,10 +846,37 @@ impl PackedMesh {
     }
 
     /// Whether some edge is used by more than two polygon sides, or twice
-    /// in the same direction (what `Mesh::edge_uses` lists). One 8-byte
-    /// key per side (low point, high point, direction), made and sorted
-    /// on every core. `None` when a point number is too big for the key.
+    /// in the same direction (what `Mesh::edge_uses` lists). `None` when a
+    /// point number is too big for the keys (`side_keys`).
     fn has_exceptional_edges(&self) -> Option<bool> {
+        let keys = self.side_keys()?;
+        Some(
+            keys.chunk_by(|x, y| x >> 1 == y >> 1)
+                .any(|group| group.len() > 2 || (group.len() == 2 && group[0] == group[1])),
+        )
+    }
+
+    /// How many edges the mesh has: what `Mesh::edges().len()` gives for
+    /// its open form, without opening it. `None` for a mesh with line or
+    /// curve polygons (an open polyline has one span fewer than corners)
+    /// or point numbers too big for the keys; ask the open form then.
+    pub fn edge_count(&self) -> Option<usize> {
+        if self
+            .attributes
+            .representations
+            .iter()
+            .any(|r| matches!(r, crate::PolygonRepresentation::Polyline { .. }))
+        {
+            return None;
+        }
+        let keys = self.side_keys()?;
+        Some(keys.chunk_by(|x, y| x >> 1 == y >> 1).count())
+    }
+
+    /// One 8-byte key per polygon side (low point, high point, direction),
+    /// made and sorted on every core. Sides of one edge sort together.
+    /// `None` when a point number is too big for the key.
+    fn side_keys(&self) -> Option<Vec<u64>> {
         use rayon::prelude::*;
         if self.points.len() as u64 > u64::from(LOW_POINT_LIMIT) {
             return None;
@@ -887,9 +908,6 @@ impl PackedMesh {
             }
         });
         keys.par_sort_unstable();
-        Some(
-            keys.chunk_by(|x, y| x >> 1 == y >> 1)
-                .any(|group| group.len() > 2 || (group.len() == 2 && group[0] == group[1])),
-        )
+        Some(keys)
     }
 }

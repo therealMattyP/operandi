@@ -97,6 +97,7 @@ Big arrays live in `scene.bin`. The JSON gives each as
 | `motion_blur` | Shutter open and close in frames, or `null` (always `null` for now). |
 | `ray_depths` | `diffuse`, `glossy`, `transmission`, `volume`, `total`: hints from the Render item. |
 | `denoise`, `adaptive_threshold`, `max_radiance` | Hints: whether Cycles would denoise, its noise threshold (0 off) and its indirect clamp (0 off). |
+| `renderer_displacement` | True when the receiving renderer asked to apply displacement itself. False leaves displacement to Operandi. Older snapshots lack this flag. |
 | `renderer_settings` | Optional. The chosen renderer's own settings the user changed, key to value (`true`, a number or text), as the renderer declared them ([Renderer settings](renderers.md#renderer-settings)). Absent when there are none; settings left out are at the renderer's defaults. |
 
 ## camera
@@ -117,7 +118,9 @@ Big arrays live in `scene.bin`. The JSON gives each as
 ## lights
 
 One entry per light item that renders. Readers skip kinds they don't
-know.
+know. The kit query `operandi.scene.snapshot` gives the same values
+for the keys it shares with this list (see
+[Read lights from a scene snapshot](scene-data.md#read-lights-from-a-scene-snapshot)).
 
 | Key | Meaning |
 |---|---|
@@ -190,8 +193,18 @@ two meshes with the same `id`.
 | `object_id` | 1-based, the same for every piece of one item. |
 | `segment_color` | The Segment output's colour for this piece. |
 
-Subdivision surfaces, displacement as Cycles gets it, deformers and the
-Mesh Stack are already in the triangles. (A later version may send
+A renderer that declares `"renderer_displacement": true` in its [helper list](renderers.md)
+gets evaluated meshes before displacement, including the usual subdivision,
+deformers and Mesh Stack. Read the height input from the material document.
+The renderer handles all displacement, including any unsupported inputs it must
+report. Check that `render.renderer_displacement` is true before using this path,
+since older hosts ignore the request. This applies to final renders, Preview
+and the renderer selected in each viewport separately.
+
+By default, subdivision surfaces, displacement, deformers and the Mesh Stack are
+already in the triangles. A displaced surface arrives split and moved, cut
+as finely as Settings > Geometry says for the picture it is for (a live
+view's is cut the same wherever its camera is). (A later version may send
 subdivision cages un-diced, as an optional `subdivision` key.)
 
 ## instances
@@ -199,7 +212,8 @@ subdivision cages un-diced, as an optional `subdivision` key.)
 More copies of a mesh, where Operandi already shares one between copies
 (Replicators): `prototype` (index into `meshes`), `transforms`
 (`f32x12`, one per copy), `ids` and `names` (the copy items). The
-prototype also renders at its own transform.
+prototype also renders at its own transform. A copy whose displacement
+depends on where it stands is a mesh of its own instead.
 
 Curves (hair, strands) aren't in version 1 yet.
 
@@ -211,13 +225,41 @@ Curves (hair, strands) aren't in version 1 yet.
 | `name` | The material's name. |
 | `materialx` | `materials/<id>.mtlx`, or `null` for the studio clay (untouched polygons). |
 | `openpbr` | A flat OpenPBR form: parameter name to a value. |
-| `approximate` | Some value is only the nearest the flat form can give (a procedural, a layered blend, bump or displacement): the MaterialX document has the whole material. |
+| `approximate` | Some value is only the nearest the flat form can give (a procedural, a layered blend, or bump): the MaterialX document has the whole material. |
+| `network` | Optional. The whole material in standard MaterialX nodes ([below](#the-network)). Absent for the clay. A part MaterialX has no node for is a picture Operandi baked (Occlusion, Gabor Noise, Stitch Holes) or one flat value, which `network_notes` names. |
+| `network_notes` | Optional. What `network` leaves out, as text; when `network` is absent, why. |
 
-A renderer may use either form. The MaterialX document is the one
+A renderer may use any of the three forms. The MaterialX document is the one
 Operandi itself keeps for the material: it uses Operandi's own
 `operandi_*` nodes, each one Operandi's exact sums, with standard
 MaterialX nodes where MaterialX has the same sums. The flat form is
 there so a renderer can start with a few lines of code.
+
+### The network
+
+For renderers that take MaterialX but not Operandi's own nodes; the Hydra
+kit uses it. Every node is one from MaterialX 1.39's libraries, unless an
+imported graph brought its own. It has three parts:
+
+| Key | Meaning |
+|---|---|
+| `nodes` | Each has a `name`, its MaterialX definition in `id` (`ND_multiply_color3`), its output `type`, its `inputs`, `outputs` when it has several, and `graph` when it sits inside a node graph. |
+| `graphs` | Node graphs: `name`, `inputs` and `outputs`. Often empty. |
+| `terminal` | The name of the surface node. |
+
+An input has a `name`, a MaterialX `type`, and one of these:
+
+| Key | The input reads |
+|---|---|
+| `value` | This value, as MaterialX text (`"0.5"`, `"1, 0, 0"`). An image file is an absolute path, also listed in `images`. |
+| `connect` | The node of this name in the same graph; `output` names the output when it has several. |
+| `graph` | The node graph of this name; `output` names the output. |
+| `interface` | This input of the node graph it sits in. |
+
+`colorspace` on an image file or colour is MaterialX's name for its colour
+space (`srgb_texture`). Nodes may carry a `pos`, their place in a node
+editor. A `geompropvalue` node names a UV set or one of the mesh's
+`attributes`.
 
 ### The flat form
 
@@ -239,12 +281,14 @@ Each value is a number, an RGB triple, or an **image read**:
 |---|---|
 | `image` | The file's absolute path, also listed in `images`. |
 | `uv` | The UV set, `null` for the mesh's own (`default`). |
-| `transform` | UV repeat u, repeat v, rotation in degrees. |
+| `transform` | UV repeat u, repeat v, rotation in degrees, about (0, 0). |
+| `offset` | Optional: u and v added after `transform`. A picture repeated or turned about its middle has one. |
 | `colour_space` | `srgb` for colour parameters (decode 8- and 16-bit files from sRGB; float files are already linear), `raw` for data (read the numbers as they are). |
 | `channel` | `rgb`, `alpha`, `luma`, `r`, `g` or `b`. |
 | `wrap` | `repeat`, `mirror`, `extend` or `clip`. |
 | `scale` | The value read multiplies this, when present. |
 | `under` | When present, the image lies over this colour by its own alpha: mix(under, image.rgb, image.a). |
+| `invert` | When `true`, the parameter is 1 minus all of the above. |
 
 The parameters written (each only when the material sets it):
 `base_weight`, `base_color`, `base_metalness`, `base_diffuse_roughness`,
@@ -257,7 +301,7 @@ The parameters written (each only when the material sets it):
 `coat_roughness`, `coat_ior`, `fuzz_weight`, `fuzz_color`,
 `fuzz_roughness`, `thin_film_thickness` (nm), `thin_film_ior`,
 `emission_color`, `emission_strength`, `geometry_opacity`,
-`geometry_thin_walled`, `geometry_normal` (a tangent-space normal map,
+`geometry_thin_walled` (`true`), `geometry_normal` (a tangent-space normal map,
 read raw).
 
 `emission_strength` is not OpenPBR's luminance: it is Cycles' Emission

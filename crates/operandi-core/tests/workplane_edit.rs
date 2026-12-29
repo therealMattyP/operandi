@@ -53,17 +53,29 @@ fn an_automatic_plane_moves_from_the_view_s_plane() {
 }
 
 #[test]
-fn wp29_surface_point_and_alt_o() {
+fn wp29_surface_point() {
     let p = DVec3::new(1., 2., 3.);
     let w = on_surface(&ground(), p, DVec3::new(1., 1., 0.)).unwrap();
     assert!(close(w.center, p));
     assert!(close(w.normal(), DVec3::new(1., 1., 0.).normalize()));
     assert!(on_surface(&ground(), p, DVec3::ZERO).is_none());
-    // Alt+O keeps the axes.
-    let turned = rotated(&ground(), 0, 30.);
-    let moved = moved_to(&turned, p);
-    assert!(close(moved.center, p));
-    assert!(moved.frame().abs_diff_eq(turned.frame(), 1e-12));
+}
+
+/// The spec's own examples: the axis nearest the view, the point's place
+/// along it, and nothing else.
+#[test]
+fn wp88_alt_o_gives_an_unturned_plane_facing_the_view() {
+    for (forward, point, plane, center) in [
+        ((-0.9, -0.3, 0.2), (0.5, 0.2, -0.3), 1, (0.5, 0., 0.)),
+        ((0.2, 0.9, -0.3), (0.1, -0.5, 0.4), 0, (0., -0.5, 0.)),
+        ((0., -1., 0.), (1.5, 2.591, 0.7), 0, (0., 2.591, 0.)),
+        ((0.1, -0.2, -0.9), (1., 2., 3.), 2, (0., 0., 3.)),
+    ] {
+        let w = unturned_at(point.into(), forward.into());
+        assert!(w.fixed);
+        assert_eq!((w.plane, w.rotation), (plane, None));
+        assert!(close(w.center, center.into()), "{}", w.center);
+    }
 }
 
 #[test]

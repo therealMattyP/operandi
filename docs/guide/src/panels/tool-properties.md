@@ -76,7 +76,7 @@ the remembered segments, sides and other shape settings carry over.
 Typing values into the panel before you draw only changes the panel;
 click **Apply** to make the shape from those values without dragging.
 
-**Ctrl+D** (**Reset Tool Attributes**) puts the active tool's settings back
+**Control+D** (**Reset Tool Attributes**) puts the active tool's settings back
 to their starting values, and the tool remembers those from then on. To
 make every tool forget its settings at once, click **Reset All Tool
 Settings** under **Preferences > Defaults > Tool Settings**.
@@ -99,20 +99,41 @@ falloff by hand.
 
 ## Mini Properties
 
-Tap **Space** over the 3D view for **Mini Properties**: a small pop-over
-by the pointer with the active tool's most-used rows, or the selected
-item's **Name** and **Item Transform** when no tool is on. It stays open
-until you press **Space** again or click its circle. Drag its top strip to
-move it, and drag its bottom-right corner to make it bigger or smaller.
-It keeps that size until you quit Operandi.
+**Mini Properties** is Tool Properties in a small floating panel over the
+3D view, with the active tool's name at the top. Tap **Space** to show it
+and tap **Space** again to hide it (holding Space opens the
+[Dynamic Toolbox](../interface/form-editor.md#dynamic-toolbox) instead):
 
-Every tool has Mini Properties. They show the values the tool's mouse
-drags change (its hauls, the same rows that show a lit mouse in Tool
-Properties), plus its mode and main values: for example **Mode**,
-**Current**, **Count** and **Position** for **Loop Slice**, or **Shift**,
-**Inset**, **Segments** and **Group Polygons** for **Bevel**. Everything
-else stays in Tool Properties. While any tool is on, Mini Properties
-shows that tool, never the item; a tool with nothing to set says so.
+- **Tool bar in Compact or Collapsed**: the panel opens by itself when you
+  pick a tool, and Space hides it or brings it back. If you hide it, it
+  stays hidden for that tool and returns with the next tool you pick.
+- **Tool bar in Open**: Space opens the panel as well as the **Tool
+  Properties** under the tools, with the same rows. Change a value in
+  either one. It stays open until you press Space again.
+- **No tool on**: Space shows the selected item's **Name** and **Item
+  Transform**, under the item's name. This works even with nothing picked
+  in the view.
+
+To open the panel only with Space, turn off **Auto-Show Tool Properties**
+in **Preferences > Defaults > UI** (see
+[Tool bar](../interface/tool-bar.md#settings)).
+
+Drag the panel's top strip to move it, and its bottom-right corner to make
+it bigger or smaller. It comes back where you left it, also after a
+restart. A little of the view shows through its background.
+
+The circle at the top right closes the panel. When the panel opened by
+itself with a tool, the circle drops the tool too; to keep the tool, press
+Space instead.
+
+Click a number in the panel to type a new value. The field stays ready
+for typing wherever you move the mouse, so you can move it out of the way
+to see the number. **Enter** or **Tab** accepts it, **Esc** puts the old
+value back, and a click elsewhere accepts it too.
+
+A tap of Space can drop the tool and change the selection mode instead: set
+**Space Bar** in **Edit > Preferences > Input**, under **Keys** (see
+[Selection modes](../selection/selection-modes.md#space-for-the-selection-modes)).
 
 Space is only the default key. To use another, change **Mini Properties**
 in **Edit > Input Map…**; Space is then free for any

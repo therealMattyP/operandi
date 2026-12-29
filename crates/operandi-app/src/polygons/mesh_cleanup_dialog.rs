@@ -341,20 +341,34 @@ mod callback_tests {
     const SIZE: Vec2 = vec2(1440., 900.);
     const CLEAN_COMMAND: &str = "mesh.cleanup floatingVertex:true onePointPolygon:false twoPointPolygon:false dupPointPolygon:false colinear:false faceNormal:false mergeVertex:false mergeDisco:false unifyPolygon:false forceUnify:false removeDiscoWeight:false fixGaps:false";
 
-    // Unlike Operandi::empty(), this constructor neither creates a test root
-    // nor loads/saves profile state. draw() invokes compose, not App::update.
     fn app() -> Operandi {
-        Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-            None,
-            None,
-            Vec::new(),
-            env!("CARGO_MANIFEST_DIR"),
-        ))
+        Operandi::empty()
     }
     fn context() -> Context {
         let ctx = Context::default();
         theme::install(&ctx);
         ctx
+    }
+    #[test]
+    fn callback_apps_isolate_saved_window_zones() {
+        use crate::window_pie::Zone;
+
+        let mut saved = app();
+        let mut fresh = app();
+        let saved_root = saved.environment.paths().data_root();
+        assert_ne!(saved_root, fresh.environment.paths().data_root());
+        std::fs::write(
+            saved_root.join("window-zones.json"),
+            r#"{"layouts":{"Model":{"right":{"open":true,"content":{"panel":"mesh_ops"}},"lower":{"open":true,"content":{"panel":"schematic"}}}}}"#,
+        )
+        .unwrap();
+
+        draw(&mut saved, &context(), SIZE, vec![]);
+        draw(&mut fresh, &context(), SIZE, vec![]);
+        for zone in [Zone::Right, Zone::Lower] {
+            assert!(saved.zone_open(zone));
+            assert!(!fresh.zone_open(zone));
+        }
     }
     fn click(a: &mut Operandi, ctx: &Context, pos: Pos2) {
         draw(
@@ -955,33 +969,8 @@ mod callback_tests {
                     name: result.active().unwrap().name.clone(),
                     visible: true,
                     transform: Default::default(),
-                    transform_stack: None,
                     mesh: Mesh::default().into(),
-                    parent: None,
-                    source_id: None,
-                    source_display_name: None,
-                    subdivision: None,
-                    backdrop: None,
-                    camera: None,
-                    light: None,
-                    texture: None,
-                    locator: None,
-                    environment: None,
-                    common: Default::default(),
-                    elements: Default::default(),
-                    hides_children: false,
-                    mesh_stack: None,
-                    kit: None,
-                    volume: None,
-                    splats: None,
-                    instance_of: None,
-                    replicator: None,
-                    falloff: None,
-                    multires: None,
-                    usd_origin: None,
-                    reference: None,
-                    generator: None,
-                    push_apart: None,
+                    ..Default::default()
                 }
             );
             assert_eq!(

@@ -10,7 +10,6 @@ impl Operandi {
     /// `screen_rule`: the Screen falloff's fresh-edit rule is on (MN-03.3).
     pub(super) fn primary_press_gesture(
         &mut self,
-        ctx: &egui::Context,
         press: Press,
         continues: bool,
         screen_rule: bool,
@@ -20,11 +19,7 @@ impl Operandi {
         let modifiers = press.modifiers;
         let press_time = press.press_time;
         let double_click_delay = press.double_click_delay;
-        if let Some(nav) = self
-            .input_preferences
-            .navigation
-            .navigation(PointerButton::Primary, modifiers)
-        {
+        if let Some(nav) = self.view_navigation(PointerButton::Primary, modifiers) {
             input::GestureKind::Navigate(nav)
         } else if modifiers.is_none() && self.uv_view_project_click(r) {
             // UVT-19: Project from View projects from this view.
@@ -96,6 +91,8 @@ impl Operandi {
         {
             // #37: the drawn shape's move arrows and radius squares.
             handle
+        } else if let Some(kind) = self.bridge_select_through_press(press) {
+            kind
         } else if self.editor.session.reduction.is_some()
             || self.editor.session.bridge.is_some()
             || self.editor.session.spike.is_some()
@@ -104,7 +101,7 @@ impl Operandi {
             // A drag anywhere drives these numeric sessions too
             // (Jason, 2026-11-04; DRAG-Q01; was RED-002, BRI-Q05,
             // SA-Q01, NPR-Q01).
-            if modifiers.is_none() {
+            if modifiers.is_none() || self.draws_shape_evenly(modifiers) {
                 self.begin_numeric_drag(pos, r)
             } else {
                 input::GestureKind::Blocked
@@ -113,6 +110,12 @@ impl Operandi {
             self.begin_solid_draw(false, pos, r)
         } else if self.editor.session.cone.is_some() {
             self.begin_solid_draw(true, pos, r)
+        } else if let Some(kind) =
+            self.copy_double_click(pos, r, modifiers, press_time, double_click_delay)
+        {
+            // RP2-Q13: a double-click on an Instancer copy picks it alone,
+            // with or without a transform tool on.
+            kind
         } else if let Some(l) = self.editor.session.live.clone() {
             self.live_tool_press(l, press, continues, screen_rule)
         } else if let Some(kind) =
@@ -132,8 +135,15 @@ impl Operandi {
             self.empty_expand_double_click(pos, r, modifiers, press_time, double_click_delay)
         {
             kind
+        } else if let Some(kind) = self.auto_select_press(pos, r, modifiers) {
+            // SMB-42: Auto Select switched the mode and picked the element.
+            kind
         } else if let Some(kind) =
             self.polygon_connected_double_click(pos, r, modifiers, press_time, double_click_delay)
+        {
+            kind
+        } else if let Some(kind) =
+            self.vertex_connected_double_click(pos, r, modifiers, press_time, double_click_delay)
         {
             kind
         } else if let Some(kind) =
@@ -141,20 +151,36 @@ impl Operandi {
         {
             kind
         } else {
-            // A possible first press of an Edge (loop) or
-            // Polygon (connected) double-click.
-            if matches!(self.editor.scene.selection.mode, Mode::Edge | Mode::Polygon) {
-                self.last_component_press = Some((press_time, pos));
+            // A possible first press of an Edge (loop), Polygon or
+            // Vertex (connected) double-click.
+            if matches!(
+                self.editor.scene.selection.mode,
+                Mode::Vertex | Mode::Edge | Mode::Polygon
+            ) {
+                self.last_component_press = Some((press_time, pos, modifiers));
             }
             self.remember_polygon_click_seeds();
             self.run(Command::BeginSelection);
-            let hit = self.click_at(Some(ctx), pos, r, modifiers);
+            let before = self.editor.scene.selection.component_count();
+            let hit = self.select_at(pos, r, modifiers);
             self.select_press_hit = hit;
+            self.forget_idle_vertex_remove(modifiers, before);
             // A possible first press of a Shift+double-click on
             // empty space (Expand Selection, empty_expand.rs).
             self.note_empty_shift_press(hit, modifiers, press_time, pos);
             input::GestureKind::Select
         }
+    }
+
+    /// Whether these keys draw the open Torus, Capsule or other shape with
+    /// equal sizes (#2120). Ctrl+Shift does what Ctrl does until there is a
+    /// shape it would draw over.
+    fn draws_shape_evenly(&self, modifiers: Modifiers) -> bool {
+        let Some(shape) = &self.editor.session.shape else {
+            return false;
+        };
+        let other_keys = modifiers.alt || modifiers.mac_cmd;
+        modifiers.ctrl && !other_keys && !(modifiers.shift && shape.preview.is_some())
     }
 
     /// A press while a tool is live: the tools with their own press, else
@@ -179,7 +205,9 @@ impl Operandi {
             let ctrl_only =
                 modifiers.ctrl && !modifiers.shift && !modifiers.alt && !modifiers.mac_cmd;
             if modifiers.is_none() || ctrl_only {
-                self.begin_tweak(pos, r)
+                // EMV-34: the handle of the held element wins.
+                self.element_handle_press(pos, r)
+                    .unwrap_or_else(|| self.begin_tweak(pos, r))
             } else {
                 self.status =
                     "Tweak: drag without modifier keys, or with Ctrl to keep to one axis".into();
@@ -235,6 +263,10 @@ impl Operandi {
         } else if l.tool.is_smooth_shift() && !l.applied {
             self.run(Command::Preview(l.params));
             input::GestureKind::Blocked
+        } else if let Some(kind) = self.select_through_press(&l, press, continues, screen_rule) {
+            // Select Through: a press on something unselected selects it
+            // and drags it (`select_through.rs`).
+            kind
         } else if modifiers.ctrl && modifiers.shift && !modifiers.alt && l.tool.transforms_items() {
             self.copy_drag_press(&l, press, screen_rule)
         } else {
@@ -248,12 +280,7 @@ impl Operandi {
     /// like any later drag off the gizmo (DT-Q10, measured: the first drag
     /// extrudes). A click without moving leaves the zero extrusion.
     fn fresh_extrude_press(&mut self) -> input::GestureKind {
-        let started = if self.editor.i2_begin_source_supported() {
-            self.run_ok(Command::BeginExtrude)
-        } else {
-            self.run_ok(Command::StartExtrude)
-        };
-        if !started {
+        if !self.start_fresh_extrude() {
             return input::GestureKind::Blocked;
         }
         match i2_route::capture(&mut self.editor, EXTRUDE_FREE_HANDLE, false) {
@@ -266,6 +293,16 @@ impl Operandi {
                 self.status = e;
                 input::GestureKind::Blocked
             }
+        }
+    }
+
+    /// Makes a fresh Extrude's zero-distance extrusion, so a drag can
+    /// move it. False (the status line says why) when it can't start.
+    pub(super) fn start_fresh_extrude(&mut self) -> bool {
+        if self.editor.i2_begin_source_supported() {
+            self.run_ok(Command::BeginExtrude)
+        } else {
+            self.run_ok(Command::StartExtrude)
         }
     }
 
@@ -480,12 +517,10 @@ impl Operandi {
             {
                 self.run(Command::Continue);
             }
-            // Jason, 2026-11-09: Shift+drag on a handle keeps
-            // this bevel and shapes a fresh one on its caps.
-            // MN-03.3: not with the Screen falloff on, where
-            // Shift keeps adjusting this one.
-            if l.tool.is_bevel() && modifiers.shift_only() && !screen_rule {
-                self.run(Command::Continue);
+            // Shift+drag on a handle keeps this step and shapes a
+            // fresh one on its result (`shift_new_step.rs`).
+            if Self::shift_starts_new_step(l.tool, modifiers, screen_rule) {
+                return self.shift_new_step_press(l.tool, Some(axis));
             }
             match i2_route::capture(&mut self.editor, axis, modifiers.is_none()) {
                 Ok((params, ticket)) => {
@@ -551,40 +586,11 @@ impl Operandi {
                     }
                 }
             }
-        } else if l.tool.is_bevel() && modifiers.shift_only() && !screen_rule {
-            // Jason, 2026-11-09: Shift+click or Shift+drag
-            // keeps this bevel and starts a fresh one (values
-            // reset) on the current polygon selection; a drag
-            // then shapes it like a plain drag anywhere. The
-            // selection stays as it is (provisional, TA-Q02).
-            // DT-10 (measured, one case): Polygon Bevel's new step
-            // starts from zero and hauls ten times faster.
-            self.run(Command::Continue);
-            let kind = if l.tool == Tool::Bevel {
-                OFF_HANDLE_NEW_STEP
-            } else {
-                OFF_HANDLE
-            };
-            match i2_route::capture(&mut self.editor, kind, false) {
-                Ok((params, ticket)) => {
-                    self.i2_gesture_ticket = ticket;
-                    self.clear_fields();
-                    input::GestureKind::Handle(kind, params, l.tool)
-                }
-                Err(e) => {
-                    self.status = e;
-                    input::GestureKind::Blocked
-                }
-            }
-        } else if matches!(l.tool, Tool::Bevel | Tool::TwistBevel | Tool::Extrude)
-            && !screen_rule
-            && modifiers.shift
-            && !modifiers.alt
-            && !modifiers.ctrl
-            && !modifiers.command
-            && !modifiers.mac_cmd
-        {
-            self.continue_on_press()
+        } else if Self::shift_starts_new_step(l.tool, modifiers, screen_rule) {
+            // Shift+click or Shift+drag keeps this step and starts a
+            // fresh one (values reset); the drag shapes it
+            // (`shift_new_step.rs`).
+            self.shift_new_step_press(l.tool, None)
         } else {
             self.live_transform_press(l, press, continues, screen_rule)
         }
@@ -597,7 +603,7 @@ impl Operandi {
     }
 
     /// A press off the handles with a transform tool live.
-    fn live_transform_press(
+    pub(super) fn live_transform_press(
         &mut self,
         l: &operandi_core::Live,
         press: Press,

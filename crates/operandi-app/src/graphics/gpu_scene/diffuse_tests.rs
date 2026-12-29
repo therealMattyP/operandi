@@ -387,3 +387,42 @@ fn held_swatch_and_picker_draw_each_move_without_uploading_geometry() {
         vec2(0., -1.),
     );
 }
+
+/// An animated Luminous Intensity (or any other Material value) changes
+/// the looks on every frame of playback: a textured mesh that doesn't show
+/// the changed material keeps its geometry, as it does for a diffuse edit.
+#[test]
+fn a_textured_neighbour_keeps_its_geometry_when_a_material_value_changes() {
+    use operandi_core::{procedural::ProceduralKind, shader_tree::NewLayer};
+    let mut e = Editor {
+        scene: scene(&["Lamp", "Pattern"]),
+        ..Default::default()
+    };
+    let mut cache = Resident::default();
+    draw(&mut cache, &e.scene);
+    let pattern = e.scene.shader_tree.material_for_tag("Pattern").unwrap();
+    e.dispatch(Command::ShaderTree(ShaderTreeEdit::Add {
+        layer: NewLayer::Procedural(ProceduralKind::Checker),
+        selected: Some(pattern),
+    }))
+    .unwrap();
+    let textured = draw(&mut cache, &e.scene);
+    for intensity in [5., 40.] {
+        let tree = &e.scene.shader_tree;
+        let mut node = tree
+            .get(tree.material_for_tag("Lamp").unwrap())
+            .unwrap()
+            .clone();
+        let NodeKind::Material(m) = &mut node.kind else {
+            panic!("material")
+        };
+        m.luminous_intensity = intensity;
+        e.dispatch(Command::ShaderTree(ShaderTreeEdit::Replace {
+            node,
+            continuing: false,
+        }))
+        .unwrap();
+        let now = draw(&mut cache, &e.scene);
+        assert_eq!(now[1], textured[1], "the textured mesh was built again");
+    }
+}

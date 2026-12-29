@@ -13,7 +13,7 @@ use serde_json::json;
 /// The kit id these tests use (no other test turns it on).
 const KIT: &str = "matkit";
 
-const MANIFEST: &str = r#"
+pub(crate) const MANIFEST: &str = r#"
 [kit]
 id = "matkit"
 name = "Material Test"
@@ -43,9 +43,46 @@ color = [0.8, 0.1, 0.1]
   label = "Tint"
   kind = "color"
   default = [0.9, 0.8, 0.7]
+
+# Kit nodes and ports (#1412, tests/kit_material_nodes.rs).
+[[material]]
+name = "layered"
+label = "Layered Paint"
+
+  [[material.field]]
+  key = "base"
+  label = "Base"
+  kind = "color"
+  default = [0.5, 0.5, 0.5]
+  port = "matkit.texture"
+
+[[material]]
+name = "checker"
+label = "Checker"
+output = "matkit.texture"
+
+  [[material.field]]
+  key = "mask"
+  label = "Mask"
+  kind = "percent"
+  default = 1.0
+  port = "matkit.texture"
+
+  [[material.field]]
+  key = "scale"
+  label = "Scale"
+  kind = "number"
+  default = 1.0
+
+[[material]]
+name = "falloff"
+label = "Falloff"
+output = "matkit.falloff"
 "#;
 
-fn kit_on() {
+/// Turns the test kit on. Every test that needs kit materials uses this
+/// one table, as tests run side by side.
+pub(crate) fn kit_on() {
     let m = KitManifest::parse(MANIFEST).unwrap();
     let kinds: Vec<KitMaterialKind> = m
         .materials

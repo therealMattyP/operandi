@@ -28,7 +28,7 @@ const SIDES: u32 = 16;
 pub(super) fn slug(sample: Sample) -> Option<&'static str> {
     Some(match sample {
         Sample::Eyedropper => "eyedropper",
-        _ => return None,
+        _ => return super::panels::slug(sample),
     })
 }
 
@@ -36,7 +36,7 @@ pub(super) fn slug(sample: Sample) -> Option<&'static str> {
 pub(super) fn sample_mesh(sample: Sample) -> Result<Option<Mesh>> {
     Ok(Some(match sample {
         Sample::Eyedropper => eyedropper()?,
-        _ => return Ok(None),
+        _ => return super::panels::sample_mesh(sample),
     }))
 }
 

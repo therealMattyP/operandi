@@ -759,7 +759,7 @@ fn strip_scene() -> Scene {
     let quad = |c: u32| Face {
         vertices: vec![c, c + 1, c + 5, c + 4],
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

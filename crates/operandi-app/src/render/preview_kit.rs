@@ -19,6 +19,7 @@
 use crate::render::preview::{Request, Status};
 use operandi_core::kit_live::{LiveSession, LiveState, LiveView};
 use operandi_core::kit_render::{self, KitRenderer};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 /// The hover text on Preview controls a kit renderer doesn't read (the
@@ -107,6 +108,7 @@ pub(crate) struct Polled {
 
 /// A scene to build a snapshot of and send.
 struct SceneJob {
+    pub(super) renderer_displacement: bool,
     scene: operandi_core::Scene,
     view: operandi_cycles::View,
     size: [u32; 2],
@@ -128,6 +130,8 @@ pub(crate) struct KitPreview {
     session: Arc<Mutex<LiveSession>>,
     jobs: mpsc::Sender<SceneJob>,
     built: Arc<Mutex<Built>>,
+    /// Pictures of the materials are being baked: the scene goes out again.
+    baking: Arc<AtomicBool>,
     paused: bool,
     /// The pause state and camera still to send: the builder may hold the
     /// session while it writes a snapshot, and the UI never waits for it.
@@ -148,15 +152,18 @@ impl KitPreview {
         let (jobs, rx) = mpsc::channel::<SceneJob>();
         let built = Arc::new(Mutex::new(Built::default()));
         let (worker_session, worker_built) = (Arc::clone(&session), Arc::clone(&built));
+        let baking = Arc::new(AtomicBool::new(false));
+        let worker_baking = Arc::clone(&baking);
         std::thread::Builder::new()
             .name("preview-snapshots".into())
-            .spawn(move || build_snapshots(rx, worker_session, worker_built))
+            .spawn(move || build_snapshots(rx, worker_session, worker_built, worker_baking))
             .map_err(|e| format!("{}: {e}", renderer.label))?;
         Ok(Self {
             renderer,
             session,
             jobs,
             built,
+            baking,
             paused: false,
             send_paused: None,
             send_view: None,
@@ -192,6 +199,7 @@ impl KitPreview {
         self.send_view = Some(live_view(&request.view, request.width, request.height));
         if self.sent_scene != Some(key) {
             let job = SceneJob {
+                renderer_displacement: self.renderer.renderer_displacement,
                 scene: scene(),
                 view: request.view,
                 size: [request.width, request.height],
@@ -238,7 +246,7 @@ impl KitPreview {
     pub(crate) fn status(&self) -> Status {
         if self.paused || self.stopped.is_some() {
             Status::Paused
-        } else if self.converged {
+        } else if self.converged && !self.baking.load(Ordering::Relaxed) {
             Status::Finished
         } else {
             Status::Rendering
@@ -326,22 +334,25 @@ fn build_snapshots(
     jobs: mpsc::Receiver<SceneJob>,
     session: Arc<Mutex<LiveSession>>,
     built: Arc<Mutex<Built>>,
+    baking: Arc<AtomicBool>,
 ) {
-    while let Ok(mut job) = jobs.recv() {
-        let mut taken = 1;
-        while let Ok(newer) = jobs.try_recv() {
-            job = newer;
-            taken += 1;
-        }
-        let snapshot =
-            operandi_cycles::snapshot::live(&job.scene, job.view, job.size[0], job.size[1]);
+    let build = |job: &SceneJob| {
+        operandi_cycles::snapshot::live_for_renderer(
+            &job.scene,
+            job.view,
+            job.size[0],
+            job.size[1],
+            job.renderer_displacement,
+        )
+    };
+    operandi_cycles::live_snapshots::run(jobs, &baking, build, |_, taken, snapshot| {
         let result = snapshot.and_then(|s| lock(&session).send_scene(s).map(|_| ()));
         let mut b = lock(&built);
         b.done += taken;
         if let Err(e) = result {
             b.error = Some(e);
         }
-    }
+    });
 }
 
 #[cfg(test)]

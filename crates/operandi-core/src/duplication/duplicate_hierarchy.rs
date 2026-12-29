@@ -101,13 +101,18 @@ impl Editor {
                 if let Some(env) = copy.environment.as_mut() {
                     scene.renumber_environment(env)?;
                 }
+                super::stitch_item::keep_together(&self.scene, &mut copy, &new_id);
                 scene.copy_hauls(*id, new_id[id]);
+                scene.join_groups_of(*id, new_id[id]);
                 copies.push(copy);
             }
             made_roots.push(new_id[&root]);
             scene.items.extend(copies);
             // Right under the original and its children in the list.
             scene.place_after(root, new_id[&root]);
+            for (from, to) in &new_id {
+                scene.join_actors_of(*from, *to)?;
+            }
         }
         scene.next_id = next;
         // The copies of the branch roots are selected, as Duplicate selects

@@ -105,6 +105,51 @@ fn edge_bevel_follows_an_edges_diagonal_and_a_group() {
     assert_along(a.handle_axis(0), two, "two edges (their average)");
 }
 
+/// CSE-22, CSE-23 (issue #2593): Edge Chamfer's one arrow points out of the
+/// shape, not into a polygon; pulled outward the Offset grows, pushed back
+/// it shrinks, never below 0.
+#[test]
+fn edge_chamfer_points_out_and_a_pull_outward_enlarges() {
+    let probe = box_app();
+    let [e1, _] = two_edges(&probe);
+    let mut a = live(Mode::Edge, Tool::EdgeChamfer, |a| {
+        a.editor.scene.selection.edges = vec![e1].into();
+    });
+    let out = normal_of(&a, &faces_with(&a, &[e1.0, e1.1]));
+    assert_along(a.handle_axis(0), out, "one edge");
+    let r = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let handles = a.handles(r);
+    let h = handles
+        .iter()
+        .find(|h| h.0 == 0)
+        .expect("the arrow")
+        .clone();
+    let mut pull = |along: f32| {
+        let params = a.editor.session.live.as_ref().unwrap().params.clone();
+        a.update_handle(
+            h.0,
+            params,
+            h.2,
+            h.2 + (h.2 - h.1) * along,
+            Tool::EdgeChamfer,
+            r,
+        );
+        a.editor
+            .session
+            .live
+            .as_ref()
+            .unwrap()
+            .params
+            .chamfer
+            .offset
+    };
+    let far = pull(0.5);
+    assert!(far > 0., "{far}");
+    let back = pull(-0.2);
+    assert!(back < far, "{back} after {far}");
+    assert_eq!(pull(-20.), 0.);
+}
+
 #[test]
 fn vertex_bevel_follows_a_points_normal_and_a_group() {
     let probe = box_app();
@@ -161,7 +206,7 @@ fn edge_bevel_has_a_support_edges_handle() {
 
 /// The Mitering field (2026-11-23) is the second handle's value: typing it
 /// or setting it from a script adds the edges, and the handle's drag shows
-/// in it. Edge Chamfer keeps it greyed.
+/// in it.
 #[test]
 fn edge_bevel_mitering_field_and_script_attribute() {
     let probe = box_app();
@@ -225,6 +270,55 @@ fn edge_bevel_old_loop_slide_scripts_still_run() {
         a.execute(&format!("tool.attr edge.bevel loopSlide {value}"));
         assert_eq!(mesh(&a).vertices, before, "loopSlide {value}");
     }
+}
+
+/// Edge Chamfer's Mitering (ECO-03): typed in the panel or set from a script,
+/// it adds a line on each side of the chamfer; a drag off the handles leaves
+/// it alone.
+#[test]
+fn edge_chamfer_mitering_field_and_script_attribute() {
+    let [e1, _] = two_edges(&box_app());
+    let mut a = live(Mode::Edge, Tool::EdgeChamfer, |a| {
+        a.editor.scene.selection.edges = vec![e1].into();
+    });
+    a.fields.insert("chamfer_offset".into(), "0.2 m".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    let plain = mesh(&a).faces.len();
+    a.fields.insert("ebc_mitering".into(), "0.1 m".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    assert_eq!(mesh(&a).faces.len(), plain + 2);
+    a.execute("tool.attr edge.chamfer mitering 0.05");
+    a.execute("tool.attr edge.chamfer mitering ?");
+    assert_eq!(a.status, "0.05 m");
+    let field = a.fields.get("ebc_mitering").map(String::as_str);
+    assert_eq!(field, Some("0.05 m"));
+    assert_eq!(mesh(&a).faces.len(), plain + 2);
+    a.execute("tool.attr edge.chamfer mitering -1");
+    assert!(a.status.contains("Mitering"), "{}", a.status);
+}
+
+/// ECO-06: Boundary Extend is on from the start, so an open edge grows a
+/// strip; off leaves it alone. Set by script, for Edge Chamfer only.
+#[test]
+fn edge_chamfer_boundary_extend_script_attribute() {
+    let mut a = live(Mode::Edge, Tool::EdgeChamfer, |a| {
+        let item = a.editor.scene.active_mut().unwrap();
+        let rest: Vec<u32> = (1..item.mesh.faces.len() as u32).collect();
+        let open = operandi_core::polygon_remove::delete_geometry(&item.mesh, &rest, &[]);
+        item.mesh = open.unwrap().into();
+        let side = mesh(a).faces[0].vertices[..2].to_vec();
+        let edge = (side[0].min(side[1]), side[0].max(side[1]));
+        a.editor.scene.selection.edges = vec![edge].into();
+    });
+    a.fields.insert("chamfer_offset".into(), "0.2 m".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    assert_eq!(mesh(&a).faces.len(), 2);
+    a.execute("tool.attr edge.chamfer boundExtend ?");
+    assert_eq!(a.status, "1");
+    a.execute("tool.attr edge.chamfer boundExtend off");
+    assert_eq!(mesh(&a).faces.len(), 1);
+    a.execute("tool.attr edge.chamfer boundExtend on");
+    assert_eq!(mesh(&a).faces.len(), 2);
 }
 
 /// Edge Bevel's Mitering Style dropdown (2026-11-24; Corner Pattern until

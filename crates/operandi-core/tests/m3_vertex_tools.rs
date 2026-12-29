@@ -139,6 +139,70 @@ fn split_polygon_cuts_through_shared_edge() {
 }
 
 #[test]
+fn split_polygon_connects_new_vertices_on_sphere() {
+    let parameters = EllipsoidParameters {
+        sides: 12,
+        segments: 8,
+        ..Default::default()
+    };
+    let mut mesh = ellipsoid::ellipsoid_geometry(&parameters).unwrap();
+    // Two neighbouring quads just below the equator.
+    let left = 36;
+    let right = 37;
+    mesh.faces[left].part = Some("Left".into());
+    mesh.faces[right].part = Some("Right".into());
+    let corners = [left, right].map(|f| mesh.faces[f].vertices.clone());
+    let shared = (corners[0][1], corners[0][2]);
+    let first_center = mesh.vertices.len() as u32;
+    let mut e = editor(mesh, vec![]);
+    for quad in &corners {
+        for pair in [[quad[0], quad[2]], [quad[1], quad[3]]] {
+            e.scene.selection.vertices = pair.to_vec().into();
+            e.dispatch(Command::SplitPolygon).unwrap();
+        }
+    }
+    let centers = [first_center, first_center + 1];
+    let mesh = &e.scene.active().unwrap().mesh;
+    assert_eq!(mesh.vertices.len(), first_center as usize + 2);
+    assert!(centers.iter().all(|&v| uses(mesh, v) == 4));
+    let face_count = mesh.faces.len();
+    let crossing = mesh.vertices.len() as u32;
+    let (a, b) = (
+        mesh.vertices[shared.0 as usize],
+        mesh.vertices[shared.1 as usize],
+    );
+    e.scene.selection.vertices = centers.to_vec().into();
+    let before = e.scene.clone();
+    e.dispatch(Command::SplitPolygon).unwrap();
+    let out = &e.scene.active().unwrap().mesh;
+    assert_eq!(out.vertices.len(), crossing as usize + 1);
+    assert_eq!(out.faces.len(), face_count + 2);
+    assert!(out.is_closed());
+    let p = out.vertices[crossing as usize];
+    assert!(near(
+        p,
+        a + (b - a) * ((p - a).dot(b - a) / (b - a).length_squared())
+    ));
+    for center in centers {
+        assert!(out.edges().contains(&(center, crossing)));
+    }
+    for part in ["Left", "Right"] {
+        assert_eq!(
+            out.faces
+                .iter()
+                .filter(|f| f.part.as_deref() == Some(part))
+                .count(),
+            5
+        );
+    }
+    let after = e.scene.clone();
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene, before);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(e.scene, after);
+}
+
+#[test]
 fn split_polygon_cuts_through_shared_edge_only_on_a_complete_path() {
     let mut editor = Editor::default();
     editor.scene.new_mesh().unwrap();

@@ -14,13 +14,18 @@ pub(crate) mod bug_report_capture;
 pub(crate) mod cone_new_document_retention_tests;
 #[cfg(test)]
 pub(crate) mod drop_files_tests;
+pub(crate) mod export_selected_ui;
 pub(crate) mod file_chooser;
 #[cfg(test)]
 pub(crate) mod file_chooser_tests;
 pub(crate) mod file_commands;
+pub(crate) mod file_error;
 #[cfg(test)]
 pub(crate) mod file_error_tests;
+#[cfg(test)]
+pub(crate) mod folded_items_tests;
 pub(crate) mod image_decode;
+pub(crate) mod image_preview;
 pub(crate) mod image_viewer;
 pub(crate) mod image_viewer_ui;
 pub(crate) mod import;
@@ -32,6 +37,9 @@ pub(crate) mod journal_gate;
 pub(crate) mod journal_tests;
 pub(crate) mod kit_import_ui;
 pub(crate) mod kit_structure_ui;
+pub(crate) mod lw_files;
+pub(crate) mod mac_crash_report;
+pub(crate) mod mdd_ui;
 pub(crate) mod native_crash;
 #[cfg(test)]
 pub(crate) mod new_scene_empty_mesh_tests;
@@ -49,9 +57,14 @@ pub(crate) mod resource_write;
 pub(crate) mod scenes;
 #[cfg(test)]
 pub(crate) mod scenes_tests;
+pub(crate) mod startup_failure;
+pub(crate) mod startup_log;
+pub(crate) mod stdio_guard;
 pub(crate) mod system_open;
+pub(crate) mod timeline_audio_ui;
 pub(crate) mod update_check;
 pub(crate) mod update_check_ui;
+pub(crate) mod update_install;
 pub(crate) mod usd_import_dialog;
 pub(crate) mod usd_overrides_ui;
 pub(crate) mod usd_payloads_ui;

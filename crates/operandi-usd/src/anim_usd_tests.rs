@@ -243,7 +243,8 @@ fn camera_and_light_keys_round_trip() {
         keys: vec![
             animation::new_key(rate.tick_of(0), a),
             animation::new_key(rate.tick_of(10), b),
-        ],
+        ]
+        .into(),
         ..Curve::default()
     };
     let f0 = scene
@@ -290,4 +291,30 @@ fn camera_and_light_keys_round_trip() {
     }
     let (a, b) = (value(l, "intensity", 0), value(l, "intensity", 10));
     assert!((b / a - 3.0).abs() < 1e-4, "{a} {b}");
+}
+
+/// Export Selected Layers writes a child without its animated parent: it
+/// still moves through the world as it does in the scene.
+#[test]
+fn a_child_written_without_its_moving_parent_keeps_its_path() {
+    let (mut e, ball) = ball();
+    e.dispatch(Command::NewMesh).unwrap();
+    let child = e.scene.active().unwrap().id;
+    let item = e.scene.item_mut(child).unwrap();
+    item.parent = Some(ball);
+    item.transform.translation.x = 3.;
+    let whole = e.scene.clone();
+    let mut only = whole.clone();
+    only.animation.rig.source = Some(std::sync::Arc::new(whole));
+    only.delete_items(&[ball], item_delete::ChildrenOnDelete::MoveToRoot)
+        .unwrap();
+    let frames = crate::anim_usd::frames(&only, interchange::UsdAnimation::On).unwrap();
+    let samples = crate::anim_usd::item_samples(&frames, &only, child).unwrap();
+    let at = |code: f64| {
+        let i = samples.times.iter().position(|t| *t == code).unwrap();
+        samples.translate.as_ref().unwrap()[i]
+    };
+    assert!((at(0.)[0] - 3.).abs() < 1e-9 && (at(0.)[1] - 2.).abs() < 1e-9);
+    // The parent is at the floor, 1.2 times as wide.
+    assert!((at(12.)[0] - 3.6).abs() < 1e-9 && at(12.)[1].abs() < 1e-9);
 }

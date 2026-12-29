@@ -29,6 +29,8 @@ crc32fast = "1"
 # vdb-rs (MIT, vendor/vdb-rs/OPERANDI.md); half floats for the atlas.
 vdb-rs = { path = "../../vendor/vdb-rs" }
 half = "2"
+# The timeline's WAV (anim/timeline_audio.rs); Apache-2.0, no dependencies.
+hound = "3.5.1"
 # Bake output and UV padding of textures (bake/); MIT OR Apache-2.0.
 png = "0.18"
 # glTF export reads pictures to pack them into glTF's channels
@@ -50,6 +52,9 @@ usvg = { version = "=0.48.1", default-features = false, features = ["svgz"] }
 rustybuzz = "0.20"
 epaint_default_fonts = "0.33"
 earcut = "0.4"
+# Tangent basis maps (uv/tangent_basis.rs): Mikkelsen's published MikkTSpace
+# method in safe Rust; Zlib AND (MIT OR Apache-2.0), no dependencies.
+bevy_mikktspace = "1.0"
 # UV unwrap and pack maths, adapted from Blender (GPL-2.0-or-later / MPL-2.0).
 operandi-uv = { path = "../operandi-uv" }
 # Sparse Cholesky for the heat-method geodesics (heat_geodesic.rs); MIT,
@@ -74,7 +79,7 @@ operandi-paint = { path = "../operandi-paint" }
 # This thread's CPU time, for tests/meshop_scaling_guard.rs (a wall clock
 # misreads on a machine busy with the rest of the suite). Already in the
 # build through many crates, at this version.
-libc = "=0.2.191"
+libc = "=0.2.192"
 
 [features]
 # Rigid-body physics (physics handoff spec): the scene adapter, the

@@ -43,6 +43,8 @@ pub const DRAG_SLIP_RANGE: std::ops::RangeInclusive<f32> = 0.0..=60.0;
 /// DF-02: the cone, in degrees off the drag's main direction, inside which
 /// the other direction is ignored.
 pub const DRAG_SLIP_DEG_RANGE: std::ops::RangeInclusive<f32> = 0.0..=45.0;
+/// Channel Haul panel opacity, percent: never so faint it can't be read.
+pub const HAUL_PANEL_OPACITY_RANGE: std::ops::RangeInclusive<u8> = 20..=100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -96,6 +98,9 @@ pub struct HandlePreferences {
     /// degrees of the main direction, so the allowance grows with a long
     /// drag. 20: Jason's pick.
     pub drag_slip_deg: f32,
+    /// Channel Haul panel opacity, percent (UIC-66; Jason 2026-12-16: see
+    /// the view through it, 60 by default, adjustable here).
+    pub haul_panel_opacity: u8,
 }
 impl Default for HandlePreferences {
     fn default() -> Self {
@@ -117,6 +122,7 @@ impl Default for HandlePreferences {
             vertical_drag_gain: 1.75,
             drag_slip_px: 40.,
             drag_slip_deg: 20.,
+            haul_panel_opacity: 60,
         }
     }
 }
@@ -152,6 +158,10 @@ impl HandlePreferences {
             degrees
         }
     }
+    /// The Channel Haul panel's opacity, 0 to 1.
+    pub fn haul_panel_alpha(&self) -> f32 {
+        f32::from(self.haul_panel_opacity.min(100)) / 100.
+    }
     pub fn xray_opacity(&self) -> f32 {
         f32::from(self.handle_xray.min(100)) / 100.
     }
@@ -174,6 +184,7 @@ impl crate::prefs_file::PrefsFile for HandlePreferences {
             && VERTICAL_GAIN_RANGE.contains(&self.vertical_drag_gain)
             && DRAG_SLIP_RANGE.contains(&self.drag_slip_px)
             && DRAG_SLIP_DEG_RANGE.contains(&self.drag_slip_deg)
+            && HAUL_PANEL_OPACITY_RANGE.contains(&self.haul_panel_opacity)
     }
 }
 
@@ -363,6 +374,17 @@ fn tool_drag_rows(ui: &mut egui::Ui, h: &mut HandlePreferences) {
             Unit::Suffix("°"),
             DRAG_SLIP_DEG_RANGE,
             "Moves the other way are also ignored while the drag stays within this angle of its main direction, so long drags don't drift into it",
+        );
+    });
+    rows::section(ui, "Channel Haul", false, |ui| {
+        rows::number_d(
+            ui,
+            "Panel Opacity",
+            &mut h.haul_panel_opacity,
+            d.haul_panel_opacity,
+            Unit::Percent,
+            HAUL_PANEL_OPACITY_RANGE,
+            "How solid the Channel Haul panel that C opens is; lower lets the 3D view show through",
         );
     });
 }

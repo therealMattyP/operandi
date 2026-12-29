@@ -47,6 +47,39 @@ impl RenderDevice {
     }
 }
 
+/// Denoiser (CP-42, Jason 2026-12-20): per computer, like Render Device.
+/// Automatic is OptiX when this computer has an OptiX card, otherwise Open
+/// Image Denoise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Denoiser {
+    #[default]
+    Automatic,
+    OpenImageDenoise,
+    Optix,
+}
+impl Denoiser {
+    pub const ALL: [Denoiser; 3] = [
+        Denoiser::Automatic,
+        Denoiser::OpenImageDenoise,
+        Denoiser::Optix,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Denoiser::Automatic => "Automatic",
+            Denoiser::OpenImageDenoise => "Open Image Denoise",
+            Denoiser::Optix => "OptiX",
+        }
+    }
+    fn cycles(self) -> operandi_cycles::render_device::DenoiserChoice {
+        use operandi_cycles::render_device::DenoiserChoice;
+        match self {
+            Denoiser::Automatic => DenoiserChoice::Automatic,
+            Denoiser::OpenImageDenoise => DenoiserChoice::OpenImageDenoise,
+            Denoiser::Optix => DenoiserChoice::Optix,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RenderPreferences {
@@ -57,6 +90,11 @@ pub struct RenderPreferences {
     /// Use Every Graphics Card: every matching card shares each picture.
     /// Default on; files saved before it load as on.
     pub every_graphics_card: bool,
+    /// Denoiser (CP-42). Default Automatic.
+    pub denoiser: Denoiser,
+    /// Denoise on Graphics Card (CP-43): off denoises on the CPU. Default
+    /// on (what renders did so far: the render's card when it can).
+    pub denoise_on_gpu: bool,
     /// Automatic Render Threads: every core. Provisional: on.
     pub automatic_threads: bool,
     /// Render Threads when not automatic. Provisional: 4.
@@ -73,6 +111,9 @@ pub struct RenderPreferences {
     /// colour dialog shows sRGB values (on, the default) or the raw linear
     /// numbers (off).
     pub affect_system_color_dialog: bool,
+    /// Set Effect from Image Name (MIT-19/20, #1743): an image layer whose
+    /// name holds a map word takes that map's Effect. Default on.
+    pub image_name_effects: bool,
 }
 impl Default for RenderPreferences {
     fn default() -> Self {
@@ -80,6 +121,8 @@ impl Default for RenderPreferences {
             version: 1,
             render_device: RenderDevice::Automatic,
             every_graphics_card: true,
+            denoiser: Denoiser::Automatic,
+            denoise_on_gpu: true,
             automatic_threads: true,
             threads: 4,
             block_sleep: true,
@@ -87,6 +130,7 @@ impl Default for RenderPreferences {
             cycles_viewport: Default::default(),
             default_ocio_config: OcioConfig::Standard,
             affect_system_color_dialog: true,
+            image_name_effects: true,
         }
     }
 }
@@ -105,6 +149,46 @@ impl crate::prefs_file::PrefsFile for RenderPreferences {
     fn valid(&self) -> bool {
         self.version == 1 && THREAD_RANGE.contains(&self.threads) && self.cycles_viewport.valid()
     }
+}
+
+/// Final Rendering's Denoiser and Denoise on Graphics Card (CP-42, CP-43).
+/// OptiX is offered only on a computer that has it, or when already picked
+/// (a render falls back to Open Image Denoise then).
+fn denoise_rows(ui: &mut egui::Ui, p: &mut RenderPreferences, d: &RenderPreferences) {
+    use crate::form::rows;
+    let has_optix = operandi_cycles::has_optix();
+    let options: Vec<_> = Denoiser::ALL
+        .iter()
+        .filter(|&&k| k != Denoiser::Optix || has_optix || p.denoiser == Denoiser::Optix)
+        .map(|&k| (k, k.label()))
+        .collect();
+    rows::choice_d(
+        ui,
+        "Denoiser",
+        &mut p.denoiser,
+        &d.denoiser,
+        &options,
+        "What cleans up a render's noise when Denoising is on. Automatic: OptiX on \
+         a computer with an NVIDIA RTX card, otherwise Open Image Denoise. OptiX \
+         is offered only where it runs",
+    );
+    // UIC-92: greyed in place while the CPU renders.
+    ui.gated_ui(
+        crate::unavailable::unless(
+            p.render_device != RenderDevice::Cpu,
+            "Set Render Device to Automatic or Graphics Card first",
+        ),
+        |ui| {
+            rows::check_d(
+                ui,
+                "Denoise on Graphics Card",
+                &mut p.denoise_on_gpu,
+                d.denoise_on_gpu,
+                "Denoise on the render's graphics card, which is much faster. Off \
+                 denoises on the processor, which saves graphics memory on big scenes",
+            );
+        },
+    );
 }
 
 /// Block System Sleep While Rendering: a `caffeinate` child that holds an
@@ -186,7 +270,7 @@ impl crate::Operandi {
                 "Also Save Every Render to Pictures",
                 &mut p.save_to_pictures,
                 d.save_to_pictures,
-                "Off: renders stay in the history; save one with Save Image... On: each render is also saved to ~/Pictures/Operandi Renders.",
+                "Off: renders stay in the history; save one with Save Image... On: each render is also saved to the project's renders folder, or ~/Pictures/Operandi Renders without a project.",
             );
             rows::choice_d(
                 ui,
@@ -276,6 +360,10 @@ impl crate::Operandi {
         operandi_cycles::render_device::set_combine_cards(
             self.render_preferences.every_graphics_card,
         );
+        operandi_cycles::render_device::set_denoiser(
+            self.render_preferences.denoiser.cycles(),
+            self.render_preferences.denoise_on_gpu,
+        );
     }
 
     /// Preferences > Rendering.
@@ -319,6 +407,7 @@ impl crate::Operandi {
                     );
                 },
             );
+            denoise_rows(ui, p, &d);
             rows::check_d(
                 ui,
                 "Automatic Render Threads",
@@ -369,6 +458,17 @@ impl crate::Operandi {
                 "Samples per pixel the Preview refines to (also in Preview Settings)",
             );
         });
+        rows::section(ui, "Textures", false, |ui| {
+            rows::check_d(
+                ui,
+                "Set Effect from Image Name",
+                &mut p.image_name_effects,
+                d.image_name_effects,
+                "An image layer named with a map word (brick_normal, wall_rgh, \
+                 floor_diffuse…) takes that map's Effect, and data maps read the \
+                 image as plain numbers",
+            );
+        });
         self.render_window_preferences(ui);
         self.kit_library_preferences_ui(ui);
         crate::form::rows::note(
@@ -378,6 +478,9 @@ impl crate::Operandi {
         );
         if self.preview.saved.samples != samples_before {
             self.save_preview_settings();
+        }
+        if self.render_preferences.image_name_effects != before.image_name_effects {
+            self.apply_user_defaults();
         }
         if self.render_preferences != before
             && let Err(error) = self
@@ -392,6 +495,124 @@ impl crate::Operandi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_library_choose_buttons_open_their_own_folder_panels() {
+        use crate::file_chooser::{HeldAnswer, Purpose};
+        use operandi_core::kit_folder::{self, KitState};
+
+        let _turn = crate::render_kit_tests::TABLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut a = crate::Operandi::empty();
+        let paths = a.environment.paths();
+        let kit = paths.kits().join("choose_test");
+        std::fs::create_dir_all(kit.join("plugins")).unwrap();
+        std::fs::write(
+            kit.join("kit.toml"),
+            r#"
+[kit]
+id = "choose_test"
+name = "Choose Test"
+version = "1.0.0"
+api_version = 3
+licence = "MIT"
+
+[hydra]
+plugins = "plugins"
+
+[[hydra.library]]
+name = "Install"
+pref = "choose_install"
+file = { macos = "bin/install.lib", linux = "bin/install.lib", windows = "bin/install.lib" }
+
+[[hydra.library]]
+name = "Lib"
+pref = "choose_lib"
+file = { macos = "lib/render.lib", linux = "lib/render.lib", windows = "lib/render.lib" }
+"#,
+        )
+        .unwrap();
+        let mut state = KitState::default();
+        state.set_on(&kit_folder::discover(&paths.kits())[0], true);
+        state.write(&paths.kit_state()).unwrap();
+        a.reload_kits();
+
+        let answer: HeldAnswer = Default::default();
+        a.held_panel = Some(answer.clone());
+        let ctx = egui::Context::default();
+        let frame = |a: &mut crate::Operandi, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800., 1000.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        crate::form::rows::scope(ui, "Rendering", |ui| {
+                            a.render_window_preferences(ui);
+                            a.kit_library_preferences_ui(ui);
+                        });
+                    });
+                },
+            )
+        };
+        let _ = frame(&mut a, vec![]);
+        for (button, purpose) in [
+            (2, Purpose::KitLibraryFolder(1)),
+            (1, Purpose::KitLibraryFolder(0)),
+            (0, Purpose::RecentFramesFolder),
+        ] {
+            let output = frame(&mut a, vec![]);
+            let buttons: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Choose..." => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(buttons.len(), 3);
+            let at = buttons[button];
+            let _ = frame(&mut a, vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                let _ = frame(
+                    &mut a,
+                    vec![egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                );
+            }
+            assert_eq!(a.choosing.as_ref().map(|p| &p.purpose), Some(&purpose));
+            if let Purpose::KitLibraryFolder(index) = purpose {
+                let pref = ["choose_install", "choose_lib"][index];
+                let folder = a.environment.paths().data_root().join(pref);
+                std::fs::create_dir_all(&folder).unwrap();
+                *answer.borrow_mut() = Some(Some(folder.clone()));
+                a.poll_choice(&ctx);
+                assert_eq!(
+                    crate::kits::kit_library_preferences::load_folders(a.environment.paths())
+                        .get(pref),
+                    Some(&folder)
+                );
+                assert!(a.render.prefs.recent_frames_folder.is_none());
+            } else {
+                *answer.borrow_mut() = Some(None);
+                a.poll_choice(&ctx);
+            }
+        }
+        operandi_core::kits::kit_hydra::set_library_folders(Default::default());
+        operandi_core::kits::kit_hydra::helper_env(&[], &KitState::default());
+    }
 
     #[test]
     fn threads_and_roundtrip() {

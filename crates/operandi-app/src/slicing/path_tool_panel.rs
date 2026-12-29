@@ -92,6 +92,7 @@ impl Operandi {
         };
         let mut rows = vec![tf::Item::Field(Box::new(self.follow_curve_row(get_mut, t)))];
         rows.extend(path_rows(get, get_mut, t));
+        rows.extend(self.point_rows(tool, t));
         f.section(title, false, rows);
         if kind.uses_steps() {
             f.section("Path Steps", false, steps_rows(get, get_mut, t));
@@ -100,7 +101,7 @@ impl Operandi {
             f.section(
                 "Sweep Effector",
                 false,
-                sweep_rows(get, get_mut, kind == PathKind::Pen),
+                sweep_rows(get, get_mut, kind == PathKind::Pen, self.sweeps_a_cage()),
             );
         } else {
             let instancing = operandi_core::duplicate_items::instancing(&p.duplicate);
@@ -122,7 +123,7 @@ impl Operandi {
         }
         f.buttons(vec![
             tf::Button::change("Clear Path", move |p: &mut Parameters| {
-                get_mut(p).curve.points.clear()
+                get_mut(p).curve.clear_points()
             })
             .tip("Remove every path point and start again")
             .enabled_if(!t.curve.points.is_empty(), "The path has no points yet"),
@@ -182,12 +183,102 @@ impl Operandi {
                         // the result: the path stays as it was.
                         let _ = operandi_core::path_tools::from_curve::follow(path, c);
                     }
-                    None => path.points.clear(),
+                    None => path.clear_points(),
                 }
             },
         )
         .tip("Use a curve that's already in the scene as the path, instead of clicking one out. The path is copied, so you can still edit it here")
         .enabled_if(!curves.is_empty(), "There are no curves in the scene")
+    }
+}
+
+impl Operandi {
+    /// The path point the panel edits: the one last clicked in the view,
+    /// else the last.
+    pub(crate) fn path_current(&self, t: &PathTool) -> Option<usize> {
+        let last = t.curve.point_count().checked_sub(1)?;
+        Some(self.point_modes.path_current.map_or(last, |c| c.min(last)))
+    }
+
+    /// Whether Curve Extrude is sweeping a curve that Curve Cage changes
+    /// (ESR-08): only curves are selected, a B-Spline or Bezier among them.
+    fn sweeps_a_cage(&self) -> bool {
+        let live = self.editor.session.live.as_ref();
+        let scene = live.map_or(&self.editor.scene, |l| &l.base);
+        let Some(item) = scene.active() else {
+            return false;
+        };
+        let mut caged = false;
+        for &f in scene.selection.faces.iter() {
+            match operandi_core::curve_convert::curve_of(&item.mesh, f as usize) {
+                Some((kind, _)) => caged |= operandi_core::path_tools::has_cage(kind),
+                None => return false,
+            }
+        }
+        caged
+    }
+
+    /// The current point's own values: Bank Angle (ESR-07) and, on a
+    /// B-Spline path, Weight (ESR-09). As on the Tube, the point is picked
+    /// in the view.
+    fn point_rows(&self, tool: Tool, t: &PathTool) -> Vec<tf::Item<Parameters>> {
+        let (get, get_mut) = lens(tool);
+        let current = self.path_current(t);
+        let mut f = Form::new();
+        if let Some(c) = current {
+            f.note(format!(
+                "Current Point {} of {} · click a point in the view to edit another",
+                c + 1,
+                t.curve.point_count()
+            ));
+        }
+        let i = current.unwrap_or(0);
+        let why = match t.curve.kind {
+            _ if current.is_none() => "The path has no points yet",
+            PathKind::Bezier => "Not measured yet on a Bezier path",
+            _ => "An open B-Spline path never reaches its last two points' angles",
+        };
+        f.field(
+            angle(
+                "path_bank",
+                "Bank Angle",
+                move |p| get(p).curve.point_bank(i),
+                move |p, v| get_mut(p).curve.set_point_bank(i, v),
+            )
+            .tip("Rolls the path at the current point; between points the roll changes evenly")
+            .enabled_if(t.curve.bank_counts(i), why),
+        );
+        if t.curve.kind == PathKind::Bezier || t.curve.bank != 0. {
+            f.field(
+                angle(
+                    "path_bank_all",
+                    "Bank",
+                    move |p| get(p).curve.bank,
+                    move |p, v| get_mut(p).curve.bank = v,
+                )
+                .tip("Rolls every section about the path"),
+            );
+        }
+        if t.curve.kind == PathKind::BSpline {
+            f.field(
+                crate::edit_panel::slice_num(
+                    "path_weight",
+                    "Weight",
+                    Unit::Percent,
+                    move |p| get(p).curve.weight(i),
+                    move |p, v| {
+                        if !v.is_finite() {
+                            return Err("must be a finite number".into());
+                        }
+                        get_mut(p).curve.set_weight(i, v);
+                        Ok(())
+                    },
+                )
+                .tip("How hard the current point pulls the path: 0 % is the usual pull, 100 % twice that, -100 % none")
+                .enabled_if(current.is_some(), "The path has no points yet"),
+            );
+        }
+        f.items
     }
 }
 
@@ -279,21 +370,12 @@ fn path_rows(get: Get, get_mut: GetMut, t: &PathTool) -> Vec<tf::Item<Parameters
     )
     .field(
         angle(
-            "path_bank",
-            "Bank",
-            move |p| get(p).curve.bank,
-            move |p, v| get_mut(p).curve.bank = v,
-        )
-        .tip("Rolls every section about the path"),
-    )
-    .field(
-        angle(
             "path_twist",
             "Twist",
             move |p| get(p).curve.twist,
             move |p, v| get_mut(p).curve.twist = v,
         )
-        .tip("Roll spread along the path: none at the start, all of it at the end"),
+        .tip("Roll spread along the path: none at the start, all of it at the end. Adds to Bank Angle"),
     );
     if kind == PathKind::Pen {
         f.field(
@@ -378,7 +460,7 @@ fn steps_rows(get: Get, get_mut: GetMut, t: &PathTool) -> Vec<tf::Item<Parameter
     f.items
 }
 
-fn sweep_rows(get: Get, get_mut: GetMut, pen: bool) -> Vec<tf::Item<Parameters>> {
+fn sweep_rows(get: Get, get_mut: GetMut, pen: bool, cage: bool) -> Vec<tf::Item<Parameters>> {
     let mut f = Form::new();
     if pen {
         f.field(
@@ -417,6 +499,16 @@ fn sweep_rows(get: Get, get_mut: GetMut, pen: bool) -> Vec<tf::Item<Parameters>>
             move |p, on| get_mut(p).sweep.cap_end = on,
         )
         .tip("Close the far end with a copy of the polygons"),
+    )
+    .field(
+        check(
+            "sweep_cage",
+            "Curve Cage",
+            move |p| get(p).sweep.cage,
+            move |p, on| get_mut(p).sweep.cage = on,
+        )
+        .tip("Extrude the straight lines between the selected curve's points; off extrudes the smooth curve")
+        .enabled_if(cage, "For extruding a B-Spline or Bezier curve: select one, and no polygons"),
     )
     .field(
         percent(
@@ -555,5 +647,56 @@ mod tests {
             app.editor.scene.active().unwrap().mesh.to_owned_value(),
             before
         );
+    }
+
+    /// The rows of Curve Extrude's panel with `t` as its settings, with
+    /// whether each can be edited.
+    fn rows(app: &mut Operandi, set: impl FnOnce(&mut PathTool)) -> Vec<(String, bool)> {
+        let mut p = app.slice_params().unwrap();
+        set(&mut p.duplicate.curve_extrude);
+        app.slice_publish(p.clone());
+        let mut f = Form::new();
+        app.path_tool_form(Tool::CurveExtrude, &p, &mut f);
+        let mut out = Vec::new();
+        for item in f.items {
+            let tf::Item::Section { items, .. } = item else {
+                continue;
+            };
+            for row in items {
+                if let tf::Item::Field(field) = row {
+                    out.push((field.row.label.clone(), field.disabled_tip.is_none()));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn point_values_belong_to_the_point_last_clicked() {
+        let mut app = box_app();
+        app.run(Command::Mode(Mode::Polygon));
+        app.editor.scene.selection.faces = vec![0].into();
+        app.activate(Tool::CurveExtrude);
+        let five = |t: &mut PathTool| {
+            t.curve.kind = PathKind::BSpline;
+            t.curve.points = (0..5).map(|i| DVec3::Y * i as f64).collect();
+        };
+        let row = |rows: &[(String, bool)], name: &str| {
+            rows.iter().find(|(n, _)| n == name).map(|(_, on)| *on)
+        };
+        // None picked: the last point, whose angle an open B-Spline ignores.
+        let last = rows(&mut app, five);
+        assert_eq!(row(&last, "Bank Angle"), Some(false));
+        assert_eq!(row(&last, "Weight"), Some(true));
+        assert_eq!(row(&last, "Bank"), None);
+        app.point_modes.path_current = Some(1);
+        let second = rows(&mut app, five);
+        assert_eq!(row(&second, "Bank Angle"), Some(true));
+        // Curve Cage is for a curve on its own, not for the box's polygon.
+        assert_eq!(row(&second, "Curve Cage"), Some(false));
+        let bezier = rows(&mut app, |t| t.curve.kind = PathKind::Bezier);
+        assert_eq!(row(&bezier, "Bank Angle"), Some(false));
+        assert_eq!(row(&bezier, "Bank"), Some(true));
+        assert_eq!(row(&bezier, "Weight"), None);
     }
 }

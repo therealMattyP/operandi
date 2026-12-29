@@ -123,3 +123,46 @@ fn chamfer_edit_starts_under_automatic_and_drags_both_ways() {
     assert_eq!(chamfer(&a).segments, 3, "{}", a.status);
     assert!(mesh(&a).faces.len() > before.faces.len(), "{}", a.status);
 }
+
+/// CEO-01, CEO-02, CEO-04: Mode, Absolute Size and Swap Editing Side work
+/// from the panel, the choices are remembered for the next use, and the
+/// panel has no Edge Shape row.
+#[test]
+fn chamfer_edit_panel_options_change_the_chamfer() {
+    let ctx = Context::default();
+    let mut a = chamfered_cube(&ctx);
+    let start = mesh(&a);
+    let strip = start.faces.last().unwrap().vertices.clone();
+    a.run_command_line("tool.set chamfer.edit on");
+    let mut set = |attr: &str, value: &str| {
+        a.execute(&format!("tool.attr chamfer.edit {attr} {value}"));
+        draw(&mut a, &ctx, SIZE, vec![]);
+        let m = mesh(&a);
+        m.validate().unwrap();
+        // How far the strip's first border point has moved.
+        let moved = strip
+            .iter()
+            .map(|&v| m.vertices[v as usize].distance(start.vertices[v as usize]))
+            .fold(0., f64::max);
+        (moved, a.status.clone())
+    };
+    let near = |(got, status): (f64, String), want: f64| {
+        assert!((got - want).abs() < 1e-9, "{got}, wanted {want}: {status}");
+    };
+    near(set("chamfer_offset", "0.1"), 0.1);
+    near(set("chamfer-edit-mode", "Width"), 0.1 / 2f64.sqrt());
+    near(set("chamfer-edit-mode", "Inset"), 0.1);
+    // Insets 0.2 become 0.1.
+    near(set("chamfer_absolute", "true"), 0.1);
+    near(set("chamfer_offset", "0.35"), 0.15);
+    near(set("chamfer_absolute", "false"), 0.35);
+    // The strip's ends move out along it.
+    near(set("chamfer_swap_side", "true"), 0.35);
+    let (_, status) = set("chamfer-edit-shape", "Round");
+    assert!(status.contains("no setting"), "{status}");
+    let p = chamfer(&a);
+    assert!(p.swap_side && !p.absolute && !p.width_mode);
+    a.run(Command::Drop);
+    a.run(Command::Undo);
+    assert_eq!(mesh(&a), start);
+}

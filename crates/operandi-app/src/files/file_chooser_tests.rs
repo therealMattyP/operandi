@@ -134,3 +134,65 @@ fn set_project_goes_straight_to_a_folder_panel() {
     assert!(a.status.contains("isn't a project"), "{}", a.status);
     assert_eq!(a.project.as_ref().unwrap().name(), "Chosen", "unchanged");
 }
+
+/// With a project set, panels for added files start in the folder the
+/// file would be copied to, unless the last file is already inside the
+/// project; Run Script starts in the project's scripts folder.
+#[test]
+fn added_file_panels_start_in_the_project_folders() {
+    let mut a = app();
+    let home = scratch("home");
+    // No project: the caller's folder is kept.
+    assert_eq!(
+        a.picker_folder(crate::project_files::SOURCE_IMAGES, home.clone()),
+        home
+    );
+    let root = scratch("added");
+    a.set_project(Project::create(&root, "Added").unwrap());
+    assert_eq!(
+        a.picker_folder(crate::project_files::SOURCE_IMAGES, home.clone()),
+        root.join("sourceimages")
+    );
+    assert_eq!(
+        a.picker_folder(crate::project_files::REFERENCES, home.clone()),
+        root.join("references")
+    );
+    let inside = root.join("sourceimages/wood");
+    std::fs::create_dir_all(&inside).unwrap();
+    assert_eq!(
+        a.picker_folder(crate::project_files::SOURCE_IMAGES, inside.clone()),
+        inside
+    );
+
+    answer(None);
+    a.choose_clip_file(None, "");
+    assert_eq!(
+        asked(),
+        vec![Choose::Image {
+            folder: root.join("sourceimages")
+        }]
+    );
+    assert_eq!(
+        a.start_in_project(
+            Choose::Image {
+                folder: home.clone()
+            },
+            &crate::file_chooser::Purpose::BackdropImage(1)
+        ),
+        Choose::Image {
+            folder: root.join("references")
+        }
+    );
+    // Panels that don't add a file to the scene keep their folder.
+    assert_eq!(
+        a.start_in_project(
+            Choose::Image {
+                folder: home.clone()
+            },
+            &crate::file_chooser::Purpose::MatcapImage
+        ),
+        Choose::Image { folder: home }
+    );
+    assert_eq!(a.scripts_folder(), root.join("scripts"));
+    assert_eq!(a.renders_folder().unwrap(), root.join("renders"));
+}

@@ -23,3 +23,14 @@ One pass, after part B lands too. Item mode unless said.
    the cube alone.
 9. Bridge, Tack Tool and Paste on this tab start the same tools as on the
    Polygon / Topology / Create tabs.
+10. Bottom of the tab, Instances: with a plain cube selected all four rows
+    are grey and their tooltips say why. Hold Alt: Clone
+    reads Instance Clone. Click it while it does, then click in the view to make an instance; select the cube and click Select Instances,
+    then Select Source of Instance: the selection goes to the instance and
+    back. Select the instance and click Convert to Mesh: it looks the same,
+    and editing the cube no longer changes it. Undo links it again.
+11. Hold Option (Alt): Clone, Curve Clone, Scatter Clone, Array, Radial
+    Array and Mirror all change to their Instance versions at once, and
+    nothing moves. Let go: they change back. Curve Extrude stays.
+12. Hold Option, press the mouse on Instance Array, let go of Option first
+    and then the mouse: Instance Array starts, never plain Array.

@@ -1,3 +1,4 @@
+use super::scene_features;
 use crate::{Result, Scene};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,11 +18,749 @@ use std::{
 // with a damaged size from being read whole.
 pub(super) const MAX_LOAD_BYTES: u64 = 256 << 30;
 /// Newest native version this build reads and writes.
-// Version numbers: renumber here (and in the tests that name them) when
-// branches merge in another order. The physics stack (#698 to #862) took
-// 97 to 106 on its branch and became 101 to 109 when it merged after
-// main's 97 (stack rows), 99 (generators) and 100.
-const CURRENT_VERSION: u32 = OCIO_CONFIG_VERSION;
+const CURRENT_VERSION: u32 = scene_features::newest_version(TIME_SCALE_VERSION);
+// Don't add a version here. New saved data is a file in `scene-features/`
+// and gets its number when it lands (scene-features/README.md). The
+// constants below are final: files saved with them exist. 193 and 194 were
+// skipped and stay unused, since builds that read 203 would accept a file
+// that claims them.
+
+/// Version 180:
+/// an item's pivot as rows of its transform stack (item_pivot.rs, #1074).
+/// Older builds refuse the unknown rows. Files before it keep pivots with
+/// the rig (`Scene::adopt_rig_pivots`).
+const PIVOT_ROWS_VERSION: u32 = 180;
+
+fn has_pivot_rows(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| {
+        i.transform_stack
+            .as_ref()
+            .is_some_and(|s| s.pivot().is_some())
+    })
+}
+
+/// Version 166 (161 to 165 are taken by open branches; renumber at merge):
+/// a camera's Motion Blur rows or a mesh's own motion blur rows
+/// (motion_blur.rs, CP-21..CP-28). Older builds refuse the unknown fields;
+/// a scene with neither keeps its older number.
+const MOTION_BLUR_VERSION: u32 = 166;
+
+/// Version 167: the Render item's placement-spec Cycles rows (Sampling
+/// Pattern, Scrambling Distance, minimum bounces, Biased volumes, Direct
+/// Light Sampling, Transparent Glass; cycles_extras.rs CP-01..CP-17).
+/// Older builds refuse the unknown fields.
+const CYCLES_PLACEMENT_VERSION: u32 = 167;
+
+fn has_cycles_placement_rows(scene: &Scene) -> bool {
+    scene.render.cycles.has_placement_rows()
+}
+
+/// Version 168: Final Color's Denoise Quality, Guides and Prefilter
+/// (cycles_extras.rs CP-32..CP-34). Older builds refuse the unknown fields.
+const DENOISE_ROWS_VERSION: u32 = 168;
+
+fn has_denoise_rows(scene: &Scene) -> bool {
+    scene.render.cycles.has_denoise_rows()
+}
+
+fn has_motion_blur_rows(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| {
+        i.common.motion.is_some()
+            || i.camera
+                .as_ref()
+                .is_some_and(|c| !c.motion_blur.is_default())
+    })
+}
+
+/// Version 170 (167 on its branch; renumbered at merge after main took
+/// 166 to 168 and Whitewater moved to 169): bodies that
+/// reshape each frame (`PhysicsBody::reshape`). An older build would keep
+/// their start shape.
+const RESHAPE_VERSION: u32 = 170;
+
+fn has_reshape(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| {
+        matches!(
+            item.common.physics.as_deref(),
+            Some(crate::physics_items::PhysicsData::Body(b)) if b.reshape
+        )
+    })
+}
+
+/// Version 171: a Particles item's Display Size (physics_particles.rs).
+/// An older build would draw the particles at their own size.
+const DISPLAY_SIZE_VERSION: u32 = 171;
+
+/// Version 172: the Render item's Settings ▸ Geometry rows (Dicing Rate,
+/// Offscreen Dicing Scale, Max Subdivision Level, Dicing Camera;
+/// cycles_extras.rs CP-05..CP-08). Older builds refuse the unknown fields.
+const GEOMETRY_ROWS_VERSION: u32 = 172;
+
+fn has_geometry_rows(scene: &Scene) -> bool {
+    scene.render.cycles.has_geometry_rows()
+}
+
+/// Version 173: the Mist, World Coordinates, Denoising Albedo and
+/// Denoising Normal outputs (CP-37..CP-40). Older builds refuse the
+/// unknown effect.
+const CYCLES_OUTPUTS_VERSION: u32 = 173;
+
+/// Version 174: an Environment's Mist rows (CP-37a..c). Older builds
+/// refuse the unknown field.
+const ENVIRONMENT_MIST_VERSION: u32 = 174;
+
+/// Version 175: Global Illumination's Fast GI and Light Paths rows
+/// (cycles_extras.rs CP-11..CP-15). Older builds refuse the unknown
+/// fields.
+const GI_ROWS_VERSION: u32 = 175;
+
+/// Version 176: Performance's Persistent Data and Acceleration rows
+/// (cycles_extras.rs CP-18..CP-20). Older builds refuse the unknown
+/// fields.
+const PERFORMANCE_ROWS_VERSION: u32 = 176;
+
+/// Version 179: the Items list rows folded when the scene was saved
+/// (`Scene::folded_items`). Older builds refuse the unknown field; a scene
+/// with no folded rows keeps its older number.
+const FOLDED_ITEMS_VERSION: u32 = 179;
+
+/// Version 185: bake items (`Scene::bake_items`, render/bake_items). Older
+/// builds refuse the unknown field.
+const BAKE_ITEMS_VERSION: u32 = 185;
+
+/// Version 186: bake items that bake into textures (`BakeItem::kind`,
+/// `BakeItem::textures`). Older builds refuse the unknown fields.
+const TEXTURE_BAKES_VERSION: u32 = 186;
+
+fn has_texture_bakes(scene: &Scene) -> bool {
+    let bakes_textures = |b: &crate::bake_items::BakeItem| {
+        b.kind == crate::bake_items::BakeKind::Textures || !b.textures.is_empty()
+    };
+    scene.bake_items.iter().any(bakes_textures)
+}
+
+fn has_bake_items(scene: &Scene) -> bool {
+    !scene.bake_items.is_empty()
+}
+
+/// Version 183: the shot list (`Scene::shots`,
+/// shots/shot_list.rs). Older builds refuse the unknown field; a scene
+/// with no shot list keeps its older number.
+const SHOTS_VERSION: u32 = 183;
+
+fn has_shots(scene: &Scene) -> bool {
+    !scene.shots.is_default()
+}
+
+fn has_folded_items(scene: &Scene) -> bool {
+    !scene.folded_items.is_empty()
+}
+
+fn has_performance_rows(scene: &Scene) -> bool {
+    scene.render.cycles.has_performance_rows()
+}
+
+fn has_gi_rows(scene: &Scene) -> bool {
+    scene.render.cycles.has_gi_rows()
+}
+
+/// Version 177: per-point SubD weights (VW-01, `vertex_weights`). Older
+/// builds refuse the unknown field.
+const VERTEX_WEIGHTS_VERSION: u32 = 177;
+
+fn has_vertex_weights(scene: &Scene) -> bool {
+    // Read without opening: saving must not unpack a packed mesh.
+    (scene.items.iter()).any(|i| !i.mesh.read_attributes().vertex_weights.is_empty())
+}
+
+/// Version 178: absolute morph maps (`MeshAttributes::absolute_morphs`,
+/// MRF-01). Older builds refuse the unknown field. (177 belongs to
+/// other open work; whichever lands second renumbers.)
+const ABSOLUTE_MORPHS_VERSION: u32 = 178;
+
+/// Version 184: the Driver A to D outputs (#1192). Older builds refuse the
+/// unknown effect.
+const DRIVER_OUTPUTS_VERSION: u32 = 184;
+
+fn has_driver_outputs(scene: &Scene) -> bool {
+    use crate::shader_tree::NodeKind;
+    let tree = &scene.shader_tree;
+    (tree.nodes.iter()).any(|n| matches!(n.kind, NodeKind::RenderOutput(e) if e.needs_v184()))
+}
+
+fn has_absolute_morphs(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| {
+        !i.mesh
+            .read()
+            .as_read()
+            .attributes()
+            .absolute_morphs
+            .is_empty()
+    })
+}
+
+/// Version 181: colour maps made as RGBA (`MeshAttributes::rgba_colors`,
+/// CLR-01). Older builds refuse the unknown field.
+const RGBA_COLORS_VERSION: u32 = 181;
+
+fn has_rgba_colors(scene: &Scene) -> bool {
+    scene
+        .items
+        .iter()
+        .any(|i| !i.mesh.read().as_read().attributes().rgba_colors.is_empty())
+}
+
+/// Version 182: Stitch Generators (`Generator::stitch`, STM-01). Older
+/// builds don't know the kind.
+const STITCH_VERSION: u32 = 182;
+
+/// Version 189: Stitch Holes texture layers (STM-14). Older builds don't
+/// know the texture.
+const STITCH_HOLES_VERSION: u32 = 189;
+
+/// Version 192: a Particle Emitter that emits from elements by a value
+/// (physics_particles.rs, PHYS-Q49). An older build doesn't know the type.
+const ELEMENT_EMIT_VERSION: u32 = 192;
+
+fn has_element_emitters(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| {
+        item.particle_emitter().is_some_and(|e| {
+            e.shape == crate::physics_particles::EmitterShape::Elements
+                || e.by_value.is_some()
+                || !e.inherit_values
+        })
+    })
+}
+
+/// Version 191: a simulation rule that runs every substep
+/// (physics_rules.rs, PHYS-Q43). An older build would run it once a
+/// frame.
+const RULE_SUBSTEPS_VERSION: u32 = 191;
+
+fn has_rule_substeps(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| {
+        (item.dynamics_solver()).is_some_and(|s| s.rules.iter().any(|r| r.every_substep))
+    })
+}
+
+/// Version 190: a Dynamics Force's Scale by Value (physics_forces.rs,
+/// PHYS-Q42). An older build would push everything fully.
+const FORCE_BY_VALUE_VERSION: u32 = 190;
+
+fn has_force_by_value(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| item.physics_force().is_some_and(|f| f.by_value.is_some()))
+}
+
+/// Version 202: a liquid with its own Viscosity or Density (PHYS-Q54).
+/// An older build would simulate it as water.
+const LIQUID_THICKNESS_VERSION: u32 = 202;
+
+fn has_liquid_thickness(scene: &Scene) -> bool {
+    let water = crate::physics_continua::WATER_DENSITY;
+    (scene.items.iter()).any(|item| {
+        item.continuum()
+            .is_some_and(|c| c.liquid_viscosity != 0.0 || c.liquid_density != water)
+    })
+}
+
+/// Version 201: a Smoke Domain whose fire swells (Expansion, PHYS-Q53),
+/// burns a share of its fuel (Burn Mode, PHYS-Q55) or runs out of air
+/// (Rich Limit, PHYS-Q56). An older build would burn it without swelling,
+/// a fixed amount a second, wherever it is hot.
+const FIRE_EXPANSION_VERSION: u32 = 201;
+
+fn has_new_fire(scene: &Scene) -> bool {
+    // Without fuel nothing burns, so smoke alone opens in older builds.
+    let fuel = (scene.smoke_sources()).any(|i| i.smoke_source().is_some_and(|s| s.fuel != 0.0));
+    (scene.items.iter()).any(|item| {
+        (item.smoke_domain()).is_some_and(|d| {
+            d.expansion != 0.0 || d.rich_limit != 0.0 || (fuel && !d.burn_mode.is_fixed())
+        })
+    })
+}
+
+/// Version 200: a Particle Surface with Point Smoothing or stretched blobs
+/// (physics_surface_kernels.rs, PHYS-Q52). An older build would mesh it
+/// with plain round blobs.
+const SURFACE_BLOBS_VERSION: u32 = 200;
+
+fn has_surface_blobs(scene: &Scene) -> bool {
+    use crate::physics::physics_surface::{BlobShape, DEFAULT_STRETCH};
+    scene.particle_surfaces().any(|item| {
+        item.particle_surface().is_some_and(|s| {
+            s.point_smoothing != 0.0
+                || s.blob_shape != BlobShape::Round
+                || s.stretch != DEFAULT_STRETCH
+        })
+    })
+}
+
+/// Version 203: a Dynamics Solver's Time Scale (slow motion). An older
+/// build would simulate in real time.
+const TIME_SCALE_VERSION: u32 = 203;
+
+fn has_time_scale(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| item.dynamics_solver().is_some_and(|s| s.time_scale != 1.0))
+}
+
+/// Version 199: a constraint can be off (`enabled`), keyed or set by
+/// rules while it simulates. Older builds would read an off constraint
+/// as on.
+const CONSTRAINT_SWITCH_VERSION: u32 = 199;
+
+fn has_constraint_switch(scene: &Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|i| i.physics_constraint())
+        .any(|c| !c.enabled)
+}
+
+/// Version 198: Custom (six-axis) constraints and their axes
+/// (physics_constraint_axes.rs). Older builds refuse the unknown type and
+/// field.
+const JOINT_AXES_VERSION: u32 = 198;
+
+fn has_joint_axes(scene: &Scene) -> bool {
+    use crate::physics_constraint_axes::is_default_axes;
+    use crate::physics_constraints::ConstraintType;
+    (scene.items.iter())
+        .filter_map(|i| i.physics_constraint())
+        .any(|c| c.kind == ConstraintType::Custom || !is_default_axes(&c.axes))
+}
+
+/// Version 195: a Cloth's Push Bodies (physics_cloth.rs). A v194 build
+/// would leave the rigid bodies alone. It is on for a new cloth, so a
+/// cloth from an older file is taken as off ([`hold_old_cloths`]): it
+/// leaves the bodies alone, as it did when it was saved.
+const CLOTH_PUSH_VERSION: u32 = 195;
+
+/// Version 196: Particles' Push Bodies (physics_particles.rs). A v195
+/// build would leave the rigid bodies alone.
+const PARTICLE_PUSH_VERSION: u32 = 196;
+
+fn has_particle_push(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| item.particles().is_some_and(|s| s.push_bodies))
+}
+
+/// Cloth points attached to rigid bodies (`ClothSettings::attachments`).
+const CLOTH_ATTACH_VERSION: u32 = 197;
+
+fn has_cloth_attachments(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| item.cloth().is_some_and(|c| !c.attachments.is_empty()))
+}
+
+fn has_cloth_push(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| item.cloth().is_some_and(|c| c.push_bodies))
+}
+
+/// A cloth from before version 195 leaves the bodies alone.
+fn hold_old_cloths(doc: &mut Document) {
+    if doc.version >= CLOTH_PUSH_VERSION {
+        return;
+    }
+    for item in &mut doc.scene.items {
+        if let Some(c) = item.cloth_mut() {
+            c.push_bodies = false;
+        }
+    }
+}
+
+fn has_stitch_holes(scene: &Scene) -> bool {
+    !crate::duplication::stitch_holes::layers(&scene.shader_tree).is_empty()
+}
+
+fn has_stitches(scene: &Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|i| i.generator.as_ref())
+        .any(|g| g.stitch.is_some())
+}
+
+fn has_environment_mist(scene: &Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|i| i.environment.as_ref())
+        .any(|e| !e.mist.is_default())
+}
+
+fn has_cycles_outputs(scene: &Scene) -> bool {
+    use crate::shader_tree::NodeKind;
+    let tree = &scene.shader_tree;
+    (tree.nodes.iter()).any(|n| matches!(n.kind, NodeKind::RenderOutput(e) if e.needs_v173()))
+}
+
+fn has_display_size(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| item.particles().is_some_and(|s| s.display_size != 1.0))
+}
+
+/// Version 165: particles that keep apart and the Surface force
+/// (physics_particles.rs, physics_forces.rs). An older build would let
+/// the particles pass through each other and refuse the force type.
+const KEEP_APART_VERSION: u32 = 165;
+
+fn has_keep_apart(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| {
+        item.particles().is_some_and(|s| s.keep_apart)
+            || item.physics_force().is_some_and(|f| {
+                f.kind == crate::physics_forces::ForceType::Surface || f.surface.is_some()
+            })
+    })
+}
+
+/// Version 164: simulation values on a cloth, a smoke source's Emit by
+/// Value, and rules on a cloth (physics_cloth.rs, physics_smoke.rs,
+/// physics_rules.rs). An older build would drop the values and emit
+/// from everything alike.
+const SIM_FIELDS_VERSION: u32 = 164;
+
+fn has_sim_fields(scene: &Scene) -> bool {
+    let cloth = |id: u64| scene.item(id).is_some_and(|i| i.is_cloth());
+    (scene.items.iter()).any(|item| {
+        item.cloth().is_some_and(|c| !c.values.is_empty())
+            || item.smoke_source().is_some_and(|s| s.by_value.is_some())
+            || item
+                .dynamics_solver()
+                .is_some_and(|s| s.rules.iter().any(|r| r.target.is_some_and(cloth)))
+    })
+}
+
+/// Version 163: simulation rules on a Dynamics Solver
+/// (physics_rules.rs). An older build would drop them.
+const SIM_RULES_VERSION: u32 = 163;
+
+fn has_sim_rules(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| item.dynamics_solver().is_some_and(|s| !s.rules.is_empty()))
+}
+
+/// Version 162: simulation values on a Particle Emitter or a Material
+/// Body (physics_values.rs). An older build would drop them, so particles
+/// would neither stick, sleep nor go away.
+const SIM_VALUES_VERSION: u32 = 162;
+
+fn has_sim_values(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|item| {
+        item.particle_emitter()
+            .is_some_and(|e| !e.values.is_empty())
+            || item.continuum().is_some_and(|c| !c.values.is_empty())
+    })
+}
+
+/// Version 161: a smoke source's Emit From and Inherit Motion
+/// (physics_smoke.rs). An older build would drop them and emit from the
+/// source's own ball or mesh where it stands.
+const EMIT_FROM_VERSION: u32 = 161;
+
+fn has_emit_from(scene: &Scene) -> bool {
+    let follows = |s: &crate::physics_smoke::SmokeSource| s.emit_from.is_some() || s.inherit != 0.0;
+    (scene.items.iter()).any(|item| item.smoke_source().is_some_and(follows))
+}
+
+/// Version 160 (158 on its branch; renumbered at merge after the Step
+/// Cap took 158 and Liquid Push 159): Mesh Stacks unfolded on a Schematic page
+/// (`Placement::unfolded`, schematic_unfold.rs, NG-465), and each page's
+/// own flow and node display (`Workspace::flow`, `Workspace::display`,
+/// schematic_flow.rs, NG-44, NG-157; same branch, same number). Older
+/// builds refuse the unknown fields; a scene without any keeps its older
+/// number.
+const UNFOLDED_STACKS_VERSION: u32 = 160;
+
+fn has_unfolded_stacks(scene: &Scene) -> bool {
+    let rig = &scene.animation.rig;
+    rig.workspaces
+        .iter()
+        .flat_map(|w| &w.nodes)
+        .any(|n| n.unfolded)
+        || rig
+            .workspaces
+            .iter()
+            .any(|w| w.flow.is_some() || w.display.is_some())
+}
+
+/// Version 169 (160 on its branch; renumbered at merge after main took
+/// 160 for unfolded stacks and 166 to 168): Whitewater items (`PhysicsData::Whitewater`,
+/// physics_whitewater.rs). Older builds refuse the unknown kind of
+/// physics item; a scene without one keeps its older number.
+const WHITEWATER_VERSION: u32 = 169;
+
+fn has_whitewaters(scene: &Scene) -> bool {
+    scene.items.iter().any(|item| item.is_whitewater())
+}
+
+/// Version 157: a Mesh Stack's node graph layout and its unplugged steps
+/// (`MeshStack::layout`, `MeshOp::unplugged`, meshops/stack_layout.rs,
+/// NG-459, NG-462). Older builds refuse the unknown fields; a scene
+/// without either keeps its older number.
+const STACK_GRAPH_VERSION: u32 = 157;
+
+fn has_stack_graph(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| {
+        i.mesh_stack
+            .as_ref()
+            .is_some_and(|s| !s.layout.is_empty() || s.ops.iter().any(|o| o.unplugged))
+    })
+}
+
+/// Version 159 (158 on its branch; renumbered at merge after the Mesh
+/// Stack graph took 157): a Liquid's Push Bodies (physics_continua.rs).
+/// A v158 build would leave the rigid bodies alone. Builds from 156 on wrote the
+/// setting for liquids too without using it, so in an older file it is
+/// taken as off ([`hold_old_liquids`]) instead of refused.
+const LIQUID_PUSH_VERSION: u32 = 159;
+
+fn has_liquid_push(scene: &Scene) -> bool {
+    let pushes = |c: &crate::physics_continua::ContinuumSettings| c.push_bodies && c.kind.is_flip();
+    (scene.items.iter()).any(|item| item.continuum().is_some_and(pushes))
+}
+
+/// A liquid from before version 159 leaves the bodies alone, as it did
+/// when it was saved.
+fn hold_old_liquids(doc: &mut Document) {
+    if doc.version >= LIQUID_PUSH_VERSION {
+        return;
+    }
+    for item in &mut doc.scene.items {
+        if let Some(c) = item.continuum_mut()
+            && c.kind.is_flip()
+        {
+            c.push_bodies = false;
+        }
+    }
+}
+
+/// Version 158 (157 on its branch): a Smoke Domain's or Liquid's CFL
+/// Number and Max Substeps (physics_smoke.rs and physics_continua.rs). A
+/// v157 build would drop them and take fine steps, as many as it takes.
+const STEP_CAP_VERSION: u32 = 158;
+
+fn has_step_cap(scene: &Scene) -> bool {
+    use crate::physics_smoke::{OLD_CFL, OLD_MAX_SUBSTEPS};
+    let old = |cfl: f64, most: u32| cfl == OLD_CFL && most == OLD_MAX_SUBSTEPS;
+    scene.items.iter().any(|item| {
+        item.smoke_domain()
+            .is_some_and(|d| !old(d.cfl, d.max_substeps))
+            || item
+                .continuum()
+                .is_some_and(|c| c.kind.is_flip() && !old(c.cfl, c.max_substeps))
+    })
+}
+
+/// Version 156: a Material Body's Push Bodies (physics_continua.rs). A
+/// v155 build would drop it and leave the rigid bodies alone.
+const PUSH_BODIES_VERSION: u32 = 156;
+
+fn has_push_bodies(scene: &Scene) -> bool {
+    // Liquid (FLIP) leaves the setting aside.
+    let pushes =
+        |c: &crate::physics_continua::ContinuumSettings| c.push_bodies && !c.kind.is_flip();
+    (scene.items.iter()).any(|item| item.continuum().is_some_and(pushes))
+}
+
+/// Version 155: a Smoke Domain's or Material Body's Grow (the solver
+/// follows it past the domain, physics_smoke.rs and physics_continua.rs).
+/// A v154 build would drop it and hold the simulation in the box.
+const GROWING_DOMAIN_VERSION: u32 = 155;
+
+fn has_growing_domain(scene: &Scene) -> bool {
+    scene.items.iter().any(|item| {
+        item.smoke_domain().is_some_and(|d| d.grow) || item.continuum().is_some_and(|c| c.grow)
+    })
+}
+
+/// Version 154: a Stash step's stored mesh (`MeshOp::stash`,
+/// meshop_stash.rs, NG-288a). Older builds refuse the unknown field; a
+/// scene without one keeps its older number. (Main took 150 to 153 while
+/// this branch waited.)
+const STASH_VERSION: u32 = 154;
+
+fn has_stash(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| {
+        i.mesh_stack
+            .as_ref()
+            .is_some_and(|s| s.ops.iter().any(|o| o.stash.is_some()))
+    })
+}
+
+/// Version 153: a cloth's Method and Passes (Vertex Block Descent,
+/// physics_cloth.rs). A v152 build would drop them and simulate XPBD.
+const CLOTH_METHOD_VERSION: u32 = 153;
+
+fn has_cloth_method(scene: &Scene) -> bool {
+    use crate::physics::physics_cloth::{ClothMethod, PASSES};
+    scene
+        .items
+        .iter()
+        .filter_map(|item| item.cloth())
+        .any(|c| c.method != ClothMethod::Xpbd || c.passes != PASSES)
+}
+
+/// Version 152: a Material Body's Method and Iterations (position-based
+/// MPM, physics_continua.rs). A v151 build would refuse the unknown
+/// fields.
+const MPM_METHOD_VERSION: u32 = 152;
+
+fn has_mpm_method(scene: &Scene) -> bool {
+    scene
+        .items
+        .iter()
+        .filter_map(|item| item.continuum())
+        .any(|c| {
+            c.method != crate::physics_continua::ContinuumMethod::Mls
+                || c.iterations != crate::physics_continua::DEFAULT_ITERATIONS
+        })
+}
+
+/// Version 151: wires from a kit node layer into a kit layer's port on a
+/// material board (`nodes/kit_links.rs`, #1412). Older builds refuse a
+/// wire from a layer; a scene without any keeps its older number.
+const KIT_LAYER_WIRES_VERSION: u32 = 151;
+
+/// Version 150: boxes taken off a material board's page
+/// (`GroupNodes::removed`, node_view.rs, NG-201). Older builds refuse the
+/// unknown field; a scene without any keeps its older number.
+const BOARD_PAGE_VERSION: u32 = 150;
+
+fn has_board_page_removals(scene: &Scene) -> bool {
+    scene
+        .shader_tree
+        .node_views
+        .values()
+        .any(|g| !g.removed.is_empty())
+}
+
+/// Version 149: wire elbows on Schematic pages (`Workspace::elbows`,
+/// schematic_elbows.rs, NG-135c). Older builds refuse the unknown field; a
+/// scene without any keeps its older number.
+const ELBOWS_VERSION: u32 = 149;
+
+/// Version 148: notes on Schematic pages (`Workspace::notes`,
+/// schematic_notes.rs, NG-135b). Older builds refuse the unknown field; a
+/// scene without any keeps its older number.
+const NOTES_VERSION: u32 = 148;
+
+/// Version 147: Schematic pages that show live values
+/// (`Workspace::show_values`, schematic_values.rs, NG-137). Older builds
+/// refuse the unknown field; a scene without any keeps its older number.
+const SHOW_VALUES_VERSION: u32 = 147;
+
+fn has_show_values(scene: &Scene) -> bool {
+    scene.animation.rig.workspaces.iter().any(|w| w.show_values)
+}
+
+/// Version 146: nodes pinned on a Schematic page (`Placement::pin`,
+/// schematic_pin.rs, NG-212e). Older builds refuse the unknown field; a
+/// scene without any keeps its older number.
+const PINNED_NODES_VERSION: u32 = 146;
+
+fn has_pinned_nodes(scene: &Scene) -> bool {
+    scene
+        .animation
+        .rig
+        .workspaces
+        .iter()
+        .flat_map(|w| &w.nodes)
+        .any(|n| n.pin)
+}
+
+/// Version 145: group ports wired on one side and named after their
+/// wires (`GroupPort::targets`, an empty `GroupPort::name`;
+/// graph_group_ports.rs, NG-127e). Older builds refuse the unknown field
+/// and the missing name; a scene without any keeps its older number.
+const GROUP_PORT_SIDES_VERSION: u32 = 145;
+
+fn has_group_port_sides(scene: &Scene) -> bool {
+    scene
+        .animation
+        .rig
+        .graph_groups
+        .iter()
+        .flat_map(|g| &g.ports)
+        .any(|p| p.name.is_empty() || !p.targets.is_empty())
+}
+
+/// Version 144: meshes keep their vertex maps' order
+/// (`MeshAttributes::map_order`, vertex_map_order.rs). Older builds refuse
+/// the unknown field; a scene whose maps are all in name order keeps its
+/// older number.
+const MAP_ORDER_VERSION: u32 = 144;
+
+fn has_map_order(scene: &Scene) -> bool {
+    scene
+        .items
+        .iter()
+        // Read without opening: saving must not unpack a packed mesh.
+        .any(|i| !i.mesh.read_attributes().map_order.is_empty())
+}
+
+/// Version 143: Layout Repeat and Reset can take effect at the last
+/// authored key. Earlier native documents retain their original timing.
+const LAYOUT_BOUNDARY_VERSION: u32 = 143;
+
+/// Version 142: optional incoming weighted time solver. Ordinary curves
+/// omit the key field and keep their older native version.
+const BEZIER_TIME_VERSION: u32 = 142;
+
+fn native_curves(scene: &Scene) -> impl Iterator<Item = &crate::anim_curve::Curve> {
+    let anim = &scene.animation;
+    anim.channels
+        .values()
+        .map(|channel| &channel.curve)
+        .chain(anim.shadows.values())
+        .chain(anim.actors.curves())
+        .chain(
+            anim.rig
+                .pieces
+                .iter()
+                .filter_map(|piece| piece.curve.as_ref()),
+        )
+}
+
+fn has_layout_boundary(scene: &Scene) -> bool {
+    native_curves(scene).any(|curve| curve.layout_boundary.is_some())
+}
+
+fn has_bezier_time(scene: &Scene) -> bool {
+    native_curves(scene).any(|curve| {
+        curve
+            .keys
+            .iter()
+            .any(|key| key.bezier_time_in != crate::anim_curve::BezierTime::Precise)
+    })
+}
+
+/// Version 141: an effector item's own Enable and settings
+/// (`Effector::kind`, `enabled`, `settings`; meshop_effector_settings.rs,
+/// EFX-01..03). Older builds refuse the unknown fields; a scene without
+/// any keeps its older number.
+const EFFECTOR_SETTINGS_VERSION: u32 = 141;
+
+fn has_effector_settings(scene: &Scene) -> bool {
+    scene.items.iter().any(|i| {
+        i.common
+            .effector
+            .as_deref()
+            .is_some_and(|e| !e.kind.is_empty() || !e.enabled || !e.settings.is_empty())
+    })
+}
+
+/// Version 140: kept group ports (`GraphGroup::ports`,
+/// graph_group_ports.rs, NG-217). Older builds refuse the unknown field;
+/// a scene without any keeps its older number.
+const GROUP_PORTS_VERSION: u32 = 140;
+
+fn has_group_ports(scene: &Scene) -> bool {
+    scene
+        .animation
+        .rig
+        .graph_groups
+        .iter()
+        .any(|g| !g.ports.is_empty())
+}
+
+/// Version 139: groups on the rig (`Rig::graph_groups`, graph_groups.rs,
+/// NG-53). Older builds refuse the unknown field; a scene without any
+/// keeps its older number.
+const GRAPH_GROUPS_VERSION: u32 = 139;
+
+fn has_graph_groups(scene: &Scene) -> bool {
+    !scene.animation.rig.graph_groups.is_empty()
+}
 
 /// Version 138: a scene's OCIO config other than Standard (RP-01,
 /// ocio_config.rs). Older builds refuse the unknown field; a Standard
@@ -483,7 +1222,7 @@ fn has_v93_packed_normals(scene: &Scene) -> bool {
     scene
         .items
         .iter()
-        .any(|i| crate::mesh_pack::mesh_packs_normals(&i.mesh))
+        .any(|i| crate::mesh_pack::attributes_pack_normals(i.mesh.read_attributes()))
 }
 /// Version 92: Tight Conversion on Mesh Stack selection rows
 /// (`SelLink::tight`, GitHub #502). A v91 build would refuse the unknown
@@ -828,7 +1567,7 @@ fn has_v57_patches(scene: &Scene) -> bool {
         i.subdivision
             .as_ref()
             .is_some_and(|s| s.patch_subdivisions != crate::patch_live::DEFAULT_CELLS)
-            || (!i.mesh.is_packed() && crate::patch_live::has_patches(&i.mesh))
+            || crate::patch_live::has_patches_read(i.mesh.read().as_read())
     })
 }
 /// Version 56: Material Groups' node views (free MaterialX nodes, wires,
@@ -938,7 +1677,7 @@ fn has_v47_current_uv_map(scene: &Scene) -> bool {
     scene
         .items
         .iter()
-        .any(|i| i.mesh.attributes.current_uv_map.is_some())
+        .any(|i| i.mesh.read_attributes().current_uv_map.is_some())
 }
 /// Version 46: the Render item's Direct Caustics section
 /// (`RenderSettings::direct_caustics`). Files leave it out while it holds
@@ -953,7 +1692,7 @@ fn has_v45_solid_sketch(scene: &Scene) -> bool {
     scene
         .items
         .iter()
-        .any(|i| i.mesh.attributes.solid_sketch.is_some())
+        .any(|i| i.mesh.read_attributes().solid_sketch.is_some())
 }
 /// Version 44: rotation order XYZ turns X first (Rz·Ry·Rx on column
 /// vectors, the measured IT-O-H3 matrix, ETL-Q01); it turned Z first
@@ -1070,10 +1809,7 @@ fn has_v35_eyes(scene: &Scene) -> bool {
 /// accept the packed and array forms at any version.
 const PACKED_MESH_VERSION: u32 = 34;
 fn has_v34_packed(scene: &Scene) -> bool {
-    scene
-        .items
-        .iter()
-        .any(|i| crate::mesh_pack::mesh_packs(&i.mesh))
+    scene.items.iter().any(|i| i.mesh.writes_packed_arrays())
 }
 /// Version 33: Environment items (`Item::environment`, environment.rs).
 /// A scene with cameras or lights is written at 33 even without an
@@ -1328,9 +2064,9 @@ struct Document {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<crate::preset::PresetHeader>,
     scene: Scene,
-    /// The materials' master copy (version 65): every surface as a
-    /// MaterialX graph and the polygons bound to it. The scene's shader
-    /// tree is the view's layout.
+    /// A copy of the materials (version 65): every surface as a MaterialX
+    /// graph and the polygons bound to it. The scene's shader tree wins
+    /// where they differ (materialx/saved.rs).
     #[serde(
         default,
         skip_serializing_if = "crate::materialx::saved::SavedGraphs::is_empty"
@@ -1522,9 +2258,74 @@ fn native_version(
 /// Whether a scene holds something a native version introduced.
 type VersionCheck = fn(&Scene) -> bool;
 
-/// The newest version `scene` needs among these features (96 and later).
+/// The newest version `scene` needs among the features on the list of new
+/// ones (`scene-features/`) and these (96 to 203).
 fn native_version_from_96(scene: &Scene) -> Option<u32> {
-    let checks: [(VersionCheck, u32); 40] = [
+    let checks: [(VersionCheck, u32); 101] = [
+        (has_time_scale, TIME_SCALE_VERSION),
+        (has_liquid_thickness, LIQUID_THICKNESS_VERSION),
+        (has_new_fire, FIRE_EXPANSION_VERSION),
+        (has_surface_blobs, SURFACE_BLOBS_VERSION),
+        (has_constraint_switch, CONSTRAINT_SWITCH_VERSION),
+        (has_joint_axes, JOINT_AXES_VERSION),
+        (has_cloth_attachments, CLOTH_ATTACH_VERSION),
+        (has_particle_push, PARTICLE_PUSH_VERSION),
+        (has_cloth_push, CLOTH_PUSH_VERSION),
+        (has_element_emitters, ELEMENT_EMIT_VERSION),
+        (has_rule_substeps, RULE_SUBSTEPS_VERSION),
+        (has_force_by_value, FORCE_BY_VALUE_VERSION),
+        (has_stitch_holes, STITCH_HOLES_VERSION),
+        (has_texture_bakes, TEXTURE_BAKES_VERSION),
+        (has_bake_items, BAKE_ITEMS_VERSION),
+        (has_driver_outputs, DRIVER_OUTPUTS_VERSION),
+        (has_shots, SHOTS_VERSION),
+        (has_stitches, STITCH_VERSION),
+        (has_rgba_colors, RGBA_COLORS_VERSION),
+        (has_pivot_rows, PIVOT_ROWS_VERSION),
+        (has_folded_items, FOLDED_ITEMS_VERSION),
+        (has_absolute_morphs, ABSOLUTE_MORPHS_VERSION),
+        (has_vertex_weights, VERTEX_WEIGHTS_VERSION),
+        (has_performance_rows, PERFORMANCE_ROWS_VERSION),
+        (has_gi_rows, GI_ROWS_VERSION),
+        (has_environment_mist, ENVIRONMENT_MIST_VERSION),
+        (has_cycles_outputs, CYCLES_OUTPUTS_VERSION),
+        (has_geometry_rows, GEOMETRY_ROWS_VERSION),
+        (has_display_size, DISPLAY_SIZE_VERSION),
+        (has_reshape, RESHAPE_VERSION),
+        (has_keep_apart, KEEP_APART_VERSION),
+        (has_sim_fields, SIM_FIELDS_VERSION),
+        (has_sim_rules, SIM_RULES_VERSION),
+        (has_sim_values, SIM_VALUES_VERSION),
+        (has_emit_from, EMIT_FROM_VERSION),
+        (has_whitewaters, WHITEWATER_VERSION),
+        (has_denoise_rows, DENOISE_ROWS_VERSION),
+        (has_cycles_placement_rows, CYCLES_PLACEMENT_VERSION),
+        (has_motion_blur_rows, MOTION_BLUR_VERSION),
+        (has_unfolded_stacks, UNFOLDED_STACKS_VERSION),
+        (has_liquid_push, LIQUID_PUSH_VERSION),
+        (has_step_cap, STEP_CAP_VERSION),
+        (has_stack_graph, STACK_GRAPH_VERSION),
+        (has_push_bodies, PUSH_BODIES_VERSION),
+        (has_growing_domain, GROWING_DOMAIN_VERSION),
+        (has_stash, STASH_VERSION),
+        (has_cloth_method, CLOTH_METHOD_VERSION),
+        (has_mpm_method, MPM_METHOD_VERSION),
+        (
+            |s: &Scene| crate::kit_links::has_layer_wires(&s.shader_tree),
+            KIT_LAYER_WIRES_VERSION,
+        ),
+        (has_board_page_removals, BOARD_PAGE_VERSION),
+        (crate::rigging::schematic_elbows::has_elbows, ELBOWS_VERSION),
+        (crate::rigging::schematic_notes::has_notes, NOTES_VERSION),
+        (has_show_values, SHOW_VALUES_VERSION),
+        (has_pinned_nodes, PINNED_NODES_VERSION),
+        (has_group_port_sides, GROUP_PORT_SIDES_VERSION),
+        (has_map_order, MAP_ORDER_VERSION),
+        (has_layout_boundary, LAYOUT_BOUNDARY_VERSION),
+        (has_bezier_time, BEZIER_TIME_VERSION),
+        (has_effector_settings, EFFECTOR_SETTINGS_VERSION),
+        (has_group_ports, GROUP_PORTS_VERSION),
+        (has_graph_groups, GRAPH_GROUPS_VERSION),
         (has_ocio_config, OCIO_CONFIG_VERSION),
         (has_image_colorspaces, IMAGE_COLORSPACE_VERSION),
         (has_effector_items, EFFECTOR_ITEMS_VERSION),
@@ -1578,10 +2379,12 @@ fn native_version_from_96(scene: &Scene) -> Option<u32> {
         (has_v101_avbd, CONSTRAINT_VERSION),
         (has_v96_physics, PHYSICS_VERSION),
     ];
-    checks
-        .into_iter()
-        .find(|(has, _)| has(scene))
-        .map(|(_, version)| version)
+    scene_features::version_needed(scene).or_else(|| {
+        checks
+            .into_iter()
+            .find(|(has, _)| has(scene))
+            .map(|(_, version)| version)
+    })
 }
 
 /// [`native_version`] for scenes nothing newer than version 27 needs.
@@ -1682,8 +2485,16 @@ enum Layout {
 pub(super) fn check_for_save(scene: &Scene) -> Result<()> {
     scene.validate()?;
     scene.render.validate()?;
+    if native_curves(scene).any(|curve| {
+        curve
+            .layout_boundary
+            .is_some_and(|b| !b.reset_value.is_finite())
+    }) {
+        return Err("Layout reset value must be finite".into());
+    }
     for item in &scene.items {
-        item.elements.validate_locked(&item.mesh)?;
+        item.elements
+            .validate_locked(item.mesh.point_count(), item.mesh.polygon_count())?;
     }
     Ok(())
 }
@@ -1821,18 +2632,15 @@ impl<W: Write, F: Fn() -> bool> Write for CalledOff<W, F> {
     }
 }
 
-/// Runs `write` into the file at `temp` through a buffer; `Ok(false)`
-/// when `go_on` called it off part way (the caller removes the file).
+/// Runs `write` into the open temporary `file` through a buffer;
+/// `Ok(false)` when `go_on` called it off part way (the caller removes
+/// the file). The file is the handle that created it: opening it again
+/// can be refused on Windows while a scanner reads it (#1586).
 fn stream_into(
-    temp: &Path,
+    file: &mut std::fs::File,
     go_on: impl Fn() -> bool,
     write: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<bool> {
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(temp)
-        .map_err(|e| e.to_string())?;
     let guarded = CalledOff {
         file,
         go_on,
@@ -1858,7 +2666,7 @@ pub(super) fn stream_atomic(
 }
 
 /// [`stream_atomic`] without waiting for the disk
-/// (`operandi_files::write_atomic_unsynced_with`): for the many mesh
+/// (`operandi_files::write_atomic_unsynced_into`): for the many mesh
 /// files of a journal, which are synced together afterwards.
 pub(super) fn stream_atomic_unsynced(
     path: &Path,
@@ -1877,14 +2685,14 @@ fn stream_replacing(
     if !go_on() {
         return Ok(false);
     }
-    let fill = |temp: &Path| match stream_into(temp, &go_on, write)? {
+    let fill = |file: &mut std::fs::File| match stream_into(file, &go_on, write)? {
         true => Ok(()),
         false => Err(CALLED_OFF.into()),
     };
     let written = if synced {
-        operandi_files::write_atomic_with(path, fill)
+        operandi_files::write_atomic_into(path, fill)
     } else {
-        operandi_files::write_atomic_unsynced_with(path, fill)
+        operandi_files::write_atomic_unsynced_into(path, fill)
     };
     match written {
         Ok(()) => Ok(true),
@@ -1938,10 +2746,20 @@ fn take_journal_parts(doc: &mut Document, read: Option<PartReader>) -> Result<()
     Ok(())
 }
 pub fn decode(bytes: &[u8]) -> Result<Scene> {
-    match decode_document(bytes, false, None)? {
-        (scene, None) => Ok(scene),
-        (_, Some(_)) => Err(PRESET_NOT_SCENE.into()),
+    let file = decode_document(bytes, false, None)?;
+    match file.preset {
+        None => Ok(file.scene),
+        Some(_) => Err(PRESET_NOT_SCENE.into()),
     }
+}
+/// What a scene or preset file holds.
+struct Decoded {
+    scene: Scene,
+    /// The preset header, for a preset file.
+    preset: Option<crate::preset::PresetHeader>,
+    /// The materials whose saved copy isn't what their layers give now
+    /// (`materialx::saved::differences`).
+    changed_materials: Vec<String>,
 }
 const PRESET_NOT_SCENE: &str =
     "This is an Operandi preset, not a scene; load it with File > Load Preset…";
@@ -1957,12 +2775,12 @@ fn newer_file(bytes: &[u8]) -> Option<String> {
         )
     })
 }
-/// A scene file or a preset file: the scene and the preset header, if any.
+/// Decodes a scene file or a preset file.
 fn decode_document(
     bytes: &[u8],
     keep_broken_polygons: bool,
     journal_parts: Option<PartReader>,
-) -> Result<(Scene, Option<crate::preset::PresetHeader>)> {
+) -> Result<Decoded> {
     if bytes.len() as u64 > MAX_LOAD_BYTES {
         return Err(too_big());
     }
@@ -1976,7 +2794,7 @@ fn decode_file(
     file: operandi_files::FileBytes,
     keep_broken_polygons: bool,
     journal_parts: Option<PartReader>,
-) -> Result<(Scene, Option<crate::preset::PresetHeader>)> {
+) -> Result<Decoded> {
     if file.len() as u64 > MAX_LOAD_BYTES {
         return Err(too_big());
     }
@@ -1990,7 +2808,7 @@ fn decode_json(
     bytes: &[u8],
     keep_broken_polygons: bool,
     journal_parts: Option<PartReader>,
-) -> Result<(Scene, Option<crate::preset::PresetHeader>)> {
+) -> Result<Decoded> {
     // A newer build's file usually fails to parse here (a field or a
     // packed form this build doesn't know), so the version is looked at
     // first on that path: "saved by a newer Operandi" is the message the
@@ -2004,6 +2822,10 @@ fn decode_json(
         return Err("Unsupported Operandi scene format/version; existing scene preserved".into());
     }
     take_journal_parts(&mut doc, journal_parts)?;
+    hold_old_liquids(&mut doc);
+    hold_old_cloths(&mut doc);
+    crate::physics_cloth::meet_as_before(&mut doc.scene, doc.version);
+    scene_features::check_version(&doc.scene, doc.version)?;
     check_newer_features(&doc)?;
     check_features_from_28(&doc)?;
     for item in &doc.scene.items {
@@ -2245,11 +3067,8 @@ fn check_features_to_26(doc: &Document) -> Result<()> {
     Ok(())
 }
 /// The scene of a parsed and checked document, brought up to date from
-/// its version, checked and with its materials' saved graphs opened.
-fn settle_document(
-    doc: Document,
-    keep_broken_polygons: bool,
-) -> Result<(Scene, Option<crate::preset::PresetHeader>)> {
+/// its version, checked and with its materials' saved copy compared.
+fn settle_document(doc: Document, keep_broken_polygons: bool) -> Result<Decoded> {
     let mut scene = doc.scene;
     // Channels dragged onto Schematic pages (#54) become mapped outputs.
     crate::rigging::rig_node_maps::adopt_page_channels(&mut scene);
@@ -2257,6 +3076,7 @@ fn settle_document(
     if doc.version < XYZ_FIRST_VERSION {
         scene.xyz_items_to_x_first();
     }
+    scene.adopt_rig_pivots();
     scene.settle_environment_transforms();
     // The Final Color output's old Bloom rows become the scene's Bloom.
     scene.move_old_output_bloom();
@@ -2269,7 +3089,7 @@ fn settle_document(
     // Texture layers from before version 19 (or written without one) get
     // their locators.
     let mut next = scene.next_id;
-    scene.give_layers_locators(&mut next)?;
+    scene.give_layers_locators(&mut next, false)?;
     // Environment layers without a locator get one at identity (v43).
     scene.give_environment_layers_locators(&mut next)?;
     if doc.version < XYZ_FIRST_VERSION {
@@ -2316,6 +3136,8 @@ fn settle_document(
     // MFP-05: effector steps saved with their own placement get their
     // effector item, placed to deform as they did.
     crate::meshops::meshop_effector::adopt_effector_items(&mut scene);
+    // EFX-01: settings saved on effector steps move onto their effector.
+    crate::meshops::meshop_effector_settings::flush_all(&mut scene);
     // MSS-01: an op's own selection rows (older versions) become items.
     crate::meshop_selection_items::adopt_legacy(&mut scene);
     // CHL-70: old item-extras user channels join the rig's user channels.
@@ -2327,16 +3149,46 @@ fn settle_document(
     // TK-42: a reopened scene shows its curves at the saved time; edits
     // that were never keyed don't survive closing it.
     let now = scene.time.current;
+    crate::anim::actors::refresh(&mut scene);
     crate::animation::pose(&mut scene, now);
-    // Last, on the scene as it was saved: the saved graphs are the truth
-    // where the layers now differ (materials stage 4).
-    crate::materialx::saved::open(&mut scene, &doc.material_graphs)?;
-    Ok((scene, doc.preset))
+    // Last, on the scene as it was saved. The layers are the material; the
+    // saved copy only tells whether they looked different then.
+    let changed_materials = crate::materialx::saved::differences(&scene, &doc.material_graphs);
+    Ok(Decoded {
+        scene,
+        preset: doc.preset,
+        changed_materials,
+    })
 }
 
-/// `check_newer_features` for the Render item's rows (versions 122 to 125).
+/// `check_newer_features` for the Render item's rows (versions 122 to 125,
+/// 167, 168 and 172), the motion blur rows (166) and the placement
+/// spec's outputs (173) an Environment's Mist rows (174) and the Fast
+/// GI and Light Paths rows (175), the Performance rows (176) and the
+/// Driver outputs (182).
 fn check_newer_render_rows(doc: &Document) -> Result<()> {
-    let rows: [(VersionCheck, u32, &str); 4] = [
+    let rows: [(VersionCheck, u32, &str); 13] = [
+        (has_driver_outputs, DRIVER_OUTPUTS_VERSION, "Driver outputs"),
+        (
+            has_performance_rows,
+            PERFORMANCE_ROWS_VERSION,
+            "Persistent Data and Acceleration rows",
+        ),
+        (has_gi_rows, GI_ROWS_VERSION, "Fast GI and Light Paths rows"),
+        (has_environment_mist, ENVIRONMENT_MIST_VERSION, "Mist rows"),
+        (has_cycles_outputs, CYCLES_OUTPUTS_VERSION, "Render outputs"),
+        (has_geometry_rows, GEOMETRY_ROWS_VERSION, "Geometry rows"),
+        (has_denoise_rows, DENOISE_ROWS_VERSION, "Denoise rows"),
+        (
+            has_cycles_placement_rows,
+            CYCLES_PLACEMENT_VERSION,
+            "Cycles rows",
+        ),
+        (
+            has_motion_blur_rows,
+            MOTION_BLUR_VERSION,
+            "Motion Blur rows",
+        ),
         (
             has_render_performance_rows,
             RENDER_PERFORMANCE_VERSION,
@@ -2359,8 +3211,246 @@ fn check_newer_render_rows(doc: &Document) -> Result<()> {
     }
 }
 
+/// [`check_newer_features`] for simulation rules and values, Emit From, Whitewater items, growing domains and the
+/// cloth and Material Body methods.
+fn check_simulation_methods(doc: &Document) -> Result<()> {
+    if doc.version < DISPLAY_SIZE_VERSION && has_display_size(&doc.scene) {
+        return Err(format!(
+            "Display Size on particles requires native version {DISPLAY_SIZE_VERSION}"
+        ));
+    }
+    if doc.version < RESHAPE_VERSION && has_reshape(&doc.scene) {
+        return Err(format!(
+            "Reshape Each Frame on a physics body requires native version {RESHAPE_VERSION}"
+        ));
+    }
+    if doc.version < KEEP_APART_VERSION && has_keep_apart(&doc.scene) {
+        return Err(format!(
+            "Keep Apart on particles and the Surface force require native version {KEEP_APART_VERSION}"
+        ));
+    }
+    if doc.version < SIM_FIELDS_VERSION && has_sim_fields(&doc.scene) {
+        return Err(format!(
+            "Simulation values on a cloth, Emit by Value and rules on a cloth require native version {SIM_FIELDS_VERSION}"
+        ));
+    }
+    if doc.version < SIM_RULES_VERSION && has_sim_rules(&doc.scene) {
+        return Err(format!(
+            "Simulation rules on a Dynamics Solver require native version {SIM_RULES_VERSION}"
+        ));
+    }
+    if doc.version < SIM_VALUES_VERSION && has_sim_values(&doc.scene) {
+        return Err(format!(
+            "Simulation values on an emitter or Material Body require native version {SIM_VALUES_VERSION}"
+        ));
+    }
+    if doc.version < EMIT_FROM_VERSION && has_emit_from(&doc.scene) {
+        return Err(format!(
+            "A smoke source's Emit From or Inherit Motion requires native version {EMIT_FROM_VERSION}"
+        ));
+    }
+    if doc.version < WHITEWATER_VERSION && has_whitewaters(&doc.scene) {
+        return Err(format!(
+            "Whitewater items require native version {WHITEWATER_VERSION}"
+        ));
+    }
+    if doc.version < STEP_CAP_VERSION && has_step_cap(&doc.scene) {
+        return Err(format!(
+            "A CFL Number or Max Substeps on smoke or liquid requires native version {STEP_CAP_VERSION}"
+        ));
+    }
+    if doc.version < PUSH_BODIES_VERSION && has_push_bodies(&doc.scene) {
+        return Err(format!(
+            "Material that pushes bodies requires native version {PUSH_BODIES_VERSION}"
+        ));
+    }
+    if doc.version < GROWING_DOMAIN_VERSION && has_growing_domain(&doc.scene) {
+        return Err(format!(
+            "Growing simulation domains require native version {GROWING_DOMAIN_VERSION}"
+        ));
+    }
+    if doc.version < CLOTH_METHOD_VERSION && has_cloth_method(&doc.scene) {
+        return Err(format!(
+            "Cloth methods require native version {CLOTH_METHOD_VERSION}"
+        ));
+    }
+    if doc.version < MPM_METHOD_VERSION && has_mpm_method(&doc.scene) {
+        return Err(format!(
+            "Material Body methods require native version {MPM_METHOD_VERSION}"
+        ));
+    }
+    Ok(())
+}
+
+/// Material board and Schematic page features (versions 145 to 151), in the
+/// order [`check_features_from_120`] has always checked them.
+fn check_graph_page_features(doc: &Document) -> Result<()> {
+    if doc.version < KIT_LAYER_WIRES_VERSION
+        && crate::kit_links::has_layer_wires(&doc.scene.shader_tree)
+    {
+        return Err(format!(
+            "Wires between kit layers on a material board require native version {KIT_LAYER_WIRES_VERSION}"
+        ));
+    }
+    if doc.version < BOARD_PAGE_VERSION && has_board_page_removals(&doc.scene) {
+        return Err(format!(
+            "Nodes taken off a material board's page require native version {BOARD_PAGE_VERSION}"
+        ));
+    }
+    if doc.version < ELBOWS_VERSION && crate::rigging::schematic_elbows::has_elbows(&doc.scene) {
+        return Err(format!(
+            "Schematic wire elbows require native version {ELBOWS_VERSION}"
+        ));
+    }
+    if doc.version < NOTES_VERSION && crate::rigging::schematic_notes::has_notes(&doc.scene) {
+        return Err(format!(
+            "Schematic notes require native version {NOTES_VERSION}"
+        ));
+    }
+    if doc.version < SHOW_VALUES_VERSION && has_show_values(&doc.scene) {
+        return Err(format!(
+            "Schematic pages showing values require native version {SHOW_VALUES_VERSION}"
+        ));
+    }
+    if doc.version < PINNED_NODES_VERSION && has_pinned_nodes(&doc.scene) {
+        return Err(format!(
+            "Pinned Schematic nodes require native version {PINNED_NODES_VERSION}"
+        ));
+    }
+    if doc.version < GROUP_PORT_SIDES_VERSION && has_group_port_sides(&doc.scene) {
+        return Err(format!(
+            "Group ports wired on one side require native version {GROUP_PORT_SIDES_VERSION}"
+        ));
+    }
+    Ok(())
+}
+
+/// [`check_newer_features`] for versions 190 and later.
+fn check_features_from_190(doc: &Document) -> Result<()> {
+    if doc.version < ELEMENT_EMIT_VERSION && has_element_emitters(&doc.scene) {
+        return Err(format!(
+            "An emitter that emits from elements requires native version {ELEMENT_EMIT_VERSION}"
+        ));
+    }
+    if doc.version < RULE_SUBSTEPS_VERSION && has_rule_substeps(&doc.scene) {
+        return Err(format!(
+            "A rule that runs every substep requires native version {RULE_SUBSTEPS_VERSION}"
+        ));
+    }
+    if doc.version < FORCE_BY_VALUE_VERSION && has_force_by_value(&doc.scene) {
+        return Err(format!(
+            "Scale by Value on a force requires native version {FORCE_BY_VALUE_VERSION}"
+        ));
+    }
+    if doc.version < LIQUID_THICKNESS_VERSION && has_liquid_thickness(&doc.scene) {
+        return Err(format!(
+            "A liquid with its own Viscosity or Density requires native version {LIQUID_THICKNESS_VERSION}"
+        ));
+    }
+    if doc.version < FIRE_EXPANSION_VERSION && has_new_fire(&doc.scene) {
+        return Err(format!(
+            "A fire with Expansion, a Rich Limit or a Share of Fuel burn requires native version \
+             {FIRE_EXPANSION_VERSION}"
+        ));
+    }
+    if doc.version < SURFACE_BLOBS_VERSION && has_surface_blobs(&doc.scene) {
+        return Err(format!(
+            "A Particle Surface with Point Smoothing or stretched blobs requires native version {SURFACE_BLOBS_VERSION}"
+        ));
+    }
+    if doc.version < TIME_SCALE_VERSION && has_time_scale(&doc.scene) {
+        return Err(format!(
+            "A Dynamics Solver's Time Scale requires native version {TIME_SCALE_VERSION}"
+        ));
+    }
+    if doc.version < CONSTRAINT_SWITCH_VERSION && has_constraint_switch(&doc.scene) {
+        return Err(format!(
+            "Constraints that are off require native version {CONSTRAINT_SWITCH_VERSION}"
+        ));
+    }
+    if doc.version < JOINT_AXES_VERSION && has_joint_axes(&doc.scene) {
+        return Err(format!(
+            "Custom constraints require native version {JOINT_AXES_VERSION}"
+        ));
+    }
+    if doc.version < CLOTH_ATTACH_VERSION && has_cloth_attachments(&doc.scene) {
+        return Err(format!(
+            "Cloth attached to bodies requires native version {CLOTH_ATTACH_VERSION}"
+        ));
+    }
+    Ok(())
+}
+
 /// [`check_newer_features`] for versions 120 and later.
 fn check_features_from_120(doc: &Document) -> Result<()> {
+    check_features_from_190(doc)?;
+    if doc.version < CLOTH_PUSH_VERSION && has_cloth_push(&doc.scene) {
+        return Err(format!(
+            "Cloth that pushes bodies requires native version {CLOTH_PUSH_VERSION}"
+        ));
+    }
+    if doc.version < STITCH_HOLES_VERSION && has_stitch_holes(&doc.scene) {
+        return Err(format!(
+            "Stitch Holes require native version {STITCH_HOLES_VERSION}"
+        ));
+    }
+    if doc.version < STITCH_VERSION && has_stitches(&doc.scene) {
+        return Err(format!(
+            "Stitch Generators require native version {STITCH_VERSION}"
+        ));
+    }
+    if doc.version < RGBA_COLORS_VERSION && has_rgba_colors(&doc.scene) {
+        return Err(format!(
+            "RGBA colour maps require native version {RGBA_COLORS_VERSION}"
+        ));
+    }
+    if doc.version < PIVOT_ROWS_VERSION && has_pivot_rows(&doc.scene) {
+        return Err(format!(
+            "Pivots in the transform stack require native version {PIVOT_ROWS_VERSION}"
+        ));
+    }
+    if doc.version < STACK_GRAPH_VERSION && has_stack_graph(&doc.scene) {
+        return Err(format!(
+            "Mesh Stack graph layouts and unplugged steps require native version {STACK_GRAPH_VERSION}"
+        ));
+    }
+    if doc.version < STASH_VERSION && has_stash(&doc.scene) {
+        return Err(format!(
+            "Stash steps' stored meshes require native version {STASH_VERSION}"
+        ));
+    }
+    check_simulation_methods(doc)?;
+    check_graph_page_features(doc)?;
+    if doc.version < VERTEX_WEIGHTS_VERSION && has_vertex_weights(&doc.scene) {
+        return Err(format!(
+            "Vertex SubD weights require native version {VERTEX_WEIGHTS_VERSION}"
+        ));
+    }
+    if doc.version < MAP_ORDER_VERSION && has_map_order(&doc.scene) {
+        return Err(format!(
+            "Vertex map order requires native version {MAP_ORDER_VERSION}"
+        ));
+    }
+    if doc.version < LAYOUT_BOUNDARY_VERSION && has_layout_boundary(&doc.scene) {
+        return Err(format!(
+            "Layout endpoint timing requires native version {LAYOUT_BOUNDARY_VERSION}"
+        ));
+    }
+    if doc.version < BEZIER_TIME_VERSION && has_bezier_time(&doc.scene) {
+        return Err(format!(
+            "Weighted time interpolation requires native version {BEZIER_TIME_VERSION}"
+        ));
+    }
+    if doc.version < GROUP_PORTS_VERSION && has_group_ports(&doc.scene) {
+        return Err(format!(
+            "Group ports require native version {GROUP_PORTS_VERSION}"
+        ));
+    }
+    if doc.version < GRAPH_GROUPS_VERSION && has_graph_groups(&doc.scene) {
+        return Err(format!(
+            "Groups require native version {GRAPH_GROUPS_VERSION}"
+        ));
+    }
     if doc.version < OCIO_CONFIG_VERSION && has_ocio_config(&doc.scene) {
         return Err(format!(
             "A scene's OCIO config requires native version {OCIO_CONFIG_VERSION}"
@@ -2369,6 +3459,11 @@ fn check_features_from_120(doc: &Document) -> Result<()> {
     if doc.version < IMAGE_COLORSPACE_VERSION && has_image_colorspaces(&doc.scene) {
         return Err(format!(
             "An image's Colorspace requires native version {IMAGE_COLORSPACE_VERSION}"
+        ));
+    }
+    if doc.version < EFFECTOR_SETTINGS_VERSION && has_effector_settings(&doc.scene) {
+        return Err(format!(
+            "Effector settings require native version {EFFECTOR_SETTINGS_VERSION}"
         ));
     }
     if doc.version < EFFECTOR_ITEMS_VERSION && has_effector_items(&doc.scene) {
@@ -2435,10 +3530,47 @@ fn check_features_from_120(doc: &Document) -> Result<()> {
     Ok(())
 }
 
+/// [`check_newer_features`] for versions 178 and later, kept apart so
+/// `check_newer_features` stays under the function size limit.
+fn check_features_from_178(doc: &Document) -> Result<()> {
+    if doc.version < PARTICLE_PUSH_VERSION && has_particle_push(&doc.scene) {
+        return Err(format!(
+            "Particles that push bodies require native version {PARTICLE_PUSH_VERSION}"
+        ));
+    }
+    if doc.version < TEXTURE_BAKES_VERSION && has_texture_bakes(&doc.scene) {
+        return Err(format!(
+            "Texture bakes require native version {TEXTURE_BAKES_VERSION}"
+        ));
+    }
+    if doc.version < BAKE_ITEMS_VERSION && has_bake_items(&doc.scene) {
+        return Err(format!(
+            "Bake items require native version {BAKE_ITEMS_VERSION}"
+        ));
+    }
+    if doc.version < SHOTS_VERSION && has_shots(&doc.scene) {
+        return Err(format!(
+            "A shot list requires native version {SHOTS_VERSION}"
+        ));
+    }
+    if doc.version < FOLDED_ITEMS_VERSION && has_folded_items(&doc.scene) {
+        return Err(format!(
+            "Folded Items list rows require native version {FOLDED_ITEMS_VERSION}"
+        ));
+    }
+    if doc.version < ABSOLUTE_MORPHS_VERSION && has_absolute_morphs(&doc.scene) {
+        return Err(format!(
+            "Absolute morph maps require native version {ABSOLUTE_MORPHS_VERSION}"
+        ));
+    }
+    Ok(())
+}
+
 /// Refuses a file that says it is older than the features it holds
 /// (versions 52, 55 and 76 onwards; decode_document checks the rest).
 fn check_newer_features(doc: &Document) -> Result<()> {
     check_features_from_120(doc)?;
+    check_features_from_178(doc)?;
     if doc.version < TRANSFORM_STACK_VERSION && has_transform_stack(&doc.scene) {
         return Err(format!(
             "Transform stacks require native version {TRANSFORM_STACK_VERSION}"
@@ -2586,11 +3718,14 @@ fn check_newer_features(doc: &Document) -> Result<()> {
 /// keeps in a file of its own from `read` (journal_parts.rs). A journal
 /// written whole, as older builds wrote them, reads the same.
 pub(super) fn load_journal_document(path: &Path, read: PartReader) -> Result<Scene> {
-    let (mut scene, preset) = decode_file(read_limited(path)?, false, Some(read))?;
+    let Decoded {
+        mut scene, preset, ..
+    } = decode_file(read_limited(path)?, false, Some(read))?;
     if preset.is_some() {
         return Err("This is an Operandi preset, not a recovery journal".into());
     }
     crate::project_paths::resolve(&mut scene, path);
+    crate::render::image_sequence::refresh(&mut scene);
     scene.pack_static();
     Ok(scene)
 }
@@ -2598,30 +3733,49 @@ pub(super) fn load_journal_document(path: &Path, read: PartReader) -> Result<Sce
 /// project the file is in (`project_paths::resolve`), so in memory every
 /// path is absolute again.
 pub fn load(path: &Path) -> Result<Scene> {
-    let mut scene = match decode_file(read_limited(path)?, false, None)? {
-        (scene, None) => scene,
-        (_, Some(_)) => return Err(PRESET_NOT_SCENE.into()),
-    };
+    Ok(load_with_changed_materials(path)?.0)
+}
+/// [`load`], and the names of the materials that may look different than
+/// when the file was saved (`materialx::saved::differences`), for the user.
+pub fn load_with_changed_materials(path: &Path) -> Result<(Scene, Vec<String>)> {
+    let Decoded {
+        mut scene,
+        preset,
+        changed_materials,
+    } = decode_file(read_limited(path)?, false, None)?;
+    if preset.is_some() {
+        return Err(PRESET_NOT_SCENE.into());
+    }
     crate::project_paths::resolve(&mut scene, path);
+    crate::render::image_sequence::refresh(&mut scene);
     scene.pack_static();
-    Ok(scene)
+    Ok((scene, changed_materials))
 }
 /// `load` for the MCP test bridge (BRQ-60 checks): a scene whose meshes
 /// hold 1- or 2-point, repeated-point or zero-area polygons opens as-is,
 /// in their order and with their points, for Mesh Cleanup to fix
 /// (`mesh_cleanup::keep_broken_polygons`). Never used by File > Open.
 pub fn load_keeping_broken_polygons(path: &Path) -> Result<Scene> {
-    let (mut scene, preset) = decode_file(read_limited(path)?, true, None)?;
+    let Decoded {
+        mut scene, preset, ..
+    } = decode_file(read_limited(path)?, true, None)?;
     if preset.is_some() {
         return Err("This is an Operandi preset, not a scene".into());
     }
     crate::project_paths::resolve(&mut scene, path);
+    crate::render::image_sequence::refresh(&mut scene);
     Ok(scene)
 }
 /// `load`, and when that refuses the file, `load_keeping_broken_polygons`
-/// (the MCP test bridge; the first refusal is the one reported).
-pub fn load_for_bridge(path: &Path) -> Result<Scene> {
-    load(path).or_else(|strict| load_keeping_broken_polygons(path).map_err(|_| strict))
+/// (the MCP test bridge; the first refusal is the one reported). With the
+/// names of the materials that may look different, as
+/// [`load_with_changed_materials`] gives them.
+pub fn load_for_bridge(path: &Path) -> Result<(Scene, Vec<String>)> {
+    load_with_changed_materials(path).or_else(|strict| {
+        load_keeping_broken_polygons(path)
+            .map(|scene| (scene, Vec::new()))
+            .map_err(|_| strict)
+    })
 }
 fn read_limited(path: &Path) -> Result<operandi_files::FileBytes> {
     operandi_files::view_whole(path, MAX_LOAD_BYTES)
@@ -2685,8 +3839,10 @@ fn destination_header(reader: impl Read) -> Result<(Option<String>, Option<u64>)
 /// Read a preset file (PB-50). A scene file is refused: scenes aren't
 /// presets (PB-31 opens them as their own scene instead).
 pub fn load_preset(path: &Path) -> Result<crate::preset::Preset> {
-    match decode_file(read_limited(path)?, false, None)? {
-        (mut scene, Some(header)) => {
+    let file = decode_file(read_limited(path)?, false, None)?;
+    let mut scene = file.scene;
+    match file.preset {
+        Some(header) => {
             // A picture named relative to the preset (a content pack that
             // keeps its maps next to its presets, convert.rs) is found from
             // the preset's folder wherever the pack was copied.
@@ -2702,9 +3858,10 @@ pub fn load_preset(path: &Path) -> Result<crate::preset::Preset> {
                     }
                 }
             }
+            crate::render::image_sequence::refresh(&mut scene);
             Ok(crate::preset::Preset { header, scene })
         }
-        (_, None) => Err("That's a scene file, not a preset; open it with File > Open…".into()),
+        None => Err("That's a scene file, not a preset; open it with File > Open…".into()),
     }
 }
 /// Read only a preset file's header (kind and thumbnail) without reading
@@ -2857,7 +4014,9 @@ fn save_streamed(
     path.file_name().ok_or("Choose a scene file path")?;
     let relative = crate::project_paths::project_root_for(path)
         .and_then(|root| crate::project_paths::to_project_relative(scene, &root));
-    let scene = relative.as_ref().unwrap_or(scene);
+    let written = relative.as_ref().unwrap_or(scene);
+    let with_sound = crate::anim::timeline_audio::with_saved_place(written, scene, path);
+    let scene = with_sound.as_ref().unwrap_or(written);
     stream_atomic(path, go_on, |out| write_document(scene, layout, out))
 }
 /// Tests: the next save on this thread fails before writing anything
@@ -3183,5 +4342,31 @@ mod stream_tests {
         assert!(!save_unless_called_off(&path, &scene, once).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    /// Vertex SubD weights (VW-01) survive save and reopen, and a scene
+    /// that has them is written at their version.
+    #[test]
+    fn vertex_subd_weights_survive_save_and_reopen() {
+        let mut scene = cube_scene();
+        let weights = std::collections::BTreeMap::from([(0, 0.5), (3, 1.25), (5, -0.2)]);
+        scene
+            .items
+            .last_mut()
+            .unwrap()
+            .mesh
+            .attributes
+            .vertex_weights = weights.clone();
+        let bytes = encode(&scene).unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(doc["version"], VERTEX_WEIGHTS_VERSION);
+        let back = decode(&bytes).unwrap();
+        assert_eq!(
+            back.items.last().unwrap().mesh.attributes.vertex_weights,
+            weights
+        );
+        let plain: serde_json::Value =
+            serde_json::from_slice(&encode(&cube_scene()).unwrap()).unwrap();
+        assert!(plain["version"].as_u64().unwrap() < u64::from(VERTEX_WEIGHTS_VERSION));
     }
 }

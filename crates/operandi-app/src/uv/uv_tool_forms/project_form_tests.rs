@@ -49,3 +49,22 @@ fn uv_project_form_shows_and_edits_uvt_330_defaults() {
     set(&mut params, 12.5).unwrap();
     assert_eq!(params.uv_project.atlas.relative_gap, 0.125);
 }
+
+#[test]
+fn projection_uses_custom_texture_map() {
+    let mut app = Operandi::empty();
+    app.defaults_preferences.texture_map = "! Texture !".into();
+    app.apply_user_defaults();
+    app.run(Command::NewMesh);
+    let params = Parameters::default();
+    let mut form = Form::new();
+    project_form(&app, &params, &mut form);
+    let map = field(&form, "uvmap");
+    let (Kind::Choice(names), tf::Bind::Choice { get, .. }) = (&map.row.kind, &map.bind) else {
+        panic!("Expected a UV Map dropdown");
+    };
+    assert_eq!(names[get(&params)], "! Texture !");
+    let mesh = &mut app.editor.scene.active_mut().unwrap().mesh;
+    assert_eq!(operandi_core::uv_maps::ensure_map(mesh), "! Texture !");
+    assert_eq!(params.uv_project.uv_map.as_deref(), Some("! Texture !"));
+}

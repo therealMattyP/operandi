@@ -77,10 +77,10 @@ fn random_mesh(r: &mut Random) -> Mesh {
             uv: r
                 .chance(30)
                 .then(|| (0..n).map(|_| DVec2::new(r.unit(), r.unit())).collect()),
-            material: format!("material {}", r.below(3)),
+            material: format!("material {}", r.below(3)).into(),
             smooth: r.chance(50),
-            part: r.chance(40).then(|| format!("part {i}")),
-            material_label: r.chance(20).then(|| "label".to_string()),
+            part: r.chance(40).then(|| format!("part {i}").into()),
+            material_label: r.chance(20).then(|| "label".into()),
         })
         .collect();
     for name in names(r) {

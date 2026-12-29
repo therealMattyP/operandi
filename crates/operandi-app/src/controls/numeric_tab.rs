@@ -14,7 +14,9 @@
 //! are drawn, and every other value box is this module's [`DragValue`], a
 //! thin wrapper of egui's that registers the box it draws. Tests keep
 //! `egui::DragValue` out of the rest of the app and find any `TextEdit`
-//! that doesn't register.
+//! that doesn't register. The one exception is Find's search field
+//! (find_window/ui.rs): it is alone in its window, and Tab switches Find's
+//! tabs.
 //!
 //! "The same panel" is the same layer (window, popover or the main window)
 //! and the same clip rectangle, which is what a panel's scroll area or
@@ -61,6 +63,8 @@ struct Registry {
     prev: Vec<Field>,
     /// Net Tab steps waiting for the next pass (Shift+Tab counts -1).
     pending: i32,
+    /// A field to open at the start of the next pass ([`open_next_pass`]).
+    open: Option<Id>,
     /// The field Tab just moved to, until it has been drawn once.
     arrived: Option<Id>,
 }
@@ -115,6 +119,23 @@ pub(crate) fn accepted(response: &Response) -> bool {
 pub(crate) fn is_text_field(ctx: &Context, id: Id) -> bool {
     with(ctx, |r| r.this.iter().chain(&r.prev).any(|f| f.id == id))
         || TextEdit::load_state(ctx, id).is_some()
+}
+
+/// Open field `id` with its whole value selected at the start of the next
+/// pass, as Tab would from the field before it.
+pub(crate) fn open_next_pass(ctx: &Context, id: Id) {
+    with(ctx, |r| r.open = Some(id));
+}
+
+/// The fields drawn on `layer` so far this pass, in draw order.
+pub(crate) fn fields_in_layer(ctx: &Context, layer: LayerId) -> Vec<Id> {
+    with(ctx, |r| {
+        r.this
+            .iter()
+            .filter(|f| f.layer == layer)
+            .map(|f| f.id)
+            .collect()
+    })
 }
 
 /// The fields the last complete pass drew, in order (tests sweep them).
@@ -224,7 +245,11 @@ pub(crate) fn begin_pass(ctx: &Context) {
     let target = with(ctx, |r| {
         r.prev = std::mem::take(&mut r.this);
         let steps = std::mem::take(&mut r.pending);
-        let target = focused.and_then(|id| step(&r.prev, id, steps));
+        let open = r
+            .open
+            .take()
+            .filter(|id| r.prev.iter().any(|f| f.id == *id));
+        let target = open.or_else(|| focused.and_then(|id| step(&r.prev, id, steps)));
         if target.is_some() {
             r.arrived = target;
         }
@@ -432,7 +457,10 @@ impl Widget for DragValue<'_> {
         use crate::scrub::HANDLE_WIDTH;
         // UIC-118: the selected items disagree; typing or dragging writes
         // one value to all of them.
-        let mixed = crate::value_display::take_mixed();
+        // MLE-Q2: over several Shader Tree layers a "(mixed)" field is
+        // typed only until dragging it is measured.
+        let (mixed, layers) = crate::value_display::take_mixed_layers();
+        let typed_only = mixed && layers;
         let size = ui.spacing().interact_size;
         // #269: wide enough for the value as egui shows it, so the text
         // never runs under the arrows (UIC-53) when the box's minimum
@@ -449,7 +477,12 @@ impl Widget for DragValue<'_> {
         let labels = crate::range_labels::shown(lo, hi)
             .filter(|_| self.ranged)
             .map(|limits| (limits, self.limit_text(lo), self.limit_text(hi)));
-        let inner = if mixed {
+        let inner = if typed_only {
+            self.inner
+                .custom_formatter(|_, _| crate::value_display::MIXED.to_owned())
+                .suffix("")
+                .speed(0.)
+        } else if mixed {
             self.inner
                 .custom_formatter(|_, _| crate::value_display::MIXED.to_owned())
                 .suffix("")
@@ -476,11 +509,14 @@ impl Widget for DragValue<'_> {
             response.flags.remove(egui::response::Flags::CHANGED);
         }
         register(ui, &response, None);
+        if typed_only {
+            note_typed_mixed(ui, &response);
+        }
         // The arrows: drag sideways to change the value. Shift is coarser;
         // Option or the physical Ctrl key finer (F1: Ctrl is never Cmd here).
         let key = format!("{:?}", response.id);
         let drag = crate::scrub::handle(ui, arrows, &key, false);
-        if drag.dragged() {
+        if drag.dragged() && !typed_only {
             let dx = f64::from(drag.drag_delta().x);
             let m = ui.input(|i| i.modifiers);
             let step = if m.shift {
@@ -507,7 +543,7 @@ impl Widget for DragValue<'_> {
         // UIC-53 (the handle's tooltip): a click on the right half steps
         // up, on the left half down; whole numbers by one, other values by
         // ten drag steps, ten times that with Shift.
-        if drag.clicked() {
+        if drag.clicked() && !typed_only {
             let up = drag
                 .interact_pointer_pos()
                 .is_none_or(|p| p.x >= arrows.center().x);
@@ -544,6 +580,36 @@ impl Widget for DragValue<'_> {
             crate::range_labels::reserve(ui, cell);
         }
         response | drag.with_new_rect(arrows)
+    }
+}
+
+/// MLE-05: typing over a "(mixed)" field and accepting it sets every
+/// layer, even to the value the first one already has. Only text typed
+/// counts: Enter on the untouched "(mixed)" changes nothing.
+fn note_typed_mixed(ui: &Ui, response: &Response) {
+    let key = response.id.with("mixed-typed");
+    let typed = ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::Text(_)
+                    | egui::Event::Paste(_)
+                    | egui::Event::Key {
+                        key: Key::Backspace | Key::Delete,
+                        pressed: true,
+                        ..
+                    }
+            )
+        })
+    });
+    if response.has_focus() && typed {
+        ui.data_mut(|d| d.insert_temp(key, true));
+    }
+    if response.lost_focus() {
+        let typed = ui.data_mut(|d| d.remove_temp::<bool>(key)).unwrap_or(false);
+        if typed && accepted(response) {
+            crate::value_display::note_mixed_commit();
+        }
     }
 }
 
@@ -586,7 +652,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let edit = ui.text_edit_singleline(&mut name);
+                        let edit = ui.add(crate::controls::field_edit::singleline(&mut name));
                         focus_and_select_on_open(&edit, &name, &mut opening);
                         id = edit.id;
                     });
@@ -885,7 +951,7 @@ mod tests {
                     },
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
-                            let r = ui.text_edit_singleline(&mut text);
+                            let r = ui.add(crate::controls::field_edit::singleline(&mut text));
                             if n == 0 {
                                 r.request_focus();
                             }
@@ -942,9 +1008,12 @@ mod tests {
 
     /// Every text field in the app registers, so Tab reaches it: each
     /// `TextEdit` is followed, within a few lines, by a `register` call.
+    /// Find's field is left out on purpose: Tab switches its tabs
+    /// (`tab_switches_the_scope_and_the_arrows_go_round`).
     #[test]
     fn every_text_edit_is_registered() {
         const WITHIN: usize = 30;
+        const TAB_IS_ITS_OWN: &str = "find_window/ui.rs";
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let mut offenders = Vec::new();
         let mut dirs = vec![std::path::PathBuf::from(root)];
@@ -957,6 +1026,7 @@ mod tests {
                 }
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 if name == "numeric_tab.rs"
+                    || name == "field_edit.rs"
                     || name.ends_with("_tests.rs")
                     || name == "tests.rs"
                     || path.extension().is_none_or(|e| e != "rs")
@@ -967,15 +1037,17 @@ mod tests {
                 let lines: Vec<&str> = source.lines().collect();
                 for (at, line) in lines.iter().enumerate() {
                     if !(line.contains("TextEdit::singleline(")
-                        || line.contains("TextEdit::multiline("))
+                        || line.contains("TextEdit::multiline(")
+                        || line.contains("field_edit::singleline(")
+                        || line.contains("field_edit::multiline("))
                     {
                         continue;
                     }
                     let end = (at + WITHIN).min(lines.len());
-                    if !lines[at..end]
+                    let registers = lines[at..end]
                         .iter()
-                        .any(|l| l.contains("numeric_tab::register("))
-                    {
+                        .any(|l| l.contains("numeric_tab::register("));
+                    if !registers && !path.ends_with(TAB_IS_ITS_OWN) {
                         offenders.push(format!("{}:{}", path.display(), at + 1));
                     }
                 }

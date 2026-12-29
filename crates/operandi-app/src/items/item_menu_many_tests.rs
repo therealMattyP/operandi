@@ -60,7 +60,7 @@ fn menu_rename_on_a_multi_selection_renames_them_all() {
 }
 
 fn choose_residency_entry(app: &mut Operandi, item: u64, title: &str) {
-    let entries = app.mesh_row_menu_entries(item);
+    let entries = app.mesh_residency_entries(item);
     let [Entry::Item(entry)] = entries.as_slice() else {
         panic!("expected one residency entry, got {entries:?}");
     };
@@ -113,4 +113,30 @@ fn mesh_row_menu_loads_an_automatic_bounding_box() {
     app.gpu_memory.stand_ins.insert(mesh);
     choose_residency_entry(&mut app, mesh, "Load into Viewport");
     assert!(!app.gpu_memory.unloaded(mesh));
+}
+
+#[test]
+fn mesh_row_merge_and_unmerge() {
+    let (mut app, [first, second, third]) = three();
+    for id in [first, second] {
+        let item = app.editor.scene.item_mut(id).unwrap();
+        item.mesh = operandi_core::Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0)
+            .unwrap()
+            .into();
+    }
+    app.editor.synchronize_identities().unwrap();
+    app.run(Command::SelectItems(vec![first, second]));
+    for (title, count) in [("Merge Meshes", 2), ("Unmerge Mesh", 3)] {
+        let target = app.editor.scene.active().unwrap().id;
+        if title == "Unmerge Mesh" {
+            app.run(Command::SelectItems(vec![third, target]));
+        }
+        let entries = app.mesh_row_menu_entries(target);
+        let action = entries.iter().find_map(|entry| match entry {
+            Entry::Item(item) if item.title == title && item.enabled => Some(item.action),
+            _ => None,
+        });
+        app.run_mesh_row_menu_action(&Context::default(), target, action.expect(title));
+        assert_eq!(app.editor.scene.items.len(), count, "{}", app.status);
+    }
 }

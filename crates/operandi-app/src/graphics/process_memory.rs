@@ -197,6 +197,46 @@ pub fn card_description(info: &egui_wgpu::wgpu::AdapterInfo) -> String {
     )
 }
 
+/// How long the helper waits before handing memory back, so the frees of
+/// one round of packing are all in.
+#[cfg(target_os = "windows")]
+const GIVE_BACK_AFTER: Duration = Duration::from_millis(200);
+
+/// Hands memory freed a moment ago back to the system now, from a helper
+/// thread; unless `OPERANDI_GIVE_BACK=0`. The Windows allocator does that
+/// by itself about four seconds after a free, inside whichever call next
+/// frees a large block, on that call's thread: after the idle packer let
+/// go of 600 MB of open meshes, that was one 45 to 50 ms pause in a later
+/// frame of the main thread (scene b on the Windows box, 2026-12-23:
+/// first edit's longest frame 49 -> 67 to 86 ms, in a different step of
+/// the frame each run). Elsewhere the system's allocator needs no help.
+pub fn give_back_freed() {
+    #[cfg(target_os = "windows")]
+    {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let on = *ON.get_or_init(|| std::env::var("OPERANDI_GIVE_BACK").map_or(true, |v| v != "0"));
+        if !on || BUSY.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        std::thread::spawn(|| {
+            std::thread::sleep(GIVE_BACK_AFTER);
+            // SAFETY: mimalloc's own call (the app's allocator on Windows,
+            // main.rs `GLOBAL`); it takes no pointers and may be called
+            // from any thread.
+            unsafe { mi_collect(true) };
+            BUSY.store(false, Ordering::Release);
+        });
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "C" {
+    /// mimalloc: frees what this thread holds spare and, forced, hands
+    /// every freed range back to the system at once.
+    fn mi_collect(force: bool);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

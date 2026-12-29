@@ -1,5 +1,5 @@
 ## empty: Animate
-Play
+Play	Slash
 Play Backwards
 > Auto Key
   Off
@@ -11,8 +11,8 @@ Play Backwards
   ---
   Position	Shift+W
   Rotation	Shift+E
-  Scale
-  Transforms
+  Scale	Shift+R
+  Transforms	Shift+Y
   ---
   Apply Edits
   Discard Edits
@@ -66,7 +66,7 @@ Render Frame Range…
 Playblast…
 Export USD Animation…
 ## mesh: Animate
-Play
+Play	Slash
 Play Backwards
 > Auto Key
   Off
@@ -78,8 +78,8 @@ Play Backwards
   ---
   Position	Shift+W
   Rotation	Shift+E
-  Scale
-  Transforms
+  Scale	Shift+R
+  Transforms	Shift+Y
   ---
   Apply Edits
   Discard Edits
@@ -133,7 +133,7 @@ Render Frame Range…
 Playblast…
 Export USD Animation…
 ## scenes: Animate
-Play
+Play	Slash
 Play Backwards
 > Auto Key
   Off
@@ -145,8 +145,8 @@ Play Backwards
   ---
   Position	Shift+W
   Rotation	Shift+E
-  Scale
-  Transforms
+  Scale	Shift+R
+  Transforms	Shift+Y
   ---
   Apply Edits
   Discard Edits
@@ -200,7 +200,7 @@ Render Frame Range…
 Playblast…
 Export USD Animation…
 ## tool: Animate
-Play
+Play	Slash
 Play Backwards
 > Auto Key
   Off
@@ -212,8 +212,8 @@ Play Backwards
   ---
   Position	Shift+W
   Rotation	Shift+E
-  Scale
-  Transforms
+  Scale	Shift+R
+  Transforms	Shift+Y
   ---
   Apply Edits
   Discard Edits
@@ -267,7 +267,7 @@ Render Frame Range…
 Playblast…
 Export USD Animation…
 ## item: Animate
-Play
+Play	Slash
 Play Backwards
 > Auto Key
   Off
@@ -279,8 +279,8 @@ Play Backwards
   ---
   Position	Shift+W
   Rotation	Shift+E
-  Scale
-  Transforms
+  Scale	Shift+R
+  Transforms	Shift+Y
   ---
   Apply Edits
   Discard Edits
@@ -334,7 +334,7 @@ Render Frame Range…
 Playblast…
 Export USD Animation…
 ## session: Animate
-Play
+Play	Slash
 Play Backwards
 > Auto Key
   Off
@@ -346,8 +346,8 @@ Play Backwards
   ---
   Position	Shift+W
   Rotation	Shift+E
-  Scale
-  Transforms
+  Scale	Shift+R
+  Transforms	Shift+Y
   ---
   Apply Edits
   Discard Edits
@@ -401,7 +401,7 @@ Render Frame Range…
 Playblast…
 Export USD Animation…
 ## modal: Animate
-Play (greyed: Finish the open dialog, menu or drag first)
+Play	Slash (greyed: Finish the open dialog, menu or drag first)
 Play Backwards (greyed: Finish the open dialog, menu or drag first)
 > Auto Key
   Off (greyed: Finish the open dialog, menu or drag first)
@@ -413,8 +413,8 @@ Play Backwards (greyed: Finish the open dialog, menu or drag first)
   ---
   Position	Shift+W (greyed: Finish the open dialog, menu or drag first)
   Rotation	Shift+E (greyed: Finish the open dialog, menu or drag first)
-  Scale (greyed: Finish the open dialog, menu or drag first)
-  Transforms (greyed: Finish the open dialog, menu or drag first)
+  Scale	Shift+R (greyed: Finish the open dialog, menu or drag first)
+  Transforms	Shift+Y (greyed: Finish the open dialog, menu or drag first)
   ---
   Apply Edits (greyed: Finish the open dialog, menu or drag first)
   Discard Edits (greyed: Finish the open dialog, menu or drag first)
@@ -468,7 +468,7 @@ Render Frame Range… (greyed: Finish the open dialog, menu or drag first)
 Playblast… (greyed: Finish the open dialog, menu or drag first)
 Export USD Animation… (greyed: Finish the open dialog, menu or drag first)
 ## bound: Animate
-Play
+Play	Slash
 Play Backwards
 > Auto Key
   Off
@@ -480,8 +480,8 @@ Play Backwards
   ---
   Position	Shift+W
   Rotation	Shift+E
-  Scale
-  Transforms
+  Scale	Shift+R
+  Transforms	Shift+Y
   ---
   Apply Edits
   Discard Edits

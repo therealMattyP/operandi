@@ -315,7 +315,10 @@ impl Chooser {
 
 /// A button with a drop-down arrow, lit while its menu is open.
 fn drop_button(ui: &mut Ui, text: &str, open: bool) -> Response {
-    let response = ui.add(egui::Button::new(format!("{text}     ")).selected(open));
+    let response = ui.add(crate::theme::lit::button(
+        egui::Button::new(format!("{text}     ")),
+        open,
+    ));
     let color = ui.style().interact(&response).fg_stroke.color;
     paint_arrow(
         ui,
@@ -341,7 +344,7 @@ fn tile(
         let visuals = ui.visuals();
         if selected {
             ui.painter()
-                .rect_filled(rect, 3., visuals.selection.bg_fill.gamma_multiply(0.6));
+                .rect_filled(rect, 3., crate::theme::orange().gamma_multiply(0.6));
         } else if response.hovered() {
             ui.painter()
                 .rect_filled(rect, 3., visuals.widgets.hovered.weak_bg_fill);

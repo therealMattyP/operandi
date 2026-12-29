@@ -29,13 +29,13 @@ Word each question so "yes" accepts your recommended answer.
 
 Each round the answers reshape the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round.
 
-Finding _facts_ is your job, never the maintainer's. When a question needs a fact from the repository (what exists, what a tool does today, which area owns it, what `docs/PROGRESS.md` or `docs/SPECIFICATION_QUESTIONS.md` already say), look it up, or have a sub-agent with a fresh context look it up. The _decisions_ are the maintainer's: put each to them and wait.
+Finding _facts_ is your job, never the maintainer's. When a question needs a fact from the repository (what exists, what a tool does today, which area owns it, what `docs/PROGRESS.md`, `docs/notes/`, `docs/questions/` or `docs/SPECIFICATION_QUESTIONS.md` already say), look it up, or have a sub-agent with a fresh context look it up. The _decisions_ are the maintainer's: put each to them and wait.
 
 ## Operandi rules for a grilling
 
 - Plain language, no developer-speak; the maintainer is new to Git and code. Keep questions short.
 - Ask about scope as well as design: what is in, what is explicitly out, and whether it fits the current feature freeze (see the maintainer's standing rules). Where a question touches the UI, name the UI bible rule (`docs/UI_BIBLE.md`, UIC-nn).
-- Behaviour questions the specs should answer are not for the maintainer to guess at: if a spec is missing, log it in `docs/SPECIFICATION_QUESTIONS.md` as AGENTS.md says, and give the most conservative reading as your recommendation.
+- Behaviour questions the specs should answer are not for the maintainer to guess at: if a spec is missing, log it in `docs/questions/` as AGENTS.md says and recommend asking for research. Never offer a guess as the answer.
 - Obey the clean-room boundary in `AGENTS.md`: never look up facts from Modo, its guide, kits or SDK.
 
 The session is done when the frontier is empty: every branch visited, every fact looked up, nothing silently assumed. End with a short summary of what was decided and what is out of scope. Do not act on it (no code, no branch, no tickets) until the maintainer confirms you have reached a shared understanding.

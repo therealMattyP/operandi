@@ -15,3 +15,19 @@ For Jason or Codex, on the QA build. Polygon mode, a polygon selected.
 7. Same with a tablet pen stroke instead of the mouse.
 8. Preferences > Input > Keys > Key Toggles off: hold W and drag, release:
    Move stays on (old behaviour). Survives relaunch.
+
+## Sticky Drop key (pilot, 2026-12-21)
+
+Polygon mode, a polygon selected, Move (W) on.
+
+9. Tap Q: Move drops, as before.
+10. Hold Q (Move drops), click another polygon, let go of Q: Move is back,
+    its handle on the new polygon.
+11. Hold Q, lasso a few polygons, let go of Q mid-lasso: Move comes back
+    when the mouse comes up, on the lassoed polygons.
+12. Hold Q for a few seconds without clicking, let go: Move stays dropped.
+13. Hold Q, click a polygon, pick Rotate (E), let go of Q: Rotate stays.
+14. Esc over the view with Move on drops it; holding Esc and clicking
+    doesn't bring it back.
+15. Try 10 with Bevel and Edge Bevel too.
+16. Key Toggles off: hold Q, click, let go: the tool stays dropped.

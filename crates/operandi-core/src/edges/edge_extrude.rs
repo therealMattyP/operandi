@@ -508,8 +508,8 @@ fn push_new_faces(mesh: &Mesh, material: Option<&str>, new_faces: &[NewFace], ou
             ..mesh.faces[*template].clone()
         };
         if let (true, Some(name)) = (*is_ridge, material) {
-            face.material = name.to_string();
-            face.material_label = Some(name.to_string());
+            face.material = name.to_string().into();
+            face.material_label = Some(name.to_string().into());
         }
         out.faces.push(face);
         if !mesh.attributes.smoothing_labels.is_empty() {

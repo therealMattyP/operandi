@@ -14,6 +14,8 @@
    a middle drag then shapes the new one.
 5. Press **Q**, or click **Drop Tool**, to keep the result. **Cancel** takes it back.
 
+With the **Element** Action Center, right-click a polygon, edge or point to pick the center and axes for Extend. You can do this before the first left-click that starts the extension, or while its handles are showing.
+
 ## Properties
 
 Extend's rows are the offset (X, Y, Z), the rotation and scale of the new edges, **Segments**, **Shift** (moves the new edges outward, flat along the surface), **Inset** (moves them into the surface, against its facing), and which handles show. They can also be set from scripts with `tool.attr edge.extend`.

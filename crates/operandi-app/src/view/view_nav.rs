@@ -223,6 +223,17 @@ impl Operandi {
         sum.try_normalize()
     }
 
+    /// What a drag with `button` and `mods` does in this view: the mouse
+    /// map's navigation, as the view allows it (`Camera::drag_kind`).
+    pub(crate) fn view_navigation(
+        &self,
+        button: eframe::egui::PointerButton,
+        mods: eframe::egui::Modifiers,
+    ) -> Option<NavigationKind> {
+        let kind = self.input_preferences.navigation.navigation(button, mods)?;
+        Some(self.camera.drag_kind(kind))
+    }
+
     /// A navigation drag step. NAV-06 zooms about where the drag started.
     pub(crate) fn navigate_gesture(
         &mut self,

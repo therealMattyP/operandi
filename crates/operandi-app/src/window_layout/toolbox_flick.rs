@@ -81,10 +81,15 @@ pub(crate) fn before(ui: &Ui, list: Rect, id: Id, jump: Option<f32>) -> Option<f
             i.pointer.delta().y,
         )
     });
+    // A press that opened a pop-up button's list by holding is sliding to
+    // an option (press-drag pick, UIC-25): the list stays put, no coast.
+    let picking = crate::controls::press_hold::armed(ui.ctx());
     let mut moved = None;
     if let Some(to) = jump {
         state.coast = None;
         moved = Some(to);
+    } else if picking {
+        state.coast = None;
     } else if drag.dragged() {
         state.coast = None;
         moved = Some(state.offset - delta);

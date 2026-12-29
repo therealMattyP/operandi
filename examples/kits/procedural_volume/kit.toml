@@ -1,0 +1,71 @@
+# A volume made by a kit (docs/KITS.md, "Volumes"): a noise cloud in a
+# sphere, computed in Python (numpy when it is installed) and handed to a
+# VDB Volume item with operandi.write_vdb(..., serve=True). Drag a value
+# in its panel and the cloud follows.
+#
+# Try it from a source checkout:
+#   operandi.kit.install path:{examples/kits/procedural_volume}
+#   operandi.kit.enable id:procedural_volume
+# then open Layout > Windows/Palettes > Procedural Cloud.
+
+[kit]
+id = "procedural_volume"
+name = "Procedural Volume (example)"
+version = "1.0.0"
+api_version = 2
+licence = "MIT"
+authors = ["The Operandi contributors"]
+description = "Example kit: a noise cloud in a sphere, written as a .vdb and shown at once."
+homepage = "https://github.com/operandi3d/operandi/tree/main/examples/kits/procedural_volume"
+
+[python]
+path = "python"
+
+[permissions]
+folders = ["{cache}/Operandi/procedural_volume"]
+
+[[python.command]]
+name = "update"
+label = "Update Cloud"
+description = "Computes the cloud with the panel's values and shows it."
+args = ["resolution", "radius", "noise_scale", "time_offset"]
+
+[[panel]]
+id = "cloud"
+label = "Procedural Cloud"
+status = "Change a value to make the cloud"
+
+[[panel.field]]
+key = "resolution"
+label = "Resolution"
+kind = "choice"
+choices = ["64", "128", "256"]
+default = 1
+
+[[panel.field]]
+key = "radius"
+label = "Radius"
+kind = "distance"
+default = 1.0
+
+[[panel.field]]
+key = "noise_scale"
+label = "Noise Scale"
+kind = "number"
+default = 2.0
+
+[[panel.field]]
+key = "time_offset"
+label = "Time Offset"
+kind = "number"
+default = 0.0
+
+[[panel.button]]
+label = "Update"
+command = "procedural_volume.update"
+
+# Not shown: runs whenever a value changes (once the pointer is let go).
+[[panel.button]]
+label = "Update on change"
+command = "procedural_volume.update"
+auto = true

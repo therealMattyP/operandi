@@ -78,8 +78,12 @@ impl Operandi {
         r: Rect,
         modifiers: egui::Modifiers,
     ) -> Option<input::GestureKind> {
-        let tool = self.live_transform_tool()?;
-        if modifiers.shift {
+        let tool = self.editor.session.live.as_ref()?.tool;
+        // #1778: Extend's combined handles also use the picked Element
+        // frame (UIC-320), including while it is waiting for its first click.
+        let extend_pick =
+            tool == Tool::EdgeExtend && self.editor.action_context.press() == CenterPress::Pick;
+        if modifiers.shift || !(tool.transforms_items() || extend_pick) {
             return None;
         }
         self.right_place_center(tool, pos, r);

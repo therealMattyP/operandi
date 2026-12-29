@@ -15,8 +15,11 @@
 //! TK-13 (keys 0/1/3 at frames 0/10/20 give 0.225 per frame). The
 //! near-equal-neighbour rule is provisional (TK-Q01) until research probes
 //! more cases.
+use crate::Shared;
+use crate::anim::curve_mix::Mix;
 use crate::time_tick::Tick;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// How one side of a key shapes its segment (TL-46).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -77,6 +80,42 @@ fn one() -> f64 {
     1.
 }
 
+/// How a weighted segment inverts its time controls. Native keys use
+/// full precision. Imported keys can require the original time tolerance
+/// for playback to agree with their authoring application.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BezierTime {
+    #[default]
+    Precise,
+    Layout2025,
+}
+
+impl BezierTime {
+    fn is_precise(&self) -> bool {
+        *self == Self::Precise
+    }
+
+    pub(crate) fn parameter(self, w0: f64, w1: f64, span: f64, fraction: f64) -> f64 {
+        let x1 = w0.clamp(0.01, 3.) / 3.;
+        let x2 = 1. - w1.clamp(0.01, 3.) / 3.;
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..60 {
+            let u = 0.5 * (lo + hi);
+            let v = 1. - u;
+            let x = 3. * v * v * u * x1 + 3. * v * u * u * x2 + u * u * u;
+            if self == Self::Layout2025 && (x - fraction).abs() * span <= 1e-6 {
+                return u;
+            }
+            if x < fraction {
+                lo = u;
+            } else {
+                hi = u;
+            }
+        }
+        0.5 * (lo + hi)
+    }
+}
+
 /// One key (TK-11): a value pinned to a time, and how the curve leaves and
 /// arrives at it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,6 +137,9 @@ pub struct Key {
     pub weight_in: f64,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub weight_out: f64,
+    /// Time interpolation of the span ending here. Absent for native keys.
+    #[serde(default, skip_serializing_if = "BezierTime::is_precise")]
+    pub bezier_time_in: BezierTime,
     /// In and out handles move separately.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub broken: bool,
@@ -115,6 +157,7 @@ impl Key {
             manual_out: 0.,
             weight_in: 1.,
             weight_out: 1.,
+            bezier_time_in: BezierTime::Precise,
             broken: false,
         }
     }
@@ -124,7 +167,10 @@ impl Key {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Curve {
-    pub keys: Vec<Key>,
+    /// Shared, so a copy of the scene (every command makes some, and undo
+    /// keeps two per step) shares the keys; editing one channel copies only
+    /// that channel's keys.
+    pub keys: Shared<Vec<Key>>,
     /// A choice or on/off channel: always stepped (TK-14).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stepped: bool,
@@ -138,6 +184,65 @@ pub struct Curve {
     /// loop is seamless (its own value is kept, shown as a ghost).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cycle: bool,
+    /// Imported Layout curves start Repeat and Reset at the exact last
+    /// key. The authored key and its incoming slope still govern the
+    /// preceding span. Native curves keep their inclusive last key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_boundary: Option<LayoutBoundary>,
+    /// AA-29: how the action this curve plays for reads it. The keys keep
+    /// their own slopes; the action saves this, not the curve.
+    #[serde(skip)]
+    pub play_as: PlayAs,
+    /// AL-02: the action and layers around the layer these keys belong to
+    /// (curve_mix.rs). `None`: the keys are all there is.
+    #[serde(skip)]
+    pub mix: Option<Arc<Mix>>,
+}
+
+/// AA-29: an action's Interpolation, laid over the slopes of its keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlayAs {
+    /// The keys' own slopes.
+    #[default]
+    Curve,
+    /// Straight lines between keys.
+    Linear,
+    /// Each key's value holds until the next.
+    Stepped,
+}
+
+impl PlayAs {
+    pub const NAMES: [(&'static str, PlayAs); 3] = [
+        ("curve", PlayAs::Curve),
+        ("linear", PlayAs::Linear),
+        ("stepped", PlayAs::Stepped),
+    ];
+    pub fn parse(word: &str) -> Option<PlayAs> {
+        let named = |(n, _): &&(&str, PlayAs)| n.eq_ignore_ascii_case(word);
+        Self::NAMES.iter().find(named).map(|(_, p)| *p)
+    }
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize].0
+    }
+    pub fn label(self) -> &'static str {
+        ["Curve", "Linear", "Stepped"][self as usize]
+    }
+    pub fn is_curve(&self) -> bool {
+        *self == PlayAs::Curve
+    }
+}
+
+/// Reset returns the pivot position to zero in Layout. In a native
+/// translation channel this can require a nonzero value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutBoundary {
+    pub reset_value: f64,
+    /// A linear first key followed by a step has a measured, nonzero
+    /// extrapolation before the first key. Its interior is still held.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linear_into_step: bool,
 }
 
 /// GE-61: a curve's behaviour outside its keys.
@@ -208,20 +313,49 @@ impl Behavior {
 }
 
 impl Curve {
+    /// The same keys, read as `play_as` says.
+    pub fn with_play_as(&self, play_as: PlayAs) -> Curve {
+        Curve {
+            play_as,
+            ..self.clone()
+        }
+    }
+    /// The keys alone, as an action or a layer stores them.
+    pub fn without_mix(&self) -> Curve {
+        Curve {
+            play_as: PlayAs::Curve,
+            mix: None,
+            ..self.clone()
+        }
+    }
+    /// Whether nothing plays: no keys here and none in a [`Mix`].
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.keys.is_empty() && self.mix.is_none()
+    }
+    pub fn has_keys(&self) -> bool {
+        !self.keys.is_empty()
     }
     /// The key exactly at `t`.
     pub fn key_at(&self, t: Tick) -> Option<usize> {
         self.keys.binary_search_by(|k| k.time.cmp(&t)).ok()
     }
     /// Sets a key at `t`: replaces the value of one already there,
-    /// keeping its slopes (TK-17), else adds a Smooth Flat key.
+    /// keeping its slopes (TK-17), else adds a Smooth Flat key. `value` is
+    /// what should play then; in a layer the key holds its share (AL-02).
     pub fn set(&mut self, t: Tick, value: f64) {
+        self.set_own(t, self.own_value(t, value));
+    }
+    /// [`Self::set`] with the key's own value, as [`Self::own_at`] and the
+    /// graph editor show it (AL-13).
+    pub fn set_own(&mut self, t: Tick, value: f64) {
         match self.keys.binary_search_by(|k| k.time.cmp(&t)) {
             Ok(i) => self.keys[i].value = value,
             Err(i) => self.keys.insert(i, Key::new(t, value)),
         }
+    }
+    /// The key value that makes `shown` play at `t`.
+    pub fn own_value(&self, t: Tick, shown: f64) -> f64 {
+        self.mix.as_ref().map_or(shown, |m| m.own(shown, t))
     }
     /// Inserts `key` as is (replacing one at its time).
     pub fn put(&mut self, key: Key) {
@@ -230,11 +364,17 @@ impl Curve {
             Err(i) => self.keys.insert(i, key),
         }
     }
-    /// Removes the key at `t`; whether there was one.
+    /// Removes the key at `t`; whether there was one. A layer's last key
+    /// leaves its value behind, as a channel's last key does.
     pub fn remove(&mut self, t: Tick) -> bool {
         match self.key_at(t) {
             Some(i) => {
-                self.keys.remove(i);
+                let key = self.keys.remove(i);
+                if self.keys.is_empty()
+                    && let Some(mix) = &mut self.mix
+                {
+                    Arc::make_mut(mix).plain = Some(key.value);
+                }
                 true
             }
             None => false,
@@ -251,11 +391,20 @@ impl Curve {
                 _ => out.push(k),
             }
         }
-        self.keys = out;
+        self.keys = out.into();
     }
 
-    /// The value at time `t` (seconds as ticks).
+    /// The value that plays at time `t` (seconds as ticks).
     pub fn value_at(&self, t: Tick) -> f64 {
+        let Some(mix) = &self.mix else {
+            return self.own_at(t);
+        };
+        mix.play(self.has_keys().then(|| self.own_at(t)), t) + 0.0
+    }
+
+    /// The value these keys alone give at `t`: a layer's share, which the
+    /// timeline and the graph editor show (AL-13).
+    pub fn own_at(&self, t: Tick) -> f64 {
         let value = if self.cycle && self.keys.len() >= 2 {
             self.cycled().value_inside_or_outside(t)
         } else {
@@ -302,6 +451,13 @@ impl Curve {
             return first.value;
         }
         if t == last.time {
+            if let Some(boundary) = self.layout_boundary {
+                match self.post {
+                    Behavior::Repeat => return first.value,
+                    Behavior::Reset => return boundary.reset_value,
+                    _ => {}
+                }
+            }
             return last.value;
         }
         self.inside(t)
@@ -323,10 +479,27 @@ impl Curve {
                     last.value
                 }
             }
-            Behavior::Reset => 0.,
+            Behavior::Reset => self.layout_boundary.map_or(0., |b| b.reset_value),
+            Behavior::Repeat if self.layout_boundary.is_some() && last.time > first.time => {
+                // A full period before the first key starts on the
+                // first value too. Work in ticks to keep exact joins
+                // exact even for negative and fractional key times.
+                let start = i128::from(first.time.0);
+                let period = i128::from(last.time.0) - start;
+                let delta = (i128::from(t.0) - start).rem_euclid(period);
+                self.inside_or_end(Tick((start + delta) as i64))
+            }
             Behavior::Linear => {
                 if before {
-                    let m = self.side_slope(0, first.slope_out, false);
+                    let m = if self.layout_boundary.is_some_and(|b| b.linear_into_step)
+                        && let Some(next) = keys.get(1)
+                        && next.slope_in == Slope::Stepped
+                    {
+                        let dt = (next.time - first.time).seconds();
+                        (next.value - first.value) * dt / (dt + 1. / 3600.)
+                    } else {
+                        self.side_slope(0, first.slope_out, false)
+                    };
                     first.value + m * (ts - f0)
                 } else {
                     let n = keys.len() - 1;
@@ -397,7 +570,14 @@ impl Curve {
         // #1215: the segment is a step when the LATER key's incoming side
         // is Stepped (hold A's value, jump at B). A Stepped outgoing side on
         // its own changes nothing but its own slope (flat).
-        if self.stepped || b.slope_in == Slope::Stepped {
+        if self.stepped || self.play_as == PlayAs::Stepped {
+            return a.value;
+        }
+        if self.play_as == PlayAs::Linear {
+            let along = (t - a.time).seconds() / (b.time - a.time).seconds();
+            return a.value + (b.value - a.value) * along;
+        }
+        if b.slope_in == Slope::Stepped {
             return a.value;
         }
         let h = (b.time - a.time).seconds();
@@ -406,8 +586,14 @@ impl Curve {
         // GE-50: weighted handles make the segment a Bezier in time and
         // value; plain weights (1) are the same curve as Hermite.
         let (w0, w1) = (a.weight_out, b.weight_in);
-        if (w0 - 1.).abs() > 1e-9 || (w1 - 1.).abs() > 1e-9 {
-            return weighted(a.value, b.value, m0 * h, m1 * h, w0, w1, s);
+        let solver = if a.slope_out == Slope::Manual && b.slope_in == Slope::Manual {
+            b.bezier_time_in
+        } else {
+            BezierTime::Precise
+        };
+        if solver != BezierTime::Precise || (w0 - 1.).abs() > 1e-9 || (w1 - 1.).abs() > 1e-9 {
+            let u = solver.parameter(w0, w1, h, s);
+            return weighted(a.value, b.value, m0 * h, m1 * h, w0, w1, u);
         }
         hermite(a.value, b.value, m0 * h, m1 * h, s)
     }
@@ -420,13 +606,12 @@ impl Curve {
         self.side_slope(i, slope, incoming)
     }
 
-    /// The curve's rate of change at `t` (GE-81 Velocity, Key Keeping
+    /// The keys' own rate of change at `t` (GE-81 Velocity, Key Keeping
     /// Shape), per second.
     pub fn derivative(&self, t: Tick) -> f64 {
         let e = 1e-4;
         let s = t.seconds();
-        (self.value_at(Tick::from_seconds(s + e)) - self.value_at(Tick::from_seconds(s - e)))
-            / (2. * e)
+        (self.own_at(Tick::from_seconds(s + e)) - self.own_at(Tick::from_seconds(s - e))) / (2. * e)
     }
 
     /// The slopes (value per second) leaving key `i` and arriving at key
@@ -460,6 +645,11 @@ impl Curve {
         let prev = i.checked_sub(1).map(|j| &keys[j]);
         let next = keys.get(i + 1);
         let rate = |a: &Key, b: &Key| (b.value - a.value) / (b.time - a.time).seconds();
+        let slope = match self.play_as {
+            PlayAs::Curve => slope,
+            PlayAs::Linear => Slope::Linear,
+            PlayAs::Stepped => Slope::Stepped,
+        };
         match slope {
             Slope::Flat | Slope::Stepped => 0.,
             Slope::Manual => {
@@ -515,28 +705,12 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.)
 }
 
-/// A weighted segment (GE-50): the Bezier with handles `w/3` of the
-/// segment long along tangents `m0`, `m1` (scaled to the segment), solved
-/// for the point at time fraction `s`.
-fn weighted(p0: f64, p1: f64, m0: f64, m1: f64, w0: f64, w1: f64, s: f64) -> f64 {
+/// Value of the weighted segment (GE-50) at its solved parameter.
+fn weighted(p0: f64, p1: f64, m0: f64, m1: f64, w0: f64, w1: f64, u: f64) -> f64 {
     let (w0, w1) = (w0.clamp(0.01, 3.), w1.clamp(0.01, 3.));
-    let (x1, x2) = (w0 / 3., 1. - w1 / 3.);
     let (y1, y2) = (p0 + m0 * w0 / 3., p1 - m1 * w1 / 3.);
-    let bez = |a: f64, b: f64, c: f64, d: f64, u: f64| {
-        let v = 1. - u;
-        v * v * v * a + 3. * v * v * u * b + 3. * v * u * u * c + u * u * u * d
-    };
-    // x(u) is monotone for weights up to 3: bisection.
-    let (mut lo, mut hi) = (0f64, 1f64);
-    for _ in 0..60 {
-        let mid = 0.5 * (lo + hi);
-        if bez(0., x1, x2, 1., mid) < s {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    bez(p0, y1, y2, p1, 0.5 * (lo + hi))
+    let v = 1. - u;
+    v * v * v * p0 + 3. * v * v * u * y1 + 3. * v * u * u * y2 + u * u * u * p1
 }
 
 /// Cubic Hermite from `p0` to `p1` with end tangents `m0`, `m1` (already

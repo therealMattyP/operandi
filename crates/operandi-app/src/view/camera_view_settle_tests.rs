@@ -156,3 +156,58 @@ fn moving_a_camera_keeps_the_picking_surface() {
     a.pick_surface();
     assert_eq!(a.surface_cache.builds(), builds + 1);
 }
+
+/// Opening a file while looking through a camera shows the file's camera
+/// where it was saved. Framing on open used to move it and mark the scene
+/// changed.
+#[test]
+fn opening_a_scene_in_camera_view_leaves_its_camera_alone() {
+    let (mut a, id) = app();
+    a.viewport_rect = rect();
+    let mut saved = a.editor.scene.clone();
+    let camera = saved.items.iter_mut().find(|i| i.id == id).unwrap();
+    camera.transform.translation = DVec3::new(4., 3., 7.5);
+    let expected = item_frame(&saved, id).unwrap().position;
+    a.open_loaded("/tmp/camera-view.opscene".into(), saved);
+    for _ in 0..3 {
+        a.sync_camera_view(rect());
+    }
+    assert!(a.camera.through, "still looking through the camera");
+    assert_eq!(camera_position(&a, id), expected);
+    assert!(
+        a.editor.history.undo.is_empty(),
+        "opening changed the scene"
+    );
+    let (eye, ..) = a.camera.basis();
+    assert!(
+        (eye - expected).length() < 1e-6,
+        "the view shows that camera"
+    );
+}
+
+/// The same for Light view, whose light followed the framed view.
+#[test]
+fn opening_a_scene_in_light_view_leaves_its_light_alone() {
+    let (mut a, _) = app();
+    a.viewport_rect = rect();
+    let light = a.editor.scene.items.iter().find(|i| i.light.is_some());
+    let light = light.unwrap().id;
+    a.enter_light_view(Some(light));
+    a.sync_camera_view(rect());
+    let saved = a.editor.scene.clone();
+    let expected = item_frame(&saved, light).unwrap().position;
+    a.open_loaded("/tmp/light-view.opscene".into(), saved);
+    a.sync_camera_view(rect());
+    if a.camera.settling.is_some() {
+        wait_out(&mut a);
+    }
+    a.sync_camera_view(rect());
+    assert_eq!(
+        item_frame(&a.editor.scene, light).unwrap().position,
+        expected
+    );
+    assert!(
+        a.editor.history.undo.is_empty(),
+        "opening changed the scene"
+    );
+}

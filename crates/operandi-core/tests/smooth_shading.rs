@@ -8,7 +8,7 @@ fn face(vertices: Vec<u32>) -> Face {
     Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -244,6 +244,7 @@ fn smoothing_survives_save_and_reopen() {
         angle: 25.,
         crease_by_angle: false,
         groups: SmoothingGroups::Force,
+        crease_by_hard_edges: true,
     };
     set(&mut e, settings.clone(), false).unwrap();
     let bytes = persistence::encode(&e.scene).unwrap();

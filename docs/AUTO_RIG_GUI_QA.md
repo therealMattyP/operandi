@@ -256,6 +256,7 @@ stack of boxes (body, two arms, two legs, head) is fine.
 
 - Build a Biped and run `operandi.acs.rootMotion on:true`. In Animate, key **Base_RootMotion (Ctrl)** at two different positions and scrub between them.
 - Turn on **Cycle Mode** in the Base panel. Scrub again and watch the character counter the controller's motion. Bake with the Unreal Biped preset and check the keys on `root`.
+- Pose an arm without keying it and put a heel in World space, then turn Root Motion on and off. Check that nothing moves and the heel stays in World.
 - Turn Root Motion off and undo. Check that the controller, joint and keys return.
 
 ### Name and colour schemes

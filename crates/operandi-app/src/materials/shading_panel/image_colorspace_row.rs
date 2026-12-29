@@ -1,7 +1,7 @@
 //! An Image Map's Colorspace row (RP-02, spec render-prefs-2026-12-16),
 //! under its Image: how renders read the image, for every layer showing
 //! it (operandi-core `image_colorspace.rs`).
-use eframe::egui::{self, Ui};
+use eframe::egui::Ui;
 use operandi_core::backdrop::ImageColorspace;
 use operandi_core::shader_tree::NodeId;
 
@@ -33,7 +33,7 @@ impl crate::Operandi {
         let mut picked = None;
         crate::option_row::field_row(ui, "Colorspace", |ui| {
             // UIC-88 / UIC-113: in panels every multiple choice is a dropdown.
-            egui::ComboBox::from_id_salt("shader-image-colorspace")
+            crate::controls::dropdown::ComboBox::from_id_salt("shader-image-colorspace")
                 .selected_text(now.label())
                 .show_ui(ui, |ui| {
                     for c in ImageColorspace::ALL {

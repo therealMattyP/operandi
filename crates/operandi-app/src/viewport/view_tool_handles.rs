@@ -48,22 +48,24 @@ impl Operandi {
                 _ => false,
             });
             let fade = self.handle_fade(origin, end, r);
-            if self
-                .editor
-                .session
-                .live
-                .as_ref()
-                .is_some_and(|l| l.tool.card().handles.kind == HandleKind::Spine)
-            {
-                self.draw_twist_bevel_handle(
-                    painter,
-                    axis,
-                    (origin, end),
-                    hovered || dragging,
-                    fade,
-                    r,
-                );
-                continue;
+            let active = hovered || dragging;
+            match self.editor.session.live.as_ref().map(|l| l.tool) {
+                Some(Tool::TwistBevel) => {
+                    self.draw_twist_bevel_handle(painter, axis, (origin, end), active, fade, r);
+                    continue;
+                }
+                Some(Tool::Kit(tool)) => {
+                    self.draw_kit_tool_handle(
+                        painter,
+                        (tool, axis),
+                        (origin, end),
+                        active,
+                        fade,
+                        r,
+                    );
+                    continue;
+                }
+                _ => {}
             }
             if is_plane_handle(axis) {
                 self.draw_plane_handle(painter, axis, r, hovered || dragging, fade);
@@ -206,6 +208,9 @@ impl Operandi {
             }) =>
             {
                 let t = tool.unwrap();
+                if let Tool::Kit(tool) = t {
+                    return kit_tool_handles::tooltip(tool, axis);
+                }
                 format!(
                     "{}{ctrl_hint}",
                     crate::handle_tips::live_tool_tip(t, t.card().handles.kind, axis)

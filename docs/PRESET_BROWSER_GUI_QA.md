@@ -145,3 +145,56 @@ Use a fresh data folder (`OPERANDI_DEV_DATA`) and add
    its credit line; a material loads.
 10. **Turn off.** Untick both: the roots vanish. Clear Cache empties the
     folder Show Cache Folder opens. Help > About lists both credits.
+
+## Folder Tiles layout and Online Libraries in Options (branch preset-browser-folder-view)
+
+1. **Toggle.** Open the browser (F6). At the bottom right, left of the gear,
+   a small button with a 2x2 grid of tiles (the top-left one a folder) is
+   unlit. Hover: its tooltip names Folder Tiles and
+   `operandi.pbview.layout`. Click it: its background fills with the
+   accent and the icon keeps its colours, the tree
+   disappears and the contents fill the whole browser.
+2. **Tiles.** In a top-level folder with subfolders: the subfolders come
+   first as big folder tiles with the name on top, then the files. No
+   "(parent)" tile at the top level.
+3. **Down and up.** Double-click a folder tile: it opens; the first tile is
+   "(parent)": a folder like the others with an up arrow on it, sharp at
+   every thumbnail size. Double-click "(parent)": you're back up and
+   the folder you came from is highlighted.
+4. **Path drop-down.** Top left shows the folder's name. Open it: the
+   folders from the top down to here (indented), the other roots (Basics,
+   any online library), and "(add path…)". Pick one: the browser goes
+   there.
+5. **Every view.** Horizontal and List also show the folders first; in
+   List they're rows with the folder icon; double-click opens.
+6. **Folder menu and drops.** Right-click a folder tile: New Folder…, Save
+   … Here…, Show in Finder, Refresh (greyed write actions in Basics).
+   Drag a selected mesh from the Items list onto a folder tile: the save
+   menu appears for that folder.
+7. **Search.** Type in the search: the folder tiles go; clear it: they
+   come back.
+8. **Remembered.** Quit and relaunch: the browser opens in Folder Tiles.
+   Click the toggle again: the tree is back.
+9. **Online Libraries in Options.** Gear ▸ Online Libraries: Poly Haven,
+   ambientCG, Download Resolution, Catalogue Refresh, Cache, Show Cache
+   Folder, Clear Cache. Tick Poly Haven here: Preferences > Defaults >
+   Application shows it ticked too, and the browser gains the Poly Haven
+   root. Untick it in Preferences: the gear's box is unticked.
+
+## Preset Browser in a viewport zone (branch preset-browser-in-zone)
+
+1. **Icon.** Open the Lower Viewport (mode bar zone button). Its icon row
+   has a Preset Browser icon (a folder with a gold ball) between Images
+   and Timeline; hover names it.
+2. **Opens on tiles.** Click it: the zone shows the Preset Browser with
+   folders as big tiles (Folder Tiles lit in the footer), even if the side
+   column's browser uses the tree.
+3. **Own layout.** Turn Folder Tiles off in the zone: the tree appears
+   there. Put the Preset Browser in a side column tab: it still shows the
+   layout it had there.
+4. **Remembered.** Quit and relaunch, open the zone with the browser
+   again: it shows the layout you left it in.
+5. **Other zones.** Show it in the Left or Right Viewport: same, it starts
+   on Folder Tiles (all zones share the one zone layout).
+6. **Folders load.** In the zone, go into a folder with presets: its tiles
+   appear and the small spinner beside the path drop-down stops.

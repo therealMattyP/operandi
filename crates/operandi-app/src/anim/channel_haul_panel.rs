@@ -25,7 +25,7 @@ impl Operandi {
             return;
         }
         self.status = self.channel_haul_status();
-        if self.mini_properties.is_some() {
+        if self.mini_properties.is_some() || self.toolbar.floating.open {
             return;
         }
         // CC-41: it opens where it was last left.
@@ -36,17 +36,20 @@ impl Operandi {
         // The pop-over hangs above-left of `at` (MP-04), so `at` is the
         // bottom-right corner of a panel centred on the view's bottom.
         let view = self.viewport_rect;
-        let width = mini_properties::width(self);
-        let at = pos2(
-            view.center().x + width / 2. + mini_properties::OFFSET,
-            view.bottom() - BOTTOM_GAP + mini_properties::OFFSET,
-        );
-        self.mini_properties = Some(MiniProperties {
-            at,
+        let mut panel = MiniProperties {
+            at: view.center(),
             moved: Vec2::ZERO,
             top_left: None,
             by_haul: true,
-        });
+        };
+        // Set first: its width depends on being the Channel Haul panel.
+        self.mini_properties = Some(panel);
+        let width = mini_properties::width(self);
+        panel.at = pos2(
+            view.center().x + width / 2. + mini_properties::OFFSET,
+            view.bottom() - BOTTOM_GAP + mini_properties::OFFSET,
+        );
+        self.mini_properties = Some(panel);
     }
 
     /// "Channel Haul [Snap: OFF]".

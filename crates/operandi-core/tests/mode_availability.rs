@@ -56,7 +56,8 @@ fn mv01_direct_equal_and_changed_mode_preserve_memory_and_branch_context() {
         let mesh = e.scene.active().unwrap().mesh.clone();
         e.dispatch(Command::Mode(mode)).unwrap();
         assert!(e.i2.selected.is_none() && e.i2.prior.is_none());
-        assert_eq!(e.history.undo.len(), history);
+        // Each switch is its own undo step (UDM-01).
+        assert_eq!(e.history.undo.len(), history + 1);
         assert_eq!(e.scene.active().unwrap().mesh, mesh);
         assert_eq!(
             (
@@ -108,10 +109,17 @@ fn mv03_surface_drop_then_mode_matches_existing_nested_boundary() {
             assert_eq!(e.identities.request, manual.identities.request + 1);
             assert_eq!(
                 e.history.undo.len(),
-                before.history.undo.len() + usize::from(substantive)
+                before.history.undo.len() + usize::from(substantive) + 1
+            );
+            assert_eq!(
+                e.history.undo.last().unwrap().label,
+                "Selection Mode: Edges"
             );
             if substantive {
-                assert_eq!(e.history.undo.last().unwrap().label, tool.label());
+                assert_eq!(
+                    e.history.undo.iter().nth_back(1).unwrap().label,
+                    tool.label()
+                );
             }
         }
     }

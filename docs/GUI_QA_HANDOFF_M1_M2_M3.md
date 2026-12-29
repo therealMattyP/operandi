@@ -192,10 +192,11 @@ for all items. Scene names are `MV-<id>-<name>` in the M3 scenes folder.
 | PS-03 Kept settings | Set Cube Segments 3, Drop, click Cube again: Segments is 3. Reset Tool Attributes puts it back to 1, and the next Cube starts at 1. Same with Sphere/Cylinder Sides/Segments. |
 | PS-04 Shift+click | Shift+click adds points, edges and polygons to the selection in each mode. |
 | PS-05 Fill | Select a ring of polygons around a cap, Shift+Cmd click a polygon inside: the inside fills in one click. |
-| PS-06 Edge loop double-click | Edge mode, flat grid: double-click an inner edge: its whole loop is selected (status "Select Loop: N selected Edge"). Shift+double-click an edge across it: that loop is added, the first stays. Cmd+Z undoes only the added loop. Double-click on a cube edge: only that edge stays selected ("Edge loop stops here"). Vertex double-clicks pick one point as before (Polygon: see PS-06c); Shift+Cmd click in Polygon mode still fills. |
+| PS-06 Edge loop double-click | Edge mode, flat grid: double-click an inner edge: its whole loop is selected (status "Select Loop: N selected Edge"). Shift+double-click an edge across it: that loop is added, the first stays. Cmd+Z undoes only the added loop. Double-click on a cube edge: only that edge stays selected ("Edge loop stops here"). Points: see PS-06e; polygons: see PS-06c; Shift+Cmd click in Polygon mode still fills. |
 | PS-06b Loop from several edges | Edge mode, flat grid: double-click a row edge (its loop), Shift+click an edge across it, press Loop (or Shift+double-click that edge): both loops are selected. |
 | PS-06c Polygon double-click selects connected | Polygon mode, a mesh with two separate pieces (e.g. two Boxes in one mesh): double-click a polygon on one: that whole piece is selected, the other stays unselected (status "Select Connected: N selected Polygons"). Shift+double-click the other piece: it is added, the first stays. Cmd+Z undoes only the added piece. A slow second click, or a paint drag that comes back, picks one polygon. Shift+Cmd click still fills. |
 | PS-06d Shift+double-click empty space expands | A mesh with two separate pieces (e.g. two Boxes in one mesh). Polygon mode: click one polygon, then Shift+double-click empty space (off the mesh): every polygon of that piece is added, the other piece stays unselected (status "Expand Selection: N selected Polygons"); one Cmd+Z goes back to the single polygon. Vertex mode: select one point, Shift+double-click empty space: its whole piece's points are added. Edge mode, flat grid: select an inner edge (and one on the other piece), Shift+double-click empty space: each edge's full loop is added, the edges stay. With nothing selected, or in Item mode, nothing changes (components: status "Expand Selection: select components first"). Unchanged: plain double-click on empty space clears; Shift+double-click on a polygon or edge adds that piece or loop (PS-06, PS-06c); a slow second Shift+click and a Shift+drag on empty space don't expand. |
+| PS-06e Vertex double-click selects connected | Vertex mode, a mesh with two separate pieces (e.g. two Boxes in one mesh): double-click a point on one: all points of that piece are selected, the other piece stays unselected (status "Select Connected: N selected Vertices"). Cmd+Z goes back to the single point. Click a point on one piece, then Shift+double-click a point on the other: both pieces are selected. Ctrl+double-click a selected point: nothing is selected. A slow second click picks one point. |
 | PS-07 Primitive UVs | Draw a Cube, Sphere and Cylinder: each panel shows Make UVs ticked, and the mesh gets a "Texture" UV map. Untick before drawing: no shape appears; draw: no map. Untick, Drop, click the tool again: still unticked; Reset Tool Attributes ticks it. |
 | PJ-01 New Project | File > New Project…, enter a new absolute folder and a name, Create: the folder appears with operandi.project.toml and the eight standard folders; the window title shows the project name; the open scene is untouched. |
 | PJ-02 Save/Open defaults | With a project set, Save As on an untitled scene suggests <project>/scenes/Untitled.opscene; Open suggests <project>/scenes/. |
@@ -282,7 +283,9 @@ unless it says otherwise; type values in the panel and press Enter.
 | EBO-08 Parallel | Move one top corner out so a side slants, Edge Chamfer Offset 0.1: the strip is even; untick Parallel: it tapers like Edge Bevel. |
 | EBO-09 Kept options | Drop, then start Edge Chamfer again: Shape, Segments and the ticks are as you left them, Offset is 0. Edge Bevel keeps its own. |
 | EBO-11 Bend end | Cube with 2×2 segments, select the edge from a face centre to the middle of the cube's top edge, Edge Bevel: refused with a message, nothing changes. Edge Chamfer (Profile) still works. |
-| EBO-10 Greyed | Mitering, Coplanar, Flatness, Sharp, Sharp Corner, Boundary Extend/Coplanar, Reverse X/Y are greyed out with a "Not measured yet" tooltip. |
+| EBO-10 Greyed | Coplanar, Flatness, Sharp, Sharp Corner, Boundary Coplanar, Edge Bevel's Boundary Extend, Reverse X/Y are greyed out with a "Not measured yet" tooltip. |
+| EBO-12 Chamfer Mitering | Edge Chamfer one cube edge, Offset 0.1, Mitering 0.05: one added edge on each side, none across the ends. Three edges at a corner: the added edges cross and cut the strips. Set Mitering back to 0: they go. |
+| EBO-13 Chamfer Boundary Extend | Delete a cube's top polygon, select two neighbouring open edges, Edge Chamfer Offset 0.1, Segments 2: both walls grow 0.1 upward in two rows, joined at the corner. Untick Boundary Extend: they go. |
 
 
 ## Preferences and Undo shortcut (2026-11-02)
@@ -339,7 +342,7 @@ meshes (e.g. a sphere and a cube), one selected.
 | UAS-G07 Selection | Input > Selection: Point Size 8 in Vertex mode: dots are clearly bigger and easier to click. Rollovers None: nothing lights up under the pointer. Hit Size 3: a click must land right on a point or edge. Initial Selection Type Edges, quit and relaunch: the new scene starts in Edges. Polygon Selection Frontface & Backface: a lasso across a solid cube picks back polygons too. Allow Partial on, relaunch: the lasso's Partial toggle starts on. |
 | UAS-G08 Tool Handles | Display > Tool Handles with Move active: Handle Scale 2 doubles the arrows; Line Width 6 makes them thick; Selected Tool Handles Invisible removes them (the tool still works from its properties). |
 | UAS-G09 Units | Input > Distance Units: Default Unit mm, open Cube: sizes show as 1000 mm; type 250 in Size X: the cube is a quarter metre. English: 42 inches shows 3' 6"; typing 2 ft works. Back to SI m: fields show metres again. |
-| UAS-G10 Grid and Fit | Grid Type Fixed, Size 250 mm: grid squares stay 250 mm while zooming in; zoom far out and the grid coarsens instead of crowding. Fit Factor 1: Fit makes the cube nearly touch the view's top and bottom; 3 leaves a wide margin. |
+| UAS-G10 Grid and Fit | Grid Type Fixed, Size 250 mm: grid squares stay 250 mm while zooming in; zoom far out and the grid coarsens instead of crowding. Fit Factor (Display page) 1: Fit makes the cube nearly touch the view's top and bottom; 3 leaves a wide margin. |
 | UAS-G11 Overlays and defaults | Display > 3D Information Overlays, all on: the lower left of the view lists the selection count, polygons drawn (grows when you Tab to subdivide), grid size, polygon type and the tool. Defaults > Tool Settings: component center Selection, then File > New: the action centre shows Selection. Scene Save/Export: Author and Copyright, export glTF: open the .gltf in a text editor and find both under "asset". |
 
 ## Multiple open scenes (2026-11-04)
@@ -423,7 +426,7 @@ panel; drawing in the viewport isn't built yet (NPR-Q01).
 | NPR-G02 Capsule | Click Capsule, set Sides 8, Segments 2, End Segments 2, then Ends Quad Grid: each end is 4 quads round a centre point. Axis X turns it. Apply adds it and keeps the tool; Cancel removes the unapplied preview only. |
 | NPR-G03 Arc | Create tab, Draw section (below Primitives): click Arc: a quarter-disc wedge in the XY plane. Angle 270 shows 180. Reverse on: the rest of the disc, facing the other way. End 0, 0, -1 (type each field): the wedge lies flat toward -Z. |
 | NPR-G04 Tube | Draw section: click Tube: no preview until two points exist. Add Point twice: a straight tube up Y. Add a third point and set it to 2, 0, 0: the tube bends smoothly through it. Closed on: the ends join and Caps greys out. Twist 90: the ring corners turn along the tube. |
-| NPR-G04b Tube clicks | Click Tube, then click three spots in the viewport: each click adds a point (status counts them) and the tube runs through all three, not restarting at the last click. Drag from a fourth spot: a new point follows the pointer. Cmd+Z removes the last point; the tool stays. |
+| NPR-G04b Tube clicks | Click Tube, then click three spots in the viewport: each click adds a visible square edit point (including the first click) and the tube runs through all three, not restarting at the last click. Drag an existing point: its handle and the tube follow. Drag from a fourth spot: a new point follows the pointer. Cmd+Z removes the last point; the tool stays. Drop: the handles disappear. |
 | NPR-G05 Menus and switching | Item > Primitive lists Torus, Capsule, Arc, Tube, checked while active. With Torus showing, click Capsule: the torus is added and Capsule starts. Click Capsule again: it drops. |
 | NPR-G06 Save and reopen | Make one of each, save, reopen: all four come back the same. |
 
@@ -488,7 +491,7 @@ undone and the tool is still active.
 | DA-G03 Edge and Vertex Extrude | Drag diagonally up-right: both Extrude and Width grow. |
 | DA-G04 One-value tools | Chamfer, Edge Bevel, Edge Chamfer, Edge Relax, Edge Crease, Vertex Merge: drag right grows the value, left shrinks it. |
 | DA-G05 Slides, Extend, Tear | Edge/Vertex Slide follow the rail; Edge Extend and Vertex Tear follow the pointer in the view. |
-| DA-G06 Poly Haul | Drag up from empty space: the selected polygons pull out. |
+| DA-G06 Poly Haul | Drag up from empty space: the selected polygons pull out. Release and drag again to haul from the result. In Tear and Slide modes, make two edits at different points and check that the first edit stays. |
 | DA-G07 Sphere / Cylinder | Draw one, then drag away from it: the nearest side handle resizes. |
 | DA-G08 Spike, Bridge, Reduction | Spike: up lengthens. Bridge (two loops selected): right adds segments. Reduction: press initializes, drag left reduces. |
 | DA-G09 Torus, Capsule, Arc, Tube | Arm, then drag on the grid: the shape is drawn from the press, sized by the drag. |
@@ -522,7 +525,7 @@ Cube, Polygon mode, one polygon selected, mouse over the viewport.
 | MB-G06 Typing | Click into the command field, hold Option: the buttons still swap. |
 | MB-G07 App switch | Hold Option, Cmd-Tab away, let go there, come back: buttons show their normal labels. |
 | MB-G08 Bounds/Boundary | Select two neighbouring polygons of a cube. Shift-click Edges: 6 outline edges, Edges mode. Select one other edge, back to Polygons, Ctrl-click Edges: that edge stays, the 6 are added. |
-| MB-G09 Primitives | Create tab. Hold Shift: every primitive cell shows "Item", tooltip "Cube Item"; Shift-click Cube: a new 1 m cube item, no drag. Hold Control: "Unit"; Control-click Sphere: a 1 m sphere in the current mesh. Press Cone with Shift, let go of Shift before the mouse: still a Cone item. |
+| MB-G09 Primitives | Create tab. Hold Shift: every primitive cell shows the mesh cube badge, tooltip "Cube Item"; Shift-click Cube: a new 1 m cube item, no drag. Hold Control: the ruler badge; Control-click Sphere: a 1 m sphere in the current mesh. Press Cone with Shift, let go of Shift before the mouse: still a Cone item. |
 | MB-G10 Primitives while typing | Click into the command field, hold Shift: the cells still show "Item". |
 ## Set Material dialog (2026-11-04)
 
@@ -600,7 +603,7 @@ Material... in the Polygon panel).
 | CP2-G12 B-Spline | Same clicks: the curve starts and ends on the end points and stays inside the cage. Drop with three points: it disappears (too few). |
 | CP2-G13 Bezier | Click: sharp corner. Press and drag: handles pull out both ways; one Cmd+Z removes that anchor. Drag a handle end: the other side stays in line (Keep Tangent). |
 | CP2-G14 Sketch | Drag a wiggle: a curve. Change Type to Quads: the same stroke becomes a standing strip; Face: a filled outline. |
-| CP2-G15 Draw Patch | Draw four Curves whose ends meet (snap the ends onto each other), then Draw Patch and click the four middle handles in order: a 10 x 10 quad surface fills them, facing you. |
+| CP2-G15 Draw Patch | Draw four Curves whose ends meet (snap the ends onto each other), then Draw Patch, click once in the view (a square shows on each curve) and click the four squares in order: a surface fills them on the fourth, facing you. Join a fifth curve to the middle of two of them: those two show a square for each half. |
 | CP2-G16 Pen | Pen (Create > Draw), click three points, Shift-click: that triangle is made and a new polygon starts. Two points then Space: two loose points. |
 | CP2-G17 Pen walls | Pen, Wall Mode Both Sides (Offset becomes 0.1 m), click three points: an orange strip previews along them. Right-drag right: wider. Space: quads lie in the grid plane, one Cmd+Z removes them. Inner/Outer: the strip sits on one side. |
 | CP2-G18 Drag-out shapes | Click Torus, Capsule or Arc: nothing appears. Drag in the viewport: the shape draws out. Ctrl-click the cell: the unit shape lands at once. |

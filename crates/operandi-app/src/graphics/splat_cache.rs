@@ -444,6 +444,8 @@ mod tests {
             ),
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         };
         SplatDrive {
             proxy: None,

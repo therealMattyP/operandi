@@ -2,7 +2,7 @@
 //! the Linear wedge, Radial rings and Cylinder tube, their handles (points
 //! plus per-axis handles, FO-40..42), drawing a falloff by click-drag
 //! (FO-05) and Use World Transforms' space (FO-35).
-use super::*;
+use super::{kit_falloff_view, *};
 use glam::DMat4;
 use operandi_core::{CylinderFalloff, FalloffSymmetric};
 
@@ -155,12 +155,13 @@ impl Operandi {
             .enumerate()
             .map(|(i, &p)| (p, FalloffHandle::Point(i)))
             .collect();
-        let axis_points: &[usize] = match field {
-            Some(Falloff::Linear(_)) => &[0, 1],
-            Some(Falloff::Radial(_) | Falloff::Cylinder(_)) => &[0],
-            _ => &[],
+        let axis_points = match field {
+            Some(Falloff::Linear(_)) => vec![0, 1],
+            Some(Falloff::Radial(_) | Falloff::Cylinder(_)) => vec![0],
+            Some(Falloff::Kit(f)) => kit_falloff_view::free_points(f),
+            _ => Vec::new(),
         };
-        for &i in axis_points {
+        for i in axis_points {
             let Some(&p) = points.get(i) else { continue };
             let Some(mpp) = self.camera.metres_per_pixel(p, r) else {
                 continue;
@@ -210,6 +211,7 @@ pub(crate) fn falloff_points_in(
         }
         // FO-53: the Path's control points.
         Some(Falloff::Path(_)) => path.to_vec(),
+        Some(Falloff::Kit(f)) => f.resolved().handles().iter().map(|h| h.place).collect(),
         // VMF-02: Vertex Map (and the others) have no handles.
         _ => Vec::new(),
     };
@@ -219,9 +221,12 @@ pub(crate) fn falloff_points_in(
         .collect()
 }
 
-/// TP-19: whether `h` is a Radial or Cylinder Size handle of `field`,
-/// drawn as a box in its axis colour.
+/// TP-19: whether `h` is a Radial, Cylinder or kit falloff's Size handle of
+/// `field`, drawn as a box in its axis colour.
 pub(crate) fn is_size_box_for(h: FalloffHandle, field: Option<Falloff>) -> bool {
+    if let (FalloffHandle::Point(i), Some(Falloff::Kit(f))) = (h, field) {
+        return kit_falloff_view::handle(f, i).is_some_and(|handle| handle.size);
+    }
     matches!(
         (h, field),
         (
@@ -240,6 +245,9 @@ fn handle_point(start: Falloff, kind: FalloffHandle) -> Option<DVec3> {
         Falloff::Linear(f) => Some(if point == 0 { f.start } else { f.end }),
         Falloff::Radial(f) if point == 0 => Some(f.center),
         Falloff::Cylinder(f) if point == 0 => Some(f.center),
+        Falloff::Kit(f) => kit_falloff_view::handle(f, point)
+            .filter(|handle| handle.axis.is_none())
+            .map(|handle| handle.place),
         _ => None,
     }
 }
@@ -300,6 +308,7 @@ pub(crate) fn moved_falloff(
             }
             Falloff::Cylinder(f)
         }
+        Falloff::Kit(f) => Falloff::Kit(f.resolved().moved(point, delta)?),
         _ => return None,
     })
 }
@@ -321,16 +330,18 @@ impl Operandi {
         }
         let reach = self.handle_preferences.small_point_hit / 2.;
         let handles = self.falloff_handles(r);
-        let centre = handles
-            .first()
-            .and_then(|&(p, _)| self.camera.project(p, r))
-            .map(|(q, _)| q);
+        let field = self.editor.spatial_falloff;
+        let space = self.falloff_space();
+        let edge_on = |p, h| {
+            let centre = self.size_box_centre(h, field, space, &handles, r);
+            self.box_edge_on(p, centre, r)
+        };
         let nearest = |boxes_only: bool| {
             handles
                 .iter()
                 .enumerate()
                 .filter(|&(_, &(_, h))| !boxes_only || self.is_size_box(h))
-                .filter(|&(_, &(p, h))| !self.is_size_box(h) || !self.box_edge_on(p, centre, r))
+                .filter(|&(_, &(p, h))| !self.is_size_box(h) || !edge_on(p, h))
                 .filter_map(|(i, &(p, _))| Some((i, self.camera.project(p, r)?.0.distance(pos))))
                 .filter(|&(_, d)| d <= reach)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -368,6 +379,24 @@ impl Operandi {
         }
     }
 
+    /// Where on screen the Size box `h` is measured from.
+    pub(crate) fn size_box_centre(
+        &self,
+        h: FalloffHandle,
+        field: Option<Falloff>,
+        space: DMat4,
+        handles: &[(DVec3, FalloffHandle)],
+        r: Rect,
+    ) -> Option<Pos2> {
+        let centre = match (h, field) {
+            (FalloffHandle::Point(i), Some(Falloff::Kit(f))) => {
+                space.transform_point3(kit_falloff_view::handle(f, i)?.from)
+            }
+            _ => handles.first()?.0,
+        };
+        self.camera.project(centre, r).map(|(q, _)| q)
+    }
+
     /// TP-19: the Size boxes, drawn after the tool's handles so they stay
     /// visible where the two overlap. Filled squares in the axis colour
     /// with a dark rim, at the secondary handles' size (Handle Scale:
@@ -403,14 +432,11 @@ impl Operandi {
     ) {
         let side = self.handle_preferences.small_point_size();
         let handles = self.falloff_handles_in(Some(field), space, &[], r);
-        let centre = handles
-            .first()
-            .and_then(|&(p, _)| self.camera.project(p, r))
-            .map(|(q, _)| q);
-        for (p, kind) in handles {
+        for &(p, kind) in &handles {
             let FalloffHandle::Point(i) = kind else {
                 continue;
             };
+            let centre = self.size_box_centre(kind, Some(field), space, &handles, r);
             if !is_size_box_for(kind, Some(field)) || self.box_edge_on(p, centre, r) {
                 continue;
             }
@@ -419,6 +445,9 @@ impl Operandi {
             };
             let axis = match field {
                 Falloff::Cylinder(f) => cross_axes(f)[(i - 1).min(1)],
+                Falloff::Kit(f) => kit_falloff_view::handle(f, i)
+                    .and_then(|handle| handle.axis)
+                    .unwrap_or(0),
                 _ => (i - 1).min(2),
             };
             let side = side * self.handle_zoom_at(p);
@@ -488,7 +517,14 @@ impl Operandi {
                     .map(|d| (from_world, d)),
                 FalloffHandle::Point(_) => None,
             };
-            let snapped = self.snap_placement(landed, &[], line, r);
+            // #1919: an axis handle's snap aim follows the pointer.
+            let snapped = match line {
+                Some((_, direction)) => {
+                    let aim = self.snap_aim(from_world, to - from, r);
+                    self.snap_along_line(landed, aim, direction, r)
+                }
+                None => self.snap_placement(landed, &[], r),
+            };
             delta = space.inverse().transform_vector3(snapped - from_world);
         }
         let Some(next) = moved_falloff(start, kind, delta) else {
@@ -606,6 +642,11 @@ impl Operandi {
                     painter.add(egui::Shape::line(pts, stroke));
                 }
             }
+            Falloff::Kit(f) => {
+                for outline in f.resolved().outlines() {
+                    kit_falloff_view::draw_outline(painter, outline, &project, [stroke, faint]);
+                }
+            }
             _ => {}
         }
         // Falloff handles are the secondary (unselected) tool handles: Small
@@ -625,6 +666,9 @@ impl Operandi {
             let radius = radius * self.handle_zoom_at(p);
             let Some(q) = world(p) else { continue };
             let color = match kind {
+                FalloffHandle::Point(i) if matches!(field, Falloff::Kit(_)) => {
+                    kit_falloff_view::colour(field, i)
+                }
                 FalloffHandle::Point(0) => palette::selection(),
                 FalloffHandle::Point(i) => match field {
                     // The Size handles take their axis' colour.

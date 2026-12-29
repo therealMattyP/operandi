@@ -154,7 +154,7 @@ impl Simulation {
     pub fn body_track(&self, body: BodyId) -> (Vec<i32>, Vec<Pose>) {
         let s = &self.setup().settings;
         (s.frame_start..=s.frame_end)
-            .filter_map(|f| Some((f, self.frame(f)?.state.body(body)?.pose)))
+            .filter_map(|f| Some((f, self.frame_bodies(f)?.state.body(body)?.pose)))
             .unzip()
     }
 }

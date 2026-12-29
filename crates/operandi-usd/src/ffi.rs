@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 /// Must equal OU_ABI_VERSION in bridge/operandi_usd.h. Bump both whenever a
 /// shared struct, enum value or function changes.
-pub const OU_ABI_VERSION: u32 = 12;
+pub const OU_ABI_VERSION: u32 = 13;
 
 #[repr(C)]
 pub struct OuXform {
@@ -83,6 +83,7 @@ pub struct OuTexture {
     pub has_transform: u32,
     pub uv_scale: [f32; 2],
     pub uv_rotation: f32,
+    pub uv_translation: [f32; 2],
 }
 
 #[repr(C)]
@@ -483,13 +484,18 @@ pub fn ready() -> Result<()> {
         .clone()
 }
 
-/// OpenUSD's plugin descriptions in an app bundle: Contents/Resources/usd
-/// (code signing keeps Frameworks for code only). Elsewhere (tests, a
-/// development build) OpenUSD finds them next to its own library.
+/// OpenUSD's plugin descriptions in a packaged app: Contents/Resources/usd
+/// in the macOS bundle (code signing keeps Frameworks for code only),
+/// usr/lib/usd in the Linux AppImage (beside usr/bin, next to libusd_ms,
+/// scripts/build-release.sh). Elsewhere (tests, a development build)
+/// OpenUSD finds them next to its own library.
 fn plugin_folder() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let folder = exe.parent()?.parent()?.join("Resources/usd");
-    folder.join("plugInfo.json").is_file().then_some(folder)
+    let root = exe.parent()?.parent()?;
+    ["Resources/usd", "lib/usd"]
+        .into_iter()
+        .map(|sub| root.join(sub))
+        .find(|folder| folder.join("plugInfo.json").is_file())
 }
 
 /// "0.26.8".
@@ -754,8 +760,9 @@ impl Stage {
                     wrap: t.wrap as u32,
                     raw: t.raw as u32,
                     has_transform: t.transform.is_some() as u32,
-                    uv_scale: t.transform.map_or([1.0, 1.0], |(s, _)| s),
-                    uv_rotation: t.transform.map_or(0.0, |(_, r)| r),
+                    uv_scale: t.transform.map_or([1.0, 1.0], |t| t.scale),
+                    uv_rotation: t.transform.map_or(0.0, |t| t.rotation),
+                    uv_translation: t.transform.map_or([0.0, 0.0], |t| t.translation),
                 })
             })
             .collect();

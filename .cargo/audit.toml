@@ -1,0 +1,11 @@
+# Settings for `cargo audit` (.github/workflows/security.yml).
+[advisories]
+# Each entry says why it can't be fixed yet and when to take it out again.
+ignore = [
+    # zbus 5: a message with an unknown header field can cut a program off
+    # from D-Bus. Fixed in zbus 6.9. We get zbus from egui's screen reader
+    # support on Linux (accesskit_unix, atspi), and their newest releases
+    # still ask for zbus 5 (checked 2026-12-27, accesskit_unix 0.24.2). Take
+    # this out once egui brings an accesskit on zbus 6.9 or later (#2657).
+    "RUSTSEC-2026-0724",
+]

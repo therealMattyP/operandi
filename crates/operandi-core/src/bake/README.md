@@ -10,7 +10,9 @@ don't pull in the background colour.
   the real code is in `mod.rs` here, not only `mod` lines.
 - `curvature.rs`: curvature by rays.
 - `bvh.rs`: the small bounding volume hierarchy the rays use.
-- `padding.rs`: UV padding (dilation) for any texture.
+- `padding.rs` handles UV padding (dilation) for any texture. The fallible
+  path lets a background material bake stop during a pass. A cancelled
+  apply must discard its private output.
 - `tests.rs`: this area's unit tests.
 
 ## How it fits
@@ -18,7 +20,13 @@ don't pull in the background colour.
 The bake commands are registered in
 `command_registry/commands/remesh_bake.rs`. The app's
 [`render/`](../../../operandi-app/src/render/README.md) area runs them and
-saves the images. Renderer-based bakes (through Cycles) are not here.
+saves the images. Bakes of render outputs, through Cycles, are in
+[`operandi-cycles`](../../../operandi-cycles/README.md) `bake.rs`; they use
+`uv_triangle_pixels` and `bvh.rs` from here. The app's
+`render/render_bake_items.rs` runs those a scene keeps
+(`render/bake_items/`) and pads them with `padding.rs`. Occlusion and
+Stitch Holes for MaterialX are in `../materialx/baked/`, on the rasteriser,
+rays and padding here.
 
 ## Testing
 

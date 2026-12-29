@@ -800,10 +800,17 @@ impl Operandi {
     }
 
     pub(crate) fn reveal_registry_panel(&mut self, kind: panel_registry::PanelKind) -> Result<()> {
-        // The Node View is an editor that wants room: its first place is
-        // under the views, full width of them, not a side column's tab row.
-        // From there it docks, tabs and floats like any panel.
-        if kind == panel_registry::PanelKind::NodeView && !self.registry_panel_open(kind) {
+        if let panel_registry::PanelKind::Kit(id) = kind
+            && !self.registry_panel_open(kind)
+            && operandi_core::kit_panel::label(id.id()).is_none()
+        {
+            return Err(format!("No kit panel {} (is its kit on?)", id.id()));
+        }
+        // The Schematic (the Node View before #1953) is an editor that
+        // wants room: its first place is under the views, full width of
+        // them, not a side column's tab row. From there it docks, tabs and
+        // floats like any panel.
+        if kind == panel_registry::PanelKind::Schematic && !self.registry_panel_open(kind) {
             let mut next = self.views.clone();
             self.attach_dock_columns(&mut next)?;
             if next.view_area_tile().is_some() {

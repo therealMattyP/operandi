@@ -31,6 +31,8 @@ output = "window.png"
 page = "interface/window.md"
 what = "The default window on a new, empty scene; no tool, nothing selected"
 scene = "scenes/empty.opscene"
+# Wide enough for the whole Mode bar; at 1920 Render and Preview go under ».
+size = [2160, 1080]
 selection = "none"
 tool = "None"
 [shot.env]
@@ -39,39 +41,40 @@ OPERANDI_QA_VIEW = "Perspective"
 # A fresh scene, as File > New makes it; the opened empty file is closed again
 # so the Items list shows only the new scene.
 OPERANDI_QA_COMMAND = "scene.new; operandi.scene.current index:0; scene.close"
-# Show Work Plane on (Work Plane Settings > Display; off in a fresh install),
+# Show Work Plane Always (Viewport Properties > Visibility; Active at first),
 # so the picture shows the work plane apart from the ground grid.
 OPERANDI_QA_PLANE_DISPLAY = "On"
-# Work Plane Opacity up from 25% so the plane reads at guide size.
+# Work Plane Opacity up from 50% so the plane reads at guide size.
 OPERANDI_QA_WORKPLANE_OPACITY = "60"
-# Numbers match the list on interface/window.md. A 60-point margin round the
-# capture holds the markers at y -30 / 1110 and x -30 / 1950.
+# Numbers match the table on interface/window.md. A 60-point margin round the
+# capture holds the markers at y -30 / 1110 and x -30 / 2190. Positions are for
+# Windows and Linux, where the menus take the top 22 points.
 [shot.markers]
 margin = 60
 list = [
-  { n = 1, name = "Logo", at = [19, -30],    target = [19, 12] },
-  { n = 2, name = "Tool set bar", at = [270, -30],   target = [270, 12],   span = [103, 432, 22] },
-  { n = 3, name = "Tool Tabs", at = [-30, 40],    target = [5, 40],     span = [5, 500, 50] },
-  { n = 4, name = "Panel-group tabs", at = [1720, -30],  target = [1720, 72],  span = [1526, 1915, 84] },
-  { n = 5, name = "Transform tools", at = [-30, 77],    target = [6, 77] },
-  { n = 6, name = "View dot", at = [334, 130],   target = [334, 69] },
-  { n = 7, name = "View header", at = [490, 130],   target = [490, 69],   span = [346, 638, 80] },
-  { n = 8, name = "Navigation buttons", at = [1465, 130],  target = [1465, 69],  span = [1416, 1512, 80] },
-  { n = 9, name = "Toolbox", at = [-30, 300],   target = [6, 300] },
-  { n = 10, name = "Items list", at = [1950, 288],  target = [1912, 288] },
-  { n = 11, name = "3D view", at = [922, 330] },
-  { n = 12, name = "Properties", at = [1950, 600],  target = [1912, 600] },
-  { n = 13, name = "Tool Properties", at = [-30, 669],   target = [6, 669] },
-  { n = 14, name = "Grid", at = [1200, 860],  target = [1130, 800] },
+  { n = 1, name = "Zone buttons", at = [2118, -30], target = [2118, 24], span = [2085, 2152, 49] },
+  { n = 2, name = "Tool sets", at = [116, -30], target = [116, 35], span = [9, 236, 49] },
+  { n = 3, name = "Tool Tabs", at = [410, 200], target = [358, 200] },
+  { n = 4, name = "Panel tabs", at = [1900, -30], target = [1900, 63], span = [1714, 2121, 75] },
+  { n = 5, name = "Transform tools", at = [-30, 69], target = [6, 69] },
+  { n = 6, name = "View dot", at = [375, 115], target = [375, 61] },
+  { n = 7, name = "View header", at = [540, 115], target = [540, 73], span = [383, 697, 73] },
+  { n = 8, name = "Navigation buttons", at = [1654, 115], target = [1654, 73], span = [1602, 1705, 73] },
+  { n = 9, name = "Toolbox", at = [-30, 300], target = [6, 300] },
+  { n = 10, name = "Items list", at = [2190, 288], target = [2152, 288] },
+  { n = 11, name = "3D view", at = [1040, 330] },
+  { n = 12, name = "Properties", at = [2190, 600], target = [2152, 600] },
+  { n = 13, name = "Tool Properties", at = [-30, 681], target = [6, 681] },
+  { n = 14, name = "Grid", at = [1200, 860], target = [1130, 800] },
   { n = 15, name = "Work Plane", at = [620, 215], target = [560, 165] },
-  { n = 16, name = "Axis marker", at = [-30, 1013],  target = [372, 1013] },
-  { n = 17, name = "Readout", at = [1400, 960],  target = [1469, 1020] },
-  { n = 18, name = "Command entry", at = [1950, 1039], target = [1912, 1039] },
-  { n = 19, name = "Message line", at = [20, 1110],   target = [20, 1067] },
-  { n = 20, name = "Mode bar", at = [345, 1110],  target = [330, 1067] },
-  { n = 21, name = "Selection modes", at = [520, 1110],  target = [520, 1067], span = [331, 720, 1078] },
-  { n = 22, name = "Modeling aids", at = [1090, 1110], target = [1090, 1067], span = [734, 1454, 1078] },
-  { n = 23, name = "Render and Preview", at = [1540, 1110], target = [1540, 1067], span = [1459, 1622, 1078] },
+  { n = 16, name = "Axis marker", at = [510, 960], target = [445, 1000] },
+  { n = 17, name = "Readout", at = [1560, 980], target = [1630, 1032] },
+  { n = 18, name = "Command", at = [2190, 1064], target = [2152, 1064] },
+  { n = 19, name = "Message line", at = [170, 1110], target = [170, 1067] },
+  { n = 20, name = "Mode bar", at = [270, -30], target = [270, 35] },
+  { n = 21, name = "Selection modes", at = [618, -30], target = [618, 48], span = [366, 883, 49] },
+  { n = 22, name = "Modeling aids", at = [1300, -30], target = [1300, 48], span = [898, 1705, 49] },
+  { n = 23, name = "Render and Preview", at = [1790, -30], target = [1790, 48], span = [1712, 1877, 49] },
 ]
 
 [[shot]]

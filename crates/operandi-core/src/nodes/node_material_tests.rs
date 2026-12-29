@@ -383,3 +383,46 @@ fn nm_40_the_viewport_colour_is_the_plain_base_colour_or_grey() {
         [0.2, 0.3, 0.4]
     );
 }
+
+#[test]
+fn a_graph_nothing_shows_of_leaves_the_one_below() {
+    let (mut e, below) = editor();
+    e.dispatch(Command::ShaderTree(ShaderTreeEdit::ImportNodeGraphs {
+        graphs: graphs(),
+        images: vec![],
+        selected: Some(below),
+    }))
+    .unwrap();
+    let layers = |e: &Editor| -> Vec<u64> {
+        (e.scene.shader_tree.nodes.iter())
+            .filter(|n| matches!(n.kind, NodeKind::NodeMaterial(_)))
+            .map(|n| n.id)
+            .collect()
+    };
+    let top = *layers(&e).iter().find(|id| **id != below).unwrap();
+    let shown = |e: &Editor| surface(e).node.map(|n| n.layer);
+    assert_eq!(shown(&e), Some(top));
+    set_opacity(&mut e, top, 0., false);
+    assert_eq!(shown(&e), Some(below));
+    // The same with the opacity on a group around it.
+    set_opacity(&mut e, top, 1., false);
+    e.dispatch(Command::ShaderTree(ShaderTreeEdit::Add {
+        layer: NewLayer::Group,
+        selected: None,
+    }))
+    .unwrap();
+    let group = e.scene.shader_tree.next_id - 1;
+    e.scene
+        .shader_tree
+        .move_to(
+            &[top],
+            crate::shader_tree::Drop {
+                parent: Some(group),
+                index: 0,
+            },
+        )
+        .unwrap();
+    assert_eq!(shown(&e), Some(top));
+    set_opacity(&mut e, group, 0., false);
+    assert_eq!(shown(&e), Some(below));
+}

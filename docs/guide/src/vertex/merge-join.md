@@ -27,6 +27,10 @@ Four ways to turn several points into one.
 
 **Join...** has **Keep 1-Vertex Polygons** and **Join Discontinuous UVs**.
 
+A [falloff](../deform/index.md) decides which points the Merge Tool takes:
+points it doesn't reach are left out, and every point it does reach merges as
+usual, however weak it is there.
+
 ## Points on the same polygon
 
 You can join two points that are corners of the same polygon, even when no

@@ -276,8 +276,8 @@ fn mapped_fixture() -> Editor {
     let mut mesh = Mesh::box_mesh(DVec3::ZERO, DVec3::splat(2.), 0).unwrap();
     mesh.attributes.representations = vec![PolygonRepresentation::Subdivs; 6];
     for (i, f) in mesh.faces.iter_mut().enumerate() {
-        f.material = format!("material{i}");
-        f.part = Some(format!("part{i}"));
+        f.material = format!("material{i}").into();
+        f.part = Some(format!("part{i}").into());
         f.smooth = i % 2 == 0;
     }
     mesh.uv_maps.insert(
@@ -463,7 +463,8 @@ fn ea_t01_reset_units_destinations_and_single_checkpoint() {
         );
         if destination == UnitDestination::NewMesh {
             assert_eq!(e.scene.active().unwrap().name, "Ellipsoid");
-            assert_eq!(e.scene.items[0], before.items[0]);
+            // The new item goes directly before the picked one (PCL-21).
+            assert_eq!(e.scene.items[1], before.items[0]);
         }
         assert!(e.session.ellipsoid.is_none());
         assert_eq!(e.history.undo.len(), 1);
@@ -556,8 +557,10 @@ fn ea_t11_invalid_recovery_cancellation_drop_save_and_context_guards() {
     }
 }
 
+/// A fixed plane turns and moves the points (WPT-14, WPT-15); the automatic
+/// one leaves them alone, whichever way it faces.
 #[test]
-fn ea_t12_numeric_plane_independence_and_bounded_reflected_lobes() {
+fn ea_t12_numeric_plane_and_bounded_reflected_lobes() {
     let base = ellipsoid_geometry(&explicit()).unwrap();
     for plane in 0..3 {
         for fixed in [false, true] {
@@ -570,16 +573,15 @@ fn ea_t12_numeric_plane_independence_and_bounded_reflected_lobes() {
             };
             e.dispatch(Command::ArmEllipsoid).unwrap();
             e.dispatch(Command::ConfigureEllipsoid(explicit())).unwrap();
-            assert_eq!(
-                e.session
-                    .ellipsoid
-                    .as_ref()
-                    .unwrap()
-                    .preview
-                    .as_ref()
-                    .unwrap(),
-                &base
-            );
+            let mut expected = base.clone();
+            if fixed {
+                let frame = e.scene.workplane_origin_frame();
+                for v in &mut expected.vertices {
+                    *v = frame.transform_point3(*v);
+                }
+            }
+            let live = e.session.ellipsoid.as_ref().unwrap();
+            assert_eq!(live.preview.as_ref().unwrap(), &expected);
         }
     }
     for axis in 0..3 {

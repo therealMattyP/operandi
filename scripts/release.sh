@@ -28,7 +28,8 @@
 #
 # Before it builds anything it checks: you're on main, nothing tracked is
 # uncommitted, main matches GitHub's main, the version matches
-# crates/operandi-app/Cargo.toml, the tag and release don't exist yet, the
+# crates/operandi-app/Cargo.toml, CHANGELOG.md has a section for it
+# (scripts/notes.py release), the tag and release don't exist yet, the
 # signing certificate and notary login are there, and which build machines
 # are online (a platform whose machine is off is skipped, and it says so).
 # Then it runs scripts/test-all.sh, tags the commit and pushes the tag.
@@ -117,8 +118,14 @@ if [ "$LOCAL" != "$REMOTE" ]; then
     stop "GitHub's main has $BEHIND commit(s) you don't have. Get them first: git pull"
 fi
 
+# A feature without its scene file version is built with a stand-in number,
+# and scenes saved with that could end up claiming another feature's.
+python3 scripts/scene-features.py check --base HEAD ||
+    stop "main has saved data without its scene file version (above)."
+
 CARGO_VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/operandi-app/Cargo.toml | head -1)"
 [ "$CARGO_VERSION" = "$VERSION" ] || stop "The app says it's version $CARGO_VERSION (crates/operandi-app/Cargo.toml) but you asked for $VERSION. Change the version line in that file to \"$VERSION\", commit, push, and run this again."
+grep -Eq "^## $(printf '%s' "$VERSION" | sed 's/\./\\./g')( |\$)" CHANGELOG.md || stop "CHANGELOG.md has no section for $VERSION. Run \"scripts/notes.py release $VERSION\", commit, push, and run this again."
 
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && stop "Tag $TAG already exists here. Pick a new version."
 [ -z "$(git ls-remote --tags origin "refs/tags/$TAG")" ] || stop "Tag $TAG already exists on GitHub. Pick a new version."

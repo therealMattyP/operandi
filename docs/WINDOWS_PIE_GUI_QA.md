@@ -64,6 +64,10 @@ the Option key on a Mac. Each line: do this → expect that.
      button instead of right-clicking → the list opens too; a short click
      still just opens or closes the zone.
 
+15d. Quad view, Numpad 0 over a view (single view). Open the Lower and the
+     Right Viewport, each showing 3D View, then UV View → both show beside
+     the big view. Numpad 0 again → the quad is back, the zones still open.
+
 ## Other
 
 16. None of this leaves an undo step (Edit > Undo is unchanged).

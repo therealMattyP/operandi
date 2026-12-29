@@ -8,8 +8,8 @@
 //!
 //! Times are given in frames (`frame:`) or seconds (`time:`); channels as
 //! `item:name` lists (`3:pos.Y,3:scl.Y`).
-use crate::anim_curve::Behavior;
 use crate::anim_curve::Slope;
+use crate::anim_curve::{Behavior, Curve};
 use crate::anim_edit::{KeyJump, KeySelect, PasteMode, Side};
 use crate::anim_graph::{Interpolation, ShadowAction, ValueMode};
 use crate::animation::{self, AutoKey, ChannelKey, EndBehavior, MarkerShape, TimeDisplay};
@@ -17,13 +17,13 @@ use crate::time_tick::{FrameRate, Tick};
 use crate::{Command, Editor};
 use serde_json::{Map, Value};
 
-type Args = Map<String, Value>;
+pub(crate) type Args = Map<String, Value>;
 type Out = Result<Option<Command>, String>;
 
 fn text<'a>(a: &'a Args, name: &str) -> Option<&'a str> {
     a.get(name).and_then(Value::as_str)
 }
-fn number(a: &Args, name: &str) -> Result<Option<f64>, String> {
+pub(crate) fn number(a: &Args, name: &str) -> Result<Option<f64>, String> {
     match a.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v
@@ -34,7 +34,7 @@ fn number(a: &Args, name: &str) -> Result<Option<f64>, String> {
             .ok_or_else(|| format!("{name} must be a number")),
     }
 }
-fn flag(a: &Args, name: &str) -> Result<Option<bool>, String> {
+pub(crate) fn flag(a: &Args, name: &str) -> Result<Option<bool>, String> {
     match a.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(*b)),
@@ -55,7 +55,7 @@ fn time_arg(e: &Editor, a: &Args) -> Result<Option<Tick>, String> {
     Ok(None)
 }
 
-fn channels_arg(a: &Args) -> Result<Option<Vec<ChannelKey>>, String> {
+pub(crate) fn channels_arg(a: &Args) -> Result<Option<Vec<ChannelKey>>, String> {
     let Some(list) = text(a, "channels") else {
         return Ok(None);
     };
@@ -833,20 +833,21 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Out {
 /// `channels:` / of `item:`) with its keys, its value now and its values
 /// at `frames:` (a list), as JSON. Other names: `None`.
 pub fn answer(e: &Editor, name: &str, a: &Args) -> Option<Result<String, String>> {
+    if name == "operandi.actor.query" {
+        return Some(Ok(crate::anim::actors::commands::query(e)));
+    }
+    if name == crate::anim::actors::action_query::NAME {
+        return Some(crate::anim::actors::action_query::answer(e, a));
+    }
     if name != "operandi.anim.query" {
         return None;
     }
     Some(query(e, a))
 }
 
-fn query(e: &Editor, a: &Args) -> Result<String, String> {
-    use serde_json::json;
-    let s = &e.scene;
-    let rate = s.time.rate;
-    let fr = |t: Tick| animation::frames(rate, t);
-    let set = &s.animation.settings;
-    let (r0, r1) = animation::current_range(s);
-    let frames: Vec<f64> = match a.get("frames") {
+/// `frames:` as a list of numbers, empty when not given.
+pub(crate) fn frames_arg(a: &Args) -> Result<Vec<f64>, String> {
+    Ok(match a.get("frames") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::String(list)) => list
             .split(',')
@@ -860,7 +861,61 @@ fn query(e: &Editor, a: &Args) -> Result<String, String> {
         Some(Value::Array(list)) => list.iter().filter_map(Value::as_f64).collect(),
         Some(Value::Number(n)) => n.as_f64().into_iter().collect(),
         Some(_) => return Err("frames is a list of numbers".into()),
-    };
+    })
+}
+
+/// One channel of a query's answer: its curve's settings and keys, and its
+/// values at `frames`.
+pub(crate) fn curve_row(
+    rate: FrameRate,
+    channel: &ChannelKey,
+    curve: &Curve,
+    rest: f64,
+    frames: &[f64],
+) -> Map<String, Value> {
+    use serde_json::json;
+    let keys: Vec<Value> = (curve.keys.iter().enumerate())
+        .map(|(i, key)| {
+            json!({
+                "frame": animation::frames(rate, key.time),
+                "seconds": key.time.seconds(),
+                "value": key.value,
+                "in": key.slope_in.name(),
+                "out": key.slope_out.name(),
+                "inSlope": curve.slope(i, true) / rate.as_f64(),
+                "outSlope": curve.slope(i, false) / rate.as_f64(),
+                "inWeight": key.weight_in,
+                "outWeight": key.weight_out,
+                "broken": key.broken,
+            })
+        })
+        .collect();
+    let at = |f: &f64| curve.value_at(animation::at_frames(rate, *f));
+    let values: Map<String, Value> = frames
+        .iter()
+        .map(|f| (f.to_string(), json!(at(f))))
+        .collect();
+    let row = [
+        ("channel", json!(channel.text())),
+        ("rest", json!(rest)),
+        ("stepped", json!(curve.stepped)),
+        ("pre", json!(curve.pre.name())),
+        ("post", json!(curve.post.name())),
+        ("cycle", json!(curve.cycle)),
+        ("keys", json!(keys)),
+        ("values", json!(values)),
+    ];
+    row.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
+fn query(e: &Editor, a: &Args) -> Result<String, String> {
+    use serde_json::json;
+    let s = &e.scene;
+    let rate = s.time.rate;
+    let fr = |t: Tick| animation::frames(rate, t);
+    let set = &s.animation.settings;
+    let (r0, r1) = animation::current_range(s);
+    let frames = frames_arg(a)?;
     let wanted = channels_arg(a)?;
     let item = number(a, "item")?.map(|f| f as u64);
     let channels: Vec<Value> = s
@@ -870,47 +925,13 @@ fn query(e: &Editor, a: &Args) -> Result<String, String> {
         .filter(|(k, _)| wanted.as_ref().is_none_or(|w| w.contains(k)))
         .filter(|(k, _)| item.is_none_or(|id| k.item == id))
         .map(|(k, c)| {
-            let keys: Vec<Value> = c
-                .curve
-                .keys
-                .iter()
-                .map(|key| {
-                    json!({
-                        "frame": fr(key.time),
-                        "seconds": key.time.seconds(),
-                        "value": key.value,
-                        "in": key.slope_in.name(),
-                        "out": key.slope_out.name(),
-                        "inSlope": c.curve.key_at(key.time).map(|i| c.curve.slope(i, true) / rate.as_f64()),
-                        "outSlope": c.curve.key_at(key.time).map(|i| c.curve.slope(i, false) / rate.as_f64()),
-                        "inWeight": key.weight_in,
-                        "outWeight": key.weight_out,
-                        "broken": key.broken,
-                    })
-                })
-                .collect();
-            let values: Map<String, Value> = frames
-                .iter()
-                .map(|f| {
-                    (
-                        f.to_string(),
-                        json!(c.curve.value_at(animation::at_frames(rate, *f))),
-                    )
-                })
-                .collect();
-            json!({
-                "channel": k.text(),
-                "rest": c.rest,
-                "stepped": c.curve.stepped,
-                "pre": c.curve.pre.name(),
-                "post": c.curve.post.name(),
-                "cycle": c.curve.cycle,
-                "shadow": s.animation.shadows.contains_key(k),
-                "now": animation::read(s, k),
-                "pending": animation::is_pending(s, k),
-                "keys": keys,
-                "values": values,
-            })
+            let mut row = curve_row(rate, k, &c.curve, c.rest, &frames);
+            row.extend([
+                ("shadow".into(), json!(s.animation.shadows.contains_key(k))),
+                ("now".into(), json!(animation::read(s, k))),
+                ("pending".into(), json!(animation::is_pending(s, k))),
+            ]);
+            Value::Object(row)
         })
         .collect();
     let markers: Vec<Value> = s

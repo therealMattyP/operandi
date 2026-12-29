@@ -333,12 +333,7 @@ fn stabilization_i2_baseline() {
 #[test]
 #[ignore = "opt-in PERF-BOX-100 generated plane CPU benchmark"]
 fn perf_box_100_plane() {
-    let mut app = Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-        None,
-        None,
-        Vec::new(),
-        env!("CARGO_MANIFEST_DIR"),
-    ));
+    let mut app = Operandi::empty();
     app.editor.scene.new_mesh().unwrap();
     app.editor.scene.active_mut().unwrap().mesh = operandi_core::primitive::segmented_cube(
         DVec3::ZERO,
@@ -385,12 +380,7 @@ fn perf_box_100_local_snapshot_replay() {
     let path = std::env::var_os("OPERANDI_LOCAL_REPLAY").expect("local recovery path");
     let bytes = std::fs::read(path).unwrap();
     let original = persistence::decode(&bytes).unwrap();
-    let mut app = Operandi::with_environment(crate::app_environment::AppEnvironment::from_inputs(
-        None,
-        None,
-        Vec::new(),
-        env!("CARGO_MANIFEST_DIR"),
-    ));
+    let mut app = Operandi::empty();
     app.editor.scene = original.clone();
     app.editor.synchronize_identities().unwrap();
     assert_eq!(
@@ -589,7 +579,7 @@ fn move_drag_subdivided() {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -1271,7 +1261,7 @@ fn wavy_grid(n: u32) -> operandi_core::Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -1400,7 +1390,8 @@ fn tool_frames_subdivided() {
             o.half_y = 0.001953125;
         }),
         (Tool::AxisSlice, Mode::Polygon, |p, k| {
-            p.slice.axis_slice.offset.x = 7.8125e-05 * k
+            p.slice.axis_slice.offset.x = 7.8125e-05 * k;
+            p.slice.axis_slice.started = true;
         }),
         // Duplicate tools: the drag moves the placer; only copy points move.
         (Tool::Mirror, Mode::Polygon, |p, k| {

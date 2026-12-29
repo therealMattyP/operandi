@@ -1,71 +1,71 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="664" height="684" viewBox="0 0 664 684" font-family="Helvetica, Arial, sans-serif" font-size="10">
+<svg xmlns="http://www.w3.org/2000/svg" width="677" height="697" viewBox="0 0 677 697" font-family="Helvetica, Arial, sans-serif" font-size="10">
 <style>.l{fill:#222}.g{stroke:#ddd;stroke-width:0.5}@media (prefers-color-scheme: dark){.l{fill:#ddd}.bg{fill:#1e1e1e}.g{stroke:#444}}</style>
-<rect class="bg" width="664" height="684" fill="#fff"/>
+<rect class="bg" width="677" height="697" fill="#fff"/>
 <text class="l" x="8" y="16" font-size="12" font-weight="bold">operandi-app: row uses column. Grey = with the flow, red = against it (part of a cycle).</text>
 <text class="l" x="146" y="160" text-anchor="end">painting_ui ●</text>
 <text class="l" x="160" y="146" transform="rotate(-60 160 146)">painting_ui</text>
 <text class="l" x="146" y="173" text-anchor="end">uv_view ●</text>
 <text class="l" x="173" y="146" transform="rotate(-60 173 146)">uv_view</text>
-<text class="l" x="146" y="186" text-anchor="end">transforms ●</text>
-<text class="l" x="186" y="146" transform="rotate(-60 186 146)">transforms</text>
-<text class="l" x="146" y="199" text-anchor="end">sculpting ●</text>
-<text class="l" x="199" y="146" transform="rotate(-60 199 146)">sculpting</text>
-<text class="l" x="146" y="212" text-anchor="end">nodes ●</text>
-<text class="l" x="212" y="146" transform="rotate(-60 212 146)">nodes</text>
-<text class="l" x="146" y="225" text-anchor="end">rigging ●</text>
-<text class="l" x="225" y="146" transform="rotate(-60 225 146)">rigging</text>
-<text class="l" x="146" y="238" text-anchor="end">duplication ●</text>
-<text class="l" x="238" y="146" transform="rotate(-60 238 146)">duplication</text>
-<text class="l" x="146" y="251" text-anchor="end">viewport ●</text>
-<text class="l" x="251" y="146" transform="rotate(-60 251 146)">viewport</text>
-<text class="l" x="146" y="264" text-anchor="end">topology_tools ●</text>
-<text class="l" x="264" y="146" transform="rotate(-60 264 146)">topology_tools</text>
-<text class="l" x="146" y="277" text-anchor="end">create_tools ●</text>
-<text class="l" x="277" y="146" transform="rotate(-60 277 146)">create_tools</text>
-<text class="l" x="146" y="290" text-anchor="end">slicing ●</text>
-<text class="l" x="290" y="146" transform="rotate(-60 290 146)">slicing</text>
-<text class="l" x="146" y="303" text-anchor="end">deformers</text>
-<text class="l" x="303" y="146" transform="rotate(-60 303 146)">deformers</text>
-<text class="l" x="146" y="316" text-anchor="end">kits</text>
-<text class="l" x="316" y="146" transform="rotate(-60 316 146)">kits</text>
-<text class="l" x="146" y="329" text-anchor="end">render ●</text>
-<text class="l" x="329" y="146" transform="rotate(-60 329 146)">render</text>
-<text class="l" x="146" y="342" text-anchor="end">items ●</text>
-<text class="l" x="342" y="146" transform="rotate(-60 342 146)">items</text>
-<text class="l" x="146" y="355" text-anchor="end">materials ●</text>
-<text class="l" x="355" y="146" transform="rotate(-60 355 146)">materials</text>
-<text class="l" x="146" y="368" text-anchor="end">presets ●</text>
-<text class="l" x="368" y="146" transform="rotate(-60 368 146)">presets</text>
-<text class="l" x="146" y="381" text-anchor="end">settings ●</text>
-<text class="l" x="381" y="146" transform="rotate(-60 381 146)">settings</text>
-<text class="l" x="146" y="394" text-anchor="end">polygons ●</text>
-<text class="l" x="394" y="146" transform="rotate(-60 394 146)">polygons</text>
-<text class="l" x="146" y="407" text-anchor="end">commands ●</text>
-<text class="l" x="407" y="146" transform="rotate(-60 407 146)">commands</text>
-<text class="l" x="146" y="420" text-anchor="end">layouts ●</text>
-<text class="l" x="420" y="146" transform="rotate(-60 420 146)">layouts</text>
-<text class="l" x="146" y="433" text-anchor="end">selections ●</text>
-<text class="l" x="433" y="146" transform="rotate(-60 433 146)">selections</text>
-<text class="l" x="146" y="446" text-anchor="end">input_devices ●</text>
-<text class="l" x="446" y="146" transform="rotate(-60 446 146)">input_devices</text>
-<text class="l" x="146" y="459" text-anchor="end">anim ●</text>
-<text class="l" x="459" y="146" transform="rotate(-60 459 146)">anim</text>
-<text class="l" x="146" y="472" text-anchor="end">uv ●</text>
-<text class="l" x="472" y="146" transform="rotate(-60 472 146)">uv</text>
-<text class="l" x="146" y="485" text-anchor="end">edges ●</text>
-<text class="l" x="485" y="146" transform="rotate(-60 485 146)">edges</text>
-<text class="l" x="146" y="498" text-anchor="end">tools ●</text>
-<text class="l" x="498" y="146" transform="rotate(-60 498 146)">tools</text>
-<text class="l" x="146" y="511" text-anchor="end">files ●</text>
-<text class="l" x="511" y="146" transform="rotate(-60 511 146)">files</text>
-<text class="l" x="146" y="524" text-anchor="end">graphics ●</text>
-<text class="l" x="524" y="146" transform="rotate(-60 524 146)">graphics</text>
-<text class="l" x="146" y="537" text-anchor="end">window_layout ●</text>
-<text class="l" x="537" y="146" transform="rotate(-60 537 146)">window_layout</text>
-<text class="l" x="146" y="550" text-anchor="end">menus ●</text>
-<text class="l" x="550" y="146" transform="rotate(-60 550 146)">menus</text>
-<text class="l" x="146" y="563" text-anchor="end">view ●</text>
-<text class="l" x="563" y="146" transform="rotate(-60 563 146)">view</text>
+<text class="l" x="146" y="186" text-anchor="end">sculpting ●</text>
+<text class="l" x="186" y="146" transform="rotate(-60 186 146)">sculpting</text>
+<text class="l" x="146" y="199" text-anchor="end">transforms ●</text>
+<text class="l" x="199" y="146" transform="rotate(-60 199 146)">transforms</text>
+<text class="l" x="146" y="212" text-anchor="end">duplication ●</text>
+<text class="l" x="212" y="146" transform="rotate(-60 212 146)">duplication</text>
+<text class="l" x="146" y="225" text-anchor="end">slicing ●</text>
+<text class="l" x="225" y="146" transform="rotate(-60 225 146)">slicing</text>
+<text class="l" x="146" y="238" text-anchor="end">polygons ●</text>
+<text class="l" x="238" y="146" transform="rotate(-60 238 146)">polygons</text>
+<text class="l" x="146" y="251" text-anchor="end">kits ●</text>
+<text class="l" x="251" y="146" transform="rotate(-60 251 146)">kits</text>
+<text class="l" x="146" y="264" text-anchor="end">viewport ●</text>
+<text class="l" x="264" y="146" transform="rotate(-60 264 146)">viewport</text>
+<text class="l" x="146" y="277" text-anchor="end">topology_tools ●</text>
+<text class="l" x="277" y="146" transform="rotate(-60 277 146)">topology_tools</text>
+<text class="l" x="146" y="290" text-anchor="end">rigging ●</text>
+<text class="l" x="290" y="146" transform="rotate(-60 290 146)">rigging</text>
+<text class="l" x="146" y="303" text-anchor="end">nodes ●</text>
+<text class="l" x="303" y="146" transform="rotate(-60 303 146)">nodes</text>
+<text class="l" x="146" y="316" text-anchor="end">items ●</text>
+<text class="l" x="316" y="146" transform="rotate(-60 316 146)">items</text>
+<text class="l" x="146" y="329" text-anchor="end">materials ●</text>
+<text class="l" x="329" y="146" transform="rotate(-60 329 146)">materials</text>
+<text class="l" x="146" y="342" text-anchor="end">anim ●</text>
+<text class="l" x="342" y="146" transform="rotate(-60 342 146)">anim</text>
+<text class="l" x="146" y="355" text-anchor="end">render ●</text>
+<text class="l" x="355" y="146" transform="rotate(-60 355 146)">render</text>
+<text class="l" x="146" y="368" text-anchor="end">deformers ●</text>
+<text class="l" x="368" y="146" transform="rotate(-60 368 146)">deformers</text>
+<text class="l" x="146" y="381" text-anchor="end">commands ●</text>
+<text class="l" x="381" y="146" transform="rotate(-60 381 146)">commands</text>
+<text class="l" x="146" y="394" text-anchor="end">settings ●</text>
+<text class="l" x="394" y="146" transform="rotate(-60 394 146)">settings</text>
+<text class="l" x="146" y="407" text-anchor="end">input_devices ●</text>
+<text class="l" x="407" y="146" transform="rotate(-60 407 146)">input_devices</text>
+<text class="l" x="146" y="420" text-anchor="end">create_tools ●</text>
+<text class="l" x="420" y="146" transform="rotate(-60 420 146)">create_tools</text>
+<text class="l" x="146" y="433" text-anchor="end">edges ●</text>
+<text class="l" x="433" y="146" transform="rotate(-60 433 146)">edges</text>
+<text class="l" x="146" y="446" text-anchor="end">tools ●</text>
+<text class="l" x="446" y="146" transform="rotate(-60 446 146)">tools</text>
+<text class="l" x="146" y="459" text-anchor="end">presets ●</text>
+<text class="l" x="459" y="146" transform="rotate(-60 459 146)">presets</text>
+<text class="l" x="146" y="472" text-anchor="end">files ●</text>
+<text class="l" x="472" y="146" transform="rotate(-60 472 146)">files</text>
+<text class="l" x="146" y="485" text-anchor="end">graphics ●</text>
+<text class="l" x="485" y="146" transform="rotate(-60 485 146)">graphics</text>
+<text class="l" x="146" y="498" text-anchor="end">uv ●</text>
+<text class="l" x="498" y="146" transform="rotate(-60 498 146)">uv</text>
+<text class="l" x="146" y="511" text-anchor="end">window_layout ●</text>
+<text class="l" x="511" y="146" transform="rotate(-60 511 146)">window_layout</text>
+<text class="l" x="146" y="524" text-anchor="end">layouts ●</text>
+<text class="l" x="524" y="146" transform="rotate(-60 524 146)">layouts</text>
+<text class="l" x="146" y="537" text-anchor="end">menus ●</text>
+<text class="l" x="537" y="146" transform="rotate(-60 537 146)">menus</text>
+<text class="l" x="146" y="550" text-anchor="end">view ●</text>
+<text class="l" x="550" y="146" transform="rotate(-60 550 146)">view</text>
+<text class="l" x="146" y="563" text-anchor="end">selections ●</text>
+<text class="l" x="563" y="146" transform="rotate(-60 563 146)">selections</text>
 <text class="l" x="146" y="576" text-anchor="end">(root) ●</text>
 <text class="l" x="576" y="146" transform="rotate(-60 576 146)">(root)</text>
 <text class="l" x="146" y="589" text-anchor="end">controls ●</text>
@@ -74,412 +74,470 @@
 <text class="l" x="602" y="146" transform="rotate(-60 602 146)">theme</text>
 <text class="l" x="146" y="615" text-anchor="end">tests</text>
 <text class="l" x="615" y="146" transform="rotate(-60 615 146)">tests</text>
-<text class="l" x="146" y="628" text-anchor="end">handle_arrow_tests</text>
-<text class="l" x="628" y="146" transform="rotate(-60 628 146)">handle_arrow_tests</text>
-<text class="l" x="146" y="641" text-anchor="end">bevel_gizmo_tests</text>
-<text class="l" x="641" y="146" transform="rotate(-60 641 146)">bevel_gizmo_tests</text>
-<line class="g" x1="150" y1="150" x2="644" y2="150"/>
-<line class="g" x1="150" y1="150" x2="150" y2="644"/>
-<line class="g" x1="150" y1="163" x2="644" y2="163"/>
-<line class="g" x1="163" y1="150" x2="163" y2="644"/>
-<line class="g" x1="150" y1="176" x2="644" y2="176"/>
-<line class="g" x1="176" y1="150" x2="176" y2="644"/>
-<line class="g" x1="150" y1="189" x2="644" y2="189"/>
-<line class="g" x1="189" y1="150" x2="189" y2="644"/>
-<line class="g" x1="150" y1="202" x2="644" y2="202"/>
-<line class="g" x1="202" y1="150" x2="202" y2="644"/>
-<line class="g" x1="150" y1="215" x2="644" y2="215"/>
-<line class="g" x1="215" y1="150" x2="215" y2="644"/>
-<line class="g" x1="150" y1="228" x2="644" y2="228"/>
-<line class="g" x1="228" y1="150" x2="228" y2="644"/>
-<line class="g" x1="150" y1="241" x2="644" y2="241"/>
-<line class="g" x1="241" y1="150" x2="241" y2="644"/>
-<line class="g" x1="150" y1="254" x2="644" y2="254"/>
-<line class="g" x1="254" y1="150" x2="254" y2="644"/>
-<line class="g" x1="150" y1="267" x2="644" y2="267"/>
-<line class="g" x1="267" y1="150" x2="267" y2="644"/>
-<line class="g" x1="150" y1="280" x2="644" y2="280"/>
-<line class="g" x1="280" y1="150" x2="280" y2="644"/>
-<line class="g" x1="150" y1="293" x2="644" y2="293"/>
-<line class="g" x1="293" y1="150" x2="293" y2="644"/>
-<line class="g" x1="150" y1="306" x2="644" y2="306"/>
-<line class="g" x1="306" y1="150" x2="306" y2="644"/>
-<line class="g" x1="150" y1="319" x2="644" y2="319"/>
-<line class="g" x1="319" y1="150" x2="319" y2="644"/>
-<line class="g" x1="150" y1="332" x2="644" y2="332"/>
-<line class="g" x1="332" y1="150" x2="332" y2="644"/>
-<line class="g" x1="150" y1="345" x2="644" y2="345"/>
-<line class="g" x1="345" y1="150" x2="345" y2="644"/>
-<line class="g" x1="150" y1="358" x2="644" y2="358"/>
-<line class="g" x1="358" y1="150" x2="358" y2="644"/>
-<line class="g" x1="150" y1="371" x2="644" y2="371"/>
-<line class="g" x1="371" y1="150" x2="371" y2="644"/>
-<line class="g" x1="150" y1="384" x2="644" y2="384"/>
-<line class="g" x1="384" y1="150" x2="384" y2="644"/>
-<line class="g" x1="150" y1="397" x2="644" y2="397"/>
-<line class="g" x1="397" y1="150" x2="397" y2="644"/>
-<line class="g" x1="150" y1="410" x2="644" y2="410"/>
-<line class="g" x1="410" y1="150" x2="410" y2="644"/>
-<line class="g" x1="150" y1="423" x2="644" y2="423"/>
-<line class="g" x1="423" y1="150" x2="423" y2="644"/>
-<line class="g" x1="150" y1="436" x2="644" y2="436"/>
-<line class="g" x1="436" y1="150" x2="436" y2="644"/>
-<line class="g" x1="150" y1="449" x2="644" y2="449"/>
-<line class="g" x1="449" y1="150" x2="449" y2="644"/>
-<line class="g" x1="150" y1="462" x2="644" y2="462"/>
-<line class="g" x1="462" y1="150" x2="462" y2="644"/>
-<line class="g" x1="150" y1="475" x2="644" y2="475"/>
-<line class="g" x1="475" y1="150" x2="475" y2="644"/>
-<line class="g" x1="150" y1="488" x2="644" y2="488"/>
-<line class="g" x1="488" y1="150" x2="488" y2="644"/>
-<line class="g" x1="150" y1="501" x2="644" y2="501"/>
-<line class="g" x1="501" y1="150" x2="501" y2="644"/>
-<line class="g" x1="150" y1="514" x2="644" y2="514"/>
-<line class="g" x1="514" y1="150" x2="514" y2="644"/>
-<line class="g" x1="150" y1="527" x2="644" y2="527"/>
-<line class="g" x1="527" y1="150" x2="527" y2="644"/>
-<line class="g" x1="150" y1="540" x2="644" y2="540"/>
-<line class="g" x1="540" y1="150" x2="540" y2="644"/>
-<line class="g" x1="150" y1="553" x2="644" y2="553"/>
-<line class="g" x1="553" y1="150" x2="553" y2="644"/>
-<line class="g" x1="150" y1="566" x2="644" y2="566"/>
-<line class="g" x1="566" y1="150" x2="566" y2="644"/>
-<line class="g" x1="150" y1="579" x2="644" y2="579"/>
-<line class="g" x1="579" y1="150" x2="579" y2="644"/>
-<line class="g" x1="150" y1="592" x2="644" y2="592"/>
-<line class="g" x1="592" y1="150" x2="592" y2="644"/>
-<line class="g" x1="150" y1="605" x2="644" y2="605"/>
-<line class="g" x1="605" y1="150" x2="605" y2="644"/>
-<line class="g" x1="150" y1="618" x2="644" y2="618"/>
-<line class="g" x1="618" y1="150" x2="618" y2="644"/>
-<line class="g" x1="150" y1="631" x2="644" y2="631"/>
-<line class="g" x1="631" y1="150" x2="631" y2="644"/>
-<line class="g" x1="150" y1="644" x2="644" y2="644"/>
-<line class="g" x1="644" y1="150" x2="644" y2="644"/>
-<rect x="372" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses settings: 1 files</title></rect>
-<rect x="528" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses window_layout: 1 files</title></rect>
-<rect x="398" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses commands: 1 files</title></rect>
-<rect x="554" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses view: 1 files</title></rect>
-<rect x="320" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses render: 1 files</title></rect>
-<rect x="515" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses graphics: 1 files</title></rect>
-<rect x="359" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses presets: 1 files</title></rect>
-<rect x="242" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses viewport: 1 files</title></rect>
-<rect x="502" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses files: 1 files</title></rect>
-<rect x="385" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses polygons: 1 files</title></rect>
-<rect x="476" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses edges: 1 files</title></rect>
-<rect x="580" y="567" width="11" height="11" fill="#555" fill-opacity="0.41"><title>(root) uses controls: 1 files</title></rect>
-<rect x="489" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses tools: 1 files</title></rect>
-<rect x="437" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses input_devices: 1 files</title></rect>
-<rect x="424" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses selections: 1 files</title></rect>
-<rect x="177" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses transforms: 1 files</title></rect>
-<rect x="268" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses create_tools: 1 files</title></rect>
-<rect x="346" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses materials: 1 files</title></rect>
-<rect x="333" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses items: 1 files</title></rect>
-<rect x="190" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses sculpting: 1 files</title></rect>
-<rect x="281" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses slicing: 1 files</title></rect>
-<rect x="463" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses uv: 1 files</title></rect>
-<rect x="151" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses painting_ui: 1 files</title></rect>
-<rect x="255" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses topology_tools: 1 files</title></rect>
-<rect x="164" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses uv_view: 1 files</title></rect>
-<rect x="411" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses layouts: 1 files</title></rect>
-<rect x="203" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses nodes: 1 files</title></rect>
-<rect x="450" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses anim: 1 files</title></rect>
-<rect x="216" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses rigging: 1 files</title></rect>
-<rect x="541" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>(root) uses menus: 1 files</title></rect>
-<rect x="593" y="567" width="11" height="11" fill="#555" fill-opacity="0.41"><title>(root) uses theme: 1 files</title></rect>
-<rect x="567" y="398" width="11" height="11" fill="#555" fill-opacity="0.72"><title>commands uses (root): 9 files</title></rect>
-<rect x="580" y="528" width="11" height="11" fill="#555" fill-opacity="0.98"><title>window_layout uses controls: 22 files</title></rect>
-<rect x="541" y="528" width="11" height="11" fill="#555" fill-opacity="0.63"><title>window_layout uses menus: 6 files</title></rect>
-<rect x="320" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.52"><title>window_layout uses render: 3 files</title></rect>
-<rect x="567" y="528" width="11" height="11" fill="#555" fill-opacity="1.00"><title>window_layout uses (root): 23 files</title></rect>
-<rect x="424" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>window_layout uses selections: 1 files</title></rect>
-<rect x="554" y="528" width="11" height="11" fill="#555" fill-opacity="0.60"><title>window_layout uses view: 5 files</title></rect>
-<rect x="528" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.56"><title>view uses window_layout: 4 files</title></rect>
-<rect x="580" y="554" width="11" height="11" fill="#555" fill-opacity="0.63"><title>view uses controls: 6 files</title></rect>
-<rect x="515" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.56"><title>view uses graphics: 4 files</title></rect>
-<rect x="502" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>view uses files: 2 files</title></rect>
-<rect x="567" y="554" width="11" height="11" fill="#555" fill-opacity="0.93"><title>view uses (root): 19 files</title></rect>
-<rect x="437" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.56"><title>view uses input_devices: 4 files</title></rect>
-<rect x="541" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>view uses menus: 1 files</title></rect>
-<rect x="554" y="242" width="11" height="11" fill="#555" fill-opacity="0.79"><title>viewport uses view: 12 files</title></rect>
-<rect x="580" y="242" width="11" height="11" fill="#555" fill-opacity="0.52"><title>viewport uses controls: 3 files</title></rect>
-<rect x="502" y="242" width="11" height="11" fill="#555" fill-opacity="0.41"><title>viewport uses files: 1 files</title></rect>
-<rect x="346" y="242" width="11" height="11" fill="#555" fill-opacity="0.41"><title>viewport uses materials: 1 files</title></rect>
-<rect x="515" y="242" width="11" height="11" fill="#555" fill-opacity="0.52"><title>viewport uses graphics: 3 files</title></rect>
-<rect x="333" y="242" width="11" height="11" fill="#555" fill-opacity="0.41"><title>viewport uses items: 1 files</title></rect>
-<rect x="372" y="242" width="11" height="11" fill="#555" fill-opacity="0.52"><title>viewport uses settings: 3 files</title></rect>
-<rect x="255" y="242" width="11" height="11" fill="#555" fill-opacity="0.41"><title>viewport uses topology_tools: 1 files</title></rect>
-<rect x="593" y="242" width="11" height="11" fill="#555" fill-opacity="0.41"><title>viewport uses theme: 1 files</title></rect>
-<rect x="489" y="242" width="11" height="11" fill="#555" fill-opacity="0.41"><title>viewport uses tools: 1 files</title></rect>
-<rect x="437" y="242" width="11" height="11" fill="#555" fill-opacity="0.41"><title>viewport uses input_devices: 1 files</title></rect>
-<rect x="268" y="242" width="11" height="11" fill="#555" fill-opacity="0.52"><title>viewport uses create_tools: 3 files</title></rect>
-<rect x="528" y="242" width="11" height="11" fill="#555" fill-opacity="0.41"><title>viewport uses window_layout: 1 files</title></rect>
-<rect x="593" y="554" width="11" height="11" fill="#555" fill-opacity="0.52"><title>view uses theme: 3 files</title></rect>
-<rect x="398" y="333" width="11" height="11" fill="#555" fill-opacity="0.52"><title>items uses commands: 3 files</title></rect>
-<rect x="372" y="333" width="11" height="11" fill="#555" fill-opacity="0.47"><title>items uses settings: 2 files</title></rect>
-<rect x="580" y="333" width="11" height="11" fill="#555" fill-opacity="0.77"><title>items uses controls: 11 files</title></rect>
-<rect x="528" y="333" width="11" height="11" fill="#555" fill-opacity="0.79"><title>items uses window_layout: 12 files</title></rect>
-<rect x="567" y="333" width="11" height="11" fill="#555" fill-opacity="0.77"><title>items uses (root): 11 files</title></rect>
-<rect x="528" y="450" width="11" height="11" fill="#555" fill-opacity="0.56"><title>anim uses window_layout: 4 files</title></rect>
-<rect x="580" y="450" width="11" height="11" fill="#555" fill-opacity="0.56"><title>anim uses controls: 4 files</title></rect>
-<rect x="567" y="450" width="11" height="11" fill="#555" fill-opacity="0.60"><title>anim uses (root): 5 files</title></rect>
-<rect x="554" y="320" width="11" height="11" fill="#555" fill-opacity="0.60"><title>render uses view: 5 files</title></rect>
-<rect x="502" y="320" width="11" height="11" fill="#555" fill-opacity="0.72"><title>render uses files: 9 files</title></rect>
-<rect x="567" y="320" width="11" height="11" fill="#555" fill-opacity="0.86"><title>render uses (root): 15 files</title></rect>
-<rect x="372" y="320" width="11" height="11" fill="#555" fill-opacity="0.52"><title>render uses settings: 3 files</title></rect>
-<rect x="528" y="268" width="11" height="11" fill="#555" fill-opacity="0.72"><title>create_tools uses window_layout: 9 files</title></rect>
-<rect x="489" y="268" width="11" height="11" fill="#555" fill-opacity="0.47"><title>create_tools uses tools: 2 files</title></rect>
-<rect x="567" y="268" width="11" height="11" fill="#555" fill-opacity="0.79"><title>create_tools uses (root): 12 files</title></rect>
-<rect x="437" y="320" width="11" height="11" fill="#555" fill-opacity="0.41"><title>render uses input_devices: 1 files</title></rect>
-<rect x="580" y="320" width="11" height="11" fill="#555" fill-opacity="0.77"><title>render uses controls: 11 files</title></rect>
-<rect x="528" y="320" width="11" height="11" fill="#555" fill-opacity="0.77"><title>render uses window_layout: 11 files</title></rect>
-<rect x="593" y="320" width="11" height="11" fill="#555" fill-opacity="0.47"><title>render uses theme: 2 files</title></rect>
-<rect x="502" y="359" width="11" height="11" fill="#555" fill-opacity="0.63"><title>presets uses files: 6 files</title></rect>
-<rect x="567" y="359" width="11" height="11" fill="#555" fill-opacity="0.63"><title>presets uses (root): 6 files</title></rect>
-<rect x="515" y="359" width="11" height="11" fill="#555" fill-opacity="0.47"><title>presets uses graphics: 2 files</title></rect>
-<rect x="580" y="359" width="11" height="11" fill="#555" fill-opacity="0.60"><title>presets uses controls: 5 files</title></rect>
-<rect x="528" y="359" width="11" height="11" fill="#555" fill-opacity="0.52"><title>presets uses window_layout: 3 files</title></rect>
-<rect x="554" y="359" width="11" height="11" fill="#555" fill-opacity="0.47"><title>presets uses view: 2 files</title></rect>
-<rect x="346" y="359" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>presets uses materials: 1 files</title></rect>
-<rect x="359" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>window_layout uses presets: 1 files</title></rect>
-<rect x="411" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>window_layout uses layouts: 2 files</title></rect>
-<rect x="502" y="203" width="11" height="11" fill="#555" fill-opacity="0.47"><title>nodes uses files: 2 files</title></rect>
-<rect x="567" y="203" width="11" height="11" fill="#555" fill-opacity="0.60"><title>nodes uses (root): 5 files</title></rect>
-<rect x="333" y="268" width="11" height="11" fill="#555" fill-opacity="0.41"><title>create_tools uses items: 1 files</title></rect>
-<rect x="554" y="268" width="11" height="11" fill="#555" fill-opacity="0.52"><title>create_tools uses view: 3 files</title></rect>
-<rect x="528" y="203" width="11" height="11" fill="#555" fill-opacity="0.52"><title>nodes uses window_layout: 3 files</title></rect>
-<rect x="580" y="203" width="11" height="11" fill="#555" fill-opacity="0.52"><title>nodes uses controls: 3 files</title></rect>
-<rect x="450" y="203" width="11" height="11" fill="#555" fill-opacity="0.41"><title>nodes uses anim: 1 files</title></rect>
-<rect x="489" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.56"><title>window_layout uses tools: 4 files</title></rect>
-<rect x="502" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.56"><title>window_layout uses files: 4 files</title></rect>
-<rect x="398" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.60"><title>window_layout uses commands: 5 files</title></rect>
-<rect x="567" y="489" width="11" height="11" fill="#555" fill-opacity="0.84"><title>tools uses (root): 14 files</title></rect>
-<rect x="528" y="489" width="11" height="11" fill="#555" fill-opacity="0.60"><title>tools uses window_layout: 5 files</title></rect>
-<rect x="242" y="489" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>tools uses viewport: 1 files</title></rect>
-<rect x="593" y="489" width="11" height="11" fill="#555" fill-opacity="0.41"><title>tools uses theme: 1 files</title></rect>
-<rect x="372" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>window_layout uses settings: 2 files</title></rect>
-<rect x="333" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>window_layout uses items: 1 files</title></rect>
-<rect x="346" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>window_layout uses materials: 1 files</title></rect>
-<rect x="554" y="489" width="11" height="11" fill="#555" fill-opacity="0.52"><title>tools uses view: 3 files</title></rect>
-<rect x="528" y="372" width="11" height="11" fill="#555" fill-opacity="0.84"><title>settings uses window_layout: 14 files</title></rect>
-<rect x="567" y="372" width="11" height="11" fill="#555" fill-opacity="0.86"><title>settings uses (root): 15 files</title></rect>
-<rect x="554" y="372" width="11" height="11" fill="#555" fill-opacity="0.60"><title>settings uses view: 5 files</title></rect>
-<rect x="580" y="372" width="11" height="11" fill="#555" fill-opacity="0.72"><title>settings uses controls: 9 files</title></rect>
-<rect x="437" y="372" width="11" height="11" fill="#555" fill-opacity="0.56"><title>settings uses input_devices: 4 files</title></rect>
-<rect x="528" y="476" width="11" height="11" fill="#555" fill-opacity="0.52"><title>edges uses window_layout: 3 files</title></rect>
-<rect x="489" y="476" width="11" height="11" fill="#555" fill-opacity="0.41"><title>edges uses tools: 1 files</title></rect>
-<rect x="580" y="164" width="11" height="11" fill="#555" fill-opacity="0.41"><title>uv_view uses controls: 1 files</title></rect>
-<rect x="463" y="164" width="11" height="11" fill="#555" fill-opacity="0.41"><title>uv_view uses uv: 1 files</title></rect>
-<rect x="554" y="164" width="11" height="11" fill="#555" fill-opacity="0.41"><title>uv_view uses view: 1 files</title></rect>
-<rect x="567" y="164" width="11" height="11" fill="#555" fill-opacity="0.41"><title>uv_view uses (root): 1 files</title></rect>
-<rect x="242" y="164" width="11" height="11" fill="#555" fill-opacity="0.41"><title>uv_view uses viewport: 1 files</title></rect>
-<rect x="528" y="463" width="11" height="11" fill="#555" fill-opacity="0.56"><title>uv uses window_layout: 4 files</title></rect>
-<rect x="489" y="463" width="11" height="11" fill="#555" fill-opacity="0.41"><title>uv uses tools: 1 files</title></rect>
-<rect x="554" y="463" width="11" height="11" fill="#555" fill-opacity="0.41"><title>uv uses view: 1 files</title></rect>
-<rect x="567" y="463" width="11" height="11" fill="#555" fill-opacity="0.63"><title>uv uses (root): 6 files</title></rect>
-<rect x="580" y="463" width="11" height="11" fill="#555" fill-opacity="0.52"><title>uv uses controls: 3 files</title></rect>
-<rect x="502" y="463" width="11" height="11" fill="#555" fill-opacity="0.41"><title>uv uses files: 1 files</title></rect>
-<rect x="372" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.60"><title>files uses settings: 5 files</title></rect>
-<rect x="528" y="502" width="11" height="11" fill="#555" fill-opacity="0.63"><title>files uses window_layout: 6 files</title></rect>
-<rect x="567" y="502" width="11" height="11" fill="#555" fill-opacity="0.84"><title>files uses (root): 14 files</title></rect>
-<rect x="515" y="372" width="11" height="11" fill="#555" fill-opacity="0.47"><title>settings uses graphics: 2 files</title></rect>
-<rect x="502" y="372" width="11" height="11" fill="#555" fill-opacity="0.69"><title>settings uses files: 8 files</title></rect>
-<rect x="398" y="372" width="11" height="11" fill="#555" fill-opacity="0.47"><title>settings uses commands: 2 files</title></rect>
-<rect x="593" y="372" width="11" height="11" fill="#555" fill-opacity="0.63"><title>settings uses theme: 6 files</title></rect>
-<rect x="450" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>window_layout uses anim: 1 files</title></rect>
-<rect x="437" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>window_layout uses input_devices: 2 files</title></rect>
-<rect x="580" y="593" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>theme uses controls: 1 files</title></rect>
-<rect x="580" y="489" width="11" height="11" fill="#555" fill-opacity="0.52"><title>tools uses controls: 3 files</title></rect>
-<rect x="398" y="151" width="11" height="11" fill="#555" fill-opacity="0.63"><title>painting_ui uses commands: 6 files</title></rect>
-<rect x="515" y="151" width="11" height="11" fill="#555" fill-opacity="0.52"><title>painting_ui uses graphics: 3 files</title></rect>
-<rect x="528" y="151" width="11" height="11" fill="#555" fill-opacity="0.69"><title>painting_ui uses window_layout: 8 files</title></rect>
-<rect x="567" y="151" width="11" height="11" fill="#555" fill-opacity="0.72"><title>painting_ui uses (root): 9 files</title></rect>
-<rect x="164" y="151" width="11" height="11" fill="#555" fill-opacity="0.41"><title>painting_ui uses uv_view: 1 files</title></rect>
-<rect x="580" y="151" width="11" height="11" fill="#555" fill-opacity="0.56"><title>painting_ui uses controls: 4 files</title></rect>
-<rect x="372" y="151" width="11" height="11" fill="#555" fill-opacity="0.41"><title>painting_ui uses settings: 1 files</title></rect>
-<rect x="554" y="151" width="11" height="11" fill="#555" fill-opacity="0.47"><title>painting_ui uses view: 2 files</title></rect>
-<rect x="593" y="151" width="11" height="11" fill="#555" fill-opacity="0.41"><title>painting_ui uses theme: 1 files</title></rect>
-<rect x="437" y="151" width="11" height="11" fill="#555" fill-opacity="0.41"><title>painting_ui uses input_devices: 1 files</title></rect>
-<rect x="541" y="151" width="11" height="11" fill="#555" fill-opacity="0.41"><title>painting_ui uses menus: 1 files</title></rect>
-<rect x="333" y="255" width="11" height="11" fill="#555" fill-opacity="0.47"><title>topology_tools uses items: 2 files</title></rect>
-<rect x="528" y="255" width="11" height="11" fill="#555" fill-opacity="0.52"><title>topology_tools uses window_layout: 3 files</title></rect>
-<rect x="593" y="255" width="11" height="11" fill="#555" fill-opacity="0.47"><title>topology_tools uses theme: 2 files</title></rect>
-<rect x="567" y="255" width="11" height="11" fill="#555" fill-opacity="0.56"><title>topology_tools uses (root): 4 files</title></rect>
-<rect x="554" y="255" width="11" height="11" fill="#555" fill-opacity="0.41"><title>topology_tools uses view: 1 files</title></rect>
-<rect x="515" y="255" width="11" height="11" fill="#555" fill-opacity="0.41"><title>topology_tools uses graphics: 1 files</title></rect>
-<rect x="372" y="255" width="11" height="11" fill="#555" fill-opacity="0.41"><title>topology_tools uses settings: 1 files</title></rect>
-<rect x="502" y="385" width="11" height="11" fill="#555" fill-opacity="0.52"><title>polygons uses files: 3 files</title></rect>
-<rect x="515" y="385" width="11" height="11" fill="#555" fill-opacity="0.41"><title>polygons uses graphics: 1 files</title></rect>
-<rect x="567" y="385" width="11" height="11" fill="#555" fill-opacity="0.81"><title>polygons uses (root): 13 files</title></rect>
-<rect x="528" y="385" width="11" height="11" fill="#555" fill-opacity="0.60"><title>polygons uses window_layout: 5 files</title></rect>
-<rect x="580" y="385" width="11" height="11" fill="#555" fill-opacity="0.60"><title>polygons uses controls: 5 files</title></rect>
-<rect x="567" y="437" width="11" height="11" fill="#555" fill-opacity="0.60"><title>input_devices uses (root): 5 files</title></rect>
-<rect x="554" y="437" width="11" height="11" fill="#555" fill-opacity="0.52"><title>input_devices uses view: 3 files</title></rect>
-<rect x="502" y="437" width="11" height="11" fill="#555" fill-opacity="0.47"><title>input_devices uses files: 2 files</title></rect>
-<rect x="593" y="437" width="11" height="11" fill="#555" fill-opacity="0.41"><title>input_devices uses theme: 1 files</title></rect>
-<rect x="580" y="437" width="11" height="11" fill="#555" fill-opacity="0.47"><title>input_devices uses controls: 2 files</title></rect>
-<rect x="528" y="437" width="11" height="11" fill="#555" fill-opacity="0.47"><title>input_devices uses window_layout: 2 files</title></rect>
-<rect x="372" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>input_devices uses settings: 2 files</title></rect>
-<rect x="372" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>view uses settings: 2 files</title></rect>
-<rect x="398" y="216" width="11" height="11" fill="#555" fill-opacity="0.56"><title>rigging uses commands: 4 files</title></rect>
-<rect x="450" y="216" width="11" height="11" fill="#555" fill-opacity="0.56"><title>rigging uses anim: 4 files</title></rect>
-<rect x="580" y="216" width="11" height="11" fill="#555" fill-opacity="0.52"><title>rigging uses controls: 3 files</title></rect>
-<rect x="567" y="216" width="11" height="11" fill="#555" fill-opacity="0.63"><title>rigging uses (root): 6 files</title></rect>
-<rect x="593" y="528" width="11" height="11" fill="#555" fill-opacity="0.69"><title>window_layout uses theme: 8 files</title></rect>
-<rect x="580" y="268" width="11" height="11" fill="#555" fill-opacity="0.52"><title>create_tools uses controls: 3 files</title></rect>
-<rect x="580" y="346" width="11" height="11" fill="#555" fill-opacity="0.47"><title>materials uses controls: 2 files</title></rect>
-<rect x="320" y="346" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>materials uses render: 1 files</title></rect>
-<rect x="528" y="346" width="11" height="11" fill="#555" fill-opacity="0.47"><title>materials uses window_layout: 2 files</title></rect>
-<rect x="502" y="346" width="11" height="11" fill="#555" fill-opacity="0.41"><title>materials uses files: 1 files</title></rect>
-<rect x="398" y="346" width="11" height="11" fill="#555" fill-opacity="0.41"><title>materials uses commands: 1 files</title></rect>
-<rect x="359" y="346" width="11" height="11" fill="#555" fill-opacity="0.41"><title>materials uses presets: 1 files</title></rect>
-<rect x="567" y="346" width="11" height="11" fill="#555" fill-opacity="0.52"><title>materials uses (root): 3 files</title></rect>
-<rect x="567" y="177" width="11" height="11" fill="#555" fill-opacity="0.60"><title>transforms uses (root): 5 files</title></rect>
-<rect x="567" y="515" width="11" height="11" fill="#555" fill-opacity="0.56"><title>graphics uses (root): 4 files</title></rect>
-<rect x="567" y="424" width="11" height="11" fill="#555" fill-opacity="0.52"><title>selections uses (root): 3 files</title></rect>
-<rect x="580" y="424" width="11" height="11" fill="#555" fill-opacity="0.41"><title>selections uses controls: 1 files</title></rect>
-<rect x="528" y="190" width="11" height="11" fill="#555" fill-opacity="0.47"><title>sculpting uses window_layout: 2 files</title></rect>
-<rect x="593" y="190" width="11" height="11" fill="#555" fill-opacity="0.41"><title>sculpting uses theme: 1 files</title></rect>
-<rect x="580" y="190" width="11" height="11" fill="#555" fill-opacity="0.41"><title>sculpting uses controls: 1 files</title></rect>
-<rect x="437" y="190" width="11" height="11" fill="#555" fill-opacity="0.41"><title>sculpting uses input_devices: 1 files</title></rect>
-<rect x="502" y="190" width="11" height="11" fill="#555" fill-opacity="0.41"><title>sculpting uses files: 1 files</title></rect>
-<rect x="567" y="190" width="11" height="11" fill="#555" fill-opacity="0.52"><title>sculpting uses (root): 3 files</title></rect>
-<rect x="554" y="190" width="11" height="11" fill="#555" fill-opacity="0.41"><title>sculpting uses view: 1 files</title></rect>
-<rect x="437" y="216" width="11" height="11" fill="#555" fill-opacity="0.41"><title>rigging uses input_devices: 1 files</title></rect>
-<rect x="528" y="216" width="11" height="11" fill="#555" fill-opacity="0.47"><title>rigging uses window_layout: 2 files</title></rect>
-<rect x="593" y="216" width="11" height="11" fill="#555" fill-opacity="0.41"><title>rigging uses theme: 1 files</title></rect>
-<rect x="580" y="502" width="11" height="11" fill="#555" fill-opacity="0.56"><title>files uses controls: 4 files</title></rect>
-<rect x="151" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>files uses painting_ui: 1 files</title></rect>
-<rect x="606" y="502" width="11" height="11" fill="#555" fill-opacity="0.41"><title>files uses tests: 1 files</title></rect>
-<rect x="554" y="502" width="11" height="11" fill="#555" fill-opacity="0.41"><title>files uses view: 1 files</title></rect>
-<rect x="554" y="333" width="11" height="11" fill="#555" fill-opacity="0.47"><title>items uses view: 2 files</title></rect>
-<rect x="489" y="333" width="11" height="11" fill="#555" fill-opacity="0.47"><title>items uses tools: 2 files</title></rect>
-<rect x="593" y="580" width="11" height="11" fill="#555" fill-opacity="0.63"><title>controls uses theme: 6 files</title></rect>
-<rect x="320" y="372" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>settings uses render: 1 files</title></rect>
-<rect x="515" y="398" width="11" height="11" fill="#555" fill-opacity="0.41"><title>commands uses graphics: 1 files</title></rect>
-<rect x="554" y="398" width="11" height="11" fill="#555" fill-opacity="0.56"><title>commands uses view: 4 files</title></rect>
-<rect x="580" y="398" width="11" height="11" fill="#555" fill-opacity="0.52"><title>commands uses controls: 3 files</title></rect>
-<rect x="502" y="398" width="11" height="11" fill="#555" fill-opacity="0.47"><title>commands uses files: 2 files</title></rect>
-<rect x="528" y="398" width="11" height="11" fill="#555" fill-opacity="0.47"><title>commands uses window_layout: 2 files</title></rect>
-<rect x="372" y="359" width="11" height="11" fill="#555" fill-opacity="0.47"><title>presets uses settings: 2 files</title></rect>
-<rect x="320" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>files uses render: 2 files</title></rect>
-<rect x="515" y="268" width="11" height="11" fill="#555" fill-opacity="0.41"><title>create_tools uses graphics: 1 files</title></rect>
-<rect x="151" y="372" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>settings uses painting_ui: 1 files</title></rect>
-<rect x="528" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.52"><title>menus uses window_layout: 3 files</title></rect>
-<rect x="580" y="541" width="11" height="11" fill="#555" fill-opacity="0.52"><title>menus uses controls: 3 files</title></rect>
-<rect x="554" y="541" width="11" height="11" fill="#555" fill-opacity="0.41"><title>menus uses view: 1 files</title></rect>
-<rect x="567" y="541" width="11" height="11" fill="#555" fill-opacity="0.63"><title>menus uses (root): 6 files</title></rect>
-<rect x="502" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>menus uses files: 2 files</title></rect>
-<rect x="398" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>menus uses commands: 2 files</title></rect>
-<rect x="320" y="268" width="11" height="11" fill="#555" fill-opacity="0.41"><title>create_tools uses render: 1 files</title></rect>
-<rect x="281" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>view uses slicing: 2 files</title></rect>
-<rect x="528" y="281" width="11" height="11" fill="#555" fill-opacity="0.47"><title>slicing uses window_layout: 2 files</title></rect>
-<rect x="489" y="281" width="11" height="11" fill="#555" fill-opacity="0.47"><title>slicing uses tools: 2 files</title></rect>
-<rect x="385" y="281" width="11" height="11" fill="#555" fill-opacity="0.47"><title>slicing uses polygons: 2 files</title></rect>
-<rect x="333" y="281" width="11" height="11" fill="#555" fill-opacity="0.41"><title>slicing uses items: 1 files</title></rect>
-<rect x="567" y="281" width="11" height="11" fill="#555" fill-opacity="0.60"><title>slicing uses (root): 5 files</title></rect>
-<rect x="554" y="515" width="11" height="11" fill="#555" fill-opacity="0.56"><title>graphics uses view: 4 files</title></rect>
-<rect x="398" y="190" width="11" height="11" fill="#555" fill-opacity="0.41"><title>sculpting uses commands: 1 files</title></rect>
-<rect x="333" y="151" width="11" height="11" fill="#555" fill-opacity="0.41"><title>painting_ui uses items: 1 files</title></rect>
-<rect x="359" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>menus uses presets: 1 files</title></rect>
-<rect x="437" y="398" width="11" height="11" fill="#555" fill-opacity="0.41"><title>commands uses input_devices: 1 files</title></rect>
-<rect x="320" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>commands uses render: 1 files</title></rect>
-<rect x="268" y="489" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>tools uses create_tools: 1 files</title></rect>
-<rect x="229" y="489" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>tools uses duplication: 1 files</title></rect>
-<rect x="437" y="489" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>tools uses input_devices: 1 files</title></rect>
-<rect x="528" y="411" width="11" height="11" fill="#555" fill-opacity="0.47"><title>layouts uses window_layout: 2 files</title></rect>
-<rect x="580" y="411" width="11" height="11" fill="#555" fill-opacity="0.41"><title>layouts uses controls: 1 files</title></rect>
-<rect x="450" y="411" width="11" height="11" fill="#555" fill-opacity="0.41"><title>layouts uses anim: 1 files</title></rect>
-<rect x="554" y="411" width="11" height="11" fill="#555" fill-opacity="0.41"><title>layouts uses view: 1 files</title></rect>
-<rect x="567" y="411" width="11" height="11" fill="#555" fill-opacity="0.41"><title>layouts uses (root): 1 files</title></rect>
-<rect x="437" y="424" width="11" height="11" fill="#555" fill-opacity="0.41"><title>selections uses input_devices: 1 files</title></rect>
-<rect x="502" y="307" width="11" height="11" fill="#555" fill-opacity="0.41"><title>kits uses files: 1 files</title></rect>
-<rect x="567" y="307" width="11" height="11" fill="#555" fill-opacity="0.41"><title>kits uses (root): 1 files</title></rect>
-<rect x="346" y="333" width="11" height="11" fill="#555" fill-opacity="0.52"><title>items uses materials: 3 files</title></rect>
-<rect x="359" y="333" width="11" height="11" fill="#555" fill-opacity="0.47"><title>items uses presets: 2 files</title></rect>
-<rect x="502" y="333" width="11" height="11" fill="#555" fill-opacity="0.41"><title>items uses files: 1 files</title></rect>
-<rect x="450" y="333" width="11" height="11" fill="#555" fill-opacity="0.41"><title>items uses anim: 1 files</title></rect>
-<rect x="541" y="372" width="11" height="11" fill="#555" fill-opacity="0.41"><title>settings uses menus: 1 files</title></rect>
-<rect x="489" y="437" width="11" height="11" fill="#555" fill-opacity="0.41"><title>input_devices uses tools: 1 files</title></rect>
-<rect x="268" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>input_devices uses create_tools: 1 files</title></rect>
-<rect x="320" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>input_devices uses render: 1 files</title></rect>
-<rect x="242" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>input_devices uses viewport: 1 files</title></rect>
-<rect x="515" y="437" width="11" height="11" fill="#555" fill-opacity="0.41"><title>input_devices uses graphics: 1 files</title></rect>
-<rect x="476" y="437" width="11" height="11" fill="#555" fill-opacity="0.41"><title>input_devices uses edges: 1 files</title></rect>
-<rect x="216" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>input_devices uses rigging: 1 files</title></rect>
-<rect x="333" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>input_devices uses items: 1 files</title></rect>
-<rect x="359" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>input_devices uses presets: 1 files</title></rect>
-<rect x="541" y="437" width="11" height="11" fill="#555" fill-opacity="0.41"><title>input_devices uses menus: 1 files</title></rect>
-<rect x="450" y="437" width="11" height="11" fill="#555" fill-opacity="0.41"><title>input_devices uses anim: 1 files</title></rect>
-<rect x="359" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>files uses presets: 1 files</title></rect>
-<rect x="515" y="502" width="11" height="11" fill="#555" fill-opacity="0.52"><title>files uses graphics: 3 files</title></rect>
-<rect x="593" y="502" width="11" height="11" fill="#555" fill-opacity="0.47"><title>files uses theme: 2 files</title></rect>
-<rect x="437" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>files uses input_devices: 1 files</title></rect>
-<rect x="502" y="489" width="11" height="11" fill="#555" fill-opacity="0.47"><title>tools uses files: 2 files</title></rect>
-<rect x="541" y="489" width="11" height="11" fill="#555" fill-opacity="0.41"><title>tools uses menus: 1 files</title></rect>
-<rect x="489" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>view uses tools: 1 files</title></rect>
-<rect x="268" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>view uses create_tools: 1 files</title></rect>
-<rect x="385" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>view uses polygons: 1 files</title></rect>
-<rect x="320" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>view uses render: 1 files</title></rect>
-<rect x="593" y="515" width="11" height="11" fill="#555" fill-opacity="0.52"><title>graphics uses theme: 3 files</title></rect>
-<rect x="593" y="346" width="11" height="11" fill="#555" fill-opacity="0.47"><title>materials uses theme: 2 files</title></rect>
-<rect x="242" y="515" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>graphics uses viewport: 1 files</title></rect>
-<rect x="320" y="515" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>graphics uses render: 1 files</title></rect>
-<rect x="164" y="515" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>graphics uses uv_view: 1 files</title></rect>
-<rect x="463" y="515" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>graphics uses uv: 2 files</title></rect>
-<rect x="580" y="515" width="11" height="11" fill="#555" fill-opacity="0.47"><title>graphics uses controls: 2 files</title></rect>
-<rect x="346" y="515" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>graphics uses materials: 1 files</title></rect>
-<rect x="450" y="372" width="11" height="11" fill="#555" fill-opacity="0.41"><title>settings uses anim: 1 files</title></rect>
-<rect x="541" y="502" width="11" height="11" fill="#555" fill-opacity="0.41"><title>files uses menus: 1 files</title></rect>
-<rect x="528" y="294" width="11" height="11" fill="#555" fill-opacity="0.47"><title>deformers uses window_layout: 2 files</title></rect>
-<rect x="580" y="294" width="11" height="11" fill="#555" fill-opacity="0.41"><title>deformers uses controls: 1 files</title></rect>
-<rect x="567" y="294" width="11" height="11" fill="#555" fill-opacity="0.47"><title>deformers uses (root): 2 files</title></rect>
-<rect x="346" y="320" width="11" height="11" fill="#555" fill-opacity="0.41"><title>render uses materials: 1 files</title></rect>
-<rect x="515" y="320" width="11" height="11" fill="#555" fill-opacity="0.52"><title>render uses graphics: 3 files</title></rect>
-<rect x="489" y="385" width="11" height="11" fill="#555" fill-opacity="0.41"><title>polygons uses tools: 1 files</title></rect>
-<rect x="554" y="476" width="11" height="11" fill="#555" fill-opacity="0.41"><title>edges uses view: 1 files</title></rect>
-<rect x="567" y="476" width="11" height="11" fill="#555" fill-opacity="0.47"><title>edges uses (root): 2 files</title></rect>
-<rect x="528" y="229" width="11" height="11" fill="#555" fill-opacity="0.47"><title>duplication uses window_layout: 2 files</title></rect>
-<rect x="567" y="229" width="11" height="11" fill="#555" fill-opacity="0.47"><title>duplication uses (root): 2 files</title></rect>
-<rect x="489" y="229" width="11" height="11" fill="#555" fill-opacity="0.41"><title>duplication uses tools: 1 files</title></rect>
-<rect x="333" y="229" width="11" height="11" fill="#555" fill-opacity="0.41"><title>duplication uses items: 1 files</title></rect>
-<rect x="385" y="229" width="11" height="11" fill="#555" fill-opacity="0.41"><title>duplication uses polygons: 1 files</title></rect>
-<rect x="281" y="229" width="11" height="11" fill="#555" fill-opacity="0.41"><title>duplication uses slicing: 1 files</title></rect>
-<rect x="333" y="489" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>tools uses items: 1 files</title></rect>
-<rect x="281" y="268" width="11" height="11" fill="#555" fill-opacity="0.41"><title>create_tools uses slicing: 1 files</title></rect>
-<rect x="554" y="346" width="11" height="11" fill="#555" fill-opacity="0.41"><title>materials uses view: 1 files</title></rect>
-<rect x="515" y="346" width="11" height="11" fill="#555" fill-opacity="0.41"><title>materials uses graphics: 1 files</title></rect>
-<rect x="489" y="294" width="11" height="11" fill="#555" fill-opacity="0.41"><title>deformers uses tools: 1 files</title></rect>
-<rect x="255" y="333" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>items uses topology_tools: 1 files</title></rect>
-<rect x="151" y="333" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>items uses painting_ui: 1 files</title></rect>
-<rect x="268" y="333" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>items uses create_tools: 1 files</title></rect>
-<rect x="424" y="398" width="11" height="11" fill="#555" fill-opacity="0.41"><title>commands uses selections: 1 files</title></rect>
-<rect x="372" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>commands uses settings: 1 files</title></rect>
-<rect x="190" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>commands uses sculpting: 1 files</title></rect>
-<rect x="151" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>commands uses painting_ui: 1 files</title></rect>
-<rect x="411" y="398" width="11" height="11" fill="#555" fill-opacity="0.41"><title>commands uses layouts: 1 files</title></rect>
-<rect x="489" y="398" width="11" height="11" fill="#555" fill-opacity="0.41"><title>commands uses tools: 1 files</title></rect>
-<rect x="333" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>commands uses items: 1 files</title></rect>
-<rect x="450" y="398" width="11" height="11" fill="#555" fill-opacity="0.41"><title>commands uses anim: 1 files</title></rect>
-<rect x="216" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>commands uses rigging: 1 files</title></rect>
-<rect x="541" y="398" width="11" height="11" fill="#555" fill-opacity="0.41"><title>commands uses menus: 1 files</title></rect>
-<rect x="476" y="398" width="11" height="11" fill="#555" fill-opacity="0.41"><title>commands uses edges: 1 files</title></rect>
-<rect x="320" y="216" width="11" height="11" fill="#555" fill-opacity="0.41"><title>rigging uses render: 1 files</title></rect>
-<rect x="554" y="450" width="11" height="11" fill="#555" fill-opacity="0.41"><title>anim uses view: 1 files</title></rect>
-<rect x="398" y="450" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>anim uses commands: 2 files</title></rect>
-<rect x="216" y="320" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>render uses rigging: 1 files</title></rect>
-<rect x="333" y="320" width="11" height="11" fill="#555" fill-opacity="0.41"><title>render uses items: 1 files</title></rect>
-<rect x="580" y="476" width="11" height="11" fill="#555" fill-opacity="0.41"><title>edges uses controls: 1 files</title></rect>
-<rect x="450" y="320" width="11" height="11" fill="#555" fill-opacity="0.41"><title>render uses anim: 1 files</title></rect>
-<rect x="450" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>menus uses anim: 1 files</title></rect>
-<rect x="554" y="177" width="11" height="11" fill="#555" fill-opacity="0.41"><title>transforms uses view: 1 files</title></rect>
-<rect x="528" y="177" width="11" height="11" fill="#555" fill-opacity="0.47"><title>transforms uses window_layout: 2 files</title></rect>
-<rect x="489" y="177" width="11" height="11" fill="#555" fill-opacity="0.41"><title>transforms uses tools: 1 files</title></rect>
-<rect x="385" y="177" width="11" height="11" fill="#555" fill-opacity="0.41"><title>transforms uses polygons: 1 files</title></rect>
-<rect x="320" y="203" width="11" height="11" fill="#555" fill-opacity="0.41"><title>nodes uses render: 1 files</title></rect>
-<rect x="593" y="333" width="11" height="11" fill="#555" fill-opacity="0.41"><title>items uses theme: 1 files</title></rect>
-<rect x="502" y="450" width="11" height="11" fill="#555" fill-opacity="0.41"><title>anim uses files: 1 files</title></rect>
-<rect x="320" y="450" width="11" height="11" fill="#d62728" fill-opacity="0.41"><title>anim uses render: 1 files</title></rect>
-<rect x="593" y="359" width="11" height="11" fill="#555" fill-opacity="0.41"><title>presets uses theme: 1 files</title></rect>
-<text class="l" x="8" y="670">● = in a cycle. Darker = more files. Hover a cell for the count. Generated by scripts/area-deps.py.</text>
+<text class="l" x="146" y="628" text-anchor="end">node_canvas</text>
+<text class="l" x="628" y="146" transform="rotate(-60 628 146)">node_canvas</text>
+<text class="l" x="146" y="641" text-anchor="end">handle_arrow_tests</text>
+<text class="l" x="641" y="146" transform="rotate(-60 641 146)">handle_arrow_tests</text>
+<text class="l" x="146" y="654" text-anchor="end">bevel_gizmo_tests</text>
+<text class="l" x="654" y="146" transform="rotate(-60 654 146)">bevel_gizmo_tests</text>
+<line class="g" x1="150" y1="150" x2="657" y2="150"/>
+<line class="g" x1="150" y1="150" x2="150" y2="657"/>
+<line class="g" x1="150" y1="163" x2="657" y2="163"/>
+<line class="g" x1="163" y1="150" x2="163" y2="657"/>
+<line class="g" x1="150" y1="176" x2="657" y2="176"/>
+<line class="g" x1="176" y1="150" x2="176" y2="657"/>
+<line class="g" x1="150" y1="189" x2="657" y2="189"/>
+<line class="g" x1="189" y1="150" x2="189" y2="657"/>
+<line class="g" x1="150" y1="202" x2="657" y2="202"/>
+<line class="g" x1="202" y1="150" x2="202" y2="657"/>
+<line class="g" x1="150" y1="215" x2="657" y2="215"/>
+<line class="g" x1="215" y1="150" x2="215" y2="657"/>
+<line class="g" x1="150" y1="228" x2="657" y2="228"/>
+<line class="g" x1="228" y1="150" x2="228" y2="657"/>
+<line class="g" x1="150" y1="241" x2="657" y2="241"/>
+<line class="g" x1="241" y1="150" x2="241" y2="657"/>
+<line class="g" x1="150" y1="254" x2="657" y2="254"/>
+<line class="g" x1="254" y1="150" x2="254" y2="657"/>
+<line class="g" x1="150" y1="267" x2="657" y2="267"/>
+<line class="g" x1="267" y1="150" x2="267" y2="657"/>
+<line class="g" x1="150" y1="280" x2="657" y2="280"/>
+<line class="g" x1="280" y1="150" x2="280" y2="657"/>
+<line class="g" x1="150" y1="293" x2="657" y2="293"/>
+<line class="g" x1="293" y1="150" x2="293" y2="657"/>
+<line class="g" x1="150" y1="306" x2="657" y2="306"/>
+<line class="g" x1="306" y1="150" x2="306" y2="657"/>
+<line class="g" x1="150" y1="319" x2="657" y2="319"/>
+<line class="g" x1="319" y1="150" x2="319" y2="657"/>
+<line class="g" x1="150" y1="332" x2="657" y2="332"/>
+<line class="g" x1="332" y1="150" x2="332" y2="657"/>
+<line class="g" x1="150" y1="345" x2="657" y2="345"/>
+<line class="g" x1="345" y1="150" x2="345" y2="657"/>
+<line class="g" x1="150" y1="358" x2="657" y2="358"/>
+<line class="g" x1="358" y1="150" x2="358" y2="657"/>
+<line class="g" x1="150" y1="371" x2="657" y2="371"/>
+<line class="g" x1="371" y1="150" x2="371" y2="657"/>
+<line class="g" x1="150" y1="384" x2="657" y2="384"/>
+<line class="g" x1="384" y1="150" x2="384" y2="657"/>
+<line class="g" x1="150" y1="397" x2="657" y2="397"/>
+<line class="g" x1="397" y1="150" x2="397" y2="657"/>
+<line class="g" x1="150" y1="410" x2="657" y2="410"/>
+<line class="g" x1="410" y1="150" x2="410" y2="657"/>
+<line class="g" x1="150" y1="423" x2="657" y2="423"/>
+<line class="g" x1="423" y1="150" x2="423" y2="657"/>
+<line class="g" x1="150" y1="436" x2="657" y2="436"/>
+<line class="g" x1="436" y1="150" x2="436" y2="657"/>
+<line class="g" x1="150" y1="449" x2="657" y2="449"/>
+<line class="g" x1="449" y1="150" x2="449" y2="657"/>
+<line class="g" x1="150" y1="462" x2="657" y2="462"/>
+<line class="g" x1="462" y1="150" x2="462" y2="657"/>
+<line class="g" x1="150" y1="475" x2="657" y2="475"/>
+<line class="g" x1="475" y1="150" x2="475" y2="657"/>
+<line class="g" x1="150" y1="488" x2="657" y2="488"/>
+<line class="g" x1="488" y1="150" x2="488" y2="657"/>
+<line class="g" x1="150" y1="501" x2="657" y2="501"/>
+<line class="g" x1="501" y1="150" x2="501" y2="657"/>
+<line class="g" x1="150" y1="514" x2="657" y2="514"/>
+<line class="g" x1="514" y1="150" x2="514" y2="657"/>
+<line class="g" x1="150" y1="527" x2="657" y2="527"/>
+<line class="g" x1="527" y1="150" x2="527" y2="657"/>
+<line class="g" x1="150" y1="540" x2="657" y2="540"/>
+<line class="g" x1="540" y1="150" x2="540" y2="657"/>
+<line class="g" x1="150" y1="553" x2="657" y2="553"/>
+<line class="g" x1="553" y1="150" x2="553" y2="657"/>
+<line class="g" x1="150" y1="566" x2="657" y2="566"/>
+<line class="g" x1="566" y1="150" x2="566" y2="657"/>
+<line class="g" x1="150" y1="579" x2="657" y2="579"/>
+<line class="g" x1="579" y1="150" x2="579" y2="657"/>
+<line class="g" x1="150" y1="592" x2="657" y2="592"/>
+<line class="g" x1="592" y1="150" x2="592" y2="657"/>
+<line class="g" x1="150" y1="605" x2="657" y2="605"/>
+<line class="g" x1="605" y1="150" x2="605" y2="657"/>
+<line class="g" x1="150" y1="618" x2="657" y2="618"/>
+<line class="g" x1="618" y1="150" x2="618" y2="657"/>
+<line class="g" x1="150" y1="631" x2="657" y2="631"/>
+<line class="g" x1="631" y1="150" x2="631" y2="657"/>
+<line class="g" x1="150" y1="644" x2="657" y2="644"/>
+<line class="g" x1="644" y1="150" x2="644" y2="657"/>
+<line class="g" x1="150" y1="657" x2="657" y2="657"/>
+<line class="g" x1="657" y1="150" x2="657" y2="657"/>
+<rect x="385" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses settings: 1 files</title></rect>
+<rect x="307" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses items: 1 files</title></rect>
+<rect x="541" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses view: 1 files</title></rect>
+<rect x="398" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses input_devices: 1 files</title></rect>
+<rect x="333" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses anim: 1 files</title></rect>
+<rect x="294" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses nodes: 1 files</title></rect>
+<rect x="580" y="567" width="11" height="11" fill="#555" fill-opacity="0.35"><title>(root) uses controls: 1 files</title></rect>
+<rect x="502" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses window_layout: 1 files</title></rect>
+<rect x="476" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses graphics: 1 files</title></rect>
+<rect x="372" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses commands: 1 files</title></rect>
+<rect x="437" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses tools: 1 files</title></rect>
+<rect x="463" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses files: 1 files</title></rect>
+<rect x="450" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses presets: 1 files</title></rect>
+<rect x="242" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses kits: 1 files</title></rect>
+<rect x="281" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses rigging: 1 files</title></rect>
+<rect x="346" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses render: 1 files</title></rect>
+<rect x="255" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses viewport: 1 files</title></rect>
+<rect x="229" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses polygons: 1 files</title></rect>
+<rect x="424" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses edges: 1 files</title></rect>
+<rect x="554" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses selections: 1 files</title></rect>
+<rect x="190" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses transforms: 1 files</title></rect>
+<rect x="411" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses create_tools: 1 files</title></rect>
+<rect x="320" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses materials: 1 files</title></rect>
+<rect x="177" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses sculpting: 1 files</title></rect>
+<rect x="216" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses slicing: 1 files</title></rect>
+<rect x="489" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses uv: 1 files</title></rect>
+<rect x="151" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses painting_ui: 1 files</title></rect>
+<rect x="268" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses topology_tools: 1 files</title></rect>
+<rect x="164" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses uv_view: 1 files</title></rect>
+<rect x="515" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses layouts: 1 files</title></rect>
+<rect x="528" y="567" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>(root) uses menus: 1 files</title></rect>
+<rect x="593" y="567" width="11" height="11" fill="#555" fill-opacity="0.35"><title>(root) uses theme: 1 files</title></rect>
+<rect x="541" y="255" width="11" height="11" fill="#555" fill-opacity="0.79"><title>viewport uses view: 30 files</title></rect>
+<rect x="580" y="255" width="11" height="11" fill="#555" fill-opacity="0.51"><title>viewport uses controls: 7 files</title></rect>
+<rect x="463" y="255" width="11" height="11" fill="#555" fill-opacity="0.39"><title>viewport uses files: 2 files</title></rect>
+<rect x="372" y="255" width="11" height="11" fill="#555" fill-opacity="0.39"><title>viewport uses commands: 2 files</title></rect>
+<rect x="502" y="255" width="11" height="11" fill="#555" fill-opacity="0.42"><title>viewport uses window_layout: 3 files</title></rect>
+<rect x="476" y="255" width="11" height="11" fill="#555" fill-opacity="0.61"><title>viewport uses graphics: 13 files</title></rect>
+<rect x="567" y="255" width="11" height="11" fill="#555" fill-opacity="0.53"><title>viewport uses (root): 8 files</title></rect>
+<rect x="307" y="255" width="11" height="11" fill="#555" fill-opacity="0.47"><title>viewport uses items: 5 files</title></rect>
+<rect x="346" y="255" width="11" height="11" fill="#555" fill-opacity="0.42"><title>viewport uses render: 3 files</title></rect>
+<rect x="268" y="255" width="11" height="11" fill="#555" fill-opacity="0.35"><title>viewport uses topology_tools: 1 files</title></rect>
+<rect x="320" y="255" width="11" height="11" fill="#555" fill-opacity="0.39"><title>viewport uses materials: 2 files</title></rect>
+<rect x="593" y="255" width="11" height="11" fill="#555" fill-opacity="0.42"><title>viewport uses theme: 3 files</title></rect>
+<rect x="385" y="255" width="11" height="11" fill="#555" fill-opacity="0.51"><title>viewport uses settings: 7 files</title></rect>
+<rect x="437" y="255" width="11" height="11" fill="#555" fill-opacity="0.35"><title>viewport uses tools: 1 files</title></rect>
+<rect x="398" y="255" width="11" height="11" fill="#555" fill-opacity="0.42"><title>viewport uses input_devices: 3 files</title></rect>
+<rect x="411" y="255" width="11" height="11" fill="#555" fill-opacity="0.42"><title>viewport uses create_tools: 3 files</title></rect>
+<rect x="398" y="164" width="11" height="11" fill="#555" fill-opacity="0.35"><title>uv_view uses input_devices: 1 files</title></rect>
+<rect x="385" y="164" width="11" height="11" fill="#555" fill-opacity="0.35"><title>uv_view uses settings: 1 files</title></rect>
+<rect x="541" y="164" width="11" height="11" fill="#555" fill-opacity="0.39"><title>uv_view uses view: 2 files</title></rect>
+<rect x="255" y="164" width="11" height="11" fill="#555" fill-opacity="0.42"><title>uv_view uses viewport: 3 files</title></rect>
+<rect x="489" y="164" width="11" height="11" fill="#555" fill-opacity="0.35"><title>uv_view uses uv: 1 files</title></rect>
+<rect x="580" y="164" width="11" height="11" fill="#555" fill-opacity="0.35"><title>uv_view uses controls: 1 files</title></rect>
+<rect x="593" y="164" width="11" height="11" fill="#555" fill-opacity="0.35"><title>uv_view uses theme: 1 files</title></rect>
+<rect x="567" y="164" width="11" height="11" fill="#555" fill-opacity="0.35"><title>uv_view uses (root): 1 files</title></rect>
+<rect x="528" y="164" width="11" height="11" fill="#555" fill-opacity="0.35"><title>uv_view uses menus: 1 files</title></rect>
+<rect x="580" y="593" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>theme uses controls: 2 files</title></rect>
+<rect x="307" y="268" width="11" height="11" fill="#555" fill-opacity="0.39"><title>topology_tools uses items: 2 files</title></rect>
+<rect x="502" y="268" width="11" height="11" fill="#555" fill-opacity="0.42"><title>topology_tools uses window_layout: 3 files</title></rect>
+<rect x="593" y="268" width="11" height="11" fill="#555" fill-opacity="0.39"><title>topology_tools uses theme: 2 files</title></rect>
+<rect x="567" y="268" width="11" height="11" fill="#555" fill-opacity="0.45"><title>topology_tools uses (root): 4 files</title></rect>
+<rect x="541" y="268" width="11" height="11" fill="#555" fill-opacity="0.35"><title>topology_tools uses view: 1 files</title></rect>
+<rect x="476" y="268" width="11" height="11" fill="#555" fill-opacity="0.35"><title>topology_tools uses graphics: 1 files</title></rect>
+<rect x="385" y="268" width="11" height="11" fill="#555" fill-opacity="0.35"><title>topology_tools uses settings: 1 files</title></rect>
+<rect x="502" y="489" width="11" height="11" fill="#555" fill-opacity="0.45"><title>uv uses window_layout: 4 files</title></rect>
+<rect x="437" y="489" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>uv uses tools: 1 files</title></rect>
+<rect x="541" y="489" width="11" height="11" fill="#555" fill-opacity="0.35"><title>uv uses view: 1 files</title></rect>
+<rect x="567" y="489" width="11" height="11" fill="#555" fill-opacity="0.51"><title>uv uses (root): 7 files</title></rect>
+<rect x="463" y="489" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>uv uses files: 1 files</title></rect>
+<rect x="580" y="489" width="11" height="11" fill="#555" fill-opacity="0.39"><title>uv uses controls: 2 files</title></rect>
+<rect x="502" y="177" width="11" height="11" fill="#555" fill-opacity="0.39"><title>sculpting uses window_layout: 2 files</title></rect>
+<rect x="593" y="177" width="11" height="11" fill="#555" fill-opacity="0.35"><title>sculpting uses theme: 1 files</title></rect>
+<rect x="580" y="177" width="11" height="11" fill="#555" fill-opacity="0.35"><title>sculpting uses controls: 1 files</title></rect>
+<rect x="398" y="177" width="11" height="11" fill="#555" fill-opacity="0.35"><title>sculpting uses input_devices: 1 files</title></rect>
+<rect x="463" y="177" width="11" height="11" fill="#555" fill-opacity="0.35"><title>sculpting uses files: 1 files</title></rect>
+<rect x="541" y="177" width="11" height="11" fill="#555" fill-opacity="0.35"><title>sculpting uses view: 1 files</title></rect>
+<rect x="567" y="177" width="11" height="11" fill="#555" fill-opacity="0.42"><title>sculpting uses (root): 3 files</title></rect>
+<rect x="372" y="177" width="11" height="11" fill="#555" fill-opacity="0.35"><title>sculpting uses commands: 1 files</title></rect>
+<rect x="502" y="515" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>layouts uses window_layout: 2 files</title></rect>
+<rect x="580" y="515" width="11" height="11" fill="#555" fill-opacity="0.35"><title>layouts uses controls: 1 files</title></rect>
+<rect x="333" y="515" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>layouts uses anim: 1 files</title></rect>
+<rect x="541" y="515" width="11" height="11" fill="#555" fill-opacity="0.35"><title>layouts uses view: 1 files</title></rect>
+<rect x="567" y="515" width="11" height="11" fill="#555" fill-opacity="0.35"><title>layouts uses (root): 1 files</title></rect>
+<rect x="567" y="554" width="11" height="11" fill="#555" fill-opacity="0.42"><title>selections uses (root): 3 files</title></rect>
+<rect x="580" y="554" width="11" height="11" fill="#555" fill-opacity="0.35"><title>selections uses controls: 1 files</title></rect>
+<rect x="398" y="554" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>selections uses input_devices: 1 files</title></rect>
+<rect x="255" y="242" width="11" height="11" fill="#555" fill-opacity="0.42"><title>kits uses viewport: 3 files</title></rect>
+<rect x="567" y="242" width="11" height="11" fill="#555" fill-opacity="0.74"><title>kits uses (root): 25 files</title></rect>
+<rect x="372" y="242" width="11" height="11" fill="#555" fill-opacity="0.49"><title>kits uses commands: 6 files</title></rect>
+<rect x="580" y="242" width="11" height="11" fill="#555" fill-opacity="0.55"><title>kits uses controls: 9 files</title></rect>
+<rect x="502" y="242" width="11" height="11" fill="#555" fill-opacity="0.53"><title>kits uses window_layout: 8 files</title></rect>
+<rect x="593" y="242" width="11" height="11" fill="#555" fill-opacity="0.47"><title>kits uses theme: 5 files</title></rect>
+<rect x="398" y="242" width="11" height="11" fill="#555" fill-opacity="0.42"><title>kits uses input_devices: 3 files</title></rect>
+<rect x="541" y="242" width="11" height="11" fill="#555" fill-opacity="0.39"><title>kits uses view: 2 files</title></rect>
+<rect x="528" y="242" width="11" height="11" fill="#555" fill-opacity="0.42"><title>kits uses menus: 3 files</title></rect>
+<rect x="463" y="242" width="11" height="11" fill="#555" fill-opacity="0.49"><title>kits uses files: 6 files</title></rect>
+<rect x="385" y="242" width="11" height="11" fill="#555" fill-opacity="0.45"><title>kits uses settings: 4 files</title></rect>
+<rect x="307" y="242" width="11" height="11" fill="#555" fill-opacity="0.39"><title>kits uses items: 2 files</title></rect>
+<rect x="476" y="242" width="11" height="11" fill="#555" fill-opacity="0.39"><title>kits uses graphics: 2 files</title></rect>
+<rect x="489" y="242" width="11" height="11" fill="#555" fill-opacity="0.35"><title>kits uses uv: 1 files</title></rect>
+<rect x="450" y="242" width="11" height="11" fill="#555" fill-opacity="0.35"><title>kits uses presets: 1 files</title></rect>
+<rect x="333" y="242" width="11" height="11" fill="#555" fill-opacity="0.35"><title>kits uses anim: 1 files</title></rect>
+<rect x="502" y="203" width="11" height="11" fill="#555" fill-opacity="0.39"><title>duplication uses window_layout: 2 files</title></rect>
+<rect x="567" y="203" width="11" height="11" fill="#555" fill-opacity="0.39"><title>duplication uses (root): 2 files</title></rect>
+<rect x="437" y="203" width="11" height="11" fill="#555" fill-opacity="0.35"><title>duplication uses tools: 1 files</title></rect>
+<rect x="307" y="203" width="11" height="11" fill="#555" fill-opacity="0.35"><title>duplication uses items: 1 files</title></rect>
+<rect x="229" y="203" width="11" height="11" fill="#555" fill-opacity="0.35"><title>duplication uses polygons: 1 files</title></rect>
+<rect x="216" y="203" width="11" height="11" fill="#555" fill-opacity="0.35"><title>duplication uses slicing: 1 files</title></rect>
+<rect x="567" y="398" width="11" height="11" fill="#555" fill-opacity="0.59"><title>input_devices uses (root): 12 files</title></rect>
+<rect x="541" y="398" width="11" height="11" fill="#555" fill-opacity="0.49"><title>input_devices uses view: 6 files</title></rect>
+<rect x="580" y="398" width="11" height="11" fill="#555" fill-opacity="0.47"><title>input_devices uses controls: 5 files</title></rect>
+<rect x="463" y="398" width="11" height="11" fill="#555" fill-opacity="0.42"><title>input_devices uses files: 3 files</title></rect>
+<rect x="593" y="398" width="11" height="11" fill="#555" fill-opacity="0.35"><title>input_devices uses theme: 1 files</title></rect>
+<rect x="502" y="398" width="11" height="11" fill="#555" fill-opacity="0.49"><title>input_devices uses window_layout: 6 files</title></rect>
+<rect x="385" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.42"><title>input_devices uses settings: 3 files</title></rect>
+<rect x="307" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.42"><title>input_devices uses items: 3 files</title></rect>
+<rect x="346" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>input_devices uses render: 2 files</title></rect>
+<rect x="528" y="398" width="11" height="11" fill="#555" fill-opacity="0.45"><title>input_devices uses menus: 4 files</title></rect>
+<rect x="333" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>input_devices uses anim: 2 files</title></rect>
+<rect x="437" y="398" width="11" height="11" fill="#555" fill-opacity="0.39"><title>input_devices uses tools: 2 files</title></rect>
+<rect x="255" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>input_devices uses viewport: 1 files</title></rect>
+<rect x="411" y="398" width="11" height="11" fill="#555" fill-opacity="0.35"><title>input_devices uses create_tools: 1 files</title></rect>
+<rect x="476" y="398" width="11" height="11" fill="#555" fill-opacity="0.35"><title>input_devices uses graphics: 1 files</title></rect>
+<rect x="424" y="398" width="11" height="11" fill="#555" fill-opacity="0.35"><title>input_devices uses edges: 1 files</title></rect>
+<rect x="281" y="398" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>input_devices uses rigging: 1 files</title></rect>
+<rect x="450" y="398" width="11" height="11" fill="#555" fill-opacity="0.35"><title>input_devices uses presets: 1 files</title></rect>
+<rect x="580" y="320" width="11" height="11" fill="#555" fill-opacity="0.66"><title>materials uses controls: 17 files</title></rect>
+<rect x="346" y="320" width="11" height="11" fill="#555" fill-opacity="0.51"><title>materials uses render: 7 files</title></rect>
+<rect x="398" y="320" width="11" height="11" fill="#555" fill-opacity="0.35"><title>materials uses input_devices: 1 files</title></rect>
+<rect x="502" y="320" width="11" height="11" fill="#555" fill-opacity="0.63"><title>materials uses window_layout: 15 files</title></rect>
+<rect x="567" y="320" width="11" height="11" fill="#555" fill-opacity="0.55"><title>materials uses (root): 9 files</title></rect>
+<rect x="372" y="320" width="11" height="11" fill="#555" fill-opacity="0.47"><title>materials uses commands: 5 files</title></rect>
+<rect x="463" y="320" width="11" height="11" fill="#555" fill-opacity="0.51"><title>materials uses files: 7 files</title></rect>
+<rect x="450" y="320" width="11" height="11" fill="#555" fill-opacity="0.39"><title>materials uses presets: 2 files</title></rect>
+<rect x="333" y="320" width="11" height="11" fill="#555" fill-opacity="0.39"><title>materials uses anim: 2 files</title></rect>
+<rect x="437" y="320" width="11" height="11" fill="#555" fill-opacity="0.35"><title>materials uses tools: 1 files</title></rect>
+<rect x="593" y="320" width="11" height="11" fill="#555" fill-opacity="0.39"><title>materials uses theme: 2 files</title></rect>
+<rect x="541" y="320" width="11" height="11" fill="#555" fill-opacity="0.35"><title>materials uses view: 1 files</title></rect>
+<rect x="476" y="320" width="11" height="11" fill="#555" fill-opacity="0.35"><title>materials uses graphics: 1 files</title></rect>
+<rect x="437" y="359" width="11" height="11" fill="#555" fill-opacity="0.39"><title>deformers uses tools: 2 files</title></rect>
+<rect x="567" y="359" width="11" height="11" fill="#555" fill-opacity="0.42"><title>deformers uses (root): 3 files</title></rect>
+<rect x="502" y="359" width="11" height="11" fill="#555" fill-opacity="0.39"><title>deformers uses window_layout: 2 files</title></rect>
+<rect x="580" y="359" width="11" height="11" fill="#555" fill-opacity="0.35"><title>deformers uses controls: 1 files</title></rect>
+<rect x="541" y="359" width="11" height="11" fill="#555" fill-opacity="0.35"><title>deformers uses view: 1 files</title></rect>
+<rect x="476" y="385" width="11" height="11" fill="#555" fill-opacity="0.45"><title>settings uses graphics: 4 files</title></rect>
+<rect x="502" y="385" width="11" height="11" fill="#555" fill-opacity="0.66"><title>settings uses window_layout: 17 files</title></rect>
+<rect x="567" y="385" width="11" height="11" fill="#555" fill-opacity="0.74"><title>settings uses (root): 25 files</title></rect>
+<rect x="541" y="385" width="11" height="11" fill="#555" fill-opacity="0.47"><title>settings uses view: 5 files</title></rect>
+<rect x="580" y="385" width="11" height="11" fill="#555" fill-opacity="0.67"><title>settings uses controls: 18 files</title></rect>
+<rect x="398" y="385" width="11" height="11" fill="#555" fill-opacity="0.58"><title>settings uses input_devices: 11 files</title></rect>
+<rect x="463" y="385" width="11" height="11" fill="#555" fill-opacity="0.61"><title>settings uses files: 13 files</title></rect>
+<rect x="593" y="385" width="11" height="11" fill="#555" fill-opacity="0.62"><title>settings uses theme: 14 files</title></rect>
+<rect x="411" y="385" width="11" height="11" fill="#555" fill-opacity="0.35"><title>settings uses create_tools: 1 files</title></rect>
+<rect x="346" y="385" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>settings uses render: 2 files</title></rect>
+<rect x="151" y="385" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>settings uses painting_ui: 1 files</title></rect>
+<rect x="528" y="385" width="11" height="11" fill="#555" fill-opacity="0.39"><title>settings uses menus: 2 files</title></rect>
+<rect x="437" y="385" width="11" height="11" fill="#555" fill-opacity="0.35"><title>settings uses tools: 1 files</title></rect>
+<rect x="333" y="385" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>settings uses anim: 1 files</title></rect>
+<rect x="541" y="437" width="11" height="11" fill="#555" fill-opacity="0.49"><title>tools uses view: 6 files</title></rect>
+<rect x="567" y="437" width="11" height="11" fill="#555" fill-opacity="0.69"><title>tools uses (root): 20 files</title></rect>
+<rect x="502" y="437" width="11" height="11" fill="#555" fill-opacity="0.59"><title>tools uses window_layout: 12 files</title></rect>
+<rect x="580" y="437" width="11" height="11" fill="#555" fill-opacity="0.47"><title>tools uses controls: 5 files</title></rect>
+<rect x="463" y="437" width="11" height="11" fill="#555" fill-opacity="0.42"><title>tools uses files: 3 files</title></rect>
+<rect x="528" y="437" width="11" height="11" fill="#555" fill-opacity="0.39"><title>tools uses menus: 2 files</title></rect>
+<rect x="450" y="437" width="11" height="11" fill="#555" fill-opacity="0.35"><title>tools uses presets: 1 files</title></rect>
+<rect x="411" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>tools uses create_tools: 1 files</title></rect>
+<rect x="203" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>tools uses duplication: 1 files</title></rect>
+<rect x="398" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>tools uses input_devices: 1 files</title></rect>
+<rect x="593" y="437" width="11" height="11" fill="#555" fill-opacity="0.39"><title>tools uses theme: 2 files</title></rect>
+<rect x="307" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>tools uses items: 1 files</title></rect>
+<rect x="255" y="437" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>tools uses viewport: 1 files</title></rect>
+<rect x="580" y="502" width="11" height="11" fill="#555" fill-opacity="0.90"><title>window_layout uses controls: 44 files</title></rect>
+<rect x="567" y="502" width="11" height="11" fill="#555" fill-opacity="1.00"><title>window_layout uses (root): 58 files</title></rect>
+<rect x="593" y="502" width="11" height="11" fill="#555" fill-opacity="0.67"><title>window_layout uses theme: 18 files</title></rect>
+<rect x="346" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.51"><title>window_layout uses render: 7 files</title></rect>
+<rect x="307" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>window_layout uses items: 2 files</title></rect>
+<rect x="320" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>window_layout uses materials: 2 files</title></rect>
+<rect x="359" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>window_layout uses deformers: 2 files</title></rect>
+<rect x="437" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.53"><title>window_layout uses tools: 8 files</title></rect>
+<rect x="398" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.49"><title>window_layout uses input_devices: 6 files</title></rect>
+<rect x="541" y="502" width="11" height="11" fill="#555" fill-opacity="0.59"><title>window_layout uses view: 12 files</title></rect>
+<rect x="528" y="502" width="11" height="11" fill="#555" fill-opacity="0.53"><title>window_layout uses menus: 8 files</title></rect>
+<rect x="385" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.49"><title>window_layout uses settings: 6 files</title></rect>
+<rect x="463" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.47"><title>window_layout uses files: 5 files</title></rect>
+<rect x="372" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.59"><title>window_layout uses commands: 12 files</title></rect>
+<rect x="333" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.45"><title>window_layout uses anim: 4 files</title></rect>
+<rect x="515" y="502" width="11" height="11" fill="#555" fill-opacity="0.45"><title>window_layout uses layouts: 4 files</title></rect>
+<rect x="554" y="502" width="11" height="11" fill="#555" fill-opacity="0.35"><title>window_layout uses selections: 1 files</title></rect>
+<rect x="450" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>window_layout uses presets: 1 files</title></rect>
+<rect x="411" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>window_layout uses create_tools: 1 files</title></rect>
+<rect x="229" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>window_layout uses polygons: 1 files</title></rect>
+<rect x="424" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>window_layout uses edges: 1 files</title></rect>
+<rect x="177" y="502" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>window_layout uses sculpting: 1 files</title></rect>
+<rect x="502" y="424" width="11" height="11" fill="#555" fill-opacity="0.42"><title>edges uses window_layout: 3 files</title></rect>
+<rect x="437" y="424" width="11" height="11" fill="#555" fill-opacity="0.35"><title>edges uses tools: 1 files</title></rect>
+<rect x="567" y="424" width="11" height="11" fill="#555" fill-opacity="0.47"><title>edges uses (root): 5 files</title></rect>
+<rect x="541" y="424" width="11" height="11" fill="#555" fill-opacity="0.39"><title>edges uses view: 2 files</title></rect>
+<rect x="450" y="424" width="11" height="11" fill="#555" fill-opacity="0.35"><title>edges uses presets: 1 files</title></rect>
+<rect x="580" y="424" width="11" height="11" fill="#555" fill-opacity="0.35"><title>edges uses controls: 1 files</title></rect>
+<rect x="502" y="216" width="11" height="11" fill="#555" fill-opacity="0.39"><title>slicing uses window_layout: 2 files</title></rect>
+<rect x="437" y="216" width="11" height="11" fill="#555" fill-opacity="0.39"><title>slicing uses tools: 2 files</title></rect>
+<rect x="229" y="216" width="11" height="11" fill="#555" fill-opacity="0.39"><title>slicing uses polygons: 2 files</title></rect>
+<rect x="307" y="216" width="11" height="11" fill="#555" fill-opacity="0.35"><title>slicing uses items: 1 files</title></rect>
+<rect x="567" y="216" width="11" height="11" fill="#555" fill-opacity="0.47"><title>slicing uses (root): 5 files</title></rect>
+<rect x="567" y="281" width="11" height="11" fill="#555" fill-opacity="0.89"><title>rigging uses (root): 42 files</title></rect>
+<rect x="619" y="281" width="11" height="11" fill="#555" fill-opacity="0.75"><title>rigging uses node_canvas: 26 files</title></rect>
+<rect x="593" y="281" width="11" height="11" fill="#555" fill-opacity="0.47"><title>rigging uses theme: 5 files</title></rect>
+<rect x="294" y="281" width="11" height="11" fill="#555" fill-opacity="0.55"><title>rigging uses nodes: 9 files</title></rect>
+<rect x="502" y="281" width="11" height="11" fill="#555" fill-opacity="0.53"><title>rigging uses window_layout: 8 files</title></rect>
+<rect x="307" y="281" width="11" height="11" fill="#555" fill-opacity="0.42"><title>rigging uses items: 3 files</title></rect>
+<rect x="372" y="281" width="11" height="11" fill="#555" fill-opacity="0.53"><title>rigging uses commands: 8 files</title></rect>
+<rect x="333" y="281" width="11" height="11" fill="#555" fill-opacity="0.47"><title>rigging uses anim: 5 files</title></rect>
+<rect x="580" y="281" width="11" height="11" fill="#555" fill-opacity="0.64"><title>rigging uses controls: 16 files</title></rect>
+<rect x="398" y="281" width="11" height="11" fill="#555" fill-opacity="0.39"><title>rigging uses input_devices: 2 files</title></rect>
+<rect x="385" y="281" width="11" height="11" fill="#555" fill-opacity="0.39"><title>rigging uses settings: 2 files</title></rect>
+<rect x="346" y="281" width="11" height="11" fill="#555" fill-opacity="0.42"><title>rigging uses render: 3 files</title></rect>
+<rect x="450" y="281" width="11" height="11" fill="#555" fill-opacity="0.35"><title>rigging uses presets: 1 files</title></rect>
+<rect x="463" y="281" width="11" height="11" fill="#555" fill-opacity="0.35"><title>rigging uses files: 1 files</title></rect>
+<rect x="567" y="229" width="11" height="11" fill="#555" fill-opacity="0.63"><title>polygons uses (root): 15 files</title></rect>
+<rect x="463" y="229" width="11" height="11" fill="#555" fill-opacity="0.42"><title>polygons uses files: 3 files</title></rect>
+<rect x="476" y="229" width="11" height="11" fill="#555" fill-opacity="0.35"><title>polygons uses graphics: 1 files</title></rect>
+<rect x="502" y="229" width="11" height="11" fill="#555" fill-opacity="0.47"><title>polygons uses window_layout: 5 files</title></rect>
+<rect x="541" y="229" width="11" height="11" fill="#555" fill-opacity="0.42"><title>polygons uses view: 3 files</title></rect>
+<rect x="580" y="229" width="11" height="11" fill="#555" fill-opacity="0.47"><title>polygons uses controls: 5 files</title></rect>
+<rect x="437" y="229" width="11" height="11" fill="#555" fill-opacity="0.35"><title>polygons uses tools: 1 files</title></rect>
+<rect x="450" y="229" width="11" height="11" fill="#555" fill-opacity="0.39"><title>polygons uses presets: 2 files</title></rect>
+<rect x="541" y="346" width="11" height="11" fill="#555" fill-opacity="0.55"><title>render uses view: 9 files</title></rect>
+<rect x="476" y="346" width="11" height="11" fill="#555" fill-opacity="0.51"><title>render uses graphics: 7 files</title></rect>
+<rect x="567" y="346" width="11" height="11" fill="#555" fill-opacity="0.80"><title>render uses (root): 31 files</title></rect>
+<rect x="593" y="346" width="11" height="11" fill="#555" fill-opacity="0.53"><title>render uses theme: 8 files</title></rect>
+<rect x="580" y="346" width="11" height="11" fill="#555" fill-opacity="0.75"><title>render uses controls: 26 files</title></rect>
+<rect x="463" y="346" width="11" height="11" fill="#555" fill-opacity="0.64"><title>render uses files: 16 files</title></rect>
+<rect x="385" y="346" width="11" height="11" fill="#555" fill-opacity="0.47"><title>render uses settings: 5 files</title></rect>
+<rect x="372" y="346" width="11" height="11" fill="#555" fill-opacity="0.45"><title>render uses commands: 4 files</title></rect>
+<rect x="307" y="346" width="11" height="11" fill="#d62728" fill-opacity="0.45"><title>render uses items: 4 files</title></rect>
+<rect x="398" y="346" width="11" height="11" fill="#555" fill-opacity="0.35"><title>render uses input_devices: 1 files</title></rect>
+<rect x="502" y="346" width="11" height="11" fill="#555" fill-opacity="0.71"><title>render uses window_layout: 22 files</title></rect>
+<rect x="320" y="346" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>render uses materials: 1 files</title></rect>
+<rect x="281" y="346" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>render uses rigging: 1 files</title></rect>
+<rect x="333" y="346" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>render uses anim: 1 files</title></rect>
+<rect x="541" y="476" width="11" height="11" fill="#555" fill-opacity="0.58"><title>graphics uses view: 11 files</title></rect>
+<rect x="320" y="476" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>graphics uses materials: 2 files</title></rect>
+<rect x="346" y="476" width="11" height="11" fill="#d62728" fill-opacity="0.45"><title>graphics uses render: 4 files</title></rect>
+<rect x="567" y="476" width="11" height="11" fill="#555" fill-opacity="0.51"><title>graphics uses (root): 7 files</title></rect>
+<rect x="580" y="476" width="11" height="11" fill="#555" fill-opacity="0.53"><title>graphics uses controls: 8 files</title></rect>
+<rect x="593" y="476" width="11" height="11" fill="#555" fill-opacity="0.47"><title>graphics uses theme: 5 files</title></rect>
+<rect x="255" y="476" width="11" height="11" fill="#d62728" fill-opacity="0.42"><title>graphics uses viewport: 3 files</title></rect>
+<rect x="164" y="476" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>graphics uses uv_view: 1 files</title></rect>
+<rect x="489" y="476" width="11" height="11" fill="#555" fill-opacity="0.42"><title>graphics uses uv: 3 files</title></rect>
+<rect x="502" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.42"><title>menus uses window_layout: 3 files</title></rect>
+<rect x="541" y="528" width="11" height="11" fill="#555" fill-opacity="0.39"><title>menus uses view: 2 files</title></rect>
+<rect x="580" y="528" width="11" height="11" fill="#555" fill-opacity="0.42"><title>menus uses controls: 3 files</title></rect>
+<rect x="567" y="528" width="11" height="11" fill="#555" fill-opacity="0.53"><title>menus uses (root): 8 files</title></rect>
+<rect x="463" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.42"><title>menus uses files: 3 files</title></rect>
+<rect x="372" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>menus uses commands: 2 files</title></rect>
+<rect x="450" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>menus uses presets: 1 files</title></rect>
+<rect x="333" y="528" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>menus uses anim: 1 files</title></rect>
+<rect x="502" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.51"><title>view uses window_layout: 7 files</title></rect>
+<rect x="580" y="541" width="11" height="11" fill="#555" fill-opacity="0.55"><title>view uses controls: 9 files</title></rect>
+<rect x="346" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.45"><title>view uses render: 4 files</title></rect>
+<rect x="567" y="541" width="11" height="11" fill="#555" fill-opacity="0.75"><title>view uses (root): 26 files</title></rect>
+<rect x="476" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.51"><title>view uses graphics: 7 files</title></rect>
+<rect x="463" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>view uses files: 2 files</title></rect>
+<rect x="398" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.49"><title>view uses input_devices: 6 files</title></rect>
+<rect x="528" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>view uses menus: 2 files</title></rect>
+<rect x="593" y="541" width="11" height="11" fill="#555" fill-opacity="0.45"><title>view uses theme: 4 files</title></rect>
+<rect x="385" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>view uses settings: 2 files</title></rect>
+<rect x="216" y="541" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>view uses slicing: 2 files</title></rect>
+<rect x="580" y="294" width="11" height="11" fill="#555" fill-opacity="0.47"><title>nodes uses controls: 5 files</title></rect>
+<rect x="385" y="294" width="11" height="11" fill="#555" fill-opacity="0.35"><title>nodes uses settings: 1 files</title></rect>
+<rect x="567" y="294" width="11" height="11" fill="#555" fill-opacity="0.56"><title>nodes uses (root): 10 files</title></rect>
+<rect x="502" y="294" width="11" height="11" fill="#555" fill-opacity="0.47"><title>nodes uses window_layout: 5 files</title></rect>
+<rect x="619" y="294" width="11" height="11" fill="#555" fill-opacity="0.42"><title>nodes uses node_canvas: 3 files</title></rect>
+<rect x="463" y="294" width="11" height="11" fill="#555" fill-opacity="0.39"><title>nodes uses files: 2 files</title></rect>
+<rect x="346" y="294" width="11" height="11" fill="#555" fill-opacity="0.35"><title>nodes uses render: 1 files</title></rect>
+<rect x="593" y="294" width="11" height="11" fill="#555" fill-opacity="0.42"><title>nodes uses theme: 3 files</title></rect>
+<rect x="333" y="294" width="11" height="11" fill="#555" fill-opacity="0.35"><title>nodes uses anim: 1 files</title></rect>
+<rect x="398" y="294" width="11" height="11" fill="#555" fill-opacity="0.35"><title>nodes uses input_devices: 1 files</title></rect>
+<rect x="372" y="151" width="11" height="11" fill="#555" fill-opacity="0.51"><title>painting_ui uses commands: 7 files</title></rect>
+<rect x="567" y="151" width="11" height="11" fill="#555" fill-opacity="0.58"><title>painting_ui uses (root): 11 files</title></rect>
+<rect x="476" y="151" width="11" height="11" fill="#555" fill-opacity="0.42"><title>painting_ui uses graphics: 3 files</title></rect>
+<rect x="502" y="151" width="11" height="11" fill="#555" fill-opacity="0.53"><title>painting_ui uses window_layout: 8 files</title></rect>
+<rect x="580" y="151" width="11" height="11" fill="#555" fill-opacity="0.47"><title>painting_ui uses controls: 5 files</title></rect>
+<rect x="164" y="151" width="11" height="11" fill="#555" fill-opacity="0.35"><title>painting_ui uses uv_view: 1 files</title></rect>
+<rect x="385" y="151" width="11" height="11" fill="#555" fill-opacity="0.35"><title>painting_ui uses settings: 1 files</title></rect>
+<rect x="541" y="151" width="11" height="11" fill="#555" fill-opacity="0.39"><title>painting_ui uses view: 2 files</title></rect>
+<rect x="593" y="151" width="11" height="11" fill="#555" fill-opacity="0.35"><title>painting_ui uses theme: 1 files</title></rect>
+<rect x="398" y="151" width="11" height="11" fill="#555" fill-opacity="0.35"><title>painting_ui uses input_devices: 1 files</title></rect>
+<rect x="528" y="151" width="11" height="11" fill="#555" fill-opacity="0.35"><title>painting_ui uses menus: 1 files</title></rect>
+<rect x="307" y="151" width="11" height="11" fill="#555" fill-opacity="0.35"><title>painting_ui uses items: 1 files</title></rect>
+<rect x="502" y="307" width="11" height="11" fill="#555" fill-opacity="0.93"><title>items uses window_layout: 48 files</title></rect>
+<rect x="580" y="307" width="11" height="11" fill="#555" fill-opacity="0.95"><title>items uses controls: 50 files</title></rect>
+<rect x="567" y="307" width="11" height="11" fill="#555" fill-opacity="0.97"><title>items uses (root): 54 files</title></rect>
+<rect x="476" y="307" width="11" height="11" fill="#555" fill-opacity="0.42"><title>items uses graphics: 3 files</title></rect>
+<rect x="346" y="307" width="11" height="11" fill="#555" fill-opacity="0.55"><title>items uses render: 9 files</title></rect>
+<rect x="463" y="307" width="11" height="11" fill="#555" fill-opacity="0.47"><title>items uses files: 5 files</title></rect>
+<rect x="372" y="307" width="11" height="11" fill="#555" fill-opacity="0.58"><title>items uses commands: 11 files</title></rect>
+<rect x="385" y="307" width="11" height="11" fill="#555" fill-opacity="0.42"><title>items uses settings: 3 files</title></rect>
+<rect x="541" y="307" width="11" height="11" fill="#555" fill-opacity="0.42"><title>items uses view: 3 files</title></rect>
+<rect x="437" y="307" width="11" height="11" fill="#555" fill-opacity="0.45"><title>items uses tools: 4 files</title></rect>
+<rect x="333" y="307" width="11" height="11" fill="#555" fill-opacity="0.42"><title>items uses anim: 3 files</title></rect>
+<rect x="320" y="307" width="11" height="11" fill="#555" fill-opacity="0.47"><title>items uses materials: 5 files</title></rect>
+<rect x="593" y="307" width="11" height="11" fill="#555" fill-opacity="0.47"><title>items uses theme: 5 files</title></rect>
+<rect x="398" y="307" width="11" height="11" fill="#555" fill-opacity="0.45"><title>items uses input_devices: 4 files</title></rect>
+<rect x="450" y="307" width="11" height="11" fill="#555" fill-opacity="0.49"><title>items uses presets: 6 files</title></rect>
+<rect x="528" y="307" width="11" height="11" fill="#555" fill-opacity="0.35"><title>items uses menus: 1 files</title></rect>
+<rect x="268" y="307" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>items uses topology_tools: 1 files</title></rect>
+<rect x="151" y="307" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>items uses painting_ui: 1 files</title></rect>
+<rect x="411" y="307" width="11" height="11" fill="#555" fill-opacity="0.35"><title>items uses create_tools: 1 files</title></rect>
+<rect x="502" y="411" width="11" height="11" fill="#555" fill-opacity="0.55"><title>create_tools uses window_layout: 9 files</title></rect>
+<rect x="541" y="411" width="11" height="11" fill="#555" fill-opacity="0.56"><title>create_tools uses view: 10 files</title></rect>
+<rect x="567" y="411" width="11" height="11" fill="#555" fill-opacity="0.62"><title>create_tools uses (root): 14 files</title></rect>
+<rect x="450" y="411" width="11" height="11" fill="#555" fill-opacity="0.35"><title>create_tools uses presets: 1 files</title></rect>
+<rect x="580" y="411" width="11" height="11" fill="#555" fill-opacity="0.45"><title>create_tools uses controls: 4 files</title></rect>
+<rect x="593" y="411" width="11" height="11" fill="#555" fill-opacity="0.35"><title>create_tools uses theme: 1 files</title></rect>
+<rect x="437" y="411" width="11" height="11" fill="#555" fill-opacity="0.39"><title>create_tools uses tools: 2 files</title></rect>
+<rect x="476" y="411" width="11" height="11" fill="#555" fill-opacity="0.35"><title>create_tools uses graphics: 1 files</title></rect>
+<rect x="346" y="411" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>create_tools uses render: 1 files</title></rect>
+<rect x="307" y="411" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>create_tools uses items: 1 files</title></rect>
+<rect x="216" y="411" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>create_tools uses slicing: 1 files</title></rect>
+<rect x="502" y="372" width="11" height="11" fill="#555" fill-opacity="0.49"><title>commands uses window_layout: 6 files</title></rect>
+<rect x="346" y="372" width="11" height="11" fill="#d62728" fill-opacity="0.45"><title>commands uses render: 4 files</title></rect>
+<rect x="567" y="372" width="11" height="11" fill="#555" fill-opacity="0.69"><title>commands uses (root): 20 files</title></rect>
+<rect x="541" y="372" width="11" height="11" fill="#555" fill-opacity="0.53"><title>commands uses view: 8 files</title></rect>
+<rect x="463" y="372" width="11" height="11" fill="#555" fill-opacity="0.45"><title>commands uses files: 4 files</title></rect>
+<rect x="476" y="372" width="11" height="11" fill="#555" fill-opacity="0.39"><title>commands uses graphics: 2 files</title></rect>
+<rect x="580" y="372" width="11" height="11" fill="#555" fill-opacity="0.45"><title>commands uses controls: 4 files</title></rect>
+<rect x="398" y="372" width="11" height="11" fill="#555" fill-opacity="0.39"><title>commands uses input_devices: 2 files</title></rect>
+<rect x="385" y="372" width="11" height="11" fill="#555" fill-opacity="0.39"><title>commands uses settings: 2 files</title></rect>
+<rect x="307" y="372" width="11" height="11" fill="#d62728" fill-opacity="0.42"><title>commands uses items: 3 files</title></rect>
+<rect x="554" y="372" width="11" height="11" fill="#555" fill-opacity="0.35"><title>commands uses selections: 1 files</title></rect>
+<rect x="281" y="372" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>commands uses rigging: 1 files</title></rect>
+<rect x="177" y="372" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>commands uses sculpting: 1 files</title></rect>
+<rect x="151" y="372" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>commands uses painting_ui: 1 files</title></rect>
+<rect x="515" y="372" width="11" height="11" fill="#555" fill-opacity="0.35"><title>commands uses layouts: 1 files</title></rect>
+<rect x="437" y="372" width="11" height="11" fill="#555" fill-opacity="0.35"><title>commands uses tools: 1 files</title></rect>
+<rect x="333" y="372" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>commands uses anim: 1 files</title></rect>
+<rect x="528" y="372" width="11" height="11" fill="#555" fill-opacity="0.35"><title>commands uses menus: 1 files</title></rect>
+<rect x="424" y="372" width="11" height="11" fill="#555" fill-opacity="0.35"><title>commands uses edges: 1 files</title></rect>
+<rect x="593" y="580" width="11" height="11" fill="#555" fill-opacity="0.51"><title>controls uses theme: 7 files</title></rect>
+<rect x="502" y="333" width="11" height="11" fill="#555" fill-opacity="0.55"><title>anim uses window_layout: 9 files</title></rect>
+<rect x="580" y="333" width="11" height="11" fill="#555" fill-opacity="0.61"><title>anim uses controls: 13 files</title></rect>
+<rect x="593" y="333" width="11" height="11" fill="#555" fill-opacity="0.39"><title>anim uses theme: 2 files</title></rect>
+<rect x="567" y="333" width="11" height="11" fill="#555" fill-opacity="0.64"><title>anim uses (root): 16 files</title></rect>
+<rect x="346" y="333" width="11" height="11" fill="#555" fill-opacity="0.39"><title>anim uses render: 2 files</title></rect>
+<rect x="541" y="333" width="11" height="11" fill="#555" fill-opacity="0.45"><title>anim uses view: 4 files</title></rect>
+<rect x="372" y="333" width="11" height="11" fill="#555" fill-opacity="0.42"><title>anim uses commands: 3 files</title></rect>
+<rect x="437" y="333" width="11" height="11" fill="#555" fill-opacity="0.35"><title>anim uses tools: 1 files</title></rect>
+<rect x="463" y="333" width="11" height="11" fill="#555" fill-opacity="0.35"><title>anim uses files: 1 files</title></rect>
+<rect x="398" y="333" width="11" height="11" fill="#555" fill-opacity="0.35"><title>anim uses input_devices: 1 files</title></rect>
+<rect x="580" y="450" width="11" height="11" fill="#555" fill-opacity="0.53"><title>presets uses controls: 8 files</title></rect>
+<rect x="502" y="450" width="11" height="11" fill="#555" fill-opacity="0.47"><title>presets uses window_layout: 5 files</title></rect>
+<rect x="463" y="450" width="11" height="11" fill="#555" fill-opacity="0.51"><title>presets uses files: 7 files</title></rect>
+<rect x="567" y="450" width="11" height="11" fill="#555" fill-opacity="0.53"><title>presets uses (root): 8 files</title></rect>
+<rect x="385" y="450" width="11" height="11" fill="#d62728" fill-opacity="0.39"><title>presets uses settings: 2 files</title></rect>
+<rect x="476" y="450" width="11" height="11" fill="#555" fill-opacity="0.39"><title>presets uses graphics: 2 files</title></rect>
+<rect x="593" y="450" width="11" height="11" fill="#555" fill-opacity="0.42"><title>presets uses theme: 3 files</title></rect>
+<rect x="541" y="450" width="11" height="11" fill="#555" fill-opacity="0.39"><title>presets uses view: 2 files</title></rect>
+<rect x="320" y="450" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>presets uses materials: 1 files</title></rect>
+<rect x="541" y="190" width="11" height="11" fill="#555" fill-opacity="0.35"><title>transforms uses view: 1 files</title></rect>
+<rect x="567" y="190" width="11" height="11" fill="#555" fill-opacity="0.51"><title>transforms uses (root): 7 files</title></rect>
+<rect x="502" y="190" width="11" height="11" fill="#555" fill-opacity="0.39"><title>transforms uses window_layout: 2 files</title></rect>
+<rect x="437" y="190" width="11" height="11" fill="#555" fill-opacity="0.35"><title>transforms uses tools: 1 files</title></rect>
+<rect x="229" y="190" width="11" height="11" fill="#555" fill-opacity="0.35"><title>transforms uses polygons: 1 files</title></rect>
+<rect x="580" y="190" width="11" height="11" fill="#555" fill-opacity="0.35"><title>transforms uses controls: 1 files</title></rect>
+<rect x="567" y="463" width="11" height="11" fill="#555" fill-opacity="0.78"><title>files uses (root): 29 files</title></rect>
+<rect x="385" y="463" width="11" height="11" fill="#d62728" fill-opacity="0.49"><title>files uses settings: 6 files</title></rect>
+<rect x="580" y="463" width="11" height="11" fill="#555" fill-opacity="0.53"><title>files uses controls: 8 files</title></rect>
+<rect x="502" y="463" width="11" height="11" fill="#555" fill-opacity="0.58"><title>files uses window_layout: 11 files</title></rect>
+<rect x="593" y="463" width="11" height="11" fill="#555" fill-opacity="0.45"><title>files uses theme: 4 files</title></rect>
+<rect x="151" y="463" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>files uses painting_ui: 1 files</title></rect>
+<rect x="606" y="463" width="11" height="11" fill="#555" fill-opacity="0.35"><title>files uses tests: 1 files</title></rect>
+<rect x="541" y="463" width="11" height="11" fill="#555" fill-opacity="0.39"><title>files uses view: 2 files</title></rect>
+<rect x="450" y="463" width="11" height="11" fill="#d62728" fill-opacity="0.45"><title>files uses presets: 4 files</title></rect>
+<rect x="528" y="463" width="11" height="11" fill="#555" fill-opacity="0.39"><title>files uses menus: 2 files</title></rect>
+<rect x="346" y="463" width="11" height="11" fill="#d62728" fill-opacity="0.45"><title>files uses render: 4 files</title></rect>
+<rect x="476" y="463" width="11" height="11" fill="#555" fill-opacity="0.45"><title>files uses graphics: 4 files</title></rect>
+<rect x="398" y="463" width="11" height="11" fill="#d62728" fill-opacity="0.35"><title>files uses input_devices: 1 files</title></rect>
+<text class="l" x="8" y="683">● = in a cycle. Darker = more files. Hover a cell for the count. Generated by scripts/area-deps.py.</text>
 </svg>

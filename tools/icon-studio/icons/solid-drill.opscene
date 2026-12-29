@@ -126,7 +126,7 @@
           "kind": "Directional",
           "render": "Default",
           "dissolve": 0.0,
-          "intensity": 2.54,
+          "intensity": 3.0,
           "shadow": "RayTraced",
           "visible_to_camera": false,
           "spread_angle": 0.05235987755982989,
@@ -206,7 +206,7 @@
         "source_id": null,
         "source_display_name": null,
         "environment": {
-          "intensity": 1.0,
+          "intensity": 1.33,
           "visible_to_camera": true,
           "visible_to_indirect": true,
           "visible_to_reflection": true,
@@ -279,9 +279,9 @@
         "visible": true,
         "transform": {
           "translation": [
-            0.0,
-            0.0,
-            0.0
+            -0.0183620924,
+            0.0367241848,
+            -0.0183620924
           ],
           "rotation": [
             0.0,
@@ -289,9 +289,9 @@
             0.0
           ],
           "scale": [
-            1.0,
-            1.0,
-            1.0
+            1.1165712431,
+            1.1165712431,
+            1.1165712431
           ],
           "zxy": false
         },
@@ -307,114 +307,494 @@
           },
           "vertices": [
             [
-              -0.42,
-              -0.36,
-              -0.42
+              -0.5712,
+              -0.48960000000000004,
+              -0.5712
             ],
             [
-              0.42,
-              -0.36,
-              -0.42
+              0.5712,
+              -0.48960000000000004,
+              -0.5712
             ],
             [
-              0.42,
-              -0.06,
-              -0.42
+              0.5712,
+              -0.0816,
+              -0.5712
             ],
             [
-              -0.42,
-              -0.06,
-              -0.42
+              -0.5712,
+              -0.0816,
+              -0.5712
             ],
             [
-              -0.42,
-              -0.36,
-              0.42
+              -0.5712,
+              -0.48960000000000004,
+              0.5712
             ],
             [
-              0.42,
-              -0.36,
-              0.42
+              0.5712,
+              -0.48960000000000004,
+              0.5712
             ],
             [
-              0.42,
-              -0.06,
-              0.42
+              0.5712,
+              -0.0816,
+              0.5712
             ],
             [
-              -0.42,
-              -0.06,
-              0.42
+              -0.5712,
+              -0.0816,
+              0.5712
             ],
             [
-              0.05,
-              -0.5,
-              0.05
+              0.068,
+              -0.68,
+              0.068
             ],
             [
-              0.22999999999999998,
-              -0.5,
-              0.05
+              0.3128,
+              -0.68,
+              0.068
             ],
             [
-              0.14,
-              -0.5,
-              0.20588457268119892
+              0.19040000000000004,
+              -0.68,
+              0.28000301884643053
             ],
             [
-              -0.039999999999999966,
-              -0.5,
-              0.20588457268119897
+              -0.054399999999999955,
+              -0.68,
+              0.28000301884643064
             ],
             [
-              -0.13,
-              -0.5,
-              0.050000000000000024
+              -0.1768,
+              -0.68,
+              0.06800000000000003
             ],
             [
-              -0.04000000000000008,
-              -0.5,
-              -0.1058845726811989
+              -0.05440000000000011,
+              -0.68,
+              -0.14400301884643052
             ],
             [
-              0.14,
-              -0.5,
-              -0.10588457268119893
+              0.19040000000000004,
+              -0.68,
+              -0.14400301884643055
             ],
             [
-              0.22999999999999998,
-              0.3,
-              0.05
+              0.3128,
+              0.40800000000000003,
+              0.068
             ],
             [
-              0.14,
-              0.3,
-              0.20588457268119892
+              0.19040000000000004,
+              0.40800000000000003,
+              0.28000301884643053
             ],
             [
-              -0.039999999999999966,
-              0.3,
-              0.20588457268119897
+              -0.054399999999999955,
+              0.40800000000000003,
+              0.28000301884643064
             ],
             [
-              -0.13,
-              0.3,
-              0.050000000000000024
+              -0.1768,
+              0.40800000000000003,
+              0.06800000000000003
             ],
             [
-              -0.04000000000000008,
-              0.3,
-              -0.1058845726811989
+              -0.05440000000000011,
+              0.40800000000000003,
+              -0.14400301884643052
             ],
             [
-              0.14,
-              0.3,
-              -0.10588457268119893
+              0.19040000000000004,
+              0.40800000000000003,
+              -0.14400301884643055
             ],
             [
-              0.05,
-              0.3,
-              0.05
+              0.068,
+              0.40800000000000003,
+              0.068
+            ],
+            [
+              -0.5291571,
+              -0.0775992,
+              -0.5481781
+            ],
+            [
+              -0.5291571,
+              -0.0775992,
+              0.5942219
+            ],
+            [
+              -0.5671992,
+              -0.0395571,
+              0.5942219
+            ],
+            [
+              -0.5671992,
+              -0.0395571,
+              -0.5481781
+            ],
+            [
+              -0.5481781,
+              -0.0395571,
+              -0.5671992
+            ],
+            [
+              0.5942219,
+              -0.0395571,
+              -0.5671992
+            ],
+            [
+              0.5942219,
+              -0.0775992,
+              -0.5291571
+            ],
+            [
+              -0.5481781,
+              -0.0775992,
+              -0.5291571
+            ],
+            [
+              0.6132429,
+              -0.0775992,
+              -0.5481781
+            ],
+            [
+              0.6132429,
+              -0.0775992,
+              0.5942219
+            ],
+            [
+              0.5752008,
+              -0.0395571,
+              0.5942219
+            ],
+            [
+              0.5752008,
+              -0.0395571,
+              -0.5481781
+            ],
+            [
+              0.5942219,
+              -0.0775992,
+              0.6132429
+            ],
+            [
+              -0.5481781,
+              -0.0775992,
+              0.6132429
+            ],
+            [
+              -0.5481781,
+              -0.0395571,
+              0.5752008
+            ],
+            [
+              0.5942219,
+              -0.0395571,
+              0.5752008
+            ],
+            [
+              -0.5291571,
+              -0.0585781,
+              0.5752008
+            ],
+            [
+              -0.5291571,
+              -0.4665781,
+              0.5752008
+            ],
+            [
+              -0.5671992,
+              -0.4665781,
+              0.6132429
+            ],
+            [
+              -0.5671992,
+              -0.0585781,
+              0.6132429
+            ],
+            [
+              0.6132429,
+              -0.0585781,
+              0.5752008
+            ],
+            [
+              0.6132429,
+              -0.4665781,
+              0.5752008
+            ],
+            [
+              0.5752008,
+              -0.4665781,
+              0.6132429
+            ],
+            [
+              0.5752008,
+              -0.0585781,
+              0.6132429
+            ],
+            [
+              0.6132429,
+              -0.0585781,
+              -0.5671992
+            ],
+            [
+              0.6132429,
+              -0.4665781,
+              -0.5671992
+            ],
+            [
+              0.5752008,
+              -0.4665781,
+              -0.5291571
+            ],
+            [
+              0.5752008,
+              -0.0585781,
+              -0.5291571
+            ],
+            [
+              -0.5481781,
+              -0.4475571,
+              0.5752008
+            ],
+            [
+              0.5942219,
+              -0.4475571,
+              0.5752008
+            ],
+            [
+              0.5942219,
+              -0.4855992,
+              0.6132429
+            ],
+            [
+              -0.5481781,
+              -0.4855992,
+              0.6132429
+            ],
+            [
+              0.5752008,
+              -0.4475571,
+              0.5942219
+            ],
+            [
+              0.5752008,
+              -0.4475571,
+              -0.5481781
+            ],
+            [
+              0.6132429,
+              -0.4855992,
+              -0.5481781
+            ],
+            [
+              0.6132429,
+              -0.4855992,
+              0.5942219
+            ],
+            [
+              0.3478018,
+              0.4121254,
+              0.0979385
+            ],
+            [
+              0.2254018,
+              0.4121254,
+              0.3099415
+            ],
+            [
+              0.201442,
+              0.4499184,
+              0.2961083
+            ],
+            [
+              0.323842,
+              0.4499184,
+              0.0841053
+            ],
+            [
+              0.348801,
+              0.4310219,
+              0.0780428
+            ],
+            [
+              0.348801,
+              -0.6569781,
+              0.0780428
+            ],
+            [
+              0.3228428,
+              -0.6569781,
+              0.104001
+            ],
+            [
+              0.3228428,
+              0.4310219,
+              0.104001
+            ],
+            [
+              0.2134219,
+              0.4144624,
+              0.3195844
+            ],
+            [
+              -0.0313781,
+              0.4144624,
+              0.3195844
+            ],
+            [
+              -0.0313781,
+              0.4475814,
+              0.2864654
+            ],
+            [
+              0.2134219,
+              0.4475814,
+              0.2864654
+            ],
+            [
+              0.226401,
+              0.4310219,
+              0.2900458
+            ],
+            [
+              0.226401,
+              -0.6569781,
+              0.2900458
+            ],
+            [
+              0.2004428,
+              -0.6569781,
+              0.316004
+            ],
+            [
+              0.2004428,
+              0.4310219,
+              0.316004
+            ],
+            [
+              -0.0504236,
+              0.4390714,
+              0.3140208
+            ],
+            [
+              -0.1728236,
+              0.4390714,
+              0.1020178
+            ],
+            [
+              -0.1347327,
+              0.4229723,
+              0.080026
+            ],
+            [
+              -0.0123327,
+              0.4229723,
+              0.292029
+            ],
+            [
+              -0.018399,
+              0.4310219,
+              0.2900458
+            ],
+            [
+              -0.018399,
+              -0.6569781,
+              0.2900458
+            ],
+            [
+              -0.0443572,
+              -0.6569781,
+              0.316004
+            ],
+            [
+              -0.0443572,
+              0.4310219,
+              0.316004
+            ],
+            [
+              -0.165758,
+              0.4499184,
+              0.0841053
+            ],
+            [
+              -0.043358,
+              0.4499184,
+              -0.1278977
+            ],
+            [
+              -0.0193982,
+              0.4121254,
+              -0.1140645
+            ],
+            [
+              -0.1417982,
+              0.4121254,
+              0.0979385
+            ],
+            [
+              -0.0313781,
+              0.4475814,
+              -0.1375407
+            ],
+            [
+              0.2134219,
+              0.4475814,
+              -0.1375407
+            ],
+            [
+              0.2134219,
+              0.4144624,
+              -0.1044216
+            ],
+            [
+              -0.0313781,
+              0.4144624,
+              -0.1044216
+            ],
+            [
+              0.2324673,
+              0.4229723,
+              -0.131977
+            ],
+            [
+              0.3548673,
+              0.4229723,
+              0.080026
+            ],
+            [
+              0.3167764,
+              0.4390714,
+              0.1020178
+            ],
+            [
+              0.1943764,
+              0.4390714,
+              -0.1099852
+            ],
+            [
+              0.226401,
+              0.4310219,
+              -0.1339602
+            ],
+            [
+              0.226401,
+              -0.6569781,
+              -0.1339602
+            ],
+            [
+              0.2004428,
+              -0.6569781,
+              -0.1080021
+            ],
+            [
+              0.2004428,
+              0.4310219,
+              -0.1080021
             ]
           ],
           "faces": [
@@ -503,7 +883,7 @@
                 10
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -515,7 +895,7 @@
                 11
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -527,7 +907,7 @@
                 12
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -539,7 +919,7 @@
                 13
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -551,7 +931,7 @@
                 14
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -563,7 +943,7 @@
                 9
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -576,7 +956,7 @@
                 10
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -589,7 +969,7 @@
                 11
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -602,7 +982,7 @@
                 12
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -615,7 +995,7 @@
                 13
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -628,7 +1008,7 @@
                 14
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -641,7 +1021,7 @@
                 9
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -653,7 +1033,7 @@
                 16
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -665,7 +1045,7 @@
                 17
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -677,7 +1057,7 @@
                 18
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -689,7 +1069,7 @@
                 19
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -701,7 +1081,7 @@
                 20
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -713,7 +1093,254 @@
                 15
               ],
               "uv": null,
-              "material": "New",
+              "material": "Mesh Ice",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                25,
+                24,
+                23,
+                22
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                29,
+                28,
+                27,
+                26
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                33,
+                32,
+                31,
+                30
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                37,
+                36,
+                35,
+                34
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                41,
+                40,
+                39,
+                38
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                45,
+                44,
+                43,
+                42
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                49,
+                48,
+                47,
+                46
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                53,
+                52,
+                51,
+                50
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                57,
+                56,
+                55,
+                54
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                61,
+                60,
+                59,
+                58
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                65,
+                64,
+                63,
+                62
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                69,
+                68,
+                67,
+                66
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                73,
+                72,
+                71,
+                70
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                77,
+                76,
+                75,
+                74
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                81,
+                80,
+                79,
+                78
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                85,
+                84,
+                83,
+                82
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                89,
+                88,
+                87,
+                86
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                93,
+                92,
+                91,
+                90
+              ],
+              "uv": null,
+              "material": "Ink",
+              "smooth": false,
+              "part": null,
+              "material_label": null
+            },
+            {
+              "vertices": [
+                97,
+                96,
+                95,
+                94
+              ],
+              "uv": null,
+              "material": "Ink",
               "smooth": false,
               "part": null,
               "material_label": null
@@ -728,7 +1355,7 @@
     ],
     "next_id": 5,
     "selection": {
-      "item": 4,
+      "item": null,
       "mode": "Polygon",
       "vertices": [],
       "edges": [],
@@ -813,6 +1440,405 @@
               "visible_to_refraction": true,
               "alpha_type": "Opacity",
               "alpha_value": 1.0
+            }
+          }
+        },
+        {
+          "id": 23,
+          "parent": null,
+          "name": "Ivory",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Ivory"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 24,
+          "parent": 23,
+          "name": "Ivory Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.99,
+                0.9,
+                0.74
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 21,
+          "parent": null,
+          "name": "Mesh Ice",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Mesh Ice"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 22,
+          "parent": 21,
+          "name": "Mesh Ice Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.105,
+                0.46,
+                0.69
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 19,
+          "parent": null,
+          "name": "Curve Ice",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Curve Ice"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 20,
+          "parent": 19,
+          "name": "Curve Ice Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.105,
+                0.46,
+                0.69
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
             }
           }
         },
@@ -1748,6 +2774,937 @@
           }
         },
         {
+          "id": 25,
+          "parent": null,
+          "name": "Violet",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Violet"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 26,
+          "parent": 25,
+          "name": "Violet Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.51,
+                0.39,
+                0.91
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 27,
+          "parent": null,
+          "name": "Leaf",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Leaf"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 28,
+          "parent": 27,
+          "name": "Leaf Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.34,
+                0.75,
+                0.31
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 29,
+          "parent": null,
+          "name": "Coral",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Coral"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 30,
+          "parent": 29,
+          "name": "Coral Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.84,
+                0.27,
+                0.21
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 31,
+          "parent": null,
+          "name": "Warm",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Warm"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 32,
+          "parent": 31,
+          "name": "Warm Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                1,
+                0.81,
+                0.47
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 33,
+          "parent": null,
+          "name": "Mid",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Mid"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 34,
+          "parent": 33,
+          "name": "Mid Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.29,
+                0.32,
+                0.36
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 35,
+          "parent": null,
+          "name": "Grey",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Grey"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 36,
+          "parent": 35,
+          "name": "Grey Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.15,
+                0.17,
+                0.2
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
+          "id": 37,
+          "parent": null,
+          "name": "Blue",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Group": {
+              "item": "All",
+              "tag_type": "Material",
+              "tag": {
+                "Name": "Blue"
+              },
+              "scope": "Surface",
+              "apply_to_sub_group": false,
+              "apply_to_instances": true
+            }
+          }
+        },
+        {
+          "id": 38,
+          "parent": 37,
+          "name": "Blue Material",
+          "layer": {
+            "enable": true,
+            "invert": false,
+            "blend": "Normal",
+            "opacity": 1.0
+          },
+          "kind": {
+            "Material": {
+              "shading_model": "Principled",
+              "gl_display": true,
+              "diffuse_color": [
+                0.14,
+                0.34,
+                0.69
+              ],
+              "diffuse_amount": 0.8,
+              "diffuse_roughness": 0.0,
+              "specular_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "specular_amount": 0.5,
+              "fresnel": 1.0,
+              "roughness": 0.68,
+              "anisotropy": 0.0,
+              "match_specular": true,
+              "reflection_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "reflection_amount": 0.0,
+              "reflection_fresnel": 0.0,
+              "clearcoat_amount": 0.0,
+              "clearcoat_roughness": 0.0,
+              "clearcoat_bump": 1.0,
+              "metallic": 0.0,
+              "sheen": 0.0,
+              "sheen_tint": 0.0,
+              "specular_tint": 0.0,
+              "flatness": 0.0,
+              "transparent_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "transparent_amount": 0.0,
+              "refractive_index": 1.0,
+              "refraction_roughness": 0.0,
+              "absorption_distance": 0.0,
+              "dissolve": 0.0,
+              "subsurface_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "subsurface_amount": 0.0,
+              "subsurface_distance": 0.005,
+              "luminous_color": [
+                1.0,
+                1.0,
+                1.0
+              ],
+              "luminous_intensity": 0.0,
+              "bump_amplitude": 0.0,
+              "displacement_distance": 0.0,
+              "smoothing": 1.0,
+              "smoothing_angle": 40.0,
+              "double_sided": false,
+              "openpbr": {
+                "coat_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "coat_ior": 1.6,
+                "coat_darkening": 1.0,
+                "coat_roughness_anisotropy": 0.0,
+                "fuzz_color": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "fuzz_roughness": 0.5,
+                "thin_film_weight": 0.0,
+                "thin_film_thickness": 0.5,
+                "thin_film_ior": 1.4,
+                "dispersion_abbe_number": 20.0,
+                "transmission_scatter": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "transmission_scatter_anisotropy": 0.0,
+                "thin_walled": false,
+                "subsurface_albedo": [
+                  0.8,
+                  0.8,
+                  0.8
+                ],
+                "subsurface_uses_diffuse": false
+              }
+            }
+          }
+        },
+        {
           "id": 4,
           "parent": null,
           "name": "Base Material",
@@ -1762,20 +3719,20 @@
               "shading_model": "Principled",
               "gl_display": true,
               "diffuse_color": [
-                0.7758222183174236,
-                0.8148465722161012,
-                0.8549926081242338
+                0.45,
+                0.5,
+                0.565
               ],
-              "diffuse_amount": 0.8,
+              "diffuse_amount": 0.87,
               "diffuse_roughness": 0.0,
               "specular_color": [
                 1.0,
                 1.0,
                 1.0
               ],
-              "specular_amount": 0.5,
+              "specular_amount": 0.35,
               "fresnel": 1.0,
-              "roughness": 0.6,
+              "roughness": 0.46,
               "anisotropy": 0.0,
               "match_specular": true,
               "reflection_color": [
@@ -1788,7 +3745,7 @@
               "clearcoat_amount": 0.0,
               "clearcoat_roughness": 0.0,
               "clearcoat_bump": 1.0,
-              "metallic": 0.0,
+              "metallic": 0.08,
               "sheen": 0.0,
               "sheen_tint": 0.0,
               "specular_tint": 0.0,
@@ -1858,7 +3815,7 @@
           }
         }
       ],
-      "next_id": 19
+      "next_id": 39
     }
   }
 }

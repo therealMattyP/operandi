@@ -13,12 +13,17 @@
 //! Callers never lay out a row by hand. They build `Row`s, keep the
 //! `Values`, and read the values back when the user presses OK (or, in a
 //! panel, when a row reports a change).
+pub(crate) mod captions;
 pub(crate) mod command_form;
 mod dialog;
+pub(crate) mod inline_path;
 pub(crate) mod layout;
+pub(crate) mod node_ports;
 pub(crate) mod panel;
 pub(crate) use crate::range_labels;
 pub(crate) mod rows;
+#[cfg(test)]
+mod rows_port_tests;
 pub(crate) mod status;
 mod widgets;
 
@@ -270,6 +275,8 @@ pub(crate) struct Row {
     pub(crate) remember: bool,
     /// A button's built-in icon, drawn before its text (UIC-314).
     pub(crate) icon: Option<crate::icons::Icon>,
+    /// A button that shows as on (UIC-23).
+    pub(crate) lit: bool,
 }
 
 impl Row {
@@ -285,6 +292,7 @@ impl Row {
             proficiency: Proficiency::Basic,
             remember: true,
             icon: None,
+            lit: false,
         }
     }
     pub(crate) fn number(key: &str, label: &str, unit: Unit, default: f64) -> Self {

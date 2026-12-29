@@ -348,7 +348,7 @@ fn noise_select(dims: usize, p: P4, f: &Fractal, kind: NoiseKind, normalize: boo
 
 /// `random_float{,2,3,4}_offset`: a 100..200 offset per component from a
 /// seed.
-fn random_offset(dims: usize, seed: f32) -> P4 {
+pub(crate) fn random_offset(dims: usize, seed: f32) -> P4 {
     let mut out = [0f32; 4];
     if dims == 1 {
         out[0] = 100.0 + hash_floats(&[seed]) * 100.0;

@@ -21,7 +21,7 @@ fn grid() -> Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -147,7 +147,8 @@ fn tool_preview_costs() {
             o.half_y = 0.025;
         }),
         (Tool::AxisSlice, Mode::Polygon, |p, k| {
-            p.slice.axis_slice.offset.x = 0.001 * k
+            p.slice.axis_slice.offset.x = 0.001 * k;
+            p.slice.axis_slice.started = true;
         }),
     ];
     let only = std::env::var("PROBE_TOOL").ok();

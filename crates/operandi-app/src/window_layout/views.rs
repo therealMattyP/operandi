@@ -64,7 +64,7 @@ impl egui_tiles::Behavior<Pane> for Views<'_> {
         {
             return v.decl.label.into();
         }
-        title.into()
+        crate::window_layout::kit_panel_tab::title_label(&title).into()
     }
 
     /// The grab hand on every tab: a tab reorders along its own row, or
@@ -139,7 +139,12 @@ impl egui_tiles::Behavior<Pane> for Views<'_> {
                 row: tile,
                 tile,
             };
+            // The Preset Browser keeps its own layout in a zone (Folder
+            // Tiles to start, Jason 2026-12-20).
+            let in_zone = self.app.zone_of(&self.app.views, *pane).is_some();
+            self.app.preset_browser.set_in_zone(in_zone);
             self.app.draw_docked_side(ui, *pane, at);
+            self.app.preset_browser.set_in_zone(false);
         }
         egui_tiles::UiResponse::None
     }
@@ -768,6 +773,7 @@ impl Operandi {
     /// The view area: every view in the main window, then torn-off views in
     /// their own windows.
     pub fn viewport(&mut self, ctx: &Context) {
+        self.face_work_plane();
         self.cameras.insert(self.active_view, self.camera.clone());
         self.displays.insert(self.active_view, self.display.clone());
         let count = self.views.viewports().len();
@@ -776,6 +782,7 @@ impl Operandi {
         self.note_root_window(ctx);
         self.rescue_offscreen_windows(ctx);
         self.corner_groups();
+        self.note_open_zones();
         CentralPanel::default()
             .frame(Frame::NONE.fill(ctx.style().visuals.panel_fill))
             .show(ctx, |ui| {
@@ -788,8 +795,7 @@ impl Operandi {
                     self.view_pane(ui, view);
                     return;
                 }
-                requests.closed_zone_at_divider =
-                    maximized.is_none() && self.collapse_zone_at_divider(ui);
+                requests.closed_zone_at_divider = self.collapse_zone_at_divider(ui);
                 let mut tree = std::mem::replace(
                     &mut self.views.main,
                     egui_tiles::Tree::empty("operandi-views-drawing"),
@@ -855,6 +861,7 @@ impl Operandi {
         if let Some(&rect) = self.view_rects.get(&self.active_view) {
             self.viewport_rect = rect;
         }
+        self.follow_locked_views(ctx);
     }
 
     /// The main window's dock tree with the mode bar docked at the
@@ -1044,20 +1051,26 @@ impl Operandi {
                     // and tab groups stay where they are.
                     // Empty view-area panels (Missing) hide too, or one
                     // stays as a blank cell beside the maximised view
-                    // (Jason, 2026-11-19).
-                    _ => {
-                        pane.key().is_some() && maximized.is_some_and(|key| Some(key) != pane.key())
-                    }
+                    // (Jason, 2026-11-19). A zone's 3D or UV view stays
+                    // too: it stands beside the view area.
+                    _ => pane.key().is_some_and(|key| {
+                        maximized.is_some_and(|shown| shown != key)
+                            && !self.views.zone_views.contains_key(&key)
+                    }),
                 };
                 (hide && tree.tiles.is_visible(id)).then_some(id)
             })
             .collect();
         // A collapsed column hides whole, panels docked beside its own
-        // ones included.
+        // ones included. The viewport zones have their own toggles, so
+        // they stay.
         for (collapsed, side) in [(left, "left"), (right, "right")] {
             if collapsed {
                 for id in side_column_tiles(tree, side) {
-                    if tree.tiles.is_visible(id) && !hidden.contains(&id) {
+                    if tree.tiles.is_visible(id)
+                        && !hidden.contains(&id)
+                        && !self.holds_zone(tree, id)
+                    {
                         hidden.push(id);
                     }
                 }
@@ -1066,7 +1079,8 @@ impl Operandi {
         // The bottom panel row collapses whole too (#1063).
         if self.layouts.bottom_collapsed {
             for id in bottom_row_tiles(tree) {
-                if tree.tiles.is_visible(id) && !hidden.contains(&id) {
+                if tree.tiles.is_visible(id) && !hidden.contains(&id) && !self.holds_zone(tree, id)
+                {
                     hidden.push(id);
                 }
             }
@@ -1361,7 +1375,7 @@ impl Operandi {
         ui.painter().with_clip_rect(header).text(
             header.left_center() + vec2(2., 0.),
             Align2::LEFT_CENTER,
-            &name,
+            crate::window_layout::kit_panel_tab::label(kind),
             crate::typography::standard_font(),
             theme::text(),
         );
@@ -1519,14 +1533,14 @@ impl Operandi {
         // another view) doesn't make that view active.
         let popover = self.corner.popover_rect;
         // Nor does one on the tool bar's strip or pop-out floating over
-        // its edge (TMB-08).
-        let pressed_here = ui.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer.interact_pos().is_some_and(|p| {
-                    area.contains(p)
-                        && !popover.is_some_and(|r| r.contains(p))
-                        && !self.over_toolbar_float(p)
-                })
+        // its edge (TMB-08), or on a menu or popup hanging over the view
+        // (the mode bar's tool set "▾" menu, 2026-12-18).
+        let pressed_at = ui.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_pressed()));
+        let pressed_here = pressed_at.is_some_and(|p| {
+            area.contains(p)
+                && !popover.is_some_and(|r| r.contains(p))
+                && !self.over_toolbar_float(p)
+                && !over_popup(ui.ctx(), p)
         });
         // The wheel zooms the view under the pointer, which becomes the
         // active one, as the view keys do: no click first (Jason,
@@ -1546,6 +1560,7 @@ impl Operandi {
         if pressed_here && self.navigation.is_none() {
             self.view_pressed();
             self.activate_view(view);
+            self.tool_view_pressed(view);
         }
         self.drawing_view = view;
         let mut pane = UiBuilder::new().id_salt(("view", view));
@@ -1699,6 +1714,13 @@ impl Operandi {
             }
         }
     }
+}
+
+/// Whether `p` is on a menu or popup (egui's foreground layers), which
+/// sits over the views: a press there belongs to it, not to the view.
+fn over_popup(ctx: &egui::Context, p: Pos2) -> bool {
+    ctx.layer_id_at(p)
+        .is_some_and(|layer| layer.order == egui::Order::Foreground)
 }
 
 #[cfg(test)]

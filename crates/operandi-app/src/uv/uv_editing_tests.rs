@@ -11,7 +11,7 @@ const SIZE: Vec2 = vec2(1440., 1000.);
 
 /// A 2 x 2 grid of unit quads in XZ with "Texture" UVs (x / 2, z / 2), in
 /// Polygon mode, the active view switched to UV.
-fn uv_app(ctx: &Context) -> Operandi {
+pub(crate) fn uv_app(ctx: &Context) -> Operandi {
     theme::install(ctx);
     let mut a = Operandi::empty();
     a.run(Command::NewMesh);
@@ -118,6 +118,56 @@ fn move_in_a_uv_view_drags_uvs_on_the_u_arrow_and_leaves_3d() {
     assert!(uvs(&a)[0][0].x.abs() < 1e-9);
 }
 
+/// #1768: the UV transform handles belong only in the UV view, even
+/// with a 3D view beside it.
+#[test]
+fn uv_transforms_hide_3d_gizmos() {
+    for tool in [Tool::Transform, Tool::Move, Tool::Rotate, Tool::Scale] {
+        let ctx = Context::default();
+        let mut a = uv_app(&ctx);
+        a.toggle_uv_view();
+        let model_view = a.active_view;
+        a.split_view();
+        assert_ne!(a.active_view, model_view);
+        a.toggle_uv_view();
+        draw(&mut a, &ctx, SIZE, vec![]);
+        let v = view(&a);
+        click(&mut a, &ctx, v.to_screen(v.rect, DVec2::splat(0.25)));
+        assert_eq!(a.editor.scene.selection.faces, vec![0]);
+        a.run(Command::Activate(tool));
+        draw(&mut a, &ctx, SIZE, vec![]);
+        assert!(a.uv_tool_is(tool), "{tool:?}: {}", a.status);
+        let r = a.view_rects[&model_view];
+        assert!(a.handles(r).is_empty(), "{tool:?}: 3D gizmo at rest");
+
+        let before = uvs(&a);
+        let c = v.to_screen(v.rect, a.uv_tool_pivot().unwrap());
+        let from = if tool == Tool::Rotate {
+            c + vec2(60., 0.)
+        } else {
+            c
+        };
+        drag(&mut a, &ctx, from, from + vec2(40., -30.), Modifiers::NONE);
+        assert_ne!(uvs(&a), before, "{tool:?}: UV drag did not edit");
+        assert!(a.handles(r).is_empty(), "{tool:?}: 3D gizmo after drag");
+        let centre = a.camera.project(a.transform_handle_center(), r).unwrap().0;
+        assert_eq!(a.handle_hit(centre, r), None);
+        if tool == Tool::Rotate {
+            let ring = a.ring_handle_end(0, r).unwrap();
+            assert_eq!(a.handle_hit(ring, r), None);
+            a.handle_preferences.selected = crate::handle_preferences::HandleDetail::Advanced;
+            assert!(a.precision_points(r).is_empty());
+        }
+
+        a.run(Command::Drop);
+        a.activate_view(model_view);
+        a.run(Command::Activate(tool));
+        draw(&mut a, &ctx, SIZE, vec![]);
+        assert!(!a.uv_tool_live());
+        assert!(!a.handles(r).is_empty(), "{tool:?}: 3D gizmo missing");
+    }
+}
+
 /// #753: Scale's centre square scales evenly at the 3D views' steady
 /// rate: right or up enlarges, left or down shrinks.
 #[test]
@@ -141,6 +191,69 @@ fn scale_centre_square_shrinks_left_and_grows_right_steadily() {
             a.status
         );
     }
+}
+
+/// #2621: after a drag in a UV view the tool's fields keep the drag's
+/// values, as in 3D, until the next drag or Drop. Typing over them refines
+/// that drag.
+#[test]
+fn uv_transform_values_stay_after_the_drag() {
+    for tool in [Tool::Move, Tool::Rotate, Tool::Scale, Tool::Transform] {
+        let ctx = Context::default();
+        let mut a = uv_app(&ctx);
+        a.run(Command::Activate(tool));
+        draw(&mut a, &ctx, SIZE, vec![]);
+        let v = view(&a);
+        let shown = |a: &Operandi| {
+            let p = a.editor.transform_field_params();
+            let p = p.unwrap_or(&a.editor.session.live.as_ref().unwrap().params);
+            (p.delta, p.rotation_delta, p.scale_delta)
+        };
+        let start = shown(&a);
+        let c = v.to_screen(v.rect, a.uv_tool_pivot().unwrap());
+        // Off the handles: Move moves, Rotate turns, Scale scales.
+        let from = c + vec2(150., -150.);
+        drag(&mut a, &ctx, from, from + vec2(40., 0.), Modifiers::NONE);
+        let first = shown(&a);
+        assert_ne!(first, start, "{tool:?} did something: {}", a.status);
+        for _ in 0..3 {
+            draw(&mut a, &ctx, SIZE, vec![]);
+        }
+        assert_eq!(shown(&a), first, "{tool:?} after idle frames");
+        // The next drag shows its own values, from where this one ended.
+        drag(&mut a, &ctx, from, from + vec2(20., 0.), Modifiers::NONE);
+        let second = shown(&a);
+        assert_ne!(second, start, "{tool:?}");
+        assert_ne!(second, first, "{tool:?}");
+    }
+}
+
+#[test]
+fn a_typed_uv_offset_refines_the_last_drag() {
+    let ctx = Context::default();
+    let mut a = uv_app(&ctx);
+    a.run(Command::Activate(Tool::Move));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let v = view(&a);
+    let c = v.to_screen(v.rect, a.uv_tool_pivot().unwrap());
+    let start = uvs(&a)[0][0].x;
+    let arrow = c + vec2(40., 0.);
+    drag(&mut a, &ctx, arrow, arrow + vec2(60., 0.), Modifiers::NONE);
+    let mut typed = a.editor.transform_field_params().unwrap().clone();
+    typed.delta.x = 0.25;
+    a.run(Command::AdjustTransformStep(typed));
+    assert!(
+        (uvs(&a)[0][0].x - start - 0.25).abs() < 1e-9,
+        "{}",
+        a.status
+    );
+    assert_eq!(a.editor.transform_field_params().unwrap().delta.x, 0.25);
+    // Still one undo step for the whole session.
+    let steps = a.editor.history.undo.len();
+    a.run(Command::Drop);
+    assert_eq!(a.editor.history.undo.len(), steps + 1);
+    a.run(Command::Undo);
+    assert!((uvs(&a)[0][0].x - start).abs() < 1e-9);
 }
 
 #[test]
@@ -818,6 +931,8 @@ fn unwrap_tool_drag_in_a_uv_view_changes_iterations() {
     let mut a = uv_app(&ctx);
     a.run(Command::Activate(Tool::UvUnwrap));
     draw(&mut a, &ctx, SIZE, vec![]);
+    let live = a.editor.session.live.as_ref().unwrap();
+    assert!(live.params.uv_unwrap_applied.is_none());
     let start = a
         .editor
         .session
@@ -843,6 +958,9 @@ fn unwrap_tool_drag_in_a_uv_view_changes_iterations() {
         now as f64,
         start as f64 - 40. / crate::uv_tool_forms::PIXELS_PER_ITERATION
     );
+    // The drag applies what it set (Apply-gated Unwrap, Greg 2026-12-17).
+    let p = &a.editor.session.live.as_ref().unwrap().params;
+    assert_eq!(p.uv_unwrap_applied.as_ref(), Some(&p.uv_unwrap));
 }
 
 #[test]
@@ -1080,6 +1198,7 @@ fn uv_tear_off_310_uv_tools_show_both_controls_and_hide_them_in_3d() {
             "{tool:?}: {labels:?}"
         );
         a.toggle_uv_view();
+        draw(&mut a, &ctx, SIZE, vec![]);
         assert!(
             uv_tear_off_form(&a)
                 .fields()
@@ -1265,16 +1384,17 @@ fn uv_tear_off_312_modifier_expires_after_drag_and_cancel_restores() {
 }
 
 #[test]
-fn uv_tear_off_313_component_picks_carry_their_whole_polygon() {
+fn uv_tear_off_313_component_picks_move_only_the_selected_uvs() {
     let ctx = Context::default();
     let mut a = uv_app(&ctx);
     uv_tear_off_strip(&mut a);
     let original = uvs(&a);
-    a.run(Command::UvTearOff(true));
-    for (mode, hit) in [
-        (Mode::Vertex, operandi_core::Component::Vertex(0)),
-        (Mode::Edge, operandi_core::Component::Edge(0, 3)),
+    for (mode, hit, corners) in [
+        (Mode::Vertex, operandi_core::Component::Vertex(0), vec![0]),
+        (Mode::Edge, operandi_core::Component::Edge(0, 3), vec![0, 3]),
     ] {
+        a.run(Command::Mode(Mode::Polygon));
+        a.run(Command::UvTearOff(true));
         a.run(Command::Mode(mode));
         uv_tear_off_pick(&mut a, hit);
         a.run(Command::Activate(Tool::Move));
@@ -1283,13 +1403,18 @@ fn uv_tear_off_313_component_picks_carry_their_whole_polygon() {
         params.delta.x = 0.25;
         a.run(Command::Preview(params));
         let moved = uvs(&a);
-        for (&after, &before) in moved[0].iter().zip(&original[0]) {
+        for (c, (&after, &before)) in moved[0].iter().zip(&original[0]).enumerate() {
+            let delta = if corners.contains(&c) { 0.25 } else { 0. };
             assert!(
-                (after - before - DVec2::new(0.25, 0.)).length() < 1e-9,
-                "{mode:?}"
+                (after - before - DVec2::new(delta, 0.)).length() < 1e-9,
+                "{mode:?}, corner {c}"
             );
         }
         assert_eq!(moved[1], original[1]);
+        assert!(!a.editor.uv_tear_off);
+        assert!(!a.run_ok(Command::UvTearOff(true)));
+        assert!(!a.editor.uv_tear_off);
+        assert_eq!(uvs(&a), moved);
         a.run(Command::Cancel);
         assert_eq!(uvs(&a), original);
     }
@@ -1307,8 +1432,18 @@ fn uv_tear_off_bend_drags_in_uv_space() {
     a.run(Command::Activate(Tool::Bend));
     draw(&mut a, &ctx, SIZE, vec![]);
     let v = view(&a);
-    let from = v.to_screen(v.rect, DVec2::new(0.1, 0.2));
-    drag(&mut a, &ctx, from, from + vec2(80., 0.), Modifiers::NONE);
+    // Bend's handles are flattened into UV (uv_bend.rs): turn its ring a
+    // quarter round the centre.
+    let base = a.editor.session.live.as_ref().unwrap().params.bend.base;
+    let c = v.to_screen(v.rect, base.truncate());
+    let radius = crate::uv_view::RING;
+    drag(
+        &mut a,
+        &ctx,
+        c + vec2(radius, 0.),
+        c + vec2(0., -radius),
+        Modifiers::NONE,
+    );
     assert_ne!(uvs(&a)[0], before[0], "{}", a.status);
     assert_eq!(uvs(&a)[1], before[1]);
     assert_eq!(a.editor.scene.active().unwrap().mesh.vertices, points);
@@ -1381,6 +1516,14 @@ fn armed_uv_tools_start_on_the_press_and_the_drag_drives_them() {
         let ctx = Context::default();
         let mut a = uv_app(&ctx);
         a.click_to_start = true;
+        // Smooth leaves an even grid alone, so its middle starts off centre.
+        let item = a.editor.scene.active_mut().unwrap();
+        let map = item.mesh.uv_maps.get_mut("Texture").unwrap();
+        for uv in map.iter_mut().flatten().flatten() {
+            if *uv == DVec2::splat(0.5) {
+                *uv = DVec2::new(0.6, 0.55);
+            }
+        }
         let points = a.editor.scene.active().unwrap().mesh.vertices.clone();
         a.execute(&format!("tool.set {tool} on"));
         draw(&mut a, &ctx, SIZE, vec![]);

@@ -54,7 +54,8 @@
 //!   (else the first's) and lights while any is on. A corner triangle
 //!   marks it. It can share a horizontal row.
 //! - A labelled variant's `tag` is a corner tag drawn while it shows
-//!   (batch 7: the primitives' "Item" and "Unit"). A horizontal form's
+//!   ("Item" and "Unit" are small pictures over the icon, others are
+//!   text: `button_badge.rs`). A horizontal form's
 //!   `columns` shares the width as if it had that many controls, so a
 //!   short row keeps its cells the grid's size.
 //! - `{binding:<line>}` in a tooltip is that line's binding as buttons draw
@@ -73,7 +74,7 @@
 //! in [`WIDGETS`], so they can be retired.
 use super::Proficiency;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The form file format's version. A file of another version is ignored
@@ -440,7 +441,7 @@ pub(crate) enum Variant {
         label: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         tooltip: String,
-        /// A corner tag drawn while it shows (batch 7: "Item", "Unit").
+        /// A corner tag drawn while it shows (`button_badge.rs`).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         tag: String,
         /// The icon the button wears while it shows (a rendered icon's
@@ -749,10 +750,24 @@ pub(crate) fn file_name(id: &str) -> String {
     format!("{safe}.json")
 }
 
+/// A form a kit adds (`[[form]]`), with the kit it came from.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct KitForm {
+    pub kit: String,
+    pub kit_name: String,
+    pub form: Form,
+}
+
 /// Every form the app knows: shipped and the user's, user winning.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FormStore {
     shipped: BTreeMap<String, Form>,
+    /// The forms of the kits that are on (kits/kit_forms.rs): over the
+    /// shipped ones, under the user's copies. Read only like the shipped.
+    kit: BTreeMap<String, KitForm>,
+    /// Kits the user keeps out of Operandi's panels and menus: a copy of
+    /// one of their forms fills no slot either.
+    hidden_kits: BTreeSet<String>,
     user: BTreeMap<String, Form>,
     /// The user's forms folder, when there is one.
     folder: Option<PathBuf>,
@@ -805,22 +820,59 @@ impl FormStore {
         store
     }
 
-    /// The form that shows for `id`: the user's copy, else the shipped one.
+    /// Replaces the kits' layer with `forms`.
+    pub(crate) fn set_kit_forms(&mut self, forms: Vec<KitForm>, hidden: BTreeSet<String>) {
+        self.kit = forms.into_iter().map(|f| (f.form.id.clone(), f)).collect();
+        self.hidden_kits = hidden;
+    }
+    /// Takes the kits' layer over from `old`, when the forms are read again.
+    pub(crate) fn keep_kit_forms(&mut self, old: FormStore) {
+        self.kit = old.kit;
+        self.hidden_kits = old.hidden_kits;
+    }
+    /// The kit form `id` (or an inline form inside one) belongs to.
+    pub(crate) fn kit_form(&self, id: &str) -> Option<&KitForm> {
+        self.kit.get(super::inline_path::root(id))
+    }
+    pub(crate) fn kit_forms(&self) -> impl Iterator<Item = &KitForm> {
+        self.kit.values()
+    }
+    /// Whether `id` is a form Operandi ships.
+    pub(crate) fn is_operandis(&self, id: &str) -> bool {
+        self.shipped.contains_key(id)
+    }
+
+    /// The form that shows for `id`: the user's copy, else the kit's, else
+    /// the shipped one.
+    /// An inline form's address (`toolbox.create#1`, inline_path.rs) is
+    /// the form written inside it.
     pub(crate) fn get(&self, id: &str) -> Option<&Form> {
-        self.user.get(id).or_else(|| self.shipped.get(id))
+        let (root, places) = super::inline_path::split(id)?;
+        let form = self.user.get(root).or_else(|| self.shipped(root))?;
+        super::inline_path::walk(form, &places)
     }
+    /// The form `id` belongs to (an inline form's outer form) as it came,
+    /// with Operandi or with a kit.
     pub(crate) fn shipped(&self, id: &str) -> Option<&Form> {
-        self.shipped.get(id)
+        let root = super::inline_path::root(id);
+        let kit = self.kit.get(root).map(|k| &k.form);
+        kit.or_else(|| self.shipped.get(root))
     }
-    /// The user has their own copy of `id` (Revert would drop it).
+    /// The user has their own copy of `id`'s form (Revert would drop it).
     pub(crate) fn is_changed(&self, id: &str) -> bool {
-        self.user.contains_key(id)
+        self.user.contains_key(super::inline_path::root(id))
     }
-    /// Every form id, shipped and the user's.
+    /// The user's own forms: the ones they made and their copies of
+    /// shipped ones (Export All Forms).
+    pub(crate) fn user_forms(&self) -> impl Iterator<Item = &Form> {
+        self.user.values()
+    }
+    /// Every form id: shipped, kits' and the user's.
     pub(crate) fn ids(&self) -> Vec<&str> {
         let mut ids: Vec<&str> = self
             .shipped
             .keys()
+            .chain(self.kit.keys())
             .chain(self.user.keys())
             .map(String::as_str)
             .collect();
@@ -834,7 +886,7 @@ impl FormStore {
     /// change, so its file goes.
     pub(crate) fn save(&mut self, form: Form) -> Result<(), String> {
         form.check()?;
-        if self.shipped.get(&form.id) == Some(&form) {
+        if self.shipped(&form.id) == Some(&form) {
             self.revert(&form.id)?;
             return Ok(());
         }
@@ -861,12 +913,23 @@ impl FormStore {
         Ok(had)
     }
 
+    /// The forms that put themselves in another's slot. A copy of a hidden
+    /// kit's form is left out with the kit.
+    pub(crate) fn with_slots(&self) -> impl Iterator<Item = &Form> {
+        self.ids()
+            .into_iter()
+            .filter_map(|id| self.get(id))
+            .filter(|f| f.slot.is_some())
+            .filter(|f| {
+                let kit = f.id.strip_prefix("kit.").and_then(|id| id.split_once('.'));
+                !kit.is_some_and(|(kit, _)| self.hidden_kits.contains(kit))
+            })
+    }
+
     /// Forms placed in `target`'s head or tail slot, in order (LAY-84).
     pub(crate) fn slotted(&self, target: &str, at: End) -> Vec<&Form> {
         let mut forms: Vec<&Form> = self
-            .ids()
-            .into_iter()
-            .filter_map(|id| self.get(id))
+            .with_slots()
             .filter(|f| {
                 f.slot
                     .as_ref()
@@ -944,6 +1007,11 @@ pub(crate) enum Item {
     Property(Box<Control>),
 }
 
+/// The condition of a group that shows by selection mode.
+const MODE_LINE: &str = "operandi.mode.is ";
+/// On while Materials mode is.
+const MATERIAL_MODE: &str = "operandi.mode.is material";
+
 /// Flattens form `id` into draw items. `enabled` answers whether a
 /// command line is enabled now (UIC-223); `level` is the panel's
 /// proficiency (LAY-86). Sub-forms nest at most 8 deep, so a form that
@@ -962,6 +1030,99 @@ pub(crate) fn plan(
     out
 }
 
+/// The cells of horizontal `form`. A widget takes its share of the row too
+/// (batch 6: the Sculpt tab's Pinch slot beside Flatten), and so does a
+/// hold cell (batch 7: Create's Tube), resolved here.
+fn row_controls(store: &FormStore, form: &Form, level: Proficiency) -> Vec<Control> {
+    form.controls
+        .iter()
+        .filter(|c| c.level <= level)
+        .filter_map(|c| {
+            if c.command.is_some() || c.widget.is_some() {
+                return Some(c.clone());
+            }
+            let inner = match c.form.as_ref()? {
+                FormRef::Inline(inner) => inner.as_ref().clone(),
+                FormRef::Id(id) => store.get(id)?.clone(),
+            };
+            (inner.style == Style::Hold).then(|| Control {
+                form: Some(FormRef::Inline(Box::new(hold_lines(inner, level)))),
+                ..c.clone()
+            })
+        })
+        .collect()
+}
+
+/// The draw item of `inner`, the fly-out or menu that `c` holds. `None`
+/// while its showWhen is off, or for a fly-out with nothing to show.
+fn pop_up_item(
+    c: &Control,
+    inner: &Form,
+    level: Proficiency,
+    enabled: &dyn Fn(&str) -> bool,
+) -> Option<Item> {
+    if inner.show_when.as_deref().is_some_and(|l| !enabled(l)) {
+        return None;
+    }
+    let controls: Vec<Control> = inner
+        .controls
+        .iter()
+        .filter(|m| m.command.is_some() && m.level <= level)
+        .cloned()
+        .collect();
+    if inner.style == Style::Flyout {
+        if controls.is_empty() {
+            return None;
+        }
+        let key =
+            c.id.clone()
+                .or_else(|| (!c.label.is_empty()).then(|| c.label.clone()))
+                .unwrap_or_else(|| inner.label.clone());
+        return Some(Item::Flyout {
+            key,
+            face: c.face.min(controls.len() - 1),
+            controls,
+        });
+    }
+    let label = if c.label.is_empty() {
+        inner.label.clone()
+    } else {
+        c.label.clone()
+    };
+    Some(Item::Menu {
+        label,
+        tooltip: c.tooltip.clone(),
+        icon: c.icon.clone(),
+        compact_icon: c.compact_icon.clone(),
+        controls,
+    })
+}
+
+/// Whether `group` hides because a neighbour in `form` is made for
+/// Materials mode, which is on: that mode is Polygons mode too, so a plain
+/// Polygons group would show beside it. With no such neighbour the
+/// Polygons group shows, as in toolboxes made before 2026-12-24.
+pub(crate) fn gives_way(form: &Form, group: &Form, enabled: &dyn Fn(&str) -> bool) -> bool {
+    let names_material = |g: &Form| {
+        g.show_when.as_deref().is_some_and(|l| {
+            l.strip_prefix(MODE_LINE)
+                .is_some_and(|modes| modes.split_whitespace().any(|m| m == "material"))
+        })
+    };
+    let is_mode_group = |g: &Form| {
+        g.show_when
+            .as_deref()
+            .is_some_and(|l| l.starts_with(MODE_LINE))
+    };
+    is_mode_group(group)
+        && !names_material(group)
+        && enabled(MATERIAL_MODE)
+        && form
+            .controls
+            .iter()
+            .any(|c| matches!(&c.form, Some(FormRef::Inline(other)) if names_material(other)))
+}
+
 fn add_form(
     store: &FormStore,
     form: &Form,
@@ -977,27 +1138,7 @@ fn add_form(
         add_form(store, head, level, enabled, depth + 1, out);
     }
     if form.style == Style::Horizontal {
-        let row: Vec<Control> = form
-            .controls
-            .iter()
-            .filter(|c| c.level <= level)
-            .filter_map(|c| {
-                // A widget takes its share of the row too (batch 6: the
-                // Sculpt tab's Pinch slot beside Flatten), and so does a
-                // hold cell (batch 7: Create's Tube), resolved here.
-                if c.command.is_some() || c.widget.is_some() {
-                    return Some(c.clone());
-                }
-                let inner = match c.form.as_ref()? {
-                    FormRef::Inline(inner) => inner.as_ref().clone(),
-                    FormRef::Id(id) => store.get(id)?.clone(),
-                };
-                (inner.style == Style::Hold).then(|| Control {
-                    form: Some(FormRef::Inline(Box::new(hold_lines(inner, level)))),
-                    ..c.clone()
-                })
-            })
-            .collect();
+        let row = row_controls(store, form, level);
         if !row.is_empty() {
             out.push(Item::Row(row, form.icons, form.columns.unwrap_or(0)));
         }
@@ -1064,51 +1205,9 @@ fn add_form(
                             controls: inner.controls,
                         });
                     }
-                } else if inner.style == Style::Flyout {
-                    if inner.show_when.as_deref().is_some_and(|l| !enabled(l)) {
-                        continue;
-                    }
-                    let controls: Vec<Control> = inner
-                        .controls
-                        .iter()
-                        .filter(|m| m.command.is_some() && m.level <= level)
-                        .cloned()
-                        .collect();
-                    if controls.is_empty() {
-                        continue;
-                    }
-                    let key =
-                        c.id.clone()
-                            .or_else(|| (!c.label.is_empty()).then(|| c.label.clone()))
-                            .unwrap_or_else(|| inner.label.clone());
-                    out.push(Item::Flyout {
-                        key,
-                        face: c.face.min(controls.len() - 1),
-                        controls,
-                    });
-                } else if inner.style == Style::Menu {
-                    if inner.show_when.as_deref().is_some_and(|l| !enabled(l)) {
-                        continue;
-                    }
-                    let controls: Vec<Control> = inner
-                        .controls
-                        .iter()
-                        .filter(|m| m.command.is_some() && m.level <= level)
-                        .cloned()
-                        .collect();
-                    let label = if c.label.is_empty() {
-                        inner.label.clone()
-                    } else {
-                        c.label.clone()
-                    };
-                    out.push(Item::Menu {
-                        label,
-                        tooltip: c.tooltip.clone(),
-                        icon: c.icon.clone(),
-                        compact_icon: c.compact_icon.clone(),
-                        controls,
-                    });
-                } else {
+                } else if matches!(inner.style, Style::Flyout | Style::Menu) {
+                    out.extend(pop_up_item(c, inner, level, enabled));
+                } else if !gives_way(form, inner, enabled) {
                     add_form(store, inner, level, enabled, depth + 1, out);
                 }
             }

@@ -20,7 +20,7 @@ fn wavy(n: u32) -> operandi_core::Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: true,
                 part: None,
                 material_label: None,
@@ -223,7 +223,7 @@ fn globe(segments: u32, rings: u32) -> operandi_core::Mesh {
     let face = |vertices| Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: true,
         part: None,
         material_label: None,

@@ -1,6 +1,7 @@
-//! Built-in schemes that recolour only the 3D view (Hazy Gray, Pewter).
-//! Jason supplied each one as a Preferences > Colors screenshot of a
-//! viewport scheme (2026-12-16) and OK'd using its values.
+//! Built-in Hazy Gray and Pewter schemes. Jason supplied each view scheme
+//! as a Preferences > Colors screenshot (2026-12-16) and OK'd using its
+//! values. Hazy Gray also recolours the interface to the reference's
+//! version-16 look (research spec hazy-gray-ui-2026-12-16).
 //!
 //! Every number below is copied as the screenshot shows it. That panel
 //! shows colour numbers gamma-lifted: stored 0.36 shows as 0.63, and the
@@ -11,22 +12,99 @@
 //!
 //! Every kind of view (Perspective, Top/Front/Side and UV) takes the same
 //! background, grid, work plane and wire (Jason, 2026-12-16: "all
-//! viewports should be the same"). The panel, toolbox, list and text
-//! colours are not in the screenshots, so they keep the default (Steel)
-//! values, as do the view colours the screenshots don't name.
+//! viewports should be the same"). Interface colours come from `ui_v16!`;
+//! a scheme without it keeps the default (Steel) panels, and view colours
+//! the screenshots don't name keep their defaults.
 use crate::theme::ColorId;
 use eframe::egui::Color32;
 
-/// One scheme: screenshot row values (0-1, as shown) for each colour id.
-pub(super) struct ViewportScheme(&'static [(ColorId, [f32; 3])]);
+/// One scheme: screenshot row values (0-1, as shown) for each view colour
+/// id, and optional interface colours as screen hex.
+pub(super) struct ViewportScheme(&'static [(ColorId, [f32; 3])], &'static [(ColorId, u32)]);
 
 impl ViewportScheme {
     pub(super) fn color(&self, id: ColorId) -> Option<Color32> {
-        self.0
-            .iter()
-            .find(|(entry, _)| *entry == id)
-            .map(|(_, rgb)| shown(*rgb))
+        let view = self.0.iter().find(|(entry, _)| *entry == id);
+        let ui = self.1.iter().find(|(entry, _)| *entry == id);
+        view.map(|(_, rgb)| shown(*rgb))
+            .or_else(|| ui.map(|(_, hex)| screen(*hex)))
     }
+}
+
+/// An interface colour measured as a screen pixel: used as it is, with no
+/// gamma step (spec hazy-gray-ui-2026-12-16, "How these numbers were
+/// measured").
+const fn screen(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+/// Hover and pressed were not measured (HG-Q1), so they follow the same
+/// steps the other built-in schemes use: +0x0A and +0x16 on the button.
+const BUTTON: u32 = 0x606060;
+const BUTTON_HOVER: u32 = BUTTON + 0x0A0A0A;
+const BUTTON_PRESSED: u32 = BUTTON + 0x161616;
+const ACCENT: u32 = 0xF49C1C;
+const VIEW_V16: u32 = 0x434343;
+
+/// The reference's version-16 interface (spec hazy-gray-ui-2026-12-16,
+/// sections 1-4), with a scheme's own extra screen colours in front. Text
+/// boxes take the list colour with black text, as in the reference; that
+/// needs the Field Text colour, which our other schemes leave following
+/// Text.
+macro_rules! ui_v16 {
+    ($($extra:tt)*) => {
+        &[
+            $($extra)*
+            // Panels and chrome (section 1).
+            (Panel, 0x484848),
+            (Window, 0x484848),
+            (ToolboxBackground, 0x484848),
+            (ToolboxHeader, 0x3E3E3E),
+            (Control, BUTTON),
+            (ToolboxControl, BUTTON),
+            (Hover, BUTTON_HOVER),
+            (ToolboxHover, BUTTON_HOVER),
+            (Pressed, BUTTON_PRESSED),
+            (ToolboxPressed, BUTTON_PRESSED),
+            (Border, 0x303030),
+            (ToolboxBorder, 0x303030),
+            (Accent, ACCENT),
+            (ToolboxActive, ACCENT),
+            (OnAccent, 0x000000),
+            (ToolboxActiveText, 0x000000),
+            (Field, 0x9098A0),
+            (FieldText, 0x000000),
+            (Text, 0xCCCCCC),
+            (ToolboxText, 0xCCCCCC),
+            (WeakText, 0x888888),
+            (DisabledText, 0x888888),
+            (ToolboxDisabledText, 0x888888),
+            // Tabs (section 2): strip, inactive tab text, active tab.
+            (TabStrip, 0x282828),
+            (TabText, 0x888888),
+            (ItemsTab, 0x484848),
+            // Lists and trees (section 3). A single selection is the primary row,
+            // which the reference draws #485058; other picked rows #505860 (HG-Q2).
+            (ItemsList, 0x9098A0),
+            (ItemsListStripe, 0x949CA4),
+            (ItemsText, 0x000000),
+            (ItemsInactive, 0x646C74),
+            (ItemsHeader, 0x64707C),
+            (ItemsHeaderText, 0xB4C0CC),
+            (ItemsSeparator, 0x707880),
+            (ItemsSelected, 0x505860),
+            (ItemsPrimary, 0x485058),
+            (ItemsSelectedText, 0xFFA828),
+            // A dark green that reads on the light list (the default
+            // light green doesn't); selected rows keep the light one.
+            (ItemsRenderCamera, 0x0E5208),
+            (ItemsTreeLines, 0x545C64),
+            (ItemsGlyphs, 0x404850),
+            // View header buttons (section 4).
+            (ViewportHeaderButton, 0x515151),
+            (ViewportHeaderText, 0xC0C0C0),
+        ]
+    };
 }
 
 /// The screen colour of a number as the screenshot's Preferences page
@@ -94,36 +172,50 @@ macro_rules! shared_rows {
 /// The view's background is the screenshot's "Deformers Active" row, not
 /// "Background": deformers are on by default, so that is the background
 /// the view actually shows (colours spec colors-2026-11-16, section 3).
-pub(super) const HAZY_GRAY: ViewportScheme = ViewportScheme(shared_rows![
-    (ViewportBackground, [0.63, 0.67, 0.68]),
-    (OrthoBackground, [0.63, 0.67, 0.68]),
-    (UvBackground, [0.63, 0.67, 0.68]),
-    (WorkPlane, [0.77, 0.8, 0.83]),
-    (OrthoWorkPlane, [0.77, 0.8, 0.83]),
-    (Wireframe, [0.87, 0.87, 0.87]),
-    (OrthoWireframe, [0.87, 0.87, 0.87]),
-    (UvWireframe, [0.87, 0.87, 0.87]),
-    (FalloffCool, [0.49, 0.0, 0.83]),
-    (FalloffWarm, [1.0, 0.93, 0.0]),
-]);
+pub(super) const HAZY_GRAY: ViewportScheme = ViewportScheme(
+    shared_rows![
+        (WorkPlane, [0.77, 0.8, 0.83]),
+        (OrthoWorkPlane, [0.77, 0.8, 0.83]),
+        (Wireframe, [0.87, 0.87, 0.87]),
+        (OrthoWireframe, [0.87, 0.87, 0.87]),
+        (UvWireframe, [0.87, 0.87, 0.87]),
+        (FalloffCool, [0.49, 0.0, 0.83]),
+        (FalloffWarm, [1.0, 0.93, 0.0]),
+    ],
+    ui_v16![
+        // The version-16 view background, measured on screen: a neutral
+        // #434343 (spec hazy-gray-ui-2026-12-16 section 4, and Jason's
+        // reference, 2026-12-17). The screenshot's tinted Preferences row
+        // came out blue-green, so every view takes the screen value.
+        (ViewportBackground, VIEW_V16),
+        (OrthoBackground, VIEW_V16),
+        (UvBackground, VIEW_V16),
+    ],
+);
 
-pub(super) const PEWTER: ViewportScheme = ViewportScheme(shared_rows![
-    (ViewportBackground, [0.58, 0.58, 0.58]),
-    (OrthoBackground, [0.58, 0.58, 0.58]),
-    (UvBackground, [0.58, 0.58, 0.58]),
-    (WorkPlane, [0.8, 0.8, 0.8]),
-    (OrthoWorkPlane, [0.8, 0.8, 0.8]),
-    (Wireframe, [0.88, 0.88, 0.88]),
-    (OrthoWireframe, [0.88, 0.88, 0.88]),
-    (UvWireframe, [0.88, 0.88, 0.88]),
-    (FalloffCool, [0.49, 0.49, 0.49]),
-    (FalloffWarm, [1.0, 1.0, 1.0]),
-]);
+pub(super) const PEWTER: ViewportScheme = ViewportScheme(
+    shared_rows![
+        (ViewportBackground, [0.58, 0.58, 0.58]),
+        (OrthoBackground, [0.58, 0.58, 0.58]),
+        (UvBackground, [0.58, 0.58, 0.58]),
+        (WorkPlane, [0.8, 0.8, 0.8]),
+        (OrthoWorkPlane, [0.8, 0.8, 0.8]),
+        (Wireframe, [0.88, 0.88, 0.88]),
+        (OrthoWireframe, [0.88, 0.88, 0.88]),
+        (UvWireframe, [0.88, 0.88, 0.88]),
+        (FalloffCool, [0.49, 0.49, 0.49]),
+        (FalloffWarm, [1.0, 1.0, 1.0]),
+    ],
+    // The reference scheme sets view colours only (spec
+    // pewter-ui-2026-12-16); Jason picked the classic v16 interface for
+    // it (PW-Q1, 2026-12-16).
+    ui_v16![],
+);
 
 /// How many colours each scheme sets (tests).
 #[cfg(test)]
 pub(super) fn len(scheme: &ViewportScheme) -> usize {
-    scheme.0.len()
+    scheme.0.len() + scheme.1.len()
 }
 
 #[cfg(test)]
@@ -146,11 +238,11 @@ mod tests {
     #[test]
     fn each_colour_is_set_once() {
         for scheme in [&HAZY_GRAY, &PEWTER] {
-            for (i, (id, _)) in scheme.0.iter().enumerate() {
-                assert!(
-                    scheme.0[i + 1..].iter().all(|(other, _)| other != id),
-                    "{id:?} listed twice"
-                );
+            let ids: Vec<ColorId> = (scheme.0.iter().map(|(id, _)| *id))
+                .chain(scheme.1.iter().map(|(id, _)| *id))
+                .collect();
+            for (i, id) in ids.iter().enumerate() {
+                assert!(!ids[i + 1..].contains(id), "{id:?} listed twice");
             }
         }
     }

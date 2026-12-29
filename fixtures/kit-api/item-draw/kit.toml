@@ -1,0 +1,40 @@
+[kit]
+id = "sample_item_draw"
+name = "Sample Item Drawing"
+version = "0.1.0"
+api_version = 4
+licence = "GPL-3.0-or-later"
+required_capabilities = ["item.draw@1"]
+
+[runtime]
+python = "marker.py"
+
+[[item]]
+name = "marker"
+label = "Ring Marker"
+size = [1, 1, 1]
+draw = "draw_marker"
+
+  [[item.field]]
+  key = "radius"
+  label = "Radius"
+  kind = "distance"
+  default = 0.5
+
+  [[item.field]]
+  key = "spokes"
+  label = "Spokes"
+  kind = "count"
+  default = 4
+
+  [[item.field]]
+  key = "outline"
+  label = "Dashed Outline"
+  kind = "check"
+  default = true
+
+  [[item.field]]
+  key = "solid"
+  label = "Solid Marker"
+  kind = "check"
+  default = true

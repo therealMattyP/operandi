@@ -270,3 +270,35 @@ fn materials_map_into_groups() {
     scene.map_materials_into_default_tree().unwrap();
     assert_eq!(scene.shader_tree, saved);
 }
+
+#[test]
+fn material_group_uses_the_mask_through_folders_not_the_layer_name() {
+    let mut tree = ShaderTree::default();
+    let layer = tree
+        .ensure_material("Bottle", &crate::Material::default())
+        .unwrap();
+    let group = tree.get(layer).unwrap().parent.unwrap();
+    let folder = tree.add(NewLayer::Folder, Some(group)).unwrap();
+    let node = |id| tree.nodes.iter().position(|n| n.id == id).unwrap();
+    let m = node(layer);
+    let g = node(group);
+    let f = node(folder);
+    tree.nodes[m].name = "Finish".into();
+    tree.nodes[m].parent = Some(folder);
+    tree.nodes[f].parent = Some(group);
+    assert_eq!(
+        tree.material_group_for_layer(layer),
+        Some((group, Some("Bottle")))
+    );
+    assert_eq!(tree.material_group_for_layer(folder), None);
+    tree.nodes[g].layer.invert = true;
+    assert_eq!(tree.material_group_for_layer(layer), Some((group, None)));
+    tree.nodes[g].layer.invert = false;
+    let NodeKind::Group(mask) = &mut tree.nodes[g].kind else {
+        unreachable!()
+    };
+    mask.tag_type = TagType::Part;
+    assert_eq!(tree.material_group_for_layer(layer), Some((group, None)));
+    tree.nodes[f].parent = Some(folder);
+    assert_eq!(tree.material_group_for_layer(layer), None);
+}

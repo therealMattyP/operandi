@@ -82,6 +82,12 @@ fn advanced_options_roundtrip_the_layout_and_keep_older_views() {
         curvature_mode: CurvatureMode::Geometric,
         curvature_intensity: 75,
         occlusion: Default::default(),
+        // New views start on the Simple preset, which sets these.
+        simple: crate::view::advanced_view::SimpleLevels {
+            ambient: crate::view::advanced_view::SIMPLE_DEFAULT_LOOK.0,
+            key: crate::view::advanced_view::SIMPLE_DEFAULT_LOOK.1,
+            smooth: true,
+        },
     };
     assert_eq!(app.display.settings.drawing.advanced, expected);
     set(&mut app, "advancedShadowResolution", "99");
@@ -216,7 +222,7 @@ fn advanced_lighting_sources_choose_the_requested_light_and_ibl() {
     assert!(!direct[0].casts);
     assert!(direct[1].casts);
     for (mode, count, environment) in [
-        (Lighting::DefaultViewport, 3, true),
+        (Lighting::DefaultViewport, 1, false),
         (Lighting::Scene, 2, false),
         (Lighting::Environment, 0, true),
         (Lighting::SceneEnvironment, 2, true),
@@ -249,7 +255,10 @@ fn advanced_shader_options_reach_independent_uniform_fields() {
     });
     let defaults = look.advanced_uniform();
     // Colour code 2: a new view is OCIO (VCM-01).
-    assert_eq!(defaults, [2., 1., 1., 1., 1., 1., 16., 0., 2., 0., 0., 0.]);
+    assert_eq!(
+        defaults,
+        [2., 1., 1., 1., 1., 1., 16., 0., 2., 0.72, 0.28, 0.]
+    );
     for (index, edit) in [
         (
             0,
@@ -420,6 +429,7 @@ fn add_test_maps(app: &mut Operandi) {
         width: 64,
         height: 64,
         colorspace: Default::default(),
+        sequence: None,
     });
     let tree = &mut scene.shader_tree;
     let base = tree.material_for_tag("Default").unwrap();

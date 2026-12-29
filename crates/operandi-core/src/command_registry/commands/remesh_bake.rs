@@ -267,14 +267,14 @@ pub(super) const COMMANDS: &[Entry] = &[
         ])
         .undo()
         .example("operandi.remesh mode:sharp depth:7"),
-    script("poly.boolean", Modeling, "Boolean of the active mesh with its drivers (Union, Intersect, Subtract, Add); bare opens the dialog.")
+    script("poly.boolean", Modeling, "Boolean of the active mesh with its drivers (Union, Intersect, Subtract, Add), or of its own pieces (Union All); bare opens the dialog.")
         .headless(
-            "Boolean of the active mesh with its drivers (BOOL-25); the drivers are untouched.",
+            "Boolean of the active mesh with its drivers (BOOL-25), which are untouched; unionAll joins the mesh's own overlapping pieces instead, and every other selected mesh, into the one picked first.",
             &[
             jopt(
                 "mode",
                 "integer|string",
-                "0 union (default), 1 intersect, 2 subtract, 3 add.",
+                "0 union (default), 1 intersect, 2 subtract, 3 add, 4 unionAll (no driver).",
             ),
             jopt(
                 "cutmesh",
@@ -294,7 +294,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         ],
         )
         .args(&[
-            opt("mode", ArgType::Choice(&["union", "intersect", "subtract", "add"]), N, Some("union")),
+            opt("mode", ArgType::Choice(&["union", "intersect", "subtract", "add", "unionAll"]), N, Some("union")),
             opt("cutmesh", ArgType::Choice(&["background", "lastSelected", "item"]), N, Some("background")),
             opt("item", TEXT, N, None),
             opt("children", BOOL, N, Some("false")),
@@ -420,7 +420,7 @@ pub(super) const COMMANDS: &[Entry] = &[
                 jopt("sourceSegs", "integer", "Default 1."),
                 jopt("depth", "number", "Factor, 1 = 100 % (default 1)."),
                 jopt("mode", "string", "inset (default) or width: what Offset changes."),
-                jopt("absSize", "boolean", "Absolute Size: Offset is the inset or width itself (default false)."),
+                jopt("absSize", "boolean", "Absolute Size: Offset is the inset itself, not a change to it (default false)."),
                 jopt("swapSide", "boolean", "Swap Side: the strip runs the other way; Offset moves its open ends (default false)."),
                 jopt("reverseX", "boolean", "Reverse Direction; no effect without a profile (default false)."),
                 jopt("reverseY", "boolean", "Reverse Depth; no effect without a profile (default false)."),
@@ -462,7 +462,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         ).undo(),
     script("operandi.mesh.setData", Modeling, "Set Mesh Data: replaces a mesh item's points, and its polygons when given, as one undo step (scripts, K9).")
         .on_editor(
-            "Set Mesh Data (K9): sets a mesh item's points (a list of [x, y, z] in item space, metres) and, when polygons is given, its polygons (lists of point indices; the mesh is rebuilt and its UV maps, vertex maps and component selection go). Points alone must keep the point count. Per-polygon data comes in the same step: materials, parts, kinds and uvs (one entry per polygon), and the point maps weights, colors, morphs and creases, in the shapes a Python Mesh Op uses; each one given replaces the mesh's own. One undo step; a bad mesh is refused and nothing changes.",
+            "Set Mesh Data (K9): sets a mesh item's points (a list of [x, y, z] in item space, metres) and, when polygons is given, its polygons (lists of point indices; the mesh is rebuilt and its UV maps, vertex maps and component selection go). Points alone must keep the point count. New polygons on a mesh that is all Subdivision Surfaces or all Catmull-Clark stay that kind unless kinds is given. Per-polygon data comes in the same step: materials, parts, kinds and uvs (one entry per polygon), and the point maps weights, colors, morphs and creases, in the shapes a Python Mesh Op uses; each one given replaces the mesh's own. One undo step; a bad mesh is refused and nothing changes.",
             &[
             jopt("item", "integer", "Mesh item id; default the active item."),
             jreq("points", "array", "Points as [x, y, z] lists."),
@@ -494,7 +494,7 @@ pub(super) const COMMANDS: &[Entry] = &[
             &[],
         ).undo(),
     script("@ppi_vert_tear.py", Tools, "Starts the Tear tool.").tool(),
-    script("poly.split", Modeling, "Connects consecutive selected vertices with a cut, adding points where it crosses shared edges on a flat surface.")
+    script("poly.split", Modeling, "Connects consecutive selected vertices with a cut, adding points where it crosses shared edges on flat or curved surfaces.")
         .headless(
             "Split polygons between consecutive selected vertices in Vertex mode.",
             &[],
@@ -542,12 +542,18 @@ pub(super) const COMMANDS: &[Entry] = &[
             "Collapse each selected polygon to a point.",
             &[],
         ).undo(),
-    script("poly.make", Modeling, "Builds one quad from two selected boundary edges.")
+    script("poly.make", Modeling, "Makes a polygon or curve through the selected vertices, or a polygon from the selected edges; bare, opens the options.")
         .headless(
-            "Make a polygon from the selected vertices, in selection order.",
-            &[],
+            "Make a polygon or curve from the selected vertices, in selection order. Selected edges always make what auto makes.",
+            &[
+                jopt("type", "string", "auto (default), face, subdiv, psubdiv (Catmull-Clark), curve, bezier or line (Polyline)."),
+                jopt("close", "boolean", "Close a curve or line (default false)."),
+            ],
         )
-        .args(&[arg("type", ArgType::Choice(&["auto"]), N)])
+        .args(&[
+            arg("type", ArgType::Choice(&crate::MakeType::WORDS), N),
+            opt("close", BOOL, N, Some("false")),
+        ])
         .undo()
         .example("poly.make auto"),
 ];

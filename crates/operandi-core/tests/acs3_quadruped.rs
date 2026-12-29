@@ -288,3 +288,192 @@ fn missing_required_guide_refuses_build_and_reset_restores_it() {
     run(&mut e, "operandi.acs.build");
     assert_ne!(rig(&e).guide("leg.R.heel"), Some(heel));
 }
+
+/// Every joint whose evaluated pose differs from where the build put it.
+fn moved_from_rest(e: &Editor) -> Vec<String> {
+    let posed = rig_eval::evaluate(&e.scene);
+    rig(e)
+        .joints
+        .iter()
+        .filter(|p| {
+            let rest = e.scene.world_matrix(p.item).unwrap();
+            !posed
+                .world
+                .get(&p.item)
+                .unwrap_or(&rest)
+                .abs_diff_eq(rest, EPS)
+        })
+        .map(|p| p.role.clone())
+        .collect()
+}
+
+#[test]
+fn an_untouched_rig_holds_every_joint_at_rest() {
+    for template in operandi_core::rigging::acs3_templates::TEMPLATES {
+        let preset = template.names[0];
+        let mut e = built(preset);
+        assert_eq!(moved_from_rest(&e), [""; 0], "{preset} built");
+        run(&mut e, "operandi.acs.context context:animate");
+        assert_eq!(moved_from_rest(&e), [""; 0], "{preset} in Animate");
+        run(&mut e, "operandi.acs.build");
+        assert_eq!(moved_from_rest(&e), [""; 0], "{preset} built again");
+        e.scene = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+        assert_eq!(moved_from_rest(&e), [""; 0], "{preset} reopened");
+    }
+}
+
+#[test]
+fn building_again_repairs_a_chain_whose_bend_control_carried_its_rest_turn() {
+    let mut e = built("quadruped");
+    // Rigs built before the fix had Bend directly under the chain's
+    // parent, so its rest turn was added to every segment.
+    for chain in ["neck.C", "tail.C"] {
+        let r = rig(&e);
+        let bend = r.controller(&format!("{chain}.bend")).unwrap();
+        let offset = r.controller(&format!("{chain}.bendOffset1")).unwrap();
+        let parent = e.scene.item(offset).unwrap().parent;
+        e.scene.set_parent(bend, parent, true).unwrap();
+    }
+    let broken = moved_from_rest(&e);
+    assert!(broken.contains(&"head.C.base".to_string()), "{broken:?}");
+    let controllers = rig(&e).controllers.clone();
+    run(&mut e, "operandi.acs.build");
+    assert_eq!(moved_from_rest(&e), [""; 0]);
+    assert_eq!(rig(&e).controllers, controllers);
+}
+
+#[test]
+fn a_bend_control_curls_the_neck_and_tail_from_a_zero_start() {
+    for chain in ["neck.C", "tail.C"] {
+        let mut e = built("quadruped");
+        let r = rig(&e);
+        let bend = r.controller(&format!("{chain}.bend")).unwrap();
+        let joints: Vec<u64> = (1..=3)
+            .map(|i| r.joint(&format!("{chain}.seg{i}")).unwrap())
+            .collect();
+        let turn = |e: &Editor, id| {
+            rig_eval::evaluate(&e.scene).world[&id]
+                .to_scale_rotation_translation()
+                .1
+        };
+        run(&mut e, "operandi.acs.context context:animate");
+        assert!(e.scene.item(bend).unwrap().transform.rotation.length() < EPS);
+        let rest: Vec<_> = joints.iter().map(|&j| turn(&e, j)).collect();
+        run(
+            &mut e,
+            &format!("operandi.acs.controllerTurn controller:{bend} axis:1,0,0 angle:0.2"),
+        );
+        // Each segment adds the same turn to the one before it.
+        for (i, (&joint, rest)) in joints.iter().zip(&rest).enumerate() {
+            let angle = turn(&e, joint).angle_between(*rest);
+            assert!(
+                (angle - 0.2 * (i + 1) as f64).abs() < 1e-4,
+                "{chain} {i}: {angle}"
+            );
+        }
+    }
+}
+
+/// The evaluated points of mesh `mesh`, as the snapshot command gives them.
+fn posed_points(e: &mut Editor, mesh: u64) -> Vec<DVec3> {
+    let out = command_line::run_line(e, "operandi.scene.snapshot geometry:1")
+        .expect("headless")
+        .expect("answered")
+        .expect("a value");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let found = v["meshes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == mesh || m["item"] == mesh)
+        .unwrap_or_else(|| panic!("mesh {mesh} not in the snapshot"));
+    serde_json::from_value::<Vec<[f64; 3]>>(found["points"].clone())
+        .unwrap()
+        .into_iter()
+        .map(DVec3::from_array)
+        .collect()
+}
+
+#[test]
+fn a_cube_bound_to_the_head_stays_put_until_the_head_turns() {
+    for preset in ["quadruped", "biped"] {
+        let mut e = Editor::default();
+        e.scene.new_mesh().unwrap();
+        let cube = e.scene.items.last().unwrap().id;
+        e.scene.item_mut(cube).unwrap().mesh =
+            primitive::segmented_cube(DVec3::new(0., 0.959, 0.614), DVec3::splat(0.1), [1, 1, 1])
+                .unwrap()
+                .into();
+        run(
+            &mut e,
+            &format!("operandi.acs.rigAdd preset:{preset} height:1.4"),
+        );
+        run(&mut e, "operandi.acs.build");
+        let start = posed_points(&mut e, cube);
+        run(
+            &mut e,
+            &format!(
+                "operandi.weight.set item:{cube} map:head.C.base points:0,1,2,3,4,5,6,7 value:1"
+            ),
+        );
+        run(&mut e, &format!("operandi.acs.bindFromMap items:{cube}"));
+        run(&mut e, "operandi.acs.context context:animate");
+        let still = |e: &mut Editor| {
+            for (a, b) in posed_points(e, cube).into_iter().zip(&start) {
+                assert!(a.distance(*b) < 1e-5, "{preset}: {a} versus {b}");
+            }
+        };
+        still(&mut e);
+
+        // A turn swings the cube about the head joint, not some other place.
+        let r = rig(&e);
+        let pivot = point(&e, r.joint("head.C.base").unwrap());
+        let head = r.controller("head.C.base").unwrap();
+        run(
+            &mut e,
+            &format!("operandi.acs.controllerTurn controller:{head} axis:0,1,0 angle:0.5"),
+        );
+        let turned = posed_points(&mut e, cube);
+        assert!(turned[0].distance(start[0]) > 0.01, "{preset}");
+        for (a, b) in turned.iter().zip(&start) {
+            assert!((a.distance(pivot) - b.distance(pivot)).abs() < 1e-5);
+        }
+        e.scene = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+        for (a, b) in posed_points(&mut e, cube).into_iter().zip(&turned) {
+            assert!(a.distance(*b) < 1e-5, "{preset} reopened");
+        }
+        e.dispatch(Command::Undo).unwrap();
+        still(&mut e);
+    }
+}
+
+#[test]
+fn isolating_a_chain_at_rest_moves_nothing_and_stretch_lengthens_it() {
+    for (preset, panel, chain) in [
+        ("quadruped", "neck", "neck.C"),
+        ("rex", "index.R", "index.R"),
+    ] {
+        let mut e = built(preset);
+        run(&mut e, "operandi.acs.context context:animate");
+        let channel = "channel:IsolateOrientation";
+        run(
+            &mut e,
+            &format!("operandi.acs.panelSet panel:{panel} {channel} value:1"),
+        );
+        assert_eq!(moved_from_rest(&e), [""; 0], "{preset} isolated");
+        run(
+            &mut e,
+            &format!("operandi.acs.panelSet panel:{panel} {channel} value:0"),
+        );
+        let r = rig(&e);
+        let stretch = r.controller(&format!("{chain}.stretch")).unwrap();
+        let [first, second] = ["seg1", "seg2"].map(|p| r.joint(&format!("{chain}.{p}")).unwrap());
+        let length = |e: &Editor| {
+            let world = rig_eval::evaluate(&e.scene).world;
+            world[&first].w_axis.distance(world[&second].w_axis)
+        };
+        let rest = length(&e);
+        e.scene.item_mut(stretch).unwrap().transform.scale.z = 2.;
+        assert!((length(&e) - 2. * rest).abs() < EPS, "{preset} stretched");
+    }
+}

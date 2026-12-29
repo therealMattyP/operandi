@@ -512,3 +512,28 @@ fn driven_rows_come_from_enabled_texture_layers_around_the_material() {
         "a hidden layer drives nothing"
     );
 }
+
+/// SPA-01: a model other than Principled writes the index that reflects
+/// its Specular Amount, and a textured amount writes a weight that does.
+#[test]
+fn other_models_write_the_reflectance_they_render() {
+    let reflects = |v: &Values| v.f(Param::SpecularWeight) * f0(v.f(Param::SpecularIor));
+    let mut m = MaterialChannels {
+        shading_model: ShadingModel::PhysicallyBased,
+        specular_amount: 0.5,
+        ..Default::default()
+    };
+    let (mut v, _) = from_material(&m);
+    assert!((reflects(&v) - 0.5).abs() < 1e-9);
+    let factor = textured_specular_weight(&m, &mut v);
+    assert!((reflects(&v) - 0.5).abs() < 1e-9);
+    assert!((factor * f0(v.f(Param::SpecularIor)) - 1.).abs() < 1e-9);
+    // Seen through, the index stays the material's own.
+    m.transparent_amount = 1.;
+    m.refractive_index = 1.33;
+    let (v, _) = from_material(&m);
+    assert_eq!(v.f(Param::SpecularIor), 1.33);
+    assert!((reflects(&v) - 0.5).abs() < 1e-9);
+    m.shading_model = ShadingModel::Principled;
+    assert!((reflects(&from_material(&m).0) - 0.04).abs() < 1e-9);
+}

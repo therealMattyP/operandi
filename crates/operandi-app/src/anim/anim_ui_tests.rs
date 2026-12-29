@@ -281,6 +281,48 @@ fn render_frame_range_and_playblast_queue_their_jobs() {
     assert!(a.editor.anim.progress.is_none());
 }
 
+/// TL-71: while a playblast records, the views leave out the wire over a
+/// filled style, the selection and the rollovers; a style made of lines
+/// keeps its own. All of it is back afterwards.
+#[test]
+fn a_playblast_leaves_the_wire_and_the_selection_out() {
+    use crate::view_display::{Overlay, Style};
+    let ctx = Context::default();
+    let (mut a, _) = items_app();
+    a.display.settings.drawing.item_mode_wireframe = true;
+    let wires = |a: &Operandi| a.projected_looks().map(|g| g.unwrap().overlay);
+    let before = wires(&a);
+    assert!(before.iter().all(|o| *o != Overlay::None), "{before:?}");
+    let (selections, rollovers) = (a.shows_selections(), a.rollovers_on());
+    assert!(selections && rollovers);
+
+    let dir = std::env::temp_dir().join(format!("operandi-pb-wire-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    a.execute(&format!(
+        "operandi.view.playblast start:0 end:2 format:images open:false folder:{{{}}}",
+        dir.display()
+    ));
+    frames(&mut a, &ctx, 1);
+    assert!(a.playblasting(), "{}", a.status);
+    assert_eq!(wires(&a), [Overlay::None; 2]);
+    assert!(!a.shows_selections() && !a.rollovers_on());
+    for style in [Style::Wireframe, Style::HiddenLine] {
+        let filled = a.display.settings.active.style;
+        a.display.settings.active.style = style;
+        assert_ne!(wires(&a)[1], Overlay::None, "{style:?} is its wire");
+        a.display.settings.active.style = filled;
+    }
+
+    a.execute("operandi.render.cancelRange");
+    frames(&mut a, &ctx, 1);
+    assert_eq!(wires(&a), before);
+    assert_eq!(
+        (a.shows_selections(), a.rollovers_on()),
+        (selections, rollovers)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// TL-71: a playblast's frames (numbered from 0, whatever the start
 /// frame) become an .mp4 through ffmpeg with the best encoder it has
 /// (skipped when ffmpeg isn't installed); the frames folder goes, and
@@ -842,6 +884,58 @@ fn clicks_on_every_item_transform_label_select_channels() {
     click(&mut a, at("pos.Y"), Modifiers::NONE);
     assert_eq!(names(&a), ["pos.Y"], "{}", a.status);
     sweep_labels(&mut a, &ctx, at("pos.X"), &[at("pos.Z")], Modifiers::NONE);
+    assert_eq!(names(&a), ["pos.X", "pos.Y", "pos.Z"], "{}", a.status);
+}
+
+/// Jason 2026-12-17 (test build 4e8d0e941): a channel row took clicks only
+/// on its label text, so the one-letter "Y" and "Z" rows were hard to hit.
+/// Clicks anywhere in the label box (the area the selection highlight
+/// fills) select, with Shift and Cmd as before (UIC-119).
+#[test]
+fn clicks_anywhere_in_a_channel_label_box_select_it() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let (mut a, id) = items_app();
+    crate::ui_inventory::take_rects();
+    frames(&mut a, &ctx, 3);
+    let rects = crate::ui_inventory::take_rects();
+    // Near the box's left end: well clear of the right-aligned letter.
+    let left = |n: &str| {
+        let r = rects
+            .get(&format!("label box {id}:{n}"))
+            .unwrap_or_else(|| panic!("{n}: {:?}", rects.keys()));
+        assert!(r.width() > 20., "{n}: the box is wider than a letter");
+        Pos2::new(r.left() + 3., r.center().y)
+    };
+    let names = |a: &Operandi| {
+        let mut v: Vec<String> = a
+            .editor
+            .anim
+            .selected_channels
+            .iter()
+            .map(|k| k.channel.clone())
+            .collect();
+        v.sort();
+        v
+    };
+    let click = |a: &mut Operandi, p: Pos2, modifiers: Modifiers| {
+        let button = |pressed| Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        let _ = draw_held(a, &ctx, SIZE, vec![Event::PointerMoved(p)], modifiers);
+        let _ = draw_held(a, &ctx, SIZE, vec![button(true)], modifiers);
+        let _ = draw_held(a, &ctx, SIZE, vec![button(false)], modifiers);
+        frames(a, &ctx, 2);
+    };
+    click(&mut a, left("pos.Y"), Modifiers::NONE);
+    assert_eq!(names(&a), ["pos.Y"], "{}", a.status);
+    click(&mut a, left("rot.Z"), Modifiers::COMMAND);
+    assert_eq!(names(&a), ["pos.Y", "rot.Z"], "{}", a.status);
+    click(&mut a, left("pos.X"), Modifiers::NONE);
+    click(&mut a, left("pos.Z"), Modifiers::SHIFT);
     assert_eq!(names(&a), ["pos.X", "pos.Y", "pos.Z"], "{}", a.status);
 }
 

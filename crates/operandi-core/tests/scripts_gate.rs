@@ -24,28 +24,44 @@ fn write_executable(path: &Path, body: &str) {
 /// A fake Cargo whose `--no-run` build lists one test program (a script
 /// that exits `test_status`) and then exits `build_status`.
 fn run_test_all(build_status: i32, test_status: i32) -> (i32, String) {
+    run_test_all_on(build_status, &[("one", test_status)])
+}
+
+/// The same with a test program per (crate folder, exit status), all with
+/// the same name.
+fn run_test_all_on(build_status: i32, crates: &[(&str, i32)]) -> (i32, String) {
+    static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "operandi-scripts-gate-{}-{build_status}-{test_status}",
-        std::process::id()
+        "operandi-scripts-gate-{}-{}",
+        std::process::id(),
+        RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("fake-test");
-    write_executable(
-        &exe,
-        &format!("#!/bin/sh\necho 'test result: ok. 1 passed; 0 failed'\nexit {test_status}\n"),
-    );
-    let artifact = format!(
-        r#"{{"reason":"compiler-artifact","executable":"{}","profile":{{"test":true}},"target":{{"name":"fake","kind":["test"]}},"manifest_path":"{}"}}"#,
-        exe.display(),
-        dir.join("Cargo.toml").display()
-    );
-    let message =
-        r#"{"reason":"compiler-message","message":{"rendered":"error: linking failed\n"}}"#;
+    let mut messages = vec![
+        r#"{"reason":"compiler-message","message":{"rendered":"error: linking failed\n"}}"#
+            .to_string(),
+    ];
+    for (name, status) in crates {
+        let folder = dir.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let exe = folder.join("fake-test");
+        write_executable(
+            &exe,
+            &format!("#!/bin/sh\necho 'test result: ok. 1 passed; 0 failed'\nexit {status}\n"),
+        );
+        messages.push(format!(
+            r#"{{"reason":"compiler-artifact","executable":"{}","profile":{{"test":true}},"target":{{"name":"fake","kind":["test"]}},"manifest_path":"{}"}}"#,
+            exe.display(),
+            folder.join("Cargo.toml").display()
+        ));
+    }
     let cargo = dir.join("fake-cargo");
     write_executable(
         &cargo,
-        &format!("#!/bin/sh\nprintf '%s\\n' '{artifact}' '{message}'\nexit {build_status}\n"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}'\nexit {build_status}\n",
+            messages.join("' '")
+        ),
     );
     let out = Command::new("sh")
         .arg(repo_root().join("scripts/test-all.sh"))
@@ -88,6 +104,25 @@ fn test_all_passes_when_everything_passes() {
     assert!(text.contains("1 tests passed"), "{text}");
 }
 
+/// Two crates' test programs may have the same name (core's and the
+/// bridge's are both "all"): each one's result counts.
+#[test]
+fn test_all_tells_programs_of_the_same_name_apart() {
+    let (code, text) = run_test_all_on(0, &[("core", 0), ("bridge", 0)]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("2 tests passed"), "{text}");
+    for (failing, statuses) in [("core", [1, 0]), ("bridge", [0, 1])] {
+        let crates = [("core", statuses[0]), ("bridge", statuses[1])];
+        let (code, text) = run_test_all_on(0, &crates);
+        assert_ne!(code, 0, "{text}");
+        assert!(
+            text.contains(&format!("=== FAILED: fake-test ({failing})")),
+            "{text}"
+        );
+        assert!(text.contains("1 tests passed"), "{text}");
+    }
+}
+
 /// check-fast.sh's scope for a set of changed paths, from the Cargo lines
 /// a fake Cargo was asked to run.
 fn check_fast_scope(changed: &str) -> String {
@@ -127,4 +162,74 @@ fn check_fast_tests_the_workspace_for_fixture_changes() {
     assert!(mixed.contains("--workspace"), "{mixed}");
     let docs = check_fast_scope("docs/PROGRESS.md");
     assert!(docs.contains("fmt was the only check"), "{docs}");
+}
+
+/// merge-check.sh's plan in its locked re-run (the run that does the work),
+/// given what the first run exported. Uses this checkout and a fake specs
+/// folder, and stops before building (OPERANDI_MERGE_CHECK_PLAN).
+fn merge_check_locked_plan(vars: &[(&str, &str)]) -> String {
+    let dir = std::env::temp_dir().join(format!(
+        "operandi-merge-check-plan-{}-{}",
+        std::process::id(),
+        vars.iter().map(|(_, v)| v.len()).sum::<usize>()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("specifications")).unwrap();
+    let mut cmd = Command::new("sh");
+    cmd.arg(repo_root().join("scripts/merge-check.sh"))
+        .env("OPERANDI_MERGE_CHECK_LOCKED", "1")
+        .env("OPERANDI_MERGE_CHECK_DIR", "here")
+        .env("OPERANDI_MERGE_CHECK_PLAN", "1")
+        .env("OPERANDI_SPECS", &dir)
+        .env_remove("OPERANDI_MERGE_CHECK_QUICK")
+        .env_remove("OPERANDI_MERGE_CHECK_SCOPE")
+        // A merge check runs this test with these set for its own train
+        // (OPERANDI_MERGE_CHECK_COMMIT names a branch this checkout may not
+        // have), so the inner run must not inherit them.
+        .env_remove("OPERANDI_MERGE_CHECK_COMMIT")
+        .env_remove("OPERANDI_MERGE_CHECK_TRAIN")
+        .env_remove("OPERANDI_MERGE_CHECK_ALL")
+        .env_remove("OPERANDI_MERGE_CHECK_FORCE")
+        .env_remove("OPERANDI_MERGE_CHECK_MAX");
+    for (key, value) in vars {
+        cmd.env(key, value);
+    }
+    let out = cmd.output().unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{text}");
+    text
+}
+
+/// The locked re-run must use the quick flag and test scope the first run
+/// worked out (they reach it only through the environment), and leave the
+/// app's Cycles/USD features out when the app isn't being tested.
+#[test]
+fn merge_check_locked_run_keeps_the_first_runs_scope() {
+    let scoped = merge_check_locked_plan(&[(
+        "OPERANDI_MERGE_CHECK_SCOPE",
+        "-p operandi-app -p operandi-usd",
+    )]);
+    assert!(
+        scoped.contains("quick=0 scope=-p operandi-app -p operandi-usd "),
+        "{scoped}"
+    );
+    let no_app =
+        merge_check_locked_plan(&[("OPERANDI_MERGE_CHECK_SCOPE", "-p operandi-preset-convert")]);
+    assert!(
+        no_app.contains("scope=-p operandi-preset-convert features=none"),
+        "{no_app}"
+    );
+    let quick = merge_check_locked_plan(&[
+        ("OPERANDI_MERGE_CHECK_QUICK", "1"),
+        ("OPERANDI_MERGE_CHECK_SCOPE", "-p operandi-app"),
+    ]);
+    assert!(quick.contains("quick=1 "), "{quick}");
+    assert!(quick.contains("features=none"), "{quick}");
+    let default = merge_check_locked_plan(&[]);
+    assert!(default.contains("quick=0 scope=--workspace "), "{default}");
 }

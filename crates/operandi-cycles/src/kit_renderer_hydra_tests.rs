@@ -29,8 +29,14 @@ const HYDRA_PLATFORM: bool = cfg!(any(
     all(target_os = "windows", target_arch = "x86_64")
 ));
 
+/// Whether the environment asks Storm for the simplified form of materials
+/// with pictures (`storm_picture_limit` in the helper).
+fn storm_simplifies_pictures() -> bool {
+    std::env::var("OPERANDI_HYDRA_MATERIALX_IMAGES").is_ok_and(|v| v.starts_with('0'))
+}
+
 /// The kit folder the build script lays out, when it's there.
-fn built_kit() -> Option<PathBuf> {
+pub(super) fn built_kit() -> Option<PathBuf> {
     let kits = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../development/hydra/kit");
     let helper = hydra_helper(&kits);
     if HYDRA_PLATFORM && helper.is_file() {
@@ -41,7 +47,7 @@ fn built_kit() -> Option<PathBuf> {
     }
 }
 
-fn storm(kits: &std::path::Path, caches: &std::path::Path) -> KitRenderer {
+pub(super) fn storm(kits: &std::path::Path, caches: &std::path::Path) -> KitRenderer {
     // A bundled kit is on unless the user turned it off; this one is read
     // as an ordinary kit, so turn it on.
     let mut state = KitState::default();
@@ -57,7 +63,7 @@ fn storm(kits: &std::path::Path, caches: &std::path::Path) -> KitRenderer {
     renderer
 }
 
-fn temp(tag: &str) -> PathBuf {
+pub(super) fn temp(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("oc-hydra-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -66,7 +72,7 @@ fn temp(tag: &str) -> PathBuf {
 
 /// A 1 m cube on the origin lit by one directional light from above and
 /// in front.
-fn lit_cube() -> Editor {
+pub(super) fn lit_cube() -> Editor {
     let mut e = Editor::default();
     e.dispatch(Command::NewMesh).unwrap();
     e.scene.active_mut().unwrap().mesh = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0).unwrap().into();
@@ -82,7 +88,7 @@ fn lit_cube() -> Editor {
     e
 }
 
-fn view() -> View {
+pub(super) fn view() -> View {
     View::perspective(DVec3::new(0., 0., 4.), DVec3::X, DVec3::Y, -DVec3::Z, 0.4)
 }
 
@@ -336,7 +342,7 @@ fn the_hydra_helper_carries_copies_every_light_kind_and_an_image_map() {
         "def CylinderLight",
         "ShapingAPI",
         "float inputs:shaping:cone:angle",
-        "ND_image_color3",
+        "ND_image_color4",
         "UsdUVTexture",
     ] {
         assert!(usda.contains(wanted), "no {wanted} in the stage:\n{usda}");
@@ -359,7 +365,7 @@ fn the_hydra_kit_renders_an_imported_usdz_material_s_maps() {
     let Some(kits) = built_kit() else { return };
     let dir = temp("usdz-maps");
     let mut e = lit_cube();
-    let [colour, _ao, metal, rough] = super::snapshot_tests::usdz_style_maps(
+    let [colour, ao, metal, rough] = super::snapshot_tests::usdz_style_maps(
         &mut e,
         &dir.join("toy_biplane_textures"),
         [255, 0, 0],
@@ -378,16 +384,16 @@ fn the_hydra_kit_renders_an_imported_usdz_material_s_maps() {
             file.display()
         );
     }
-    for wanted in ["ND_image_color3", "ND_extract_color4", "UsdUVTexture"] {
+    // The maps have no alpha, so they are read for their colour alone.
+    for wanted in ["ND_image_color3", "UsdUVTexture"] {
         assert!(usda.contains(wanted), "no {wanted} in the stage:\n{usda}");
     }
-    // Storm's MaterialX image reads draw black, so a textured material
-    // offers Storm only its UsdPreviewSurface (provisional).
-    assert!(!usda.contains("outputs:mtlx:surface"), "{usda}");
-    assert!(
-        stdout.contains("Materials with image maps drawn through UsdPreviewSurface"),
-        "{stdout}"
-    );
+    // Storm gets the whole material, the occlusion map included.
+    if !storm_simplifies_pictures() {
+        assert!(usda.contains("/Network.outputs:surface>"), "{usda}");
+        assert!(usda.contains(&format!("@{}@", ao.display())), "{usda}");
+        assert!(!stdout.contains("UsdPreviewSurface"), "{stdout}");
+    }
     // The picture: the cube is the colour map's red.
     let renderer = storm(&kits, &dir.join("caches"));
     let prepared = snapshot::prepare(&scene, &meshes, &settings, &names);
@@ -412,9 +418,18 @@ fn the_hydra_kit_renders_an_imported_usdz_material_s_maps() {
 /// The lit cube with its UVs in a named map ("Texture", as imported USD
 /// meshes keep them), plus a normal map layer reading `picture` when
 /// given one. The cube's front face faces the camera.
-fn normal_mapped_cube(picture: Option<&std::path::Path>) -> Editor {
-    use operandi_core::shader_tree::{NewLayer, NodeKind, ShaderTreeEdit, TextureEffect};
+pub(super) fn normal_mapped_cube(picture: Option<&std::path::Path>) -> Editor {
+    use operandi_core::shader_tree::TextureEffect;
     let mut e = lit_cube();
+    lay_out_from_the_front(&mut e);
+    if let Some(picture) = picture {
+        add_picture(&mut e, picture, TextureEffect::Normal);
+    }
+    e
+}
+
+/// Gives the active mesh UVs that look at it from the front.
+pub(super) fn lay_out_from_the_front(e: &mut Editor) {
     let item = e.scene.active_mut().unwrap();
     let mut mesh = (*item.mesh).clone();
     let corners: Vec<Vec<Option<glam::DVec2>>> = mesh
@@ -432,26 +447,32 @@ fn normal_mapped_cube(picture: Option<&std::path::Path>) -> Editor {
         .collect();
     mesh.uv_maps.insert("Texture".into(), corners);
     item.mesh = mesh.into();
-    if let Some(picture) = picture {
-        let layer = e.scene.shader_tree.next_id;
-        e.dispatch(Command::ShaderTree(ShaderTreeEdit::Add {
-            layer: NewLayer::ImageMap,
-            selected: Some(4),
-        }))
-        .unwrap();
-        e.dispatch(Command::ShaderTree(ShaderTreeEdit::SetImage {
-            node: layer,
-            image: Some((picture.to_string_lossy().into_owned(), 4, 4)),
-        }))
-        .unwrap();
-        let mut node = e.scene.shader_tree.get(layer).unwrap().clone();
-        let NodeKind::Texture(t) = &mut node.kind else {
-            panic!("an image map layer")
-        };
-        t.effect = TextureEffect::Normal;
-        e.scene.shader_tree.replace(node).unwrap();
-    }
-    e
+}
+
+/// Adds the 4 x 4 `picture` over the first material, driving `effect`.
+pub(super) fn add_picture(
+    e: &mut Editor,
+    picture: &std::path::Path,
+    effect: operandi_core::shader_tree::TextureEffect,
+) {
+    use operandi_core::shader_tree::{NewLayer, NodeKind, ShaderTreeEdit};
+    let layer = e.scene.shader_tree.next_id;
+    e.dispatch(Command::ShaderTree(ShaderTreeEdit::Add {
+        layer: NewLayer::ImageMap,
+        selected: Some(4),
+    }))
+    .unwrap();
+    e.dispatch(Command::ShaderTree(ShaderTreeEdit::SetImage {
+        node: layer,
+        image: Some((picture.to_string_lossy().into_owned(), 4, 4)),
+    }))
+    .unwrap();
+    let mut node = e.scene.shader_tree.get(layer).unwrap().clone();
+    let NodeKind::Texture(t) = &mut node.kind else {
+        panic!("an image map layer")
+    };
+    t.effect = effect;
+    e.scene.shader_tree.replace(node).unwrap();
 }
 
 #[test]
@@ -518,7 +539,10 @@ fn the_hydra_kit_lists_storm_with_its_settings_and_outputs() {
     let r = storm(&kits, &dir.join("caches"));
     assert_eq!(r.name, "storm");
     assert!(r.unavailable.is_none());
-    assert_eq!(r.outputs, ["combined", "depth", "normal", "segment"]);
+    assert_eq!(
+        r.outputs,
+        ["combined", "depth", "normal", "segment", "albedo"]
+    );
     let max = r
         .setting("maxLights")
         .expect("Storm's Maximum number of lights");
@@ -531,6 +555,36 @@ fn the_hydra_kit_lists_storm_with_its_settings_and_outputs() {
     // The scene decides these itself, so they aren't offered.
     assert!(r.setting("domeLightCameraVisibility").is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn storm_normals_keep_their_negative_side() {
+    let Some(kits) = built_kit() else { return };
+    let dir = temp("normal-signs");
+    let renderer = storm(&kits, &dir.join("caches"));
+    let e = lit_cube();
+    let meshes = scene_meshes(&e.scene).unwrap();
+    // From the front left: the cube's -X face points left of the camera.
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let corner = View::perspective(
+        DVec3::new(-4. * half, 0., 4. * half),
+        DVec3::new(half, 0., half),
+        DVec3::Y,
+        DVec3::new(half, 0., -half),
+        0.4,
+    );
+    let settings = final_settings(&e.scene, 64, 48, corner, &[]);
+    let names = ["combined", "normal"].map(str::to_owned).to_vec();
+    let prepared = snapshot::prepare(&e.scene, &meshes, &settings, &names);
+    let control = RenderControl::default();
+    let image =
+        kit_renderer::render(&renderer, prepared, &meshes, &settings, None, &control).unwrap();
+    let pass = crate::kit_outputs::name_pass("normal").unwrap();
+    let (_, v) = image.passes.iter().find(|(q, _)| *q == pass).unwrap();
+    let at = |x: usize| [0, 1, 2].map(|k| v[(24 * 64 + x) * 4 + k]);
+    let (left, right) = (at(27), at(37));
+    assert!(left[0] < -0.99 && left[2].abs() < 0.05, "{left:?}");
+    assert!(right[2] > 0.99 && right[0].abs() < 0.05, "{right:?}");
 }
 
 #[test]
@@ -703,4 +757,251 @@ fn the_hydra_kit_draws_a_materialx_graph_s_colour_map() {
         "the square is drawn with its red map: {centre:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_hydra_kit_draws_a_new_node_material() {
+    let Some(kits) = built_kit() else { return };
+    let dir = temp("new-node-material");
+    let mut scene = super::materialx_graph_tests::new_node_material_over_red();
+    scene
+        .add_light(
+            LightSettings::new(LightKind::Directional),
+            Transform {
+                rotation: DVec3::new(-20f64, 10., 0.).map(f64::to_radians),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let meshes = scene_meshes(&scene).unwrap();
+    let settings = final_settings(&scene, 64, 48, view(), &[]);
+    let names = vec!["combined".to_owned()];
+    let image = kit_renderer::render(
+        &storm(&kits, &dir.join("caches")),
+        snapshot::prepare(&scene, &meshes, &settings, &names),
+        &meshes,
+        &settings,
+        None,
+        &RenderControl::default(),
+    )
+    .unwrap();
+    let centre = &image.rgba[(24 * 64 + 32) * 4..][..3];
+    // The red Material below would leave next to no green.
+    assert!(
+        centre[1] > 0.05 && centre[1] > 0.7 * centre[0],
+        "the cube is the graph's grey: {centre:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The lit cube with a one-colour picture layer over a white material,
+/// after `change` has set the layer up, drawn by Storm: the stage and the
+/// colour at the cube's middle. The cube has no UVs of its own.
+fn pictured_cube(
+    kits: &std::path::Path,
+    tag: &str,
+    pictures: &[[u8; 3]],
+    change: impl Fn(&mut operandi_core::shader_tree::Node),
+) -> (OrsSnapshot, String, [f32; 4]) {
+    use operandi_core::shader_tree::{NewLayer, ShaderTreeEdit};
+    let dir = temp(tag);
+    let mut e = lit_cube();
+    for (k, colour) in pictures.iter().enumerate() {
+        let path = dir.join(format!("{k}.png"));
+        image::RgbImage::from_pixel(4, 4, image::Rgb(*colour))
+            .save(&path)
+            .unwrap();
+        let layer = e.scene.shader_tree.next_id;
+        e.dispatch(Command::ShaderTree(ShaderTreeEdit::Add {
+            layer: NewLayer::ImageMap,
+            selected: Some(4),
+        }))
+        .unwrap();
+        e.dispatch(Command::ShaderTree(ShaderTreeEdit::SetImage {
+            node: layer,
+            image: Some((path.to_string_lossy().into_owned(), 4, 4)),
+        }))
+        .unwrap();
+        let mut node = e.scene.shader_tree.get(layer).unwrap().clone();
+        change(&mut node);
+        e.scene.shader_tree.replace(node).unwrap();
+    }
+    let scene = e.evaluated(operandi_core::evaluate::Purpose::Final);
+    let meshes = scene_meshes(&scene).unwrap();
+    let settings = final_settings(&scene, 64, 48, view(), &[]);
+    let names = vec!["combined".to_owned()];
+    let snap = snapshot::snapshot(&scene, &meshes, &settings, &names);
+    let (_, usda) = render_with_dump(kits, &snap, &dir);
+    let image = kit_renderer::render(
+        &storm(kits, &dir.join("caches")),
+        snapshot::prepare(&scene, &meshes, &settings, &names),
+        &meshes,
+        &settings,
+        None,
+        &RenderControl::default(),
+    )
+    .unwrap();
+    let centre = image.rgba[(24 * 64 + 32) * 4..][..4].try_into().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    (snap, usda, centre)
+}
+
+#[test]
+fn storm_blends_a_half_strength_picture() {
+    // The flat form had no way to say "half a picture": the colour became
+    // a plain grey.
+    if storm_simplifies_pictures() {
+        return;
+    }
+    let Some(kits) = built_kit() else { return };
+    let red = &[[255, 0, 0]];
+    let (_, _, full) = pictured_cube(&kits, "full", red, |_| {});
+    let (_, usda, half) = pictured_cube(&kits, "half", red, |n| n.layer.opacity = 0.5);
+    assert!(usda.contains("ND_mix_color3"), "{usda}");
+    assert!(
+        full[0] > 0.05 && full[1] < 0.2 * full[0],
+        "the picture alone is red: {full:?}"
+    );
+    assert!(
+        half[1] > 0.2 * half[0] && half[1] < 0.9 * half[0],
+        "half of it is pink, not grey: {half:?}"
+    );
+}
+
+#[test]
+fn storm_draws_a_material_with_more_pictures_than_it_can_read() {
+    // Past the driver's limit the shader didn't link and the cube was plain
+    // grey: 16 did that with a light that casts shadows, on Linux.
+    if std::env::var_os("OPERANDI_HYDRA_MATERIALX_IMAGES").is_some() {
+        return; // The limit is off, or everything is simplified.
+    }
+    let Some(kits) = built_kit() else { return };
+    let mut whole = Vec::new();
+    for count in [12, 16, 40] {
+        let many = vec![[255, 0, 0]; count];
+        // See-through, or the top one would hide the others.
+        let (_, usda, centre) = pictured_cube(&kits, "many", &many, |n| n.layer.opacity = 0.5);
+        assert!(centre[0] > 0.05, "{count}: drawn, not black: {centre:?}");
+        if usda.contains("/Network.outputs:surface>") {
+            whole.push(count);
+            assert!(
+                centre[1] < 0.2 * centre[0],
+                "{count} red pictures are red: {centre:?}"
+            );
+        }
+    }
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(whole, if mac { vec![12, 16, 40] } else { vec![12] });
+}
+
+#[test]
+fn a_transparent_amount_picture_cuts_the_right_way_round() {
+    use operandi_core::shader_tree::{NodeKind, TextureEffect};
+    let Some(kits) = built_kit() else { return };
+    let see_through = |n: &mut operandi_core::shader_tree::Node| {
+        let NodeKind::Texture(t) = &mut n.kind else {
+            panic!("an image map layer")
+        };
+        t.effect = TextureEffect::TransparentAmount;
+    };
+    // Black: not see-through at all. White: gone.
+    let (snap, _, solid) = pictured_cube(&kits, "solid", &[[0; 3]], see_through);
+    let (_, _, clear) = pictured_cube(&kits, "clear", &[[255; 3]], see_through);
+    let opacity = snap
+        .materials
+        .iter()
+        .find_map(|m| m.openpbr.get("geometry_opacity"));
+    assert!(
+        matches!(opacity, Some(render_snapshot::Param::Image(r)) if r.invert),
+        "{opacity:?}"
+    );
+    // The background is black.
+    let light = |c: [f32; 4]| c[0] + c[1] + c[2];
+    assert!(light(solid) > 0.05, "black keeps the cube: {solid:?}");
+    // UsdPreviewSurface keeps a faint highlight where it is cut away.
+    assert!(
+        light(clear) < 0.1 * light(solid),
+        "white cuts it away: {clear:?}"
+    );
+}
+
+#[test]
+fn storm_leans_a_normal_map_along_the_uvs() {
+    // The light comes from above, a little to the right. Storm works out
+    // which way a normal map's red and green point from the UVs, so the
+    // same lean has to follow them when they are mirrored or turned.
+    if storm_simplifies_pictures() {
+        return;
+    }
+    let Some(kits) = built_kit() else { return };
+    let shade = |uv: fn(glam::DVec2) -> glam::DVec2, colour: [u8; 3], for_3delight: bool| {
+        let dir = temp("normal-lean");
+        let picture = dir.join("lean.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb(colour))
+            .save(&picture)
+            .unwrap();
+        let mut e = normal_mapped_cube(Some(&picture));
+        let item = e.scene.active_mut().unwrap();
+        let mut mesh = (*item.mesh).clone();
+        let map = mesh.uv_maps.get_mut("Texture").unwrap();
+        for corner in map.iter_mut().flatten().flatten() {
+            *corner = uv(*corner);
+        }
+        item.mesh = mesh.into();
+        let scene = e.evaluated(operandi_core::evaluate::Purpose::Final);
+        let meshes = scene_meshes(&scene).unwrap();
+        let settings = final_settings(&scene, 64, 48, view(), &[]);
+        let names = vec!["combined".to_owned()];
+        let mut renderer = storm(&kits, &dir.join("caches"));
+        // What 3Delight is sent is standard MaterialX too, so Storm can
+        // show that it holds together.
+        let wanted = if for_3delight { "1" } else { "0" };
+        renderer
+            .env
+            .push(("OPERANDI_3DELIGHT_WORKAROUNDS".into(), wanted.into()));
+        let image = kit_renderer::render(
+            &renderer,
+            snapshot::prepare(&scene, &meshes, &settings, &names),
+            &meshes,
+            &settings,
+            None,
+            &RenderControl::default(),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        image.rgba[(24 * 64 + 32) * 4]
+    };
+    let (more_red, less_red) = ([230, 128, 160], [26, 128, 160]);
+    let (more_green, less_green) = ([128, 230, 160], [128, 26, 160]);
+    // Each layout of the UVs, with the picture that leans right and the one
+    // that leans left on it.
+    type Layout = fn(glam::DVec2) -> glam::DVec2;
+    let layouts: [(&str, Layout, [u8; 3], [u8; 3]); 3] = [
+        ("straight", |p| p, more_red, less_red),
+        (
+            "mirrored",
+            |p| glam::DVec2::new(-p.x, p.y),
+            less_red,
+            more_red,
+        ),
+        (
+            "turned",
+            |p| glam::DVec2::new(p.y, 1. - p.x),
+            less_green,
+            more_green,
+        ),
+    ];
+    for (name, uv, right, left) in layouts {
+        for for_3delight in [false, true] {
+            let (right, left) = (
+                shade(uv, right, for_3delight),
+                shade(uv, left, for_3delight),
+            );
+            assert!(
+                right > left + 0.05,
+                "{name}, for 3Delight {for_3delight}: leaning to the light is brighter: \
+                 {right} vs {left}"
+            );
+        }
+    }
 }

@@ -543,18 +543,19 @@ fn cdt_preserves_source_tags_through_undo_redo_and_reopen() {
 }
 
 #[test]
-fn cdt_refuses_hidden_mesh_and_unfinished_gestures() {
+fn cdt_edits_a_selected_hidden_mesh() {
+    // #2764: a hidden mesh is edited while it is selected.
     let mut e = editor_with(l_shape());
     e.scene.active_mut().unwrap().visible = false;
-    let before = e.scene.clone();
-    let mark = e.history_mark();
-    assert!(
-        e.dispatch(Command::Triangulate(Default::default()))
-            .is_err()
-    );
-    assert_eq!(e.scene, before);
-    assert!(!e.recorded_since(mark));
-    e.scene.active_mut().unwrap().visible = true;
+    e.dispatch(Command::Triangulate(Default::default()))
+        .unwrap();
+    assert_eq!(e.scene.active().unwrap().mesh.faces.len(), 4);
+    assert!(!e.scene.active().unwrap().visible);
+}
+
+#[test]
+fn cdt_refuses_unfinished_gestures() {
+    let mut e = editor_with(l_shape());
     e.dispatch(Command::PenStart).unwrap();
     let before = e.scene.clone();
     let mark = e.history_mark();

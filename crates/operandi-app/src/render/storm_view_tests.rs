@@ -44,6 +44,7 @@ fn storm(dir: &Path, script: &str) -> KitRenderer {
         cache_dir: dir.join("cache"),
         env: Vec::new(),
         live: true,
+        renderer_displacement: false,
     }
 }
 
@@ -84,12 +85,71 @@ fn frames_until(
     }
 }
 
+/// Where the text containing `needle` was drawn this frame.
+#[cfg(unix)]
+fn text_rect(out: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
+    fn find(shape: &egui::Shape, needle: &str) -> Option<egui::Rect> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text().contains(needle) => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, needle)),
+            _ => None,
+        }
+    }
+    out.shapes.iter().find_map(|c| find(&c.shape, needle))
+}
+
+/// The maintainer, 2026-12-23: "Starting Storm" sits at the bottom centre
+/// of the view, and "Storm stopped" with its Restart button does too.
+#[cfg(unix)]
+#[test]
+fn starting_and_stopped_messages_sit_at_the_bottom_centre() {
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = folder("message-place");
+    let size = Vec2::new(800., 600.);
+    let (mut a, ctx) = app();
+    let view = a.active_view;
+    let starting = vec![storm(&dir, QUIET)];
+    kit_render::set_kit_renderers(starting.clone());
+    a.execute("operandi.view.hydra on:true");
+    frames_until(&mut a, &ctx, &starting, "the helper", |a| {
+        a.storm_views.running(view)
+    });
+    kit_render::set_kit_renderers(starting);
+    let out = draw(&mut a, &ctx, size, vec![]);
+    let r = a.viewport_rect;
+    let shown = text_rect(&out, "Storm: ").expect("the starting message");
+    assert!(
+        (shown.center().x - r.center().x).abs() < 1.,
+        "{shown:?} in {r:?}"
+    );
+    assert!(shown.bottom() < r.bottom() && shown.bottom() > r.bottom() - 20.);
+
+    let stopping = vec![storm(&dir, "#!/bin/sh\nread line\nkill -SEGV $$\n")];
+    kit_render::set_kit_renderers(stopping.clone());
+    a.restart_storm(view);
+    frames_until(&mut a, &ctx, &stopping, "the crash", |a| {
+        a.storm_views.stopped(view).is_some()
+    });
+    kit_render::set_kit_renderers(stopping);
+    let out = draw(&mut a, &ctx, size, vec![]);
+    let shown = text_rect(&out, "Storm stopped").expect("the stopped message");
+    let button = text_rect(&out, "Restart").expect("its button");
+    assert!(shown.left() < r.center().x && button.right() > r.center().x);
+    assert!(shown.right() < button.left(), "{shown:?} {button:?}");
+    assert!(shown.left() > r.center().x - 100. && button.right() < r.center().x + 100.);
+    assert!((shown.center().y - button.center().y).abs() < 3.);
+    kit_render::set_kit_renderers(Vec::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn storm_is_left_out_without_the_hydra_kit() {
     let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
     kit_render::set_kit_renderers(Vec::new());
     let (mut a, _) = app();
-    assert!(crate::storm_view::available().is_none());
+    assert!(crate::storm_view::live_renderer(crate::storm_view::RENDERER).is_none());
     a.execute("operandi.view.hydra on:true");
     assert!(!a.storm_on(a.active_view));
     assert!(a.status.contains("Hydra kit"), "{}", a.status);
@@ -98,7 +158,7 @@ fn storm_is_left_out_without_the_hydra_kit() {
     let mut r = storm(&dir, QUIET);
     r.helper = None;
     kit_render::set_kit_renderers(vec![r]);
-    assert!(crate::storm_view::available().is_none());
+    assert!(crate::storm_view::live_renderer(crate::storm_view::RENDERER).is_none());
     kit_render::set_kit_renderers(Vec::new());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -523,6 +583,7 @@ fn render_exports_include_automatic_and_manual_card_memory_unloads() {
     let preview_meshes = operandi_cycles::scene_meshes_at(&scene, false).unwrap();
     let (eye, right, up, forward) = app.camera.basis();
     let hydra = super::storm_view::Job {
+        renderer_displacement: false,
         scene: app
             .editor
             .evaluated(operandi_core::evaluate::Purpose::Display {
@@ -535,7 +596,8 @@ fn render_exports_include_automatic_and_manual_card_memory_unloads() {
         display: std::sync::Arc::new(app.editor.scene.clone()),
     }
     .snapshot()
-    .unwrap();
+    .unwrap()
+    .0;
     for id in [auto, manual] {
         assert!(
             final_meshes
@@ -559,4 +621,338 @@ fn render_exports_include_automatic_and_manual_card_memory_unloads() {
             "Hydra snapshot is missing renderable geometry for item {id}"
         );
     }
+}
+
+/// Another kit's live renderer, as a kit like "Silica" would declare it
+/// (`live = true` in its kit.toml), its helper `script`.
+fn other_live(dir: &Path, script: &str) -> KitRenderer {
+    KitRenderer {
+        id: "silica.silica".into(),
+        name: "silica".into(),
+        kit_id: "silica".into(),
+        kit_name: "Silica".into(),
+        label: "Silica".into(),
+        ..storm(dir, script)
+    }
+}
+
+#[test]
+fn the_display_menu_lists_every_live_kit_renderer_storm_first() {
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = folder("list");
+    let storm_r = storm(&dir, QUIET);
+    let silica = other_live(&dir, QUIET);
+    // A kit renderer without live sessions is F9 only.
+    let still = KitRenderer {
+        id: "still.still".into(),
+        kit_id: "still".into(),
+        label: "Still".into(),
+        live: false,
+        ..storm(&dir, QUIET)
+    };
+    // One with no helper for this computer is left out (UIC-117).
+    let elsewhere = KitRenderer {
+        id: "elsewhere.r".into(),
+        kit_id: "elsewhere".into(),
+        label: "Aardvark".into(),
+        helper: None,
+        ..storm(&dir, QUIET)
+    };
+    // The Hydra kit lists Arnold once the Arnold kit is installed.
+    let arnold = KitRenderer {
+        id: "hydra.arnold".into(),
+        name: "arnold".into(),
+        label: "Arnold (Hydra)".into(),
+        ..storm(&dir, QUIET)
+    };
+    kit_render::set_kit_renderers(vec![silica.clone(), still, elsewhere, arnold, storm_r]);
+    let ids: Vec<String> = crate::storm_view::live_renderers()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(ids, ["hydra.storm", "hydra.arnold", "silica.silica"]);
+    // Without the Hydra kit, the other kit's renderer still shows.
+    kit_render::set_kit_renderers(vec![silica]);
+    let ids: Vec<String> = crate::storm_view::live_renderers()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(ids, ["silica.silica"]);
+    kit_render::set_kit_renderers(Vec::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn another_live_kit_renderer_draws_the_view_in_place_of_storm() {
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = folder("other");
+    let table = vec![storm(&dir, QUIET), other_live(&dir, QUIET)];
+    let (mut a, ctx) = app();
+    kit_render::set_kit_renderers(table.clone());
+    let view = a.active_view;
+    a.execute("operandi.view.hydra on:true renderer:silica.silica");
+    assert_eq!(a.live_renderer_of(view), Some("silica.silica"));
+    assert_eq!(a.status, "Shading style: Silica");
+    frames_until(&mut a, &ctx, &table, "Silica's helper", |a| {
+        a.storm_views.running(view)
+    });
+    // Picking Storm swaps the view's renderer; one session per view.
+    a.execute("operandi.view.hydra on:true");
+    assert_eq!(a.live_renderer_of(view), Some("hydra.storm"));
+    assert_eq!(a.storm_views.len(), 1);
+    // A bare line with a renderer toggles that renderer.
+    a.execute("operandi.view.hydra renderer:silica.silica");
+    assert_eq!(a.live_renderer_of(view), Some("silica.silica"));
+    a.execute("operandi.view.hydra renderer:silica.silica");
+    assert!(!a.storm_on(view));
+    // A renderer that isn't here says so and leaves the view alone.
+    a.execute("operandi.view.hydra on:true renderer:nowhere.r");
+    assert!(!a.storm_on(view));
+    assert!(a.status.contains("can't draw a view here"), "{}", a.status);
+    // Its kit turned off ends the mode, while Storm's kit stays on.
+    a.execute("operandi.view.hydra on:true renderer:silica.silica");
+    frames_until(&mut a, &ctx, &table, "Silica's helper", |a| {
+        a.storm_views.running(view)
+    });
+    kit_render::set_kit_renderers(vec![storm(&dir, QUIET)]);
+    draw(&mut a, &ctx, Vec2::new(800., 600.), vec![]);
+    assert!(!a.storm_on(view), "the kit turned off ends the mode");
+    kit_render::set_kit_renderers(Vec::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Announces the pictures the test puts in `frames.bin`, in order: picture
+/// N once the file `goN` is there.
+#[cfg(unix)]
+const SHOWN_ON_CUE: &str = "#!/bin/sh
+echo \"frames: $PWD/frames.bin\"
+for n in 1 2 3; do
+  while [ ! -f go$n ]; do sleep 0.01; done
+  echo \"frame: 0 $((n * 2))\"
+done
+while read line; do :; done
+";
+
+/// The frames file with picture `n`: the box `lo`..`hi` seen by `camera`,
+/// grey, with its distances, as the Hydra helper lays a picture out.
+#[cfg(unix)]
+fn write_box_picture(
+    dir: &Path,
+    n: u64,
+    view_seq: u64,
+    camera: &crate::Camera,
+    [w, h]: [u32; 2],
+    [lo, hi]: [glam::DVec3; 2],
+) {
+    use operandi_core::kit_live::{FRAMES_HEADER, FRAMES_MAGIC};
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w as f32, h as f32));
+    let (eye, _, _, forward) = camera.basis();
+    let (mut rgba, mut depth) = (Vec::new(), Vec::new());
+    for y in 0..h {
+        for x in 0..w {
+            let at = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+            let (from, along) = camera.ray(at, rect);
+            let (a, b) = ((lo - from) / along, (hi - from) / along);
+            let (enter, leave) = (a.min(b).max_element(), a.max(b).min_element());
+            let hit = enter <= leave && enter > 0.;
+            let z = (from + along * enter - eye).dot(forward) as f32;
+            rgba.extend(if hit { [128, 128, 128, 255] } else { [0; 4] });
+            depth.extend(if hit { z } else { f32::MAX }.to_le_bytes());
+        }
+    }
+    let mut file = vec![0u8; FRAMES_HEADER as usize];
+    let mut put = |at: usize, bytes: &[u8]| file[at..at + bytes.len()].copy_from_slice(bytes);
+    put(0, FRAMES_MAGIC);
+    put(8, &1u32.to_le_bytes());
+    put(12, &1u32.to_le_bytes());
+    put(16, &(rgba.len() as u64 * 2).to_le_bytes());
+    // Slot 0's header.
+    put(32, &(n * 2).to_le_bytes());
+    put(40, &w.to_le_bytes());
+    put(44, &h.to_le_bytes());
+    put(48, &view_seq.to_le_bytes());
+    put(56, &1u64.to_le_bytes());
+    put(64, &FRAMES_HEADER.to_le_bytes());
+    put(72, &1u32.to_le_bytes());
+    file.extend(rgba);
+    file.extend(depth);
+    std::fs::write(dir.join("frames.bin"), file).unwrap();
+    std::fs::write(dir.join(format!("go{n}")), "").unwrap();
+}
+
+/// A rotation the picture hasn't caught up with yet: the view goes on
+/// showing the picture with every wire on it (drawn through the camera of
+/// the picture), then turns, wire and model together, when the next one
+/// comes. Through the view's new camera the wire ran ahead and sank into
+/// the picture's depth (maintainer's recording, 2026-12-23).
+#[cfg(unix)]
+#[test]
+fn a_rotation_keeps_the_wire_on_storms_picture() {
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = folder("rotation");
+    // There before the helper names it: it is opened then.
+    std::fs::write(dir.join("frames.bin"), "").unwrap();
+    let table = vec![storm(&dir, SHOWN_ON_CUE)];
+    let (mut a, ctx) = app();
+    a.camera.yaw += 0.5;
+    a.camera.pitch -= 0.35;
+    a.run(operandi_core::Command::Mode(operandi_core::Mode::Item));
+    let id = a.editor.scene.items[0].id;
+    a.editor.scene.select_item(Some(id));
+    a.frame(false);
+    let gpu = crate::performance_tests::headless_gpu();
+    if gpu.is_none() {
+        eprintln!("no graphics device: only the cameras are checked");
+    }
+    a.viewport_gpu = gpu.map(crate::gpu::ViewportGpu::new);
+    let item = &a.editor.scene.items[0];
+    let world = a.editor.scene.world_matrix(id).unwrap();
+    let corners = item
+        .mesh
+        .vertices
+        .iter()
+        .map(|&v| world.transform_point3(v));
+    let bounds = corners.fold(
+        [glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY],
+        |[lo, hi], p| [lo.min(p), hi.max(p)],
+    );
+    let view = a.active_view;
+    let frame = |a: &mut Operandi| {
+        kit_render::set_kit_renderers(table.clone());
+        draw(a, &ctx, Vec2::new(800., 600.), vec![]);
+        let gpu = a.viewport_gpu.as_ref()?;
+        Some(gpu.read_views().remove(0).2)
+    };
+    kit_render::set_kit_renderers(table.clone());
+    a.execute("operandi.view.hydra on:true");
+    frame(&mut a);
+    let rect = a.viewport_rect;
+    let pixels = crate::storm_view::live_view_pixels(&ctx, rect);
+    let picture = |a: &mut Operandi, n: u64| {
+        write_box_picture(&dir, n, n, &a.camera, pixels, bounds);
+        frames_until(a, &ctx, &table, "the picture", |a| {
+            a.storm_views.picture_key(view) == Some(n * 2)
+        });
+    };
+    picture(&mut a, 1);
+    a.drawing_view = view;
+    assert!(a.storm_camera(rect, pixels).is_none(), "caught up");
+    let still = frame(&mut a);
+    let first = a.camera.clone();
+
+    // The rotation begins; Storm's picture of it isn't in yet.
+    a.camera.yaw += 0.15;
+    let turned = a.camera.clone();
+    let behind = frame(&mut a);
+    let shown = a.storm_camera(rect, pixels).expect("a view behind");
+    assert_eq!(shown.yaw, first.yaw, "drawn as the picture was");
+    assert_eq!(a.camera.yaw, turned.yaw, "the view's own camera stays");
+    if let (Some(still), Some(behind)) = (&still, &behind) {
+        let moved = still
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(behind.as_chunks::<4>().0)
+            .filter(|(x, y)| x != y)
+            .count();
+        eprintln!("pixels changed before the picture turned: {moved}");
+        assert_eq!(moved, 0, "the wire left the picture");
+    }
+
+    // The picture turns, and the wire with it.
+    picture(&mut a, 2);
+    assert!(a.storm_camera(rect, pixels).is_none(), "caught up again");
+    let turned = frame(&mut a);
+    if still.is_some() {
+        assert!(still != turned, "the view turned");
+    }
+    kit_render::set_kit_renderers(Vec::new());
+    drop(a);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A view can use a different kit from the Render item. Follow a real
+/// click all the way to the helper's snapshot without switching F9.
+#[cfg(unix)]
+#[test]
+fn o_edits_the_live_renderers_settings_and_leaves_the_final_renderer_alone() {
+    use crate::tests::{key, pointer};
+    use egui::{Event, Key, Modifiers};
+    use operandi_core::kit_render::SettingValue;
+
+    let _turn = TABLE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = folder("view-options");
+    let mut kit = storm(&dir, "#!/bin/sh\ncat > commands.log\n");
+    kit.settings = serde_json::from_str(
+        r#"[{"key":"soft","type":"bool","label":"Soft shadows","default":false}]"#,
+    )
+    .unwrap();
+    let table = vec![kit];
+    let (mut a, ctx) = app();
+    let view = a.active_view;
+    let before = a.editor.scene.render.clone();
+    kit_render::set_kit_renderers(table.clone());
+    assert!(a.set_live_renderer(&table[0].id));
+    let frame = |a: &mut Operandi, events| {
+        kit_render::set_kit_renderers(table.clone());
+        draw(a, &ctx, Vec2::new(1440., 900.), events)
+    };
+    frame(&mut a, vec![]);
+    let over = a.corner.areas[&view].center();
+    frame(&mut a, vec![Event::PointerMoved(over), key(Key::O)]);
+    frame(&mut a, vec![]);
+    crate::ui_inventory::take_rects();
+    frame(&mut a, vec![]);
+    let rows = &a.corner.properties.rows;
+    assert!(rows.contains_key("tab Storm Options"), "{rows:?}");
+    assert!(rows.contains_key("tab Lux Options"));
+    assert_eq!(
+        rows.contains_key("tab Cycles Options"),
+        operandi_cycles::available()
+    );
+    assert!(!a.cycles_options_open());
+    assert_eq!(a.editor.scene.render, before);
+    let fields = crate::ui_inventory::take_rects();
+    let at = fields["Soft Shadows"].center();
+    let steps = a.editor.history.undo.len();
+    frame(&mut a, vec![Event::PointerMoved(at)]);
+    frame(&mut a, vec![pointer(at, true, Modifiers::NONE)]);
+    frame(&mut a, vec![pointer(at, false, Modifiers::NONE)]);
+    assert_eq!(a.editor.history.undo.len(), steps + 1);
+    let edited = &a.editor.scene.render;
+    assert_eq!(edited.renderer, before.renderer);
+    assert_eq!(
+        edited.renderer_settings[&table[0].id]["soft"],
+        SettingValue::Bool(true)
+    );
+    frames_until(&mut a, &ctx, &table, "live setting", |_| {
+        helper_saw_soft_shadows(&dir)
+    });
+    a.run(operandi_core::Command::Undo);
+    assert_eq!(a.editor.scene.render, before);
+    a.stop_live_renderer();
+    frame(&mut a, vec![]);
+    assert!(!a.corner.properties.rows.contains_key("tab Storm Options"));
+    assert!(a.corner.properties.rows.contains_key("tab Lux Options"));
+    kit_render::set_kit_renderers(Vec::new());
+}
+
+#[cfg(unix)]
+fn helper_saw_soft_shadows(dir: &Path) -> bool {
+    use serde_json::Value;
+    let commands = std::fs::read_to_string(dir.join("commands.log")).unwrap_or_default();
+    commands.lines().any(|line| {
+        let Ok(cmd) = serde_json::from_str::<Value>(line) else {
+            return false;
+        };
+        let Some(path) = cmd["snapshot"].as_str() else {
+            return false;
+        };
+        let Ok(data) = std::fs::read(Path::new(path).join("scene.json")) else {
+            return false;
+        };
+        let scene: Value = serde_json::from_slice(&data).unwrap();
+        scene["render"]["renderer_settings"]["soft"] == true
+    })
 }

@@ -445,7 +445,7 @@ impl Operandi {
                     .on_hover_text("Dragging a joint leaves the rest of the chain where it is");
                 egui::Grid::new("skel-grid").num_columns(2).show(ui, |ui| {
                     ui.label("Symmetry");
-                    egui::ComboBox::from_id_salt("skel-sym")
+                    ComboBox::from_id_salt("skel-sym")
                         .selected_text(t.symmetry)
                         .show_ui(ui, |ui| {
                             for s in ["off", "X", "Y", "Z"] {
@@ -460,7 +460,7 @@ impl Operandi {
                         ("Suffix −", &mut t.suffix_minus),
                     ] {
                         ui.label(label);
-                        ui.text_edit_singleline(field);
+                        crate::controls::field_edit::add_singleline(ui, field);
                         ui.end_row();
                     }
                     for (label, field, salt) in [
@@ -468,7 +468,7 @@ impl Operandi {
                         ("Axis", &mut t.axis, "skel-axis"),
                     ] {
                         ui.label(label);
-                        egui::ComboBox::from_id_salt(salt)
+                        ComboBox::from_id_salt(salt)
                             .selected_text(*field)
                             .show_ui(ui, |ui| {
                                 for s in ["X", "Y", "Z"] {

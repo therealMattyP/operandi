@@ -395,13 +395,22 @@ impl Operandi {
 
     /// Preferences > Defaults > Application > Online Libraries.
     pub(crate) fn online_preferences_ui(&mut self, ui: &mut egui::Ui) {
+        crate::form::rows::section(ui, "Online Libraries", false, |ui| {
+            self.online_preferences_rows(ui);
+        });
+    }
+
+    /// The Online Libraries rows, shared by Preferences and the Preset
+    /// Browser's Options menu: one set of stored settings, saved here
+    /// whichever of the two changed them.
+    pub(crate) fn online_preferences_rows(&mut self, ui: &mut egui::Ui) {
         use crate::form::rows;
         let d = crate::online_library::OnlinePreferences::default();
         let before = self.online.prefs.clone();
         let size = self.online.cache_size();
         let folder = self.online.folder.clone();
-        let mut reveal = false;
-        let mut clear = false;
+        let reveal;
+        let clear;
         let p = &mut self.online.prefs;
         let resolutions: Vec<(u32, String)> = online::RESOLUTIONS
             .iter()
@@ -413,7 +422,8 @@ impl Operandi {
             .iter()
             .map(|&r| (r, r.label()))
             .collect();
-        rows::section(ui, "Online Libraries", false, |ui| {
+        // `p` borrows the settings only while the rows draw.
+        {
             // UIC-87: box then text, no left label.
             rows::check_d(
                 ui,
@@ -473,7 +483,7 @@ impl Operandi {
                  thumbnails as you browse, and an asset's files only when you use it. No \
                  account; nothing about you is sent.",
             );
-        });
+        }
         if reveal {
             let _ = std::fs::create_dir_all(&folder);
             self.browser_reveal(&folder);

@@ -237,13 +237,10 @@ fn made_mesh(mesh: &Mesh, corners: [MakeCorner; 4], source: Option<usize>) -> Me
             .as_ref()
             .and_then(|f| f.uv.as_ref())
             .map(|_| vec![glam::DVec2::ZERO; 4]),
-        material: template
-            .as_ref()
-            .map(|f| f.material.clone())
-            .unwrap_or_default(),
+        material: template.as_ref().map(|f| f.material).unwrap_or_default(),
         smooth: template.as_ref().is_some_and(|f| f.smooth),
-        part: template.as_ref().and_then(|f| f.part.clone()),
-        material_label: template.as_ref().and_then(|f| f.material_label.clone()),
+        part: template.as_ref().and_then(|f| f.part),
+        material_label: template.as_ref().and_then(|f| f.material_label),
     });
     for map in out.uv_maps.values_mut() {
         map.push(vec![None; 4]);
@@ -359,7 +356,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh for Make")?;
         let (corners, source_face) = make_plan(&item.mesh, &self.scene.selection.edges)?;
         Ok(MakePlan {
@@ -388,7 +385,10 @@ impl Editor {
         // polygon through its points, wound like its neighbours.
         // Several separate chains each make their own polygon, in one step
         // (Sylvain, 2026-12-08).
+        // Type and Close Curve don't apply to edges (MTS-05.1/2): every type
+        // makes what Auto makes.
         if self.scene.selection.mode == crate::Mode::Edge {
+            let (kind, close) = (crate::MakeType::Auto, false);
             let edges = &self.scene.selection.edges;
             match edge_chains(edges) {
                 Some(mut chains) if chains.len() == 1 => {
@@ -454,7 +454,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh for Make Polygon")?;
         let (id, mut out) = (item.id, Mesh::clone(&item.mesh));
         let mut made = Vec::with_capacity(chains.len());

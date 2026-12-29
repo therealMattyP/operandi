@@ -51,13 +51,13 @@ pub fn raycast(
     filter: FaceFilter<'_>,
     hidden_faces: impl Fn(&Item) -> Vec<bool>,
 ) -> Option<FaceHit> {
-    let hidden = scene.display_hidden();
+    let shown = scene.shown_to_pick();
     let mut nearest = None;
-    for item in scene.items.iter().filter(|item| {
-        item.visible
-            && !hidden.contains(&item.id)
-            && filter.allows(item.id, item.is_viewport_selectable())
-    }) {
+    for item in scene
+        .items
+        .iter()
+        .filter(|item| shown.has(item) && filter.allows(item.id, item.is_viewport_selectable()))
+    {
         let Ok(matrix) = scene.world_matrix(item.id) else {
             continue;
         };

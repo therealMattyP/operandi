@@ -279,14 +279,45 @@ impl Editor {
         if let Command::KitEdit(plan) = cmd {
             return self.apply_kit_edit(plan);
         }
+        if let Command::KitToolEvents {
+            tool,
+            events,
+            record,
+        } = cmd
+        {
+            return self.run_kit_events(&tool, &events, record);
+        }
         if let Command::MeshOpRename { target, name } = cmd {
             return self.rename_operation(target, &name);
+        }
+        // NG-288a: it changes a step, never the Base Mesh, so like Rename
+        // it isn't one of the stack commands the identity check lists.
+        if let Command::MeshOpStash { op, stored } = cmd {
+            return self.meshop_stash(op, stored);
+        }
+        // NG-459, NG-462: layout and the chain, never the Base Mesh.
+        if let Command::MeshStackPlace {
+            item,
+            place,
+            forget,
+        } = cmd
+        {
+            return self.mesh_stack_place(item, place, forget);
+        }
+        if let Command::MeshStackUnplug { op, on } = cmd {
+            return self.meshop_unplug(op, on);
         }
         if let Command::Physics(c) = cmd {
             return self.physics(c);
         }
         if let Command::Triangulate(options) = cmd {
             return self.cdt_triangulate(options);
+        }
+        if let Command::SplitEdges(options) = cmd {
+            return self.split_edges(options);
+        }
+        if let Command::EdgesToCurves { kind, new_mesh } = cmd {
+            return self.edges_to_curves_command(kind, new_mesh);
         }
         let Some(cmd) = self.route_direct_edits(cmd)? else {
             return Ok(());
@@ -318,6 +349,7 @@ impl Editor {
                     | Command::Select { .. }
                     | Command::ClearSelection
                     | Command::Selection(_)
+                    | Command::SelectBetweenClick { .. }
                     | Command::SelectionFill { .. }
                     | Command::SelectEdgeLoop { .. }
                     | Command::SelectConnectedPolygons { .. }
@@ -326,7 +358,7 @@ impl Editor {
                     | Command::NewNamedMesh(_)
                     | Command::AddItem(_)
                     | Command::AddItemUnder { .. }
-                    | Command::AddKitItem(_)
+                    | Command::CreateItem(_)
                     | Command::ItemPattern { .. }
             )
         {
@@ -353,7 +385,21 @@ impl Editor {
             Command::SetReplicator { item, settings } => self.set_replicator(item, *settings),
             Command::SetGenerator { item, settings } => self.set_generator(item, *settings),
             Command::DetachInstances { item, ids } => self.detach_instances(item, ids),
+            Command::PickInstanceCopies { item, ids, add } => {
+                self.pick_instance_copies(item, ids, add)
+            }
             Command::SetPushApart { item, settings } => self.set_push_apart(item, *settings),
+            Command::SetPointOp { item, settings } => self.set_point_op(item, *settings),
+            Command::AddInstancerOperator { item, kind } => {
+                self.add_instancer_operator(item, *kind).map(|_| ())
+            }
+            Command::RemovePointOp { item } => self.remove_point_op(item),
+            Command::MovePointOp {
+                instancer,
+                item,
+                to,
+            } => self.move_point_op(instancer, item, to),
+            Command::FreezePoints { item } => self.freeze_points(item).map(|_| ()),
             other => return Err(Box::new(other)),
         })
     }

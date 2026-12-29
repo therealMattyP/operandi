@@ -14,11 +14,15 @@
 //!
 //! Provisional (docs/SPECIFICATION_QUESTIONS.md CB-Q*): curves are cut as
 //! their control polygons (straight segments) and the results are
-//! polylines; open curves, Close / Trim, Self Intersection and the
-//! Constraint Target aren't built; edges lying along each other aren't
-//! split specially.
+//! polylines; Close Open Curves and the Constraint Target aren't built;
+//! edges lying along each other aren't split specially.
+//!
+//! This is for closed curves. With an open one, or Self Intersection, the
+//! rules are different ones: `curve_boolean_open.rs`.
+use crate::curve_boolean_open::{Made, NewCurve, is_open_curve, open_boolean, slice_itself};
 use crate::{Mesh, PolygonRepresentation, Result};
 use glam::{DVec2, DVec3};
+use std::collections::BTreeSet;
 
 /// CB-01's Operation, in its order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,6 +62,11 @@ pub struct CurveBooleanOptions {
     pub axis: u8,
     pub clip: bool,
     pub merge: bool,
+    /// Trim Open Curves: cuts the open curves' loose ends off (BTY-32).
+    pub trim: bool,
+    /// Self Intersection: Slice also adds a point where a selected curve
+    /// crosses itself (BTY-34).
+    pub self_intersection: bool,
 }
 impl Default for CurveBooleanOptions {
     fn default() -> Self {
@@ -66,6 +75,8 @@ impl Default for CurveBooleanOptions {
             axis: 0,
             clip: false,
             merge: true,
+            trim: false,
+            self_intersection: false,
         }
     }
 }
@@ -91,7 +102,7 @@ const EPS: f64 = 1e-9;
 use crate::geometry::polygon_maths::signed_area;
 
 /// Even-odd point in polygon.
-fn inside(p: DVec2, poly: &[DVec2]) -> bool {
+pub(crate) fn inside(p: DVec2, poly: &[DVec2]) -> bool {
     let n = poly.len();
     let mut c = false;
     for i in 0..n {
@@ -408,56 +419,128 @@ fn plane_axis(mesh: &Mesh, faces: &[usize], axis: u8) -> usize {
     }
 }
 
-/// CB-10..19: the selected closed curves cut against the unselected
-/// closed curves (or, with none, against the other selected curves, which
-/// are used up: CB-18). Returns the new mesh.
+/// The selected curves cut against the unselected ones (or, with none,
+/// against the other selected curves, which are used up: CB-18). Returns the
+/// new mesh. Closed curves only cut with closed ones when there are any, and
+/// open curves in the same mesh are left alone then.
 pub fn curve_boolean(mesh: &Mesh, selected: &[u32], o: &CurveBooleanOptions) -> Result<Mesh> {
-    let mut sel: Vec<usize> = selected
-        .iter()
-        .map(|&f| f as usize)
-        .filter(|&f| f < mesh.faces.len() && closed_curve(mesh, f))
-        .collect();
+    let mut sel: Vec<usize> = selected.iter().map(|&f| f as usize).collect();
+    sel.retain(|&f| f < mesh.faces.len());
     sel.sort_unstable();
     sel.dedup();
-    if sel.is_empty() {
-        return Err("Curve Boolean: select closed curves (Polygon mode)".into());
+    let (picked, others): (Vec<usize>, Vec<usize>) =
+        (0..mesh.faces.len()).partition(|f| sel.binary_search(f).is_ok());
+    let of = |faces: &[usize], kind: fn(&Mesh, usize) -> bool| -> Vec<usize> {
+        faces.iter().copied().filter(|&f| kind(mesh, f)).collect()
+    };
+    let (closed, open) = (of(&picked, closed_curve), of(&picked, is_open_curve));
+    let (closed_drivers, open_drivers) = (of(&others, closed_curve), of(&others, is_open_curve));
+    if closed.is_empty() && open.is_empty() {
+        return Err("Curve Boolean: select curves (Polygon mode)".into());
     }
-    let mut drivers: Vec<usize> = (0..mesh.faces.len())
-        .filter(|f| !sel.contains(f) && closed_curve(mesh, *f))
-        .collect();
-    let mut used_up = Vec::new();
+    if o.self_intersection && o.op != CurveBooleanOp::Slice {
+        return Err("Curve Boolean: Self Intersection works with Slice only".into());
+    }
+    let closed_only = !closed.is_empty()
+        && (!closed_drivers.is_empty() || (open_drivers.is_empty() && open.is_empty()));
+    if closed_only {
+        return closed_boolean(mesh, closed, closed_drivers, o);
+    }
+    let selected = [closed, open].concat();
+    let drivers = [closed_drivers, open_drivers].concat();
+    let made = match (selected.as_slice(), drivers.as_slice()) {
+        (&[one], &[] | &[_]) if o.self_intersection => slice_itself(mesh, one, &drivers, o.axis)?,
+        (&[one], &[other]) => open_boolean(mesh, one, other, o)?,
+        (_, []) => {
+            return Err("Curve Boolean: there is no unselected curve to cut with".into());
+        }
+        _ => {
+            return Err(
+                "Curve Boolean: with open curves, select one curve and have \
+                 just one other in the mesh"
+                    .into(),
+            );
+        }
+    };
+    replace_curves(mesh, &selected.into_iter().collect(), &[made])
+}
+
+/// CB-10..19: closed curves cut with closed curves.
+fn closed_boolean(
+    mesh: &Mesh,
+    mut sel: Vec<usize>,
+    mut drivers: Vec<usize>,
+    o: &CurveBooleanOptions,
+) -> Result<Mesh> {
+    let mut remove = BTreeSet::new();
     if drivers.is_empty() {
-        if sel.len() < 2 {
+        if sel.len() < 2 && !o.self_intersection {
             return Err("Curve Boolean: there is no other curve to cut with".into());
         }
         // CB-18: the first selected curve against the others.
         drivers = sel.split_off(1);
         if o.op != CurveBooleanOp::Slice {
-            used_up = drivers.clone();
+            remove.extend(drivers.iter().copied());
         }
+    }
+    remove.extend(sel.iter().copied());
+    if o.self_intersection {
+        let made: Result<Vec<Made>> = (sel.iter())
+            .map(|&f| slice_itself(mesh, f, &drivers, o.axis))
+            .collect();
+        return replace_curves(mesh, &remove, &made?);
     }
     let all: Vec<usize> = sel.iter().chain(&drivers).copied().collect();
     let axis = plane_axis(mesh, &all, o.axis);
     let driver_loops: Vec<Loop> = drivers.iter().map(|&f| loop_of(mesh, f, axis)).collect();
+    let mut curves = Vec::new();
+    for &face in &sel {
+        let results = boolean_loop(&loop_of(mesh, face, axis), &driver_loops, o);
+        curves.extend((results.into_iter()).map(|(points, closed)| NewCurve {
+            points,
+            closed,
+            face,
+        }));
+    }
+    let made = Made {
+        curves,
+        shared: Vec::new(),
+        near: 0.,
+    };
+    replace_curves(mesh, &remove, &[made])
+}
+
+/// `mesh` with the curves `remove` taken out and the `made` ones put in.
+fn replace_curves(mesh: &Mesh, remove: &BTreeSet<usize>, made: &[Made]) -> Result<Mesh> {
     let mut out = mesh.clone();
-    let mut remove: std::collections::BTreeSet<usize> = used_up.into_iter().collect();
-    for &f in &sel {
-        let results = boolean_loop(&loop_of(mesh, f, axis), &driver_loops, o);
-        remove.insert(f);
-        for (pts, closed) in results {
-            let first = out.vertices.len() as u32;
-            out.vertices.extend(pts.iter().copied());
-            let ids: Vec<u32> = (first..out.vertices.len() as u32).collect();
-            crate::vertex_commands::append_face(&mut out, ids, Some(f));
+    for made in made {
+        // BTY-62: new curves share the point where they meet.
+        let mut shared: Vec<Option<u32>> = vec![None; made.shared.len()];
+        for curve in &made.curves {
+            let mut ids: Vec<u32> = Vec::with_capacity(curve.points.len());
+            for &p in &curve.points {
+                let place = (made.shared.iter()).position(|s| s.distance(p) <= made.near);
+                // A curve that comes by twice has two points there.
+                let known = place.and_then(|k| shared[k]).filter(|v| !ids.contains(v));
+                let id = known.unwrap_or(out.vertices.len() as u32);
+                if known.is_none() {
+                    out.vertices.push(p);
+                }
+                if let Some(k) = place {
+                    shared[k].get_or_insert(id);
+                }
+                ids.push(id);
+            }
+            crate::vertex_commands::append_face(&mut out, ids, Some(curve.face));
             let reps = &mut out.attributes.representations;
             reps.resize(out.faces.len() - 1, PolygonRepresentation::Face);
             reps.push(PolygonRepresentation::Polyline {
-                closed,
+                closed: curve.closed,
                 curve: crate::CurveKind::Line,
             });
         }
     }
-    out.remove_faces(&remove)?;
+    out.remove_faces(remove)?;
     // Points only the removed curves used go too; points that were loose
     // before stay.
     let used_before = mesh.used_points();
@@ -478,7 +561,7 @@ impl crate::Editor {
     pub(crate) fn curve_boolean_command(&mut self, o: CurveBooleanOptions) -> Result<()> {
         let item = self.edge_insert_target("Curve Boolean")?;
         if self.scene.selection.mode != crate::Mode::Polygon {
-            return Err("Curve Boolean: select closed curves (Polygon mode)".into());
+            return Err("Curve Boolean: select curves (Polygon mode)".into());
         }
         let selected = self.scene.selection.faces.clone();
         let mesh = &self.scene.active().ok_or("Select a mesh")?.mesh;

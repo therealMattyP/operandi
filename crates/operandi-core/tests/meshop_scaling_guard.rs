@@ -64,6 +64,12 @@ const SOLVES: &[&str] = &[
 ];
 /// Below this an op's time on the dense grid is too small to judge.
 const LEAST_MS: f64 = 2.;
+/// Growth under this counts as "ran faster on the dense grid". An op that
+/// builds its own shape (screws, text) costs the same on both grids, so
+/// it reads x1 give or take the noise: x0.8 to x1.2 in the cloud
+/// (2026-12-22), and the plain "faster at all" rule failed it at random.
+/// An op that skips work on the dense grid falls well under half.
+const LEAST_GROWTH: f64 = 0.5;
 
 fn grid(n: u32) -> Mesh {
     let mut mesh = Mesh::default();
@@ -79,7 +85,7 @@ fn grid(n: u32) -> Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + n + 1, a + n + 2, a + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -114,6 +120,8 @@ fn working_values(def: &Arc<dyn OpDef>) -> serde_json::Value {
 fn timed(def: &Arc<dyn OpDef>, values: &serde_json::Value, side: u32, runs: usize) -> Result<f64> {
     let base = Shared::new(grid(side));
     let stack = MeshStack {
+        layout: Default::default(),
+        elbows: Vec::new(),
         ops: vec![MeshOp {
             name: None,
             id: 1,
@@ -121,6 +129,8 @@ fn timed(def: &Arc<dyn OpDef>, values: &serde_json::Value, side: u32, runs: usiz
             kind: OpKind::from_raw(def.id(), def.version(), values.clone()),
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         }],
         next_id: 2,
     };
@@ -182,10 +192,10 @@ impl Measured {
     fn too_steep(&self) -> bool {
         self.dense >= LEAST_MS && self.growth() > MOST_GROWTH
     }
-    /// The dense grid ran faster than the small one: the op took another
+    /// The dense grid ran far faster than the small one: the op took another
     /// path there (a size limit, a fallback), which hides its real cost.
     fn uneven(&self) -> bool {
-        self.small >= LEAST_MS && self.dense < self.small
+        self.small >= LEAST_MS && self.growth() < LEAST_GROWTH
     }
     fn suspicious(&self) -> bool {
         self.too_steep() || self.uneven()
@@ -329,4 +339,25 @@ fn survey() {
     for (id, why) in &skipped {
         println!("SCALING skipped {id}: {why}");
     }
+}
+
+/// An op with the same cost on both grids passes whichever way the noise
+/// falls; one that skips its work on the dense grid, or grows with the
+/// square of it, doesn't.
+#[test]
+fn only_a_real_difference_is_suspicious() {
+    let suspicious = |small, dense| {
+        Measured {
+            id: String::new(),
+            small,
+            dense,
+        }
+        .suspicious()
+    };
+    // Timings that failed on GitHub: qk.screws, then typeop.richtext.item.
+    assert!(!suspicious(182.3, 154.3));
+    assert!(!suspicious(44.2, 42.0));
+    assert!(!suspicious(10., 40.), "linear");
+    assert!(suspicious(40., 4.), "skipped its work");
+    assert!(suspicious(10., 160.), "quadratic");
 }

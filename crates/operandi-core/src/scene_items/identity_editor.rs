@@ -118,12 +118,32 @@ impl Editor {
         // what the command touches is then known against the scene as it
         // was here, which is the one its undo step starts from and the one
         // the identities last saw (stamped_items.rs, huge-scene D3).
+        // A primitive's new item, still empty when another tool is picked,
+        // goes first; if that tool refuses, nothing has changed.
+        if self.session.dispatch_depth == 0
+            && let Some(mut staged) = self.without_empty_new_item(&cmd)
+        {
+            staged.dispatch_transaction(cmd, report)?;
+            *self = *staged;
+            return Ok(());
+        }
         if self.session.dispatch_depth == 0 {
             self.cancel_channel_haul_drag();
             self.scene.items.rebase();
         }
+        // A click the kit is still working on comes before its Undo.
+        if self.session.dispatch_depth == 0
+            && matches!(cmd, Command::Undo | Command::Redo)
+            && self.live_event_tool().is_some()
+        {
+            // One it can't answer changed nothing.
+            let _ = self.settle_kit_events();
+        }
         let kit_events = self.kit_event_before(&cmd);
-        let result = self.dispatch_transaction_yielding(cmd, report);
+        let result = match self.point_command_through_morph(&cmd) {
+            Some(result) => result,
+            None => self.dispatch_transaction_yielding(cmd, report),
+        };
         if result.is_ok()
             && let Some(before) = kit_events
         {
@@ -142,7 +162,7 @@ impl Editor {
         }
         result
     }
-    fn dispatch_transaction_yielding(
+    pub(crate) fn dispatch_transaction_yielding(
         &mut self,
         cmd: Command,
         report: &mut Option<crate::history_completion::HistoryReport>,
@@ -192,7 +212,15 @@ impl Editor {
         let task_before = self.session.active_task();
         let unadopted = self.adopt_last_mesh_for(&cmd);
         let adopted = unadopted.as_ref().map(|_| self.scene.clone());
+        // AA-04: picking an item is no undo step, so its actor becomes the
+        // current one here. Undo and Redo bring back their own.
+        let has_actors = !self.scene.animation.actors.list.is_empty();
+        let picking = has_actors && !matches!(&cmd, Command::Undo | Command::Redo);
+        let was = picking.then(|| self.scene.selected_items());
         let result = self.dispatch_selected(cmd, report);
+        if let Some(was) = was.filter(|_| result.is_ok()) {
+            crate::anim::actors::follow_selection(&mut self.scene, &was);
+        }
         self.session.dispatch_depth = self.session.dispatch_depth.saturating_sub(1);
         if arms && result.is_ok() {
             self.arm_if_flagged();
@@ -201,6 +229,7 @@ impl Editor {
             self.settle_last_mesh(unadopted, &adopted, task_before, result.is_ok());
         }
         self.scene.note_last_mesh();
+        self.scene.note_kept_shown();
         result
     }
     fn dispatch_selected(
@@ -247,33 +276,8 @@ impl Editor {
         // Invalidate even a byte-identical replacement, rather than infer that
         // coincident/recreated components survived. Selection/context-only routes
         // do not enter this category. Changed unported meshes also rebind in sync.
-        let topology_tool = self.session.live.as_ref().is_some_and(|l| {
-            matches!(
-                l.tool,
-                Tool::Box
-                    | Tool::Sphere
-                    | Tool::Cylinder
-                    | Tool::Bevel
-                    | Tool::TwistBevel
-                    | Tool::Chamfer
-                    | Tool::EdgeExtend
-                    | Tool::EdgeExtrude
-                    | Tool::EdgeBevel
-                    | Tool::EdgeChamfer
-                    | Tool::VertexCreate
-                    | Tool::VertexBevel
-                    | Tool::VertexExtrude
-                    | Tool::VertexMerge
-                    | Tool::VertexTear
-                    | Tool::PolyHaul
-                    | Tool::Inset
-                    | Tool::Shift
-                    | Tool::SmartInset
-                    | Tool::SketchExtrude
-                    | Tool::SmoothShift
-                    | Tool::Thicken
-            )
-        });
+        let live = self.session.live.as_ref();
+        let topology_tool = live.is_some_and(|l| l.tool.replaces_topology());
         let unported_topology = match &cmd {
             Command::Apply => {
                 topology_tool

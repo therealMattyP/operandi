@@ -235,6 +235,8 @@ pub fn channel(kind: &str, modo: &str) -> Option<String> {
                 "focusDist" => "focusDistance",
                 "target" => "targetDistance",
                 "fStop" => "fStop",
+                "offsetX" => "filmOffsetX",
+                "offsetY" => "filmOffsetY",
                 _ => return None,
             }
             .into(),

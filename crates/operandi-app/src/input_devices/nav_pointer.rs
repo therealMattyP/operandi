@@ -4,16 +4,11 @@
 //! (egui-winit's `operandi_cursor`), so they keep up with the mouse.
 //! Original artwork: a ring with an arrowhead, four arrowheads, and a
 //! magnifying glass.
+use super::pointer_art::{self, Art, Part};
 use crate::input::NavigationKind;
 
-/// Side of a pointer image, in pixels; the hot spot is its centre (NC-20).
-pub(crate) const SIZE: u16 = 24;
-/// Dark outline around each shape, in pixels.
-const OUTLINE: f32 = 1.3;
-/// Samples per pixel side, for smooth edges.
-const SAMPLES: u16 = 4;
-/// The outline's darkness: near black, slightly see-through.
-const OUTLINE_ALPHA: f32 = 0.9;
+/// Side of a pointer image, in points; the hot spot is its centre (NC-20).
+const SIZE: f32 = 24.;
 
 /// A navigation pointer shape, in the order the images are handed over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,98 +38,24 @@ pub(crate) fn show(
     fallback: eframe::egui::CursorIcon,
 ) {
     ctx.set_cursor_icon(fallback);
-    egui_winit::operandi_cursor::request(Some(pointer(kind) as usize));
+    pointer_art::request(ctx, pointer_art::NAVIGATION + pointer(kind) as usize, None);
 }
 
-/// Hands the navigation pointers to egui-winit, once at start-up, in
-/// `NavPointer` order.
-pub(crate) fn install() {
-    let images = [NavPointer::Orbit, NavPointer::Pan, NavPointer::Zoom]
-        .into_iter()
-        .map(|p| {
-            let centre = SIZE / 2;
-            egui_winit::operandi_cursor::CursorImage {
-                rgba: image(p),
-                width: SIZE,
-                height: SIZE,
-                hotspot_x: centre,
-                hotspot_y: centre,
-            }
-        })
-        .collect();
-    egui_winit::operandi_cursor::set_images(images);
-}
+/// How many navigation pointers there are.
+pub(super) const COUNT: usize = 3;
 
-/// One stroke or filled shape of a pointer, in pixel coordinates (y down).
-enum Part {
-    /// A line from `a` to `b`, `width` thick.
-    Line([f32; 2], [f32; 2], f32),
-    /// An arc about `center`, from angle `from` counter-clockwise to `to`
-    /// (radians, 0 = right, y up), `width` thick.
-    Arc([f32; 2], f32, f32, f32, f32),
-    /// A ring about `center`, `width` thick.
-    Ring([f32; 2], f32, f32),
-    /// A filled triangle.
-    Triangle([[f32; 2]; 3]),
-}
-
-impl Part {
-    /// How far `p` is outside the part (negative inside).
-    fn distance(&self, p: [f32; 2]) -> f32 {
-        match *self {
-            Part::Line(a, b, w) => segment_distance(p, a, b) - w / 2.,
-            Part::Ring(c, r, w) => (length(sub(p, c)) - r).abs() - w / 2.,
-            Part::Arc(c, r, from, to, w) => {
-                let d = sub(p, c);
-                // y down on screen, so the angle flips to keep "y up".
-                let angle = (-d[1]).atan2(d[0]);
-                let within = angle_within(angle, from, to);
-                let edge = if within {
-                    (length(d) - r).abs()
-                } else {
-                    let end = |t: f32| [c[0] + r * t.cos(), c[1] - r * t.sin()];
-                    length(sub(p, end(from))).min(length(sub(p, end(to))))
-                };
-                edge - w / 2.
-            }
-            Part::Triangle(t) => {
-                if inside_triangle(p, t) {
-                    0.
-                } else {
-                    (0..3)
-                        .map(|i| segment_distance(p, t[i], t[(i + 1) % 3]))
-                        .fold(f32::MAX, f32::min)
-                }
-            }
-        }
-    }
-}
-
-fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
-    [a[0] - b[0], a[1] - b[1]]
-}
-fn length(a: [f32; 2]) -> f32 {
-    a[0].hypot(a[1])
-}
-fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    let (ab, ap) = (sub(b, a), sub(p, a));
-    let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1])).clamp(0., 1.);
-    length([ap[0] - ab[0] * t, ap[1] - ab[1] * t])
-}
-fn inside_triangle(p: [f32; 2], t: [[f32; 2]; 3]) -> bool {
-    let side =
-        |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-    let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
-    s.iter().all(|&v| v >= 0.) || s.iter().all(|&v| v <= 0.)
-}
-fn angle_within(angle: f32, from: f32, to: f32) -> bool {
-    let turn = std::f32::consts::TAU;
-    (angle - from).rem_euclid(turn) <= (to - from).rem_euclid(turn)
+/// The navigation pointers, in `NavPointer` order.
+pub(super) fn art() -> [Art; COUNT] {
+    [NavPointer::Orbit, NavPointer::Pan, NavPointer::Zoom].map(|p| Art {
+        parts: parts(p),
+        size: SIZE,
+        hot_spot: SIZE / 2.,
+    })
 }
 
 /// The parts of `pointer`, centred in a `SIZE` image.
 fn parts(pointer: NavPointer) -> Vec<Part> {
-    let c = f32::from(SIZE) / 2.;
+    let c = SIZE / 2.;
     match pointer {
         NavPointer::Orbit => {
             // Three quarters of a ring, open at the top right, with an
@@ -183,40 +104,6 @@ fn parts(pointer: NavPointer) -> Vec<Part> {
     }
 }
 
-/// `pointer` as straight RGBA, `SIZE` × `SIZE`.
-pub(crate) fn image(pointer: NavPointer) -> Vec<u8> {
-    let parts = parts(pointer);
-    let distance = |p: [f32; 2]| parts.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min);
-    let n = usize::from(SIZE);
-    let mut rgba = vec![0; n * n * 4];
-    let step = 1. / f32::from(SAMPLES);
-    let count = f32::from(SAMPLES * SAMPLES);
-    for y in 0..n {
-        for x in 0..n {
-            let (mut fill, mut outline) = (0., 0.);
-            for sy in 0..SAMPLES {
-                for sx in 0..SAMPLES {
-                    let p = [
-                        x as f32 + (f32::from(sx) + 0.5) * step,
-                        y as f32 + (f32::from(sy) + 0.5) * step,
-                    ];
-                    let d = distance(p);
-                    fill += f32::from(u8::from(d <= 0.));
-                    outline += f32::from(u8::from(d <= OUTLINE));
-                }
-            }
-            let (fill, outline) = (fill / count, outline / count);
-            // White over a dark rim: the rim covers at least the fill.
-            let alpha = (fill + (outline - fill) * OUTLINE_ALPHA).clamp(0., 1.);
-            let white = if alpha > 0. { fill / alpha } else { 0. };
-            let at = (y * n + x) * 4;
-            let grey = (white * 255.).round() as u8;
-            rgba[at..at + 4].copy_from_slice(&[grey, grey, grey, (alpha * 255.).round() as u8]);
-        }
-    }
-    rgba
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,14 +129,11 @@ mod tests {
     /// and the three differ.
     #[test]
     fn pointers_are_white_with_a_dark_rim_and_distinct() {
-        let images: Vec<_> = [NavPointer::Orbit, NavPointer::Pan, NavPointer::Zoom]
-            .into_iter()
-            .map(image)
-            .collect();
+        let images = art().map(|a| a.image(1.).rgba);
         for im in &images {
-            assert_eq!(im.len(), usize::from(SIZE) * usize::from(SIZE) * 4);
+            assert_eq!(im.len(), SIZE as usize * SIZE as usize * 4);
             let px = |i: usize| &im[i * 4..i * 4 + 4];
-            let count = usize::from(SIZE) * usize::from(SIZE);
+            let count = SIZE as usize * SIZE as usize;
             assert!(
                 (0..count).any(|i| px(i) == [255, 255, 255, 255]),
                 "white fill"
@@ -263,7 +147,7 @@ mod tests {
         assert_ne!(images[0], images[1]);
         assert_ne!(images[1], images[2]);
         // Pan has an empty centre (NC-22).
-        let centre = (usize::from(SIZE) / 2 * usize::from(SIZE) + usize::from(SIZE) / 2) * 4;
+        let centre = (SIZE as usize / 2 * SIZE as usize + SIZE as usize / 2) * 4;
         assert_eq!(images[1][centre + 3], 0);
     }
 }

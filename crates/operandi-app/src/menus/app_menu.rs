@@ -351,21 +351,9 @@ impl Operandi {
                         PopupCloseBehavior::CloseOnClickOutside
                     })
                     .show(|ui| {
-                        // Keep long menus below the bar so every title can
-                        // still receive pointer input in a short window.
-                        // UIC-10: wheel scrolling keeps commands reachable
-                        // without painting a scrollbar in the dropdown.
-                        let frame_height = Frame::popup(ui.style()).total_margin().sum().y;
-                        let available_height =
-                            ctx.content_rect().bottom() - response.rect.bottom() - frame_height;
-                        ScrollArea::vertical()
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                            )
-                            .max_height(available_height.max(0.0))
-                            .show(ui, |ui| {
-                                self.show_in_window_menu(ui, ctx, menu, drag_release)
-                            });
+                        dropdown_scroll(ui, response.rect.bottom(), |ui| {
+                            self.show_in_window_menu(ui, ctx, menu, drag_release)
+                        });
                     });
                 if dragging && !pointer.held && !release_on_title {
                     Popup::close_id(ctx, id);
@@ -414,6 +402,9 @@ impl Operandi {
         entries: &[Entry],
         drag_release: Option<Pos2>,
     ) -> Option<Action> {
+        // A menu remembers the size it had; without this, entries renamed to
+        // something longer wrap inside the old width instead of widening it.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let mut chosen = None;
         for entry in entries {
             match entry {
@@ -504,6 +495,26 @@ impl Operandi {
     }
 }
 
+/// UIC-10: an in-window dropdown opens as tall as its entries, down to the
+/// window's bottom edge (as native menus do), and scrolls by wheel only when
+/// they don't fit, with no scrollbar painted. It stays below the bar so every
+/// title still takes pointer input in a short window.
+///
+/// The popup's first (sizing) frame offers its content only egui's default
+/// area height (400 points); a scroll area capped by that keeps the popup at
+/// that height for good, so long menus came down part way on Windows and
+/// Linux. Opening the room up to the window's bottom first fixes that.
+fn dropdown_scroll<R>(ui: &mut Ui, bar_bottom: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let frame_height = Frame::popup(ui.style()).total_margin().sum().y;
+    let room = (ui.ctx().content_rect().bottom() - bar_bottom - frame_height).max(0.0);
+    ui.set_max_height(room);
+    ScrollArea::vertical()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .max_height(room)
+        .show(ui, add)
+        .inner
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,6 +536,53 @@ mod tests {
             .find(|i| i.action == action)
             .unwrap()
             .clone()
+    }
+    /// #1990: a key AppKit runs by itself (a menu entry's real key
+    /// equivalent) skips the input map's mode, tool and panel rules, so
+    /// only File's fixed keys may be one, in every mode and tool state,
+    /// and no other key may share their chords. Every other drawn shortcut
+    /// is display-only and the input map runs it (native_menu.rs).
+    #[test]
+    fn only_files_fixed_keys_are_run_by_the_mac_menu() {
+        let ctx = Context::default();
+        for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon, Mode::Item] {
+            for live in [false, true] {
+                let mut a = crate::tests::box_app();
+                a.run(Command::Mode(mode));
+                if live {
+                    a.activate(Tool::Move);
+                }
+                for menu in a.menu_model(&ctx) {
+                    for item in menu.leaves() {
+                        if item.command_key.is_empty() {
+                            continue;
+                        }
+                        assert_eq!(
+                            menu.id, "menu.file",
+                            "{mode:?} live {live}: {} runs from the menu bar by itself",
+                            item.title
+                        );
+                        let key = item.command_key.to_ascii_uppercase();
+                        let chord = if item.command_key.chars().any(char::is_uppercase) {
+                            format!("Shift+Cmd+{key}")
+                        } else {
+                            format!("Cmd+{key}")
+                        };
+                        let sharing: Vec<_> = a
+                            .bindings
+                            .iter()
+                            .filter(|(_, b)| crate::input::same_chord(b, &chord))
+                            .map(|(action, _)| action.clone())
+                            .collect();
+                        assert!(
+                            sharing.len() <= 1,
+                            "{chord} ({}) is shared with {sharing:?}",
+                            item.title
+                        );
+                    }
+                }
+            }
+        }
     }
     /// #67: the app menu's Preferences… runs the Edit menu's line, which
     /// opens Preferences, and takes ⌘, natively only while the input map
@@ -893,10 +951,11 @@ mod tests {
         a.fields.insert("delta0".into(), "0.125 m".into());
         a.run(Command::Mode(Mode::Edge));
         assert_ne!(a.editor.scene, before.scene);
-        // The confirmed Move is dropped as its own step, then Edge mode.
+        // The confirmed Move is dropped as its own step, then Edge mode is
+        // another (UDM-01).
         assert!(a.editor.session.live.is_none());
         assert_eq!(a.editor.scene.selection.mode, Mode::Edge);
-        assert_eq!(a.editor.history.undo.len(), before.history.undo.len() + 1);
+        assert_eq!(a.editor.history.undo.len(), before.history.undo.len() + 2);
     }
     #[test]
     fn mode_availability_native_readiness_checks_and_remapping() {
@@ -1045,6 +1104,10 @@ mod tests {
                 "Freeze Scale",
                 "Freeze Shear",
                 "Freeze All",
+                "Zero Position",
+                "Zero Rotation",
+                "Zero Scale",
+                "Zero All",
             ]
         );
         assert!(transform.leaves().iter().all(|i| i.enabled));
@@ -1065,5 +1128,48 @@ mod tests {
         a.menu_action(&ctx, line_action("transform.reset all"));
         // Already identity after the freeze: no step.
         assert_eq!(a.editor.history.undo.len(), 1);
+    }
+    /// A long in-window dropdown comes down to the window's bottom edge, not
+    /// egui's 400-point default area height; a short one stays its own size.
+    #[test]
+    fn dropdown_opens_to_window_bottom_and_short_ones_fit() {
+        fn popup_height(rows: usize) -> f32 {
+            let ctx = Context::default();
+            let input = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(800.0, 1000.0),
+                )),
+                ..Default::default()
+            };
+            let mut height = 0.0;
+            for _ in 0..4 {
+                let _ = ctx.run(input(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let bar = ui.button("Menu");
+                        let id = bar.id.with("popup");
+                        let shown = egui::Popup::from_response(&bar)
+                            .id(id)
+                            .open(true)
+                            .show(|ui| {
+                                dropdown_scroll(ui, bar.rect.bottom(), |ui| {
+                                    for row in 0..rows {
+                                        let _ = ui.button(format!("Row {row}"));
+                                    }
+                                });
+                            });
+                        if let Some(r) = shown {
+                            height = r.response.rect.height();
+                        }
+                    });
+                });
+            }
+            height
+        }
+        let long = popup_height(200);
+        assert!(long > 900.0, "long dropdown only {long} tall");
+        assert!(long <= 1000.0, "long dropdown ran past the window: {long}");
+        let short = popup_height(3);
+        assert!(short < 150.0, "short dropdown padded to {short}");
     }
 }

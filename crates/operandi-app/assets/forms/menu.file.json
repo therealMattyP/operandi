@@ -47,7 +47,18 @@
       "label": "Import MaterialX…"
     },
     {
+      "command": "operandi.audio.load",
+      "label": "Load Audio to Timeline…"
+    },
+    {
+      "command": "operandi.audio.remove",
+      "label": "Remove Audio from Timeline"
+    },
+    {
       "form": "menu.file.export"
+    },
+    {
+      "form": "menu.file.mdd"
     },
     {
       "command": "usd.exportOverrides",

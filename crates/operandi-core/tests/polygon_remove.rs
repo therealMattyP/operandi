@@ -39,9 +39,9 @@ fn exceptional(order: &[usize], ledger: &[[u32; 3]], degenerate: &[u32]) -> Mesh
             .map(|&r| Face {
                 vertices: cycles[r].clone(),
                 uv: None,
-                material: format!("m{r}"),
+                material: format!("m{r}").into(),
                 smooth: false,
-                part: Some(format!("row{r}")),
+                part: Some(format!("row{r}").into()),
                 material_label: None,
             })
             .collect(),

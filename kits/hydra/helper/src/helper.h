@@ -92,6 +92,9 @@ struct RenderRequest {
     // Render settings by key (the snapshot's render.renderer_settings),
     // converted to each setting's own type before they're set.
     std::map<std::string, pxr::VtValue> settings;
+    // Settings of the helper's own, set even when the delegate doesn't
+    // declare them.
+    std::map<std::string, pxr::VtValue> own_settings;
     // Outputs besides `combined` (ORS output names: depth, normal, uv,
     // segment); those the delegate can't make are left out with a note.
     std::vector<std::string> outputs;

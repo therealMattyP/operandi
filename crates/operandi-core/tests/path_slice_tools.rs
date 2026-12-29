@@ -16,8 +16,9 @@
 //!    Y and Z planes over their bounding box.
 //! 7. Each change is a tweak inside the tool; Drop is one step named after
 //!    the tool; Undo/Redo; the result saves and reopens unchanged.
-//! 8. Unbuilt operations are refused and change nothing; options carry to
-//!    the next session, paths don't.
+//! 8. Union, Intersect, Subtract and Add use the outline as a solid, on
+//!    both sides of Symmetry; options carry to the next session, paths
+//!    don't. The measured results are in `slice_solids.rs`.
 use glam::DVec3;
 use operandi_core::*;
 
@@ -252,16 +253,31 @@ fn stencil_and_core() {
 }
 
 #[test]
-fn unbuilt_operation_is_refused_and_changes_nothing() {
+fn solid_operations_cut_live_drop_and_undo() {
     let mut e = editor(cube(), Mode::Polygon);
     e.dispatch(Command::Activate(Tool::PenSlice)).unwrap();
     let mut p = params(&e);
     p.slice.pen_slice.points = square(2., 0.25);
     gesture(&mut e, p.clone());
     let cut = mesh(&e).clone();
-    p.slice.pen_slice.cutter.operation = SliceOperation::Union;
-    assert!(e.dispatch(Command::Preview(p)).is_err());
-    assert_eq!(*mesh(&e), cut);
+    for (operation, faces) in [
+        (SliceOperation::Union, 12),
+        (SliceOperation::Intersect, 6),
+        (SliceOperation::Subtract, 12),
+        (SliceOperation::Add, 18),
+    ] {
+        p.slice.pen_slice.cutter.operation = operation;
+        p.slice.pen_slice.cutter.positive_depth = 2.;
+        e.dispatch(Command::Preview(p.clone())).unwrap();
+        assert_ne!(*mesh(&e), cut);
+        assert_eq!(mesh(&e).faces.len(), faces, "{operation:?}");
+    }
+    e.dispatch(Command::Drop).unwrap();
+    let dropped = mesh(&e).clone();
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(*mesh(&e), cube());
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(*mesh(&e), dropped);
 }
 
 #[test]
@@ -307,6 +323,8 @@ fn axis_slice_cuts_the_selection_box_and_drop_is_one_step() {
     // so nothing is split yet.
     let mut p = params(&e);
     p.slice.axis_slice.number = [3, 0, 1];
+    // The viewport press that starts the tool (AXR-02).
+    p.slice.axis_slice.started = true;
     gesture(&mut e, p.clone());
     // X cuts at 1.5, 2 (on points), 2.5; Z at 2 (on points).
     assert_eq!(mesh(&e).faces.len(), 16 + 4);
@@ -343,4 +361,26 @@ fn options_carry_to_the_next_session_but_paths_do_not() {
     let p = params(&e);
     assert!(p.slice.pen_slice.points.is_empty());
     assert!(p.slice.pen_slice.cutter.front_face_only);
+}
+
+#[test]
+fn axis_slice_waits_for_a_click_but_apply_cuts_at_the_panel_values() {
+    // #1694, AXR-01: a Number alone cuts nothing; Apply runs the tool at
+    // the panel's values, as a viewport click would (AXR-07).
+    let mut e = editor(grid(4), Mode::Polygon);
+    let before = mesh(&e).clone();
+    e.dispatch(Command::Activate(Tool::AxisSlice)).unwrap();
+    let mut p = params(&e);
+    p.slice.axis_slice.number = [2, 0, 0];
+    gesture(&mut e, p);
+    assert_eq!(*mesh(&e), before, "AXR-01");
+    e.dispatch(Command::Apply).unwrap();
+    assert!(mesh(&e).faces.len() > 16);
+    e.dispatch(Command::Drop).unwrap();
+    assert!(mesh(&e).faces.len() > 16);
+    // AXR-04/05: picking again remembers Number and Offset, cuts nothing.
+    let cut = mesh(&e).clone();
+    e.dispatch(Command::Activate(Tool::AxisSlice)).unwrap();
+    assert_eq!(params(&e).slice.axis_slice.number, [2, 0, 0]);
+    assert_eq!(*mesh(&e), cut);
 }

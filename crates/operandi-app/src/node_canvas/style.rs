@@ -291,9 +291,36 @@ pub(crate) struct PaintStyle {
     /// every dot is filled.
     pub hollow_unwired: bool,
     /// The fill and border of label pills drawn outside a box (the port
-    /// fan's, NG-94).
+    /// fan's, NG-94) and of the "+" buttons' pills (NG-115).
     pub pill_fill: Color32,
     pub pill_border: Color32,
+    /// The text on those pills.
+    pub pill_text: Color32,
+    /// The card look (NG-90, Sylvain 2026-12-21); `None` keeps the plain
+    /// look (the material board and the Node Material graph).
+    pub card: Option<CardLook>,
+}
+
+/// The node graph mockup's card look (`mesh-stack-mockup.html`; Sylvain,
+/// 2026-12-21, "mockup style"): nodes as cards with a soft shadow, a
+/// header band with the family stripe down its left end and the title
+/// after the icon; frames with a dashed border and their title in a chip
+/// at the top-left; an optional dot grid. The sizes are the mockup's and
+/// live in `paint_card.rs`; the colours here come from the level.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CardLook {
+    /// The nodes' soft drop shadow.
+    pub shadow: Color32,
+    /// The page's dot grid colour; `None` draws none.
+    pub grid: Option<Color32>,
+    /// A frame's title chip.
+    pub chip: Color32,
+    /// A frame's port banks, and the line along their inner side.
+    pub bank_fill: Color32,
+    pub bank_line: Color32,
+    /// The count badge's pill and a frame's lead mark (`BoxLook::badge`,
+    /// `BoxLook::lead`): marks, not the selection, so not the accent.
+    pub mark: Color32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -313,6 +340,10 @@ pub(crate) struct CanvasStyle {
     /// wires as the primary does, instead of always panning (the board,
     /// D1).
     pub edit_any_button: bool,
+    /// A wire lands only on a port on the other side than the one it was
+    /// drawn from (the board: wires start at either end, NG-180, and a
+    /// lifted wire let go on its own output still disconnects, D2).
+    pub drops_other_side: bool,
     /// A wire's curve leaves its port horizontally by half the distance
     /// between its ends, but at least this many page units.
     pub wire_spread: f32,
@@ -333,9 +364,15 @@ pub(crate) struct CanvasStyle {
     /// moves the boxes it feeds, Cmd+Shift+drag those that feed it
     /// (NG-210, NG-210a). Off: only the box under the pointer moves.
     pub group_moves: bool,
+    /// Why no node here moves (a read-only level): a drag on one reports
+    /// `CanvasEvent::Refused` with it instead of panning the view.
+    pub locked_drag: Option<&'static str>,
     /// A middle-button drag the navigation leaves free draws the cut line
     /// (NG-184a) instead of panning.
     pub middle_cuts: bool,
+    /// A trackpad's two-finger scroll pans and only a mouse wheel zooms
+    /// (NG-150). Off: any scroll zooms.
+    pub swipe_pans: bool,
     /// Which way data flows (NG-44, NG-71): the fixed sides of expanded
     /// boxes' fans and stubs, and which side wins near a diagonal.
     pub orientation: super::dots::Orientation,
@@ -356,7 +393,7 @@ const PORT_HIT: f32 = 7.;
 /// The Node View's minimum curve spread, in page units.
 const WIRE_SPREAD: f32 = 30.;
 /// The Schematic's wire hover distance, in points.
-const WIRE_HIT: f32 = 6.;
+const WIRE_HIT: f32 = 10.;
 /// The Node View's stub hover radius, in points.
 const STUB_HIT: f32 = 8.;
 /// Stub ring radius for tests and new canvases, in points.
@@ -399,6 +436,8 @@ const PAINT: PaintStyle = PaintStyle {
     hollow_unwired: false,
     pill_fill: Color32::from_gray(24),
     pill_border: Color32::from_gray(90),
+    pill_text: Color32::from_gray(214),
+    card: None,
 };
 
 impl Default for CanvasStyle {
@@ -413,6 +452,7 @@ impl Default for CanvasStyle {
             port_pick: PortPick::Nearest,
             drag_hit: DragHit::Press,
             edit_any_button: false,
+            drops_other_side: false,
             wire_spread: WIRE_SPREAD,
             wire_hit: WIRE_HIT,
             wire_pick: WirePick::Segments,
@@ -422,7 +462,9 @@ impl Default for CanvasStyle {
             escape_cancels: false,
             preview_move: false,
             group_moves: false,
+            locked_drag: None,
             middle_cuts: false,
+            swipe_pans: false,
             orientation: super::dots::Orientation::Horizontal,
             port_fan: false,
             paint: PAINT,

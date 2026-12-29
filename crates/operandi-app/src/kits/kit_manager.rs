@@ -17,6 +17,7 @@
 use crate::*;
 use operandi_core::kit_folder::{self, FoundKit, KitState, Package};
 use operandi_core::kit_manifest::KitManifest;
+use operandi_core::kits::kit_settings;
 use operandi_core::kits::kit_worker_package::{WorkerPackage, is_worker_folder};
 use operandi_kit_worker::api::MANIFEST_API;
 
@@ -45,10 +46,15 @@ struct InstallAsk {
 }
 
 /// The Kit Manager's other questions.
+/// The Remove dialog's checkbox row.
+const KEEP_SETTINGS: &str = "keep-settings";
+
 enum Ask {
     /// Turn kit `0` on: its trust summary (UIC-97).
     TurnOn(String, form::Dialog),
     TurnOnWorker(String, String, form::Dialog),
+    /// "I am developing this kit" for kit `0`.
+    Develop(String, form::Dialog),
     /// Remove kit `0`: deletes its folder.
     Remove(String, form::Dialog),
     /// A package that can't be installed, and why.
@@ -56,6 +62,14 @@ enum Ask {
 }
 
 impl KitManager {
+    /// Tests: the open Remove Kit dialog.
+    #[cfg(test)]
+    pub(crate) fn remove_dialog(&mut self) -> Option<&mut form::Dialog> {
+        match &mut self.ask {
+            Some(Ask::Remove(_, d)) => Some(d),
+            _ => None,
+        }
+    }
     /// Whether a kit dialog is open (the app's modal list).
     pub(crate) fn dialog_open(&self) -> bool {
         self.install.is_some() || self.ask.is_some()
@@ -76,7 +90,11 @@ impl KitManager {
     pub(crate) fn ask_message(&self) -> Option<&str> {
         match &self.ask {
             Some(
-                Ask::TurnOn(_, d) | Ask::TurnOnWorker(_, _, d) | Ask::Remove(_, d) | Ask::Notice(d),
+                Ask::TurnOn(_, d)
+                | Ask::TurnOnWorker(_, _, d)
+                | Ask::Develop(_, d)
+                | Ask::Remove(_, d)
+                | Ask::Notice(d),
             ) => Some(d.rows[0].label.as_str()),
             None => None,
         }
@@ -136,6 +154,35 @@ pub(crate) fn kit_adds(m: &KitManifest) -> Vec<String> {
         let labels: Vec<&str> = m.panels.iter().map(|p| p.label.as_str()).collect();
         adds.push(format!("panels {}", labels.join(", ")));
     }
+    if !m.forms.is_empty() {
+        let names: Vec<String> = m
+            .forms
+            .iter()
+            .map(|f| match &f.tab {
+                Some(tab) => format!("a {tab} toolbox tab"),
+                None => f.file.clone(),
+            })
+            .collect();
+        adds.push(format!(
+            "to Operandi's panels and menus {}",
+            names.join(", ")
+        ));
+    }
+    if !m.properties.is_empty() {
+        let labels: Vec<&str> = m.properties.iter().map(|s| s.label.as_str()).collect();
+        adds.push(format!("Properties sections {}", labels.join(", ")));
+    }
+    if !m.keymaps.is_empty() {
+        let keys: Vec<String> = m
+            .keymaps
+            .iter()
+            .map(|k| format!("{} for {}", k.chord, k.line))
+            .collect();
+        adds.push(format!("keys {}", keys.join(", ")));
+    }
+    if !m.settings.is_empty() {
+        adds.push(format!("preferences (Preferences > Kits > {})", m.kit.name));
+    }
     if m.python.is_some() {
         adds.push("a Python part (needs Python scripting)".into());
     }
@@ -160,6 +207,14 @@ pub(crate) fn kit_adds_counted(m: &KitManifest) -> Vec<String> {
         count(m.meshops.len(), "mesh operation", "mesh operations"),
         count(m.menus.len(), "menu entry", "menu entries"),
         count(m.panels.len(), "panel", "panels"),
+        count(m.forms.len(), "form", "forms"),
+        count(
+            m.properties.len(),
+            "Properties section",
+            "Properties sections",
+        ),
+        count(m.keymaps.len(), "key", "keys"),
+        count(m.settings.len(), "preference", "preferences"),
     ]
     .into_iter()
     .flatten()
@@ -190,11 +245,12 @@ fn summary_lines(m: &KitManifest) -> Vec<String> {
         lines.push(format!("Note: {notice}"));
     }
     let adds = kit_adds(m);
-    lines.push(if adds.is_empty() {
-        "Adds nothing yet".into()
-    } else {
-        format!("Adds {}", adds.join("; "))
-    });
+    if !adds.is_empty() {
+        lines.push(format!("Adds {}", adds.join("; ")));
+    } else if k.api_version < MANIFEST_API {
+        // What a worker's own tables add is listed with its review.
+        lines.push("Adds nothing yet".into());
+    }
     if !m.permissions.is_empty() {
         lines.push(format!("Reaches: it {}", m.permissions.describe()));
     }
@@ -356,8 +412,20 @@ impl Operandi {
                 }
                 _ => self.status = format!("Kit {id} stays off"),
             },
+            Ask::Develop(id, mut d) => match self.show_form(ctx, &mut d) {
+                form::Outcome::Ok => self.set_kit_developing(&id, true),
+                form::Outcome::Open => self.kit_manager.ask = Some(Ask::Develop(id, d)),
+                _ => self.status = format!("Kit {id} asks again when its files change"),
+            },
             Ask::Remove(id, mut d) => match self.show_form(ctx, &mut d) {
-                form::Outcome::Ok => self.execute(&format!("operandi.kit.remove id:{id}")),
+                form::Outcome::Ok => {
+                    let keep = if d.values.bool(KEEP_SETTINGS) {
+                        " keepSettings:true"
+                    } else {
+                        ""
+                    };
+                    self.execute(&format!("operandi.kit.remove id:{id}{keep}"));
+                }
                 form::Outcome::Open => self.kit_manager.ask = Some(Ask::Remove(id, d)),
                 _ => self.status = format!("Kit {id} kept"),
             },
@@ -390,10 +458,10 @@ impl Operandi {
     /// UIC-97/98: review the exact installed bytes and their declared access.
     fn ask_turn_on_worker(&mut self, id: &str, folder: &std::path::Path) {
         let title = "Turn On Kit";
-        self.kit_manager.ask = Some(match WorkerPackage::read(folder) {
+        self.kit_manager.ask = Some(match WorkerPackage::read_installed(folder) {
             Ok(package) => {
                 let mut message = turn_on_message(&package.manifest);
-                match super::kit_worker::interaction_review(&package) {
+                match operandi_kit_host::interaction_review(&package) {
                     Ok(details) => {
                         for detail in details {
                             message.push('\n');
@@ -413,12 +481,22 @@ impl Operandi {
                 message.push_str(
                     "\nThe worker runs with your account's file, program and network access.",
                 );
+                message.push_str("\nIt starts with Operandi from now on, until its files change.");
                 message.push_str(&format!("\nInstalled SHA-256: {}", package.digest));
                 let dialog = form::Dialog::confirm(title, &message).ok_label("Turn On");
                 Ask::TurnOnWorker(id.into(), package.digest, dialog)
             }
             Err(error) => Ask::Notice(form::Dialog::notice(title, &error)),
         });
+    }
+
+    /// Ask before kit `id` may change its own code without a review.
+    pub(crate) fn ask_develop_kit(&mut self, id: &str) {
+        let message = format!(
+            "Developing kit {id}?\nIt stays approved when its files change, so whatever is in its folder runs with your account's access. Use this only for a kit you write yourself.",
+        );
+        let d = form::Dialog::confirm("Develop Kit", &message).ok_label("Develop");
+        self.kit_manager.ask = Some(Ask::Develop(id.to_owned(), d));
     }
 
     /// Ask before removing kit `id` (its folder is deleted).
@@ -428,7 +506,14 @@ impl Operandi {
             "Remove kit {id}? Its folder is deleted:\n{}\nScenes that use it still open; its parts show as missing.",
             folder.display()
         );
-        let d = form::Dialog::confirm("Remove Kit", &message).ok_label("Remove");
+        let mut rows = vec![form::Row::message(&message)];
+        if kit_settings::has_any(&self.environment.paths().kit_settings(), id) {
+            rows.push(
+                form::Row::check(KEEP_SETTINGS, "Keep Its Settings", false)
+                    .tip("The kit finds them again if you install it later"),
+            );
+        }
+        let d = form::Dialog::with_defaults("Remove Kit", rows).ok_label("Remove");
         self.kit_manager.ask = Some(Ask::Remove(id.to_owned(), d));
     }
 
@@ -496,6 +581,14 @@ impl Operandi {
                         if let Some(label) = self.kit_pythons.workers.tool_label(&id) {
                             rows.push(Row::button(&format!("{id}.tool"), label));
                         }
+                        rows.push(
+                            Row::check(
+                                &format!("{id}.develop"),
+                                "I Am Developing This Kit",
+                                state.developing.contains(&id),
+                            )
+                            .tip("Stays approved when its files change. For a kit you write"),
+                        );
                     }
                     let adds = kit_adds(m);
                     if !adds.is_empty() {
@@ -504,6 +597,9 @@ impl Operandi {
                             Row::message(&format!("Adds {}", kit_adds_counted(m).join(", ")))
                                 .tip(format!("Adds {}", adds.join("; "))),
                         );
+                    }
+                    if on && super::kit_forms::adds_to_interface(m) {
+                        rows.push(interface_row(&id, &state));
                     }
                     if !m.permissions.is_empty() {
                         rows.push(Row::message(&format!(
@@ -514,14 +610,22 @@ impl Operandi {
                     if let Some(r) = &kit.reference {
                         rows.push(Row::message(&r.summary()));
                     }
-                    for (_, problem) in self.kits.problems.iter().filter(|(k, _)| *k == id) {
+                    let found = kit.problems.iter().filter(|_| !on);
+                    let loaded = self.kits.problems.iter().filter(|(k, _)| *k == id);
+                    for problem in found.chain(loaded.map(|(_, problem)| problem)) {
                         rows.push(Row::message(&format!("Problem: {problem}")));
                     }
                     // TODO: "Reset Import Options" per kit comes with the
                     // import options (branch kit-import-progress), which
                     // aren't on main yet.
-                    let new = if state.is_new(&id) { " · New" } else { "" };
-                    format!("{} {}{new}", m.kit.name, m.kit.version)
+                    let mark = if state.is_new(&id) {
+                        " · New"
+                    } else if state.developing.contains(&id) {
+                        " · Developing"
+                    } else {
+                        ""
+                    };
+                    format!("{} {}{mark}", m.kit.name, m.kit.version)
                 }
             };
             rows.push(Row::message(&format!("Folder {}", kit.dir.display())));
@@ -580,7 +684,14 @@ impl Operandi {
                     "on" if values.bool(key) => self.ask_turn_on_kit(id),
                     "on" => self.execute(&format!("operandi.kit.disable id:{id}")),
                     "turnOn" => self.ask_turn_on_kit(id),
+                    "develop" if values.bool(key) => self.ask_develop_kit(id),
+                    "develop" => self.set_kit_developing(id, false),
                     "tool" => self.execute(&format!("operandi.kit.tool id:{id}")),
+                    INTERFACE => self.execute(&format!(
+                        "{} id:{id} show:{}",
+                        super::kit_forms::SHOW,
+                        values.bool(key)
+                    )),
                     "remove" => self.ask_remove_kit(id),
                     "show" => {
                         let dir = self.environment.paths().kits().join(id);
@@ -593,6 +704,19 @@ impl Operandi {
             }
         }
     }
+}
+
+/// The key of the "Show in Operandi's panels and menus" switch.
+const INTERFACE: &str = "interface";
+
+/// Kit `id`'s switch for what it adds to Operandi's own panels and menus.
+fn interface_row(id: &str, state: &KitState) -> form::Row {
+    form::Row::check(
+        &format!("{id}.{INTERFACE}"),
+        "Show in Operandi's panels and menus",
+        !state.hidden_interface.contains(id),
+    )
+    .tip("Off: the kit stays on and its commands work, without its buttons, tabs and keys")
 }
 
 /// The Downloads folder, where packages usually are.

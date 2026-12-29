@@ -143,3 +143,57 @@ fn a_reference_reports_its_files_bounds_and_a_reload_moves_revision() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn simulated_points_report_where_they_are_now() {
+    let mut b = Bridge::new();
+    call(
+        &mut b,
+        "primitive_add",
+        json!({"shape": "cube", "params": {"size": [0.4, 0.4, 0.4], "position": [0.0, 2.0, 0.0]}}),
+    );
+    let info = call(&mut b, "scene_info", json!({}));
+    let id = info["selection"]["item"].as_u64().unwrap();
+    let run = |b: &mut Bridge, command: &str, args: Value| {
+        b.call("command_run", &json!({"command": command, "args": args}))
+    };
+    if run(
+        &mut b,
+        "operandi.physics.continuum.make",
+        json!({"type": "sand"}),
+    )
+    .is_err()
+        || run(&mut b, "operandi.physics.simulate", json!({"frame": 6})).is_err()
+    {
+        return; // a build without physics
+    }
+    run(&mut b, "operandi.time.set", json!({"frame": 6})).unwrap();
+    let info = call(&mut b, "scene_info", json!({}));
+    let top = item(&info, id)["bounds"]["max"][1].as_f64().unwrap();
+    assert!(top < 2.15, "the sand fell from 2.2 m: {top}");
+}
+
+/// A Smoke Domain's bounds are the box it simulates, so framing it shows
+/// the whole box.
+#[test]
+fn a_smoke_domain_reports_its_box() {
+    let mut b = Bridge::new();
+    call(
+        &mut b,
+        "command_run",
+        json!({"command": "operandi.physics.smoke.add", "args": {"position": [1.0, 0.0, 0.0]}}),
+    );
+    let info = call(&mut b, "scene_info", json!({}));
+    let domain = info["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "Smoke Domain")
+        .unwrap_or_else(|| panic!("{info}"));
+    let bounds = &domain["bounds"];
+    let (min, max) = (&bounds["min"], &bounds["max"]);
+    assert!(min[1].as_f64().unwrap().abs() < 1e-9, "{bounds}");
+    assert!(max[1].as_f64().unwrap() > 0.5, "{bounds}");
+    let mid_x = (min[0].as_f64().unwrap() + max[0].as_f64().unwrap()) / 2.0;
+    assert!((mid_x - 1.0).abs() < 1e-9, "{bounds}");
+}

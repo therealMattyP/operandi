@@ -10,9 +10,20 @@ pub const STANDARD_SIZE: f32 = 10.;
 pub const STANDARD_SIZE: f32 = 11.;
 pub const MACOS_FONT: &str = "/System/Library/Fonts/LucidaGrande.ttc";
 const FONT_KEY: &str = "Operandi installed UI Regular";
+const BOLD_KEY: &str = "Operandi installed UI Bold";
+/// The family bold names use when the installed font has a real Bold face.
+const BOLD_FAMILY: &str = "operandi-ui-bold";
+const HAS_BOLD: &str = "ui-font-has-bold";
 
 pub fn standard_font() -> FontId {
     FontId::proportional(STANDARD_SIZE)
+}
+
+/// The standard font's real Bold face (UIC-141 bold names), when the
+/// installed UI font has one. `None` means: draw bold the old way.
+pub fn bold_font(ctx: &Context) -> Option<FontId> {
+    let has_bold = ctx.data(|d| d.get_temp::<bool>(Id::new(HAS_BOLD)).unwrap_or(false));
+    has_bold.then(|| FontId::new(STANDARD_SIZE, FontFamily::Name(BOLD_FAMILY.into())))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -65,7 +76,10 @@ fn face_name(face: &ttf_parser::Face<'_>, id: u16) -> Option<String> {
                 .find_map(decode)
         })
 }
-fn load(path: &Path, expected_family: &str) -> Result<(FontData, Report), String> {
+fn load(
+    path: &Path,
+    expected_family: &str,
+) -> Result<(FontData, Option<FontData>, Report), String> {
     let length = std::fs::metadata(path)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .len();
@@ -98,14 +112,29 @@ fn load(path: &Path, expected_family: &str) -> Result<(FontData, Report), String
             sfnt_weight: Some(face.weight().to_number()),
             fallback: None,
         };
+        let bold = bold_face(&bytes, count, expected_family);
         let mut data = FontData::from_owned(bytes);
         data.index = index;
-        return Ok((data, report));
+        return Ok((data, bold, report));
     }
     Err(format!(
         "{}: no verified {expected_family} Regular non-bold face",
         path.display()
     ))
+}
+
+/// The same family's upright Bold face in the collection, if it has one.
+fn bold_face(bytes: &[u8], count: u32, family: &str) -> Option<FontData> {
+    (0..count).find_map(|index| {
+        let face = ttf_parser::Face::parse(bytes, index).ok()?;
+        let name = face_name(&face, ttf_parser::name_id::FAMILY).unwrap_or_default();
+        let sub = face_name(&face, ttf_parser::name_id::SUBFAMILY).unwrap_or_default();
+        (name == family && sub == "Bold" && !face.is_italic()).then(|| {
+            let mut data = FontData::from_owned(bytes.to_vec());
+            data.index = index;
+            data
+        })
+    })
 }
 
 pub fn install(ctx: &Context) {
@@ -115,6 +144,7 @@ pub fn install(ctx: &Context) {
         set(
             ctx,
             None,
+            None,
             fallback("macOS font choice is not applied on this platform".into()),
         );
     }
@@ -123,16 +153,16 @@ pub fn install(ctx: &Context) {
 // Production always calls this with the fixed installed macOS path above.
 pub(crate) fn install_from(ctx: &Context, path: &Path, family: &str) {
     match load(path, family) {
-        Ok((font, report)) => set(ctx, Some(font), report),
+        Ok((font, bold, report)) => set(ctx, Some(font), bold, report),
         Err(reason) => {
             crate::log_ring::log_line!(
                 "Operandi UI font fallback: {reason}; using egui Ubuntu-Light"
             );
-            set(ctx, None, fallback(reason));
+            set(ctx, None, None, fallback(reason));
         }
     }
 }
-fn set(ctx: &Context, font: Option<FontData>, report: Report) {
+fn set(ctx: &Context, font: Option<FontData>, bold: Option<FontData>, report: Report) {
     let mut fonts = FontDefinitions::default();
     if let Some(font) = font {
         fonts.font_data.insert(FONT_KEY.into(), font.into());
@@ -143,7 +173,18 @@ fn set(ctx: &Context, font: Option<FontData>, report: Report) {
             .insert(0, FONT_KEY.into());
     }
     super::typography_fallback::add_system_fallbacks(&mut fonts);
+    let has_bold = bold.is_some();
+    if let Some(bold) = bold {
+        // Bold names fall back to the regular chain for missing glyphs.
+        fonts.font_data.insert(BOLD_KEY.into(), bold.into());
+        let mut chain = vec![BOLD_KEY.to_owned()];
+        chain.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
+        fonts
+            .families
+            .insert(FontFamily::Name(BOLD_FAMILY.into()), chain);
+    }
     ctx.set_fonts(fonts);
+    ctx.data_mut(|d| d.insert_temp(Id::new(HAS_BOLD), has_bold));
     ctx.data_mut(|d| d.insert_temp(Id::new("ui-font-report"), report));
 }
 pub fn report(ctx: &Context) -> Report {

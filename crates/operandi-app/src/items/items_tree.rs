@@ -5,7 +5,7 @@
 //! other scenes' items under theirs. This file only builds rows and turns
 //! the list's events into the same commands as before.
 use crate::app_menu::{Action, Entry, action_line, line_action};
-pub(crate) use crate::icons::item_type_icon;
+use crate::render::item_icons::{has_stack, row_icon};
 use crate::tree_list::{
     self, Badge, Cell, ClickHow, Column, DropAt, Heading, NameStyle, RowIcon, Selected, TreeEvent,
     TreeHooks, TreeRow, TreeSpec,
@@ -29,8 +29,6 @@ pub(crate) enum ItemKey {
     Skin(u64, u64, u64),
     /// One joint influence under a skin, by scene, mesh and joint.
     Influence(u64, u64, u64),
-    /// A mesh operation under its mesh (#162), by scene, mesh and op id.
-    MeshOp(u64, u64, u64),
     /// A mesh's Stack Helpers row (MSS-51), by scene and mesh.
     Helpers(u64, u64),
     /// One selection item under Stack Helpers, by scene, mesh and
@@ -81,13 +79,12 @@ pub(crate) fn spec(mode: Mode) -> TreeSpec {
     }
 }
 
-/// A parked scene's item row: id, parent, name, visible, depth, has
-/// children, folded.
-type ParkedRow = (u64, Option<u64>, String, bool, usize, bool, bool);
+/// A parked scene's item, depth, child presence and fold state.
+type ParkedRow<'a> = (&'a operandi_core::Item, usize, bool, bool);
 
 impl Operandi {
     /// The Items panel: tool row, then the tree (UIC-131).
-    pub(crate) fn items_body(&mut self, ui: &mut Ui, _area: Rect) {
+    pub(crate) fn items_body(&mut self, ui: &mut Ui, area: Rect) {
         // The core's IL-07 filter holds the search; the list's search row
         // edits it.
         // A popover copy beside the docked list (panel_popover.rs) keeps
@@ -124,7 +121,16 @@ impl Operandi {
             self.items_tree.start_rename(ItemKey::Item(here, id), &name);
         }
         let focused = self.scene_list_focused(ui, crate::panel_registry::PanelKind::Items);
-        self.items_tree.enter_renames(ui, &rows, focused);
+        // UIC-39 (#1581): the pointer also routes Enter to the Items list.
+        // Text fields, menus and dialogs keep their own Enter handling.
+        let hover_shortcut = ui.rect_contains_pointer(area)
+            && !self.editor_owned_input
+            && !self.layout_owned_input
+            && self.layouts.switcher.is_none()
+            && !self.text_editor_focused(ui.ctx())
+            && self.editor_input_allowed(ui.ctx());
+        self.items_tree
+            .enter_renames(ui, &rows, focused || hover_shortcut);
         let mut state = std::mem::take(&mut self.items_tree);
         let mut editors = std::mem::take(&mut self.text_editors);
         let mut hooks = ItemsHooks {
@@ -276,7 +282,21 @@ impl Operandi {
         // A set: searching `also` per row cost the square of the item count
         // with thousands selected (panel_speed_tests.rs).
         let also: operandi_core::fxhash::FxHashSet<u64> = s.also.iter().copied().collect();
+        // Visit shared ancestors only once, even for a large selection.
+        let mut ancestors = operandi_core::fxhash::FxHashSet::default();
+        if !self.collapsed_items.is_empty() {
+            for id in s.item.iter().chain(&s.also) {
+                let mut parent = items.get(id).and_then(|item| item.parent);
+                while let Some(id) = parent {
+                    if !ancestors.insert(id) {
+                        break;
+                    }
+                    parent = items.get(&id).and_then(|item| item.parent);
+                }
+            }
+        }
         let render_camera = self.editor.scene.render_camera();
+        let highlighted_camera = self.editor.scene.highlighted_render_camera();
         for ListRow {
             id,
             depth,
@@ -295,14 +315,13 @@ impl Operandi {
                 item.name.clone()
             };
             let rig = operandi_core::rig_list::rows(&self.editor.scene, id);
-            let ops = listed_ops(item);
+
             let mut row = TreeRow::new(ItemKey::Item(scene, id), depth, name, 3);
-            row.disclosure = (has_children || !rig.is_empty() || !ops.is_empty())
-                .then_some(!self.collapsed_items.contains(&id));
-            row.icon = match camera_light_ui::LocatorGlyph::of(item) {
-                Some(glyph) => RowIcon::Locator(glyph),
-                None => RowIcon::Icon(item_type_icon(item)),
-            };
+            // EFX-04, MOL-11: operators aren't listed here (the Mesh Ops
+            // list shows them); the gear still marks a mesh with a stack.
+            row.disclosure =
+                (has_children || !rig.is_empty()).then_some(!self.collapsed_items.contains(&id));
+            row.icon = row_icon(item);
             let plain_mesh = item.backdrop.is_none()
                 && item.camera.is_none()
                 && item.light.is_none()
@@ -314,6 +333,8 @@ impl Operandi {
             row.style = NameStyle {
                 // CL-21: the render camera's row is bold, with its marker.
                 bold: render_camera == Some(id),
+                render_camera: highlighted_camera == Some(id),
+                italic: item.instance_of.is_some(),
                 empty: plain_mesh && item.mesh.point_count() == 0,
                 // Kept only to place a shown child (IL-06/08), or hidden.
                 dimmed: greyed || !item.visible,
@@ -326,6 +347,10 @@ impl Operandi {
             } else {
                 Selected::No
             };
+            // Lit, not selected: a drag of other rows leaves the group alone.
+            row.ancestor_highlight = item.is_group_locator()
+                && self.collapsed_items.contains(&id)
+                && ancestors.contains(&id);
             if render_camera == Some(id) {
                 row.badges.push(Badge::RenderCamera);
             }
@@ -333,7 +358,7 @@ impl Operandi {
                 row.badges.push(Badge::Locked);
             }
             // #162: a mesh with operations shows the gear.
-            if !ops.is_empty() {
+            if row.icon != RowIcon::Icon(icons::Icon::ListMeshStack) && has_stack(item) {
                 row.badges.push(Badge::MeshStack);
             }
             // KIT-1: an item whose kit isn't installed loads, shows here
@@ -344,15 +369,18 @@ impl Operandi {
             // GV-05: a child hidden by a hidden parent keeps its own eye,
             // drawn faded.
             let under_hidden = self.editor.scene.hidden_by_parent_eye(item);
+            // UIC-138: an item the isolate hides keeps its eye, faded too.
+            let isolated_out = self.isolate.is_some() && self.editor.scene.isolated_out(item);
             row.cells[EYE] = Cell::Toggle {
                 on: item.visible,
-                tip: match (item.visible, under_hidden) {
-                    (_, true) => "Hidden by its parent · Alt+click: show only this one",
-                    (true, false) => "Hide · Alt+click: show only this one",
-                    (false, false) => "Show · Alt+click: show only this one",
+                tip: match (item.visible, under_hidden, isolated_out) {
+                    (_, _, true) => "Outside the isolate · Shift+click: add it · Alt+click: end",
+                    (_, true, _) => "Hidden by its parent · Alt+click: isolate",
+                    (true, false, _) => "Hide · Alt+click: isolate",
+                    (false, false, _) => "Show · Alt+click: isolate",
                 }
                 .into(),
-                dimmed: under_hidden,
+                dimmed: under_hidden || isolated_out,
             };
             // #146: in Items mode any item can be the transform target.
             if s.mode.is_item_selection() {
@@ -386,52 +414,8 @@ impl Operandi {
             rows.push(row);
             if !self.collapsed_items.contains(&id) {
                 self.rig_rows(scene, id, depth + 1, rig, rows);
-                self.mesh_op_rows(scene, item, depth + 1, &ops, rows);
                 self.stack_helper_rows(scene, item, depth + 1, rows);
             }
-        }
-    }
-
-    /// The mesh operations under mesh `item` (#162), in the Mesh Stack's
-    /// order (top = last evaluated). A click selects the mesh and the op
-    /// and shows the op's Properties; the eye turns it on and off.
-    fn mesh_op_rows(
-        &self,
-        scene: u64,
-        item: &operandi_core::Item,
-        depth: usize,
-        ops: &[(u64, String, bool)],
-        rows: &mut Vec<TreeRow<ItemKey>>,
-    ) {
-        for (op, label, enabled) in ops.iter().rev() {
-            let key = ItemKey::MeshOp(scene, item.id, *op);
-            let mut row = TreeRow::new(key, depth, label.clone(), 3);
-            row.icon = RowIcon::Icon(icons::Icon::TreeMesh);
-            row.style.dimmed = !enabled;
-            row.cells[EYE] = Cell::Toggle {
-                on: *enabled,
-                tip: format!(
-                    "{} this operation",
-                    if *enabled { "Disable" } else { "Enable" }
-                ),
-                dimmed: false,
-            };
-            row.selected = if self.rig_row == Some(key)
-                && self.editor.meshop_row
-                    == Some(operandi_core::mesh_stack_editor::OpRow {
-                        item: item.id,
-                        op: Some(*op),
-                    }) {
-                Selected::Primary
-            } else {
-                Selected::No
-            };
-            row.fixed = true;
-            row.renamable =
-                scene == self.scenes.active_tab().id && self.editor.session.live.is_none();
-            row.double_click_renames = true;
-            row.tip = Some("A mesh operation: its values show in Properties".into());
-            rows.push(row);
         }
     }
 
@@ -525,11 +509,12 @@ impl Operandi {
         let Some(s) = tab.parked.as_ref() else {
             return;
         };
-        for (item, _, name, visible, depth, children, folded) in parked_rows(s) {
-            let mut row = TreeRow::new(ItemKey::Item(tab.id, item), depth, name, 3);
+        for (item, depth, children, folded) in parked_rows(s) {
+            let mut row = TreeRow::new(ItemKey::Item(tab.id, item.id), depth, item.name.clone(), 3);
             row.disclosure = children.then_some(!folded);
-            row.icon = RowIcon::Icon(icons::Icon::Cube);
-            row.style.dimmed = !visible;
+            row.icon = row_icon(item);
+            row.style.italic = item.instance_of.is_some();
+            row.style.dimmed = !item.visible;
             row.accepts_children = true;
             row.draggable = true;
             rows.push(row);
@@ -586,12 +571,6 @@ impl Operandi {
                 key: ItemKey::Scene(s),
                 name,
             } if s == here => self.rename_scene(&name),
-            TreeEvent::Rename {
-                key: ItemKey::MeshOp(s, item, op),
-                name,
-            } if s == here => {
-                self.rename_operation(&format!("op:{item}:{op}"), &name);
-            }
             TreeEvent::Rename { key, name } => {
                 if let ItemKey::Item(s, id) = key
                     && s == here
@@ -633,6 +612,27 @@ impl Operandi {
 
     /// A click on a row of the Items list; scene-level requests come
     /// back as an action.
+    /// A plain click on an item's row; Find picks an item the same way.
+    pub(crate) fn pick_item_row(&mut self, id: u64) {
+        self.rig_row = None;
+        self.select_item_row(id);
+        self.schematics
+            .list_picked(self.editor.scene.selection.item);
+    }
+
+    fn select_item_row(&mut self, id: u64) {
+        self.run(Command::SelectItem(Some(id)));
+        // UIC-30/101: the item row takes Properties back from
+        // either kind of operation row, even on the same mesh.
+        if self.editor.scene.selection.item == Some(id)
+            && (self.editor.meshop_row.is_some_and(|row| row.op.is_some())
+                || self.editor.picked_sel_row().is_some())
+        {
+            self.mesh_stack_falloff = None;
+            self.run(Command::MeshOpSelect(None));
+        }
+    }
+
     fn item_click(
         &mut self,
         ui: &Ui,
@@ -663,18 +663,6 @@ impl Operandi {
                 self.run(Command::SelectItem(Some(item)));
                 self.rig_row = Some(key);
             }
-            ItemKey::MeshOp(_, item, op) => {
-                if !self.confirm_fields() {
-                    return None;
-                }
-                self.run(Command::SelectItem(Some(item)));
-                self.mesh_stack_falloff = None;
-                self.run(Command::MeshOpSelect(Some(
-                    operandi_core::mesh_stack_editor::OpRow { item, op: Some(op) },
-                )));
-                self.rig_row = Some(key);
-                self.focus_scene_list(ui, crate::panel_registry::PanelKind::Items);
-            }
             ItemKey::Helpers(..) | ItemKey::Helper(..) | ItemKey::HelperFalloff(..) => {
                 if !self.confirm_fields() {
                     return None;
@@ -693,18 +681,7 @@ impl Operandi {
                 }
                 self.rig_row = None;
                 match how {
-                    ClickHow::Only => {
-                        self.run(Command::SelectItem(Some(id)));
-                        // UIC-30/101: the item row takes Properties back from
-                        // either kind of operation row, even on the same mesh.
-                        if self.editor.scene.selection.item == Some(id)
-                            && (self.editor.meshop_row.is_some_and(|row| row.op.is_some())
-                                || self.editor.picked_sel_row().is_some())
-                        {
-                            self.mesh_stack_falloff = None;
-                            self.run(Command::MeshOpSelect(None));
-                        }
-                    }
+                    ClickHow::Only => self.select_item_row(id),
                     ClickHow::Toggle => self.run(Command::ToggleItemSelection(id)),
                     ClickHow::Range => {
                         let mut selected = self.editor.scene.selected_items();
@@ -732,6 +709,10 @@ impl Operandi {
                         self.run(Command::SelectItems(selected));
                     }
                 }
+                // NG-451: the Schematic's unpinned stack tab follows the
+                // list's pick, not picks made elsewhere.
+                let picked = self.editor.scene.selection.item;
+                self.schematics.list_picked(picked);
                 self.focus_scene_list(ui, crate::panel_registry::PanelKind::Items);
             }
         }
@@ -747,13 +728,16 @@ impl Operandi {
                 key: ItemKey::Item(s, id),
                 column,
                 solo,
+                add,
             } if s == here => {
                 if column == EDIT && self.editor.scene.selection.mode.is_item_selection() {
                     self.make_transform_target(id);
                 } else if column == EDIT {
                     self.run(Command::SelectItem(Some(id)));
                 } else if solo {
-                    self.item_solo(id);
+                    self.item_isolate(id);
+                } else if add && self.isolate.is_some() {
+                    self.isolate_add_or_take(id);
                 } else if self.gpu_memory.unloaded(id)
                     && self.editor.scene.item(id).is_some_and(|item| item.visible)
                 {
@@ -789,7 +773,7 @@ impl Operandi {
                 }
             }
             TreeEvent::Toggle {
-                key: ItemKey::Skin(_, item, op) | ItemKey::MeshOp(_, item, op),
+                key: ItemKey::Skin(_, item, op),
                 ..
             } => {
                 let on = self
@@ -889,82 +873,56 @@ impl Operandi {
             ItemKey::NewScene
             | ItemKey::Rig(..)
             | ItemKey::Influence(..)
-            | ItemKey::MeshOp(..)
             | ItemKey::Helper(..)
             | ItemKey::HelperFalloff(..) => {}
         }
     }
 
-    /// UIC-138 Alt+click: show only this item; Alt+click it again brings
-    /// the others back. One undo step each way.
-    fn item_solo(&mut self, id: u64) {
-        if let Some((solo, hidden)) = self.item_solo.take()
-            && solo == id
+    /// UIC-138 Alt+click: isolate. With none on, the 3D views show only
+    /// the selected items when this one is among them, else only this
+    /// one, each with its subtree; the eyes aren't touched, so the layer
+    /// only hides. With one on, Alt+click on any eye ends it and the views
+    /// show what the eyes say again, whatever was done in between.
+    fn item_isolate(&mut self, id: u64) {
+        if self.isolate.take().is_some() {
+            self.status = "Isolate off".into();
+        } else {
+            let selected = self.editor.scene.selected_items();
+            let items = if selected.contains(&id) {
+                selected.into_iter().collect()
+            } else {
+                [id].into()
+            };
+            self.isolate = Some(items);
+            self.status =
+                "Isolate: Shift+click an eye to add or take an item, Alt+click to end".into();
+        }
+        self.sync_isolate();
+    }
+
+    /// UIC-138 Shift+click with an isolate on: the item joins it, or
+    /// leaves it when it's in. A plain click on an eye still shows or
+    /// hides the item itself and leaves the isolate as it is.
+    fn isolate_add_or_take(&mut self, id: u64) {
+        if let Some(items) = self.isolate.as_mut()
+            && !items.remove(&id)
         {
-            let hidden: Vec<u64> = hidden
-                .into_iter()
-                .filter(|h| self.editor.scene.item(*h).is_some())
-                .collect();
-            if !hidden.is_empty() {
-                self.run(Command::SetItemsVisible {
-                    items: hidden,
-                    visible: true,
-                    hides_children: false,
-                });
-            }
-            return;
+            items.insert(id);
         }
-        // Solo keeps the item's whole subtree showing (GV-06). Every other
-        // row is hidden on its own (plain off), so hidden ancestors don't
-        // hide the soloed item; a child hidden on its own stays hidden
-        // (GV-02). An ancestor whose eye hides its children is turned to a
-        // plain off for the same reason (Alt+click again shows it).
-        let items = &self.editor.scene.items;
-        let mut keep = vec![id];
-        let mut at = 0;
-        while let Some(&parent) = keep.get(at) {
-            at += 1;
-            keep.extend(
-                items
-                    .iter()
-                    .filter(|i| i.parent == Some(parent))
-                    .map(|i| i.id),
-            );
+        self.sync_isolate();
+    }
+
+    /// Puts the isolate the Items list keeps into the scene the views
+    /// read (`Scene::isolated`), after an undo or a tab switch too. It isn't
+    /// part of the items, so what the views and clicks keep between frames
+    /// is told here.
+    pub(crate) fn sync_isolate(&mut self) {
+        if self.editor.scene.isolated.items() != self.isolate.as_ref() {
+            self.editor.scene.isolated =
+                operandi_core::item_common::Isolated::new(self.isolate.as_ref());
+            self.editor.revision = self.editor.revision.wrapping_add(1);
+            self.surface_cache.forget_shown();
         }
-        let me = items.iter().find(|i| i.id == id);
-        let shown = me.is_some_and(|i| i.visible);
-        let mut others: Vec<u64> = items
-            .iter()
-            // Only rows of this list: environments keep their eye (§1).
-            .filter(|i| {
-                !keep.contains(&i.id)
-                    && !i.is_locked()
-                    && i.in_item_list()
-                    && (i.visible || i.hides_children)
-            })
-            .map(|i| i.id)
-            .collect();
-        others.retain(|o| {
-            // Hidden-with-children items that aren't ancestors stay as they are.
-            let item = items.iter().find(|i| i.id == *o);
-            item.is_some_and(|i| i.visible)
-                || me.is_some_and(|m| is_ancestor(&self.editor.scene, *o, m))
-        });
-        if !shown {
-            self.run(Command::SetItemsVisible {
-                items: vec![id],
-                visible: true,
-                hides_children: false,
-            });
-        }
-        if !others.is_empty() {
-            self.run(Command::SetItemsVisible {
-                items: others.clone(),
-                visible: false,
-                hides_children: false,
-            });
-        }
-        self.item_solo = Some((id, others));
     }
 
     /// #55 (UIC-75): items dragged from the 3D view and let go over the
@@ -1010,8 +968,8 @@ impl Operandi {
         true
     }
 
-    /// UIC-143: dropping on a row parents the items to it (as its last
-    /// children); between rows puts them there, at that row's level; below
+    /// UIC-143: dropping on a row parents the items to it (as its first
+    /// children, ILD-04); between rows puts them there, at that row's level; below
     /// the last row or on a scene row makes them the last top-level items.
     /// Within a scene that is one `MoveItems` (one undo step, "Reorder"
     /// or "Parent"/"Unparent"); between scenes it copies or moves
@@ -1061,7 +1019,6 @@ impl Operandi {
                 ItemKey::Rig(..)
                 | ItemKey::Skin(..)
                 | ItemKey::Influence(..)
-                | ItemKey::MeshOp(..)
                 | ItemKey::Helpers(..)
                 | ItemKey::Helper(..)
                 | ItemKey::HelperFalloff(..),
@@ -1070,7 +1027,6 @@ impl Operandi {
                 ItemKey::Rig(..)
                 | ItemKey::Skin(..)
                 | ItemKey::Influence(..)
-                | ItemKey::MeshOp(..)
                 | ItemKey::Helpers(..)
                 | ItemKey::Helper(..)
                 | ItemKey::HelperFalloff(..),
@@ -1079,7 +1035,6 @@ impl Operandi {
                 ItemKey::Rig(..)
                 | ItemKey::Skin(..)
                 | ItemKey::Influence(..)
-                | ItemKey::MeshOp(..)
                 | ItemKey::Helpers(..)
                 | ItemKey::Helper(..)
                 | ItemKey::HelperFalloff(..),
@@ -1106,6 +1061,13 @@ impl Operandi {
             .map(|&(_, id)| id)
             .collect();
         let before = match at {
+            DropAt::On(ItemKey::Item(_, id)) => self
+                .editor
+                .scene
+                .items
+                .iter()
+                .find(|i| i.parent == Some(id) && i.in_item_list() && !items.contains(&i.id))
+                .map(|i| i.id),
             DropAt::Before(ItemKey::Item(s, id)) if s == here => Some(id),
             DropAt::After(ItemKey::Item(s, id)) if s == here => {
                 item_drop_after(&self.editor.scene, id, parent)
@@ -1152,6 +1114,21 @@ impl Operandi {
             }
         });
     }
+    /// Export Selected Layers… for the selection, which item `id` becomes
+    /// when it isn't in it.
+    fn export_selected_entry(&mut self, ui: &mut Ui, id: u64) {
+        if ui
+            .button("Export Selected Layers…")
+            .on_hover_text("Write only the selected items to a file, or one file each")
+            .clicked()
+        {
+            if !self.editor.scene.selected_items().contains(&id) {
+                self.run(Command::SelectItem(Some(id)));
+            }
+            self.execute(crate::files::export_selected_ui::COMMAND);
+            ui.close();
+        }
+    }
     /// #447: the order a multi-item Rename… names `items` in: the edited
     /// row `clicked` takes the typed name, the others the numbered ones in
     /// item list order.
@@ -1164,6 +1141,33 @@ impl Operandi {
     // state. UIC-03: both labels describe an immediate action. UIC-315:
     // the form's tab separator puts the eye gesture in the shortcut column.
     fn mesh_row_menu_entries(&self, id: u64) -> Vec<Entry> {
+        let mut entries = self.mesh_residency_entries(id);
+        let selected = self.editor.scene.selected_items();
+        if self
+            .editor
+            .scene
+            .item(id)
+            .is_some_and(|item| item.is_mesh())
+        {
+            let multiple = selected.contains(&id) && selected.len() >= 2;
+            for (title, line, enabled) in [
+                ("Merge Meshes", "layer.mergeMeshes", multiple),
+                ("Unmerge Mesh", "layer.unmerge", true),
+            ] {
+                entries.push(Entry::Item(crate::app_menu::Item {
+                    action: line_action(line),
+                    title: title.into(),
+                    enabled,
+                    why: (!enabled).then(|| "Select two or more meshes".into()),
+                    checked: false,
+                    command_key: line.into(),
+                }));
+            }
+        }
+        entries
+    }
+
+    fn mesh_residency_entries(&self, id: u64) -> Vec<Entry> {
         if !self
             .editor
             .scene
@@ -1197,6 +1201,10 @@ impl Operandi {
         let unload = match line.as_str() {
             "operandi.item.gpuUnload state:true" => true,
             "operandi.item.gpuUnload state:false" => false,
+            "layer.unmerge" if self.editor.scene.selection.item != Some(id) => {
+                self.run(Command::SelectItem(Some(id)));
+                return self.run_menu_line(ctx, index);
+            }
             _ => return self.run_menu_line(ctx, index),
         };
         let targets: Vec<_> = self
@@ -1324,6 +1332,7 @@ impl Operandi {
             }
         }
         self.duplicate_submenu(ui, item.id);
+        self.export_selected_entry(ui, item.id);
         // PB-41: the selection (this row joins it if it wasn't in it) as an
         // item or assembly preset. UIC-03.
         ui.separator();
@@ -1379,35 +1388,12 @@ fn rig_icon(kind: &str) -> icons::Icon {
     }
 }
 
-/// The Items row icon for an item that has no locator glyph: Backdrop's
-/// polygon, otherwise the mesh cube. Environments never show here
-/// (ENVIRONMENT-PLACEMENT §1); their icon is on the Shader Tree's rows.
-/// MU-65: a skin influence's icon: the joint icon for a joint (and for
-/// one that is gone), else the icon the item has in the list.
+/// MU-65: a skin influence keeps its item icon unless it is a joint or missing.
 fn influence_icon(item: Option<&operandi_core::Item>) -> RowIcon {
     match item {
-        Some(i) if !i.is_joint() => match camera_light_ui::LocatorGlyph::of(i) {
-            Some(glyph) => RowIcon::Locator(glyph),
-            None => RowIcon::Icon(item_type_icon(i)),
-        },
+        Some(i) if !i.is_joint() => row_icon(i),
         _ => RowIcon::Icon(icons::Icon::SkeletonTool),
     }
-}
-
-/// The mesh operations the Item List shows under `item` (#162), as (op,
-/// label, enabled), bottom first. Skins have their own row (SK-36).
-fn listed_ops(item: &operandi_core::Item) -> Vec<(u64, String, bool)> {
-    let Some(stack) = item.mesh_stack.as_ref() else {
-        return Vec::new();
-    };
-    let labels = operandi_core::mesh_stack::op_labels(&stack.ops);
-    stack
-        .ops
-        .iter()
-        .zip(labels)
-        .filter(|(o, _)| o.kind.type_id() != operandi_core::skin::SKIN_OP)
-        .map(|(o, l)| (o.id, l, o.enabled))
-        .collect()
 }
 
 /// "After `id`" as a `MoveItems` position: before its next sibling under
@@ -1425,7 +1411,7 @@ pub(crate) fn item_drop_after(
 }
 
 /// The parked scene's rows, depth-first, folded parents' children left out.
-fn parked_rows(s: &scenes::SceneState) -> Vec<ParkedRow> {
+fn parked_rows(s: &scenes::SceneState) -> Vec<ParkedRow<'_>> {
     let items = &s.editor.scene.items;
     let mut out = Vec::new();
     // ENVIRONMENT-PLACEMENT §1: no environment rows here either.
@@ -1438,15 +1424,7 @@ fn parked_rows(s: &scenes::SceneState) -> Vec<ParkedRow> {
     while let Some((item, depth)) = stack.pop() {
         let folded = s.collapsed_items.contains(&item.id);
         let children = items.iter().any(|c| c.parent == Some(item.id));
-        out.push((
-            item.id,
-            item.parent,
-            item.name.clone(),
-            item.visible,
-            depth,
-            children,
-            folded,
-        ));
+        out.push((item, depth, children, folded));
         if !folded {
             stack.extend(
                 items
@@ -1556,13 +1534,6 @@ impl TreeHooks<ItemKey> for ItemsHooks<'_> {
             ItemKey::Rig(_, piece) => self.app.rig_piece_menu(ui, piece, _rename),
             ItemKey::Skin(_, item, op) => self.app.skin_row_menu(ui, item, op),
             ItemKey::Influence(_, item, joint) => self.app.influence_menu(ui, item, joint),
-            ItemKey::MeshOp(s, item, op) => {
-                if s == here && ui.button("Rename…").clicked() {
-                    _rename();
-                    ui.close();
-                }
-                self.app.mesh_op_row_menu(ui, item, op);
-            }
             ItemKey::Helpers(..) | ItemKey::Helper(..) | ItemKey::HelperFalloff(..) => {
                 ui.label("Pick a selection or falloff to see its values in Properties");
             }
@@ -1697,39 +1668,6 @@ impl Operandi {
         }
     }
 
-    /// A mesh operation row's menu (#162): on or off, and delete.
-    fn mesh_op_row_menu(&mut self, ui: &mut Ui, item: u64, op: u64) {
-        self.menu_owned_input = true;
-        let enabled = self
-            .editor
-            .scene
-            .item(item)
-            .and_then(|i| i.mesh_stack.as_ref())
-            .and_then(|st| st.ops.iter().find(|o| o.id == op))
-            .map(|o| o.enabled);
-        let Some(enabled) = enabled else {
-            ui.label("This operation is gone");
-            return;
-        };
-        let mut line = None;
-        if ui
-            .button(if enabled { "Disable" } else { "Enable" })
-            .clicked()
-        {
-            line = Some(format!(
-                "deformer.enable deformer:op:{item}:{op} enable:{}",
-                !enabled
-            ));
-        }
-        if ui.button("Delete").clicked() {
-            line = Some(format!("item.delete item:op:{item}:{op}"));
-        }
-        if let Some(l) = line {
-            self.execute(&l);
-            ui.close();
-        }
-    }
-
     /// A joint influence's menu (SK-35).
     fn influence_menu(&mut self, ui: &mut Ui, item: u64, joint: u64) {
         self.menu_owned_input = true;
@@ -1806,19 +1744,6 @@ impl Operandi {
     }
 }
 
-/// Whether `ancestor` is a parent, grandparent... of `item`.
-fn is_ancestor(scene: &operandi_core::Scene, ancestor: u64, item: &operandi_core::Item) -> bool {
-    let mut parent = item.parent;
-    for _ in 0..scene.items.len() {
-        match parent {
-            Some(p) if p == ancestor => return true,
-            Some(p) => parent = scene.item(p).and_then(|i| i.parent),
-            None => return false,
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1868,7 +1793,7 @@ mod tests {
     }
 
     #[test]
-    fn plain_item_rows_use_the_cube_icon() {
+    fn plain_item_rows_use_the_mesh_icon() {
         let mut scene = operandi_core::Scene::default();
         scene.new_mesh().unwrap();
         let mesh = scene
@@ -1876,7 +1801,7 @@ mod tests {
             .iter()
             .find(|i| camera_light_ui::LocatorGlyph::of(i).is_none())
             .expect("a mesh item");
-        assert_eq!(item_type_icon(mesh), icons::Icon::Cube);
+        assert_eq!(row_icon(mesh), RowIcon::Icon(icons::Icon::ListMesh));
     }
 
     #[test]
@@ -1885,7 +1810,7 @@ mod tests {
         let muscle = operandi_core::muscle_commands::add_from_picked(&mut scene).unwrap();
         assert!(matches!(
             influence_icon(scene.item(muscle)),
-            RowIcon::Icon(icons::Icon::Muscle)
+            RowIcon::Icon(icons::Icon::ListMuscle)
         ));
         // A group locator shows its list glyph; a missing item reads as
         // the joint it most likely was.
@@ -1905,8 +1830,8 @@ mod tests {
         let mut scene = operandi_core::Scene::default();
         let muscle = operandi_core::muscle_commands::add_from_picked(&mut scene).unwrap();
         assert_eq!(
-            item_type_icon(scene.item(muscle).unwrap()),
-            icons::Icon::Muscle
+            row_icon(scene.item(muscle).unwrap()),
+            RowIcon::Icon(icons::Icon::ListMuscle)
         );
     }
 }

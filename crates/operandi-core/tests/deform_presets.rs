@@ -290,6 +290,8 @@ fn smooth_works_on_activation_and_its_fields_rework_one_result() {
     e.scene.active_mut().unwrap().mesh = Mesh::box_mesh(DVec3::ZERO, DVec3::splat(2.), 0)
         .unwrap()
         .into();
+    // An even box is as smooth as it gets (STP rule): pull a corner out.
+    e.scene.active_mut().unwrap().mesh.vertices[0] *= 1.5;
     e.scene.selection.mode = Mode::Vertex;
     e.history.undo.clear();
     let before = points(&e);
@@ -299,14 +301,9 @@ fn smooth_works_on_activation_and_its_fields_rework_one_result() {
     assert_eq!((p.smooth.strength, p.smooth.iterations), (1., 1));
     assert!(p.smooth.lock_corner && !p.smooth.lock_boundary);
     assert_eq!(p.smooth.sharp_angle, 60.);
-    // A closed box has no borders: every point moves toward its neighbours,
-    // so the box shrinks.
+    // It works at once: the corner goes back toward the box.
     let once = points(&e);
-    assert!(
-        once.iter()
-            .zip(&before)
-            .all(|(a, b)| a.length() < b.length())
-    );
+    assert!(once[0].length() < before[0].length());
     // A field edit reworks the result from the start, it doesn't stack.
     e.dispatch(Command::Preview(Parameters {
         smooth: SmoothOptions {

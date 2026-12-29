@@ -42,6 +42,9 @@ pub(crate) enum Entry {
     SelectInputItems,
     SelectOutputItems,
     AddToSchematic,
+    /// NG-178c: a port for the clicked row's channel on its item's node.
+    AddNodePortIn,
+    AddNodePortOut,
 }
 
 /// The menu's sections; a divider sits between them (CHL-80..94).
@@ -59,7 +62,11 @@ pub(crate) const SECTIONS: [&[Entry]; 9] = [
     ],
     &[Entry::Bake, Entry::RemoveValue, Entry::RemoveAll],
     &[Entry::SelectInputItems, Entry::SelectOutputItems],
-    &[Entry::AddToSchematic],
+    &[
+        Entry::AddToSchematic,
+        Entry::AddNodePortIn,
+        Entry::AddNodePortOut,
+    ],
 ];
 
 /// What the menu asks the panel to do after it closes.
@@ -97,6 +104,18 @@ impl Entry {
             Entry::SelectInputItems => "Select Input Items",
             Entry::SelectOutputItems => "Select Output Items",
             Entry::AddToSchematic => "Add Channel to Schematic",
+            Entry::AddNodePortIn => crate::form::node_ports::ENTRIES[0].0,
+            Entry::AddNodePortOut => crate::form::node_ports::ENTRIES[1].0,
+        }
+    }
+
+    /// NG-178c's entries act on the row clicked, not on every selected
+    /// channel: a port is one channel of one node. `Some(input)` for them.
+    fn node_port(self) -> Option<bool> {
+        match self {
+            Entry::AddNodePortIn => Some(true),
+            Entry::AddNodePortOut => Some(false),
+            _ => None,
         }
     }
 }
@@ -221,6 +240,12 @@ impl Operandi {
                 )]
             }
             Entry::AddToSchematic => return Action::Schematic(targets.to_vec()),
+            Entry::AddNodePortIn | Entry::AddNodePortOut => {
+                let input = entry.node_port() == Some(true);
+                crate::form::node_ports::node_port_line(targets, input)
+                    .into_iter()
+                    .collect()
+            }
         };
         Action::Lines(lines)
     }
@@ -235,14 +260,23 @@ impl Operandi {
                 ui.separator();
             }
             for &entry in *section {
-                let why = self.channels_menu_why(entry, &targets);
+                // NG-178c: a node port is the clicked row's channel.
+                let keys = if entry.node_port().is_some() {
+                    row
+                } else {
+                    &targets[..]
+                };
+                let why = match entry.node_port() {
+                    Some(input) => self.node_port_why(keys, input),
+                    None => self.channels_menu_why(entry, keys),
+                };
                 let label = if entry == Entry::LockToggle && self.channels_menu_locked(&targets) {
                     "Unlock"
                 } else {
                     entry.label()
                 };
                 if ui.gated(why.as_deref(), egui::Button::new(label)).clicked() {
-                    chosen = Some(self.channels_menu_action(entry, &targets));
+                    chosen = Some(self.channels_menu_action(entry, keys));
                     ui.close();
                 }
             }
@@ -306,7 +340,10 @@ impl Operandi {
             }
             _ => {
                 self.schematic.after_save.push(line);
-                self.schematic_run(vec!["operandi.rig.workspaceAdd name:Workspace".into()]);
+                let looks = self.new_page_looks();
+                self.schematic_run(vec![format!(
+                    "operandi.rig.workspaceAdd name:Workspace{looks}"
+                )]);
             }
         }
     }

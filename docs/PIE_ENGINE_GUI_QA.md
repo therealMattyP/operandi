@@ -15,7 +15,7 @@ from the pies before this branch.
       Tap again, click away from every slot: it closes, nothing runs.
 - [ ] Esc closes an open pie.
 - [ ] Alt+Q (Selection & Transforms), Control+2 (Shading Style),
-      Control+1 (Viewport Toggles), Control+` (Layouts): each opens and
+      Control+1 (Viewport Toggles), Control+Alt+` (Layouts): each opens and
       runs a slot on release. Toggles show their box; the current view,
       shading style, mode and action centre show a filled dot.
 - [ ] Modeling pie (bind it first, see below) in Edge mode: Bevel is

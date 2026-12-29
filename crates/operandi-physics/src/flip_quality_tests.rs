@@ -34,6 +34,11 @@ fn still_state() -> FrameState {
         cloths: Vec::new(),
         mpms: Vec::new(),
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        shapes: Vec::new(),
+        body_values: Default::default(),
+        constraint_values: Default::default(),
     }
 }
 
@@ -77,7 +82,13 @@ fn spin_kept(desc: FlipDesc, rate: f32, frames: i32) -> f64 {
     }
     let before = spin(&particles[0]);
     for frame in 2..=frames + 1 {
-        world.step(&mut particles, &state, &state, frame);
+        world.step(
+            &mut particles,
+            (&state, &state),
+            Vec::new(),
+            (frame, &Default::default()),
+            &crate::abort::Abort::never(),
+        );
     }
     spin(&particles[0]) / before
 }
@@ -105,7 +116,13 @@ fn sheet_holes(keep: bool, frames: i32) -> (usize, usize) {
         *v = [RATE * r[0], -2.0 * RATE * r[1], RATE * r[2]];
     }
     for frame in 2..=frames + 1 {
-        world.step(&mut particles, &state, &state, frame);
+        world.step(
+            &mut particles,
+            (&state, &state),
+            Vec::new(),
+            (frame, &Default::default()),
+            &crate::abort::Abort::never(),
+        );
     }
     let f = &particles[0];
     let wet: std::collections::HashSet<(i32, i32)> = f
@@ -175,6 +192,42 @@ fn surface_tension_rounds_a_floating_cube() {
     assert!(sb < sa - 0.1, "with tension {sb}, without {sa}");
     // Still all there and together.
     assert!(b.len() > a.len() * 9 / 10);
+}
+
+/// How far the liquid reaches from the domain's middle along x.
+fn half_width(f: &FlipFrame) -> f32 {
+    f.positions
+        .iter()
+        .map(|p| (p[0] - 0.25).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_thin_sheet_s_edge_pulls_back_into_a_rim() {
+    // A floating sheet one voxel thick: surface tension pulls its free
+    // edge back while its flat middle stays as it is. (Taylor and Culick
+    // give about sqrt(2σ / ρh), here 0.4 m/s; the grid gets about a third
+    // of that. Read straight, the sheet's middle bent as tightly as its
+    // edge and the edge moved only 7 mm.) Over the first quarter second,
+    // before the rim reaches the middle.
+    const END: i32 = 7;
+    let sheet = |tension: f32| {
+        let mut desc = quality(FlipDesc::new(FlipId(700), [0.0; 3], [0.5; 3], 1.0 / 40.0));
+        desc.gravity_scale = 0.0;
+        desc.surface_tension = tension;
+        let (lo, hi) = (0.25 - 0.5 / 40.0, 0.25 + 0.5 / 40.0);
+        desc.fills.push(block_fill([0.1, lo, 0.1], [0.4, hi, 0.4]));
+        liquid(&run(scene(desc, END), END), END)
+    };
+    let (plain, tense) = (sheet(0.0), sheet(2.0));
+    let pulled = half_width(&plain) - half_width(&tense);
+    assert!(pulled > 0.02, "the edge pulled back {pulled} m");
+    // The middle stays a sheet: thin, not drawn into a ball.
+    let thick = (tense.positions.iter())
+        .filter(|p| (p[0] - 0.25).abs() < 0.03 && (p[2] - 0.25).abs() < 0.03)
+        .map(|p| (p[1] - 0.25).abs())
+        .fold(0.0, f32::max);
+    assert!(thick < 1.5 / 40.0, "the middle swelled to {thick} m");
 }
 
 #[test]

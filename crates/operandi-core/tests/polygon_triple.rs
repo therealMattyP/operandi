@@ -15,7 +15,7 @@ fn face(v: &[u32]) -> Face {
     Face {
         vertices: v.to_vec(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -417,4 +417,104 @@ fn tri_003_exceptional_edge_uses_follow_output_face_order() {
         reordered_case,
         "an early face's edge reached an appended triangle"
     );
+}
+
+/// The corner pair a two-triangle mesh of quad 0-1-2-3 is cut along.
+fn diagonal(m: &Mesh) -> (u32, u32) {
+    let [a, b] = [&m.faces[0].vertices, &m.faces[1].vertices];
+    let shared: Vec<u32> = (0..4).filter(|v| a.contains(v) && b.contains(v)).collect();
+    assert_eq!(shared.len(), 2);
+    (shared[0], shared[1])
+}
+
+fn ground(points: [(f64, f64); 4]) -> Vec<DVec3> {
+    // Reversed z keeps the corner order facing up.
+    points.map(|(x, y)| DVec3::new(x, 0., -y)).to_vec()
+}
+
+fn quad(points: [(f64, f64); 4]) -> Mesh {
+    plain(&ground(points), &[vec![0, 1, 2, 3]])
+}
+
+/// A long quad leaning so that 0-2 is its short diagonal.
+const LEANING: [(f64, f64); 4] = [(0., 0.), (3., 0.), (2., 1.), (-1., 1.)];
+
+/// The cut Triple makes, after checking the result and one undo step.
+fn triple_diagonal(source: &Mesh) -> (u32, u32) {
+    let mut e = editor(source.clone(), &[0]);
+    triple(&mut e);
+    let out = mesh(&e).clone();
+    assert_exact_triangulation(source, 0, &out, &e.scene.selection.faces);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(mesh(&e), source);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(mesh(&e), &out);
+    diagonal(&out)
+}
+
+#[test]
+fn mts_06_triple_cuts_a_quad_along_its_shorter_diagonal() {
+    assert_eq!(triple_diagonal(&quad(LEANING)), (0, 2));
+    // The measured quad of MTS-02, whose shorter diagonal is 1-3.
+    let measured = [(0., 0.), (3., 0.), (3.5, 1.), (0., 1.)];
+    assert_eq!(triple_diagonal(&quad(measured)), (1, 3));
+    // The same place is cut whichever corner the quad starts from.
+    for start in 0..4 {
+        let turned = std::array::from_fn(|i| LEANING[(i + start) % 4]);
+        let expected = if start % 2 == 0 { (0, 2) } else { (1, 3) };
+        assert_eq!(triple_diagonal(&quad(turned)), expected, "start {start}");
+    }
+    // 0.1 % shorter is enough.
+    let near = [(0., 0.), (1., 0.), (0.999, 0.999), (0., 1.)];
+    assert_eq!(triple_diagonal(&quad(near)), (0, 2));
+}
+
+#[test]
+fn mts_06_a_square_ties_to_1_3_at_every_turn() {
+    for step in 0..32 {
+        let turn = step as f64 * 0.37;
+        let corner = |i: usize| {
+            let a = turn + i as f64 * std::f64::consts::FRAC_PI_2;
+            (7. + 0.3 * a.cos(), 2. + 0.3 * a.sin())
+        };
+        let square = quad(std::array::from_fn(corner));
+        assert_eq!(triple_diagonal(&square), (1, 3), "turn {turn}");
+    }
+}
+
+#[test]
+fn mts_06_an_unusable_shorter_diagonal_leaves_the_other() {
+    // Arrowhead: 0-2 is shorter but runs outside, so 1-3 cuts it.
+    let dart = [(0., 0.), (2., 1.), (4., 0.), (2., 9.)];
+    assert_eq!(triple_diagonal(&quad(dart)), (1, 3));
+    // 0-2 is already an edge of a neighbour.
+    let mut points = ground(LEANING);
+    points.push(DVec3::new(1., 2., -0.5));
+    let source = plain(&points, &[vec![0, 1, 2, 3], vec![0, 2, 4]]);
+    let mut e = editor(source.clone(), &[0]);
+    triple(&mut e);
+    let pieces = e.scene.selection.faces.clone();
+    assert_exact_triangulation(&source, 0, mesh(&e), &pieces);
+    assert!(
+        pieces.iter().all(|&f| {
+            let v = &mesh(&e).faces[f as usize].vertices;
+            v.contains(&1) && v.contains(&3)
+        }),
+        "cut along 1-3"
+    );
+}
+
+/// Only the command changed: Boolean, Drill and the others call
+/// `triangulate_polygon`, the Mesh Stack step `triple_faces`, and Static Mesh
+/// its own path. All still cut a leaning quad 1-3.
+#[test]
+fn mts_06_shared_cutting_keeps_corner_order() {
+    let source = quad(LEANING);
+    assert_eq!(
+        triangulate_polygon(&source.vertices, |_, _| false).unwrap(),
+        [[3, 0, 1], [3, 1, 2]]
+    );
+    let step = triple_faces(&source, &[0]).unwrap().unwrap().mesh;
+    assert_eq!(diagonal(&step), (1, 3));
+    assert_eq!(static_mesh::triangulated(&source).unwrap(), step);
 }

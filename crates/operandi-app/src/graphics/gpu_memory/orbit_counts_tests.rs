@@ -36,6 +36,7 @@ fn orbit_items_triangle_counts_follow_residency_edits_and_visibility() {
     );
     app.gpu_memory.manual_unloads.clear();
 
+    app.editor.scene.selection.mode = operandi_core::Mode::Item;
     app.editor.scene.item_mut(id).unwrap().visible = false;
     assert_eq!(app.drawn_triangles(), 0);
     assert!(

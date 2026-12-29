@@ -9,6 +9,7 @@
 use parry3d::math::{Matrix, Vector};
 
 use crate::mpm::{MpmDesc, MpmMaterial};
+use crate::mpm_melt::Melt;
 
 /// Snow's plastic volume ratio stays in here, so its hardening factor
 /// stays finite (provisional).
@@ -41,6 +42,9 @@ pub(crate) enum Law {
     },
     /// Pressure from the volume ratio, no tension, Newtonian viscosity.
     Liquid { bulk: f32, viscosity: f32 },
+    /// Fixed corotated elasticity without plasticity (Stomakhin et al.'s
+    /// law with nothing given up).
+    Elastic { mu: f32, lambda: f32 },
 }
 
 impl Law {
@@ -88,6 +92,47 @@ impl Law {
                 bulk: bulk_modulus,
                 viscosity,
             },
+            MpmMaterial::Elastic => Law::Elastic { mu, lambda },
+        }
+    }
+
+    /// This law for a point `wet` through (0 to 1, values.rs `WET`):
+    /// sand and soil hold together by the water between their grains, and
+    /// once the gaps are full of it that hold is gone, so a wet point
+    /// loses that share of its cohesion.
+    pub fn wetted(self, wet: f32) -> Law {
+        match self {
+            Law::DruckerPrager {
+                mu,
+                lambda,
+                alpha,
+                cohesion,
+            } if wet > 0.0 => Law::DruckerPrager {
+                mu,
+                lambda,
+                alpha,
+                cohesion: cohesion * (1.0 - wet.min(1.0)),
+            },
+            other => other,
+        }
+    }
+
+    /// This law with `pa` pascals more cohesion, for a point whose
+    /// `cohesion` value says so; only sand and soil have cohesion.
+    pub fn with_cohesion(self, pa: f32) -> Law {
+        match self {
+            Law::DruckerPrager {
+                mu,
+                lambda,
+                alpha,
+                cohesion,
+            } if pa.is_finite() && pa != 0.0 => Law::DruckerPrager {
+                mu,
+                lambda,
+                alpha,
+                cohesion: (cohesion + pa / (3.0 * lambda + 2.0 * mu)).max(0.0),
+            },
+            other => other,
         }
     }
 
@@ -110,7 +155,9 @@ impl Law {
                 let jp = plastic_min.clamp(SNOW_JP_RANGE.0, SNOW_JP_RANGE.1);
                 (lambda + 2.0 * mu) * (hardening * (1.0 - jp)).exp() / density
             }
-            Law::DruckerPrager { mu, lambda, .. } => (lambda + 2.0 * mu) / density,
+            Law::DruckerPrager { mu, lambda, .. } | Law::Elastic { mu, lambda } => {
+                (lambda + 2.0 * mu) / density
+            }
             Law::Liquid { bulk, .. } => bulk / density,
         }
     }
@@ -123,21 +170,35 @@ impl Law {
         }
     }
 
-    /// The Kirchhoff stress of a point as it is.
-    pub fn stress(&self, f: Matrix, plastic: f32, c: Matrix) -> Matrix {
+    /// The shear modulus μ, Pa (0 for liquids).
+    fn shear_modulus(&self) -> f32 {
+        match *self {
+            Law::Snow { mu, .. } | Law::DruckerPrager { mu, .. } | Law::Elastic { mu, .. } => mu,
+            Law::Liquid { .. } => 0.0,
+        }
+    }
+
+    /// The Kirchhoff stress of a point as it is, `melt` its melt.
+    pub fn stress(&self, f: Matrix, plastic: f32, c: Matrix, melt: Melt) -> Matrix {
         match *self {
             Law::Liquid { bulk, viscosity } => liquid_stress(bulk, viscosity, plastic, c),
             _ => {
                 let (u, s, _) = svd3(f);
-                self.solid_stress(u, s, plastic)
+                self.solid_stress(u, s, plastic) + melt.viscous(c, s.x * s.y * s.z)
             }
         }
     }
 
     /// Moves a point's deformation on by one substep of velocity gradient
-    /// `c`, applies plasticity, and returns the new deformation, plastic
-    /// number and stress.
-    pub fn advance(&self, f: Matrix, plastic: f32, c: Matrix, dt: f32) -> (Matrix, f32, Matrix) {
+    /// `c`, applies plasticity and the melt (`mpm_melt.rs`), and returns
+    /// the new deformation, plastic number and stress.
+    pub fn advance(
+        &self,
+        (f, plastic): (Matrix, f32),
+        c: Matrix,
+        dt: f32,
+        melt: Melt,
+    ) -> (Matrix, f32, Matrix) {
         if let Law::Liquid { bulk, viscosity } = *self {
             let j = (plastic * (1.0 + dt * trace(c))).clamp(LIQUID_J_RANGE.0, LIQUID_J_RANGE.1);
             return (Matrix::IDENTITY, j, liquid_stress(bulk, viscosity, j, c));
@@ -148,26 +209,30 @@ impl Law {
             Law::Snow {
                 compression,
                 stretch,
+                hardening,
                 ..
-            } => {
-                let clamped = s.clamp(
-                    Vector::splat(1.0 - compression),
-                    Vector::splat(1.0 + stretch),
-                );
-                let ratio = (s.x * s.y * s.z) / (clamped.x * clamped.y * clamped.z);
-                let jp = (plastic * ratio).clamp(SNOW_JP_RANGE.0, SNOW_JP_RANGE.1);
-                (clamped, jp)
-            }
+            } => snow_yield(
+                s,
+                plastic,
+                SnowYield {
+                    compression,
+                    stretch,
+                    hardening,
+                },
+            ),
             Law::DruckerPrager {
                 mu,
                 lambda,
                 alpha,
                 cohesion,
             } => (return_map(s, mu, lambda, alpha, cohesion), plastic),
+            Law::Elastic { .. } => (s, plastic),
             Law::Liquid { .. } => unreachable!("handled above"),
         };
+        let s = melt.relax(s, self.shear_modulus(), dt);
         let f = u * Matrix::from_diagonal(s) * v.transpose();
-        (f, plastic, self.solid_stress(u, s, plastic))
+        let tau = self.solid_stress(u, s, plastic) + melt.viscous(c, s.x * s.y * s.z);
+        (f, plastic, tau)
     }
 
     /// τ = U diag(..) Uᵀ from the deformation's SVD.
@@ -180,7 +245,7 @@ impl Law {
                 ..
             } => {
                 // Fixed corotated: τ = 2μ(F − R)Fᵀ + λJ(J − 1)I.
-                let h = (hardening * (1.0 - plastic)).exp();
+                let h = snow_hardening(hardening, plastic);
                 let j = s.x * s.y * s.z;
                 let volume = lambda * h * j * (j - 1.0);
                 (s - Vector::ONE) * s * (2.0 * mu * h) + Vector::splat(volume)
@@ -190,10 +255,59 @@ impl Law {
                 let e = log_stretch(s);
                 e * (2.0 * mu) + Vector::splat(lambda * (e.x + e.y + e.z))
             }
+            Law::Elastic { mu, lambda } => {
+                let j = s.x * s.y * s.z;
+                (s - Vector::ONE) * s * (2.0 * mu) + Vector::splat(lambda * j * (j - 1.0))
+            }
             Law::Liquid { .. } => Vector::ZERO,
         };
         u * Matrix::from_diagonal(principal) * u.transpose()
     }
+}
+
+/// Snow's yield numbers: its critical compression and stretch and its
+/// hardening.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SnowYield {
+    pub compression: f32,
+    pub stretch: f32,
+    pub hardening: f32,
+}
+
+/// How many times stiffer snow is at plastic volume ratio `plastic`
+/// (Stomakhin et al.'s exp(ξ(1 − Jp))).
+pub(crate) fn snow_hardening(hardening: f32, plastic: f32) -> f32 {
+    (hardening * (1.0 - plastic.clamp(SNOW_JP_RANGE.0, SNOW_JP_RANGE.1))).exp()
+}
+
+/// Stomakhin et al.'s snow plasticity on the principal stretches `s`:
+/// what lies past the critical compression and stretch becomes plastic
+/// and moves the plastic volume ratio. Once that ratio reaches the end of
+/// `SNOW_JP_RANGE` the snow can't pack (or loosen) further, so the rest
+/// of the volume change stays elastic and pushes back. Clamping the ratio
+/// alone would let packed snow lose volume without resisting at all, so a
+/// ball hitting a wall compacted into a puck instead of spreading.
+///
+/// Packed snow grows stiffer, but how far it may be pulled before it gives
+/// way shrinks by the same factor, so its strength in tension stays that
+/// of the snow as made: snow packed by an impact still breaks off rather
+/// than springing back whole like rubber. Loosened snow keeps the
+/// critical stretch.
+pub(crate) fn snow_yield(s: Vector, plastic: f32, law: SnowYield) -> (Vector, f32) {
+    let stretch = law.stretch / snow_hardening(law.hardening, plastic).max(1.0);
+    let clamped = s.clamp(
+        Vector::splat(1.0 - law.compression),
+        Vector::splat(1.0 + stretch),
+    );
+    let ratio = (s.x * s.y * s.z) / (clamped.x * clamped.y * clamped.z);
+    let jp = plastic * ratio;
+    let limit = jp.clamp(SNOW_JP_RANGE.0, SNOW_JP_RANGE.1);
+    if jp == limit || !jp.is_finite() {
+        return (clamped, limit);
+    }
+    // det(clamped · keep) · limit = det(s) · plastic: F = Fe Fp holds.
+    let keep = (jp / limit).cbrt();
+    (clamped * keep, limit)
 }
 
 fn liquid_stress(bulk: f32, viscosity: f32, j: f32, c: Matrix) -> Matrix {

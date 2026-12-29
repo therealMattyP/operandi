@@ -1,0 +1,42 @@
+# Builds the User Guide on pull requests that touch it, the same way the
+# "Publish guide" workflow does on main (scripts/guide-build.sh: name check,
+# mdBook, go/<help-id>/ redirects), but publishes nothing. It catches what
+# would break publishing before it merges, such as two pages claiming the
+# same help id (tools/guide_redirects.py fails on that). About a minute on
+# GitHub's Linux machine; needs no secrets.
+name: Check guide
+
+on:
+  pull_request:
+    paths:
+      - "docs/guide/**"
+      - "scripts/guide-build.sh"
+      - "scripts/guide-name-check.sh"
+      - "tools/guide_404.py"
+      - "tools/guide_redirects.py"
+      - ".github/workflows/guide.yml"
+      - ".github/workflows/guide-check.yml"
+
+permissions:
+  contents: read
+
+env:
+  MDBOOK_VERSION: v0.5.4
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install mdBook
+        shell: bash
+        run: |
+          curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/${MDBOOK_VERSION}/mdbook-${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C /usr/local/bin mdbook
+          mdbook --version
+
+      - name: Build the guide
+        shell: bash
+        run: scripts/guide-build.sh

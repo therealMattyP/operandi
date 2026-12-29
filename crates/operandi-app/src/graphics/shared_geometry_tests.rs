@@ -35,7 +35,7 @@ pub(super) fn wavy_grid(n: u32) -> Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: true,
                 part: None,
                 material_label: None,
@@ -205,6 +205,50 @@ fn an_edit_every_instance_shows_patches_the_one_build() {
     assert_eq!((resident.builds(), resident.patches()), (1, 1));
     assert_eq!(resident.sharing(), (1, 0));
     assert!(a.fill == fresh(&source));
+}
+
+/// Mesh Instances of a small mesh share one build too (`shares_own_space`):
+/// an edit of the mesh builds its instances once, not once each (1,250
+/// instances of a 4,000-triangle mesh built 3 GB of lists on a first
+/// edit; huge-scene nightly, 2026-12-20).
+#[test]
+fn instances_of_a_small_mesh_share_one_build_after_an_edit() {
+    let mut source = source_and_instance().1;
+    source.mesh = wavy_grid(4).into();
+    assert!(source.mesh.polygon_count() < OWN_SPACE_POLYGONS);
+    let instances: Vec<Item> = (1..=4)
+        .map(|k| {
+            let mut i = source.clone();
+            i.id = source.id + k;
+            i.instance_of = Some(source.id);
+            i
+        })
+        .collect();
+    let s = SmoothingSettings::default();
+    let mut resident = Resident::default();
+    let place = |k: usize| DMat4::from_translation(DVec3::new(k as f64 * 2., 0., 0.));
+    let edited = showing(&source, &nudged(&source.mesh));
+    let shown: Vec<Item> = instances.iter().map(|i| showing(i, &edited.mesh)).collect();
+    let mut all: Vec<&Item> = vec![&edited];
+    all.extend(shown.iter());
+    begin(&mut resident, &all, source.id, &[source.id]);
+    resident.item_placed(&edited, DMat4::IDENTITY, None, None, &s, false);
+    let builds = resident.builds();
+    let lists: Vec<_> = shown
+        .iter()
+        .enumerate()
+        .map(|(k, i)| {
+            resident
+                .item_placed(i, place(k + 1), None, None, &s, false)
+                .0
+        })
+        .collect();
+    assert!(lists.iter().all(|l| Arc::ptr_eq(l, &lists[0])));
+    assert_eq!(
+        resident.builds() - builds,
+        1,
+        "one build for every instance"
+    );
 }
 
 #[test]
@@ -442,7 +486,7 @@ fn the_memory_watch_counts_shared_lists_once() {
 
 /// A view with a real (headless) card, the big mesh and `instances` Mesh
 /// Instances of it turned and moved aside; `None` without a card.
-fn app(instances: usize) -> Option<(Operandi, Context, u64, Vec<u64>)> {
+pub(crate) fn app(instances: usize) -> Option<(Operandi, Context, u64, Vec<u64>)> {
     let state = crate::performance_tests::headless_gpu()?;
     let ctx = Context::default();
     theme::install(&ctx);
@@ -484,7 +528,7 @@ fn instance_of(a: &mut Operandi, source: u64, k: usize) -> u64 {
     new.id
 }
 
-fn picture(a: &mut Operandi, ctx: &Context) -> Vec<u8> {
+pub(crate) fn picture(a: &mut Operandi, ctx: &Context) -> Vec<u8> {
     crate::tests::draw(a, ctx, vec2(900., 600.), vec![]);
     a.viewport_gpu.as_ref().unwrap().read_views().remove(0).2
 }
@@ -592,7 +636,11 @@ fn a_big_mesh_out_of_view_is_not_drawn_and_the_picture_is_the_same() {
     let draw = |reference: bool| {
         crate::gpu_scene::set_reference_drawing(reference);
         let made = app(3).map(|(mut a, ctx, _, made)| {
-            // Two instances far off to the sides, one still in view.
+            // All three instances far off to the sides. The third used to
+            // stay at 1.4 to the right of the source, just past the view's
+            // right edge; how far the view reaches sideways follows its
+            // shape, which changes with the bars above it (the mode bar's
+            // own row, 2026-12-20), so it is moved well out instead.
             a.editor
                 .scene
                 .item_mut(made[0])
@@ -600,6 +648,13 @@ fn a_big_mesh_out_of_view_is_not_drawn_and_the_picture_is_the_same() {
                 .transform
                 .translation
                 .x = 400.;
+            a.editor
+                .scene
+                .item_mut(made[1])
+                .unwrap()
+                .transform
+                .translation
+                .x = 350.;
             a.editor
                 .scene
                 .item_mut(made[2])
@@ -628,7 +683,7 @@ fn a_big_mesh_out_of_view_is_not_drawn_and_the_picture_is_the_same() {
         println!("no graphics device");
         return;
     };
-    assert_eq!((culled.2, all.2), (4, 0), "two items, two frames");
+    assert_eq!((culled.2, all.2), (6, 0), "three items, two frames");
     let pixels = culled.0.len() / 4;
     for (ours, theirs) in [(&culled.0, &all.0), (&culled.1, &all.1)] {
         assert!(
@@ -652,6 +707,10 @@ fn a_tiny_unselected_item_is_not_drawn_and_the_picture_is_the_same() {
     let draw = |reference: bool| {
         crate::gpu_scene::set_reference_drawing(reference);
         let made = app(3).map(|(mut a, ctx, _, made)| {
+            // A wire built this tiny has no lengths left to tell crowded
+            // strokes by (wire_crowd.rs), and keeps that until it is next
+            // built: not what this compares.
+            a.viewport_preferences.fade_small_wire = false;
             let tiny = DVec3::splat(1e-6);
             for &id in &made[..2] {
                 a.editor.scene.item_mut(id).unwrap().transform.scale = tiny;

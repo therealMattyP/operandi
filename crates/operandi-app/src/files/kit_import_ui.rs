@@ -14,7 +14,6 @@
 //! draws them (KIT-4). Values come back as last OK'd (UIC-95), kept per
 //! kit and importer under [`memory_key`] in the dialog memory.
 use crate::import_into::ImportKinds;
-use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::interchange::Imported;
 use operandi_core::kit_import::{KitImporter, OptionValues};
@@ -142,6 +141,16 @@ pub(crate) fn option_values(options: &[MeshOpField], values: &form::Values) -> O
 pub(crate) fn kit_importer_for_path(path: &Path) -> Option<KitImporter> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     operandi_core::kit_import::kit_importer_for(&ext)
+}
+
+/// The bar of the import and update progress windows. Work that reports no
+/// fraction gets a moving bar; one that does still shows motion between
+/// its reports (a step of a big import can take seconds).
+pub(crate) fn progress_bar(fraction: Option<f32>) -> egui::ProgressBar {
+    match fraction {
+        Some(f) => egui::ProgressBar::new(f).show_percentage().animate(true),
+        None => egui::ProgressBar::new(0.).animate(true),
+    }
 }
 
 impl Operandi {
@@ -276,7 +285,11 @@ impl Operandi {
         let watch = Arc::new(ImportWatch::new());
         let (send, result) = mpsc::channel();
         let worker_watch = watch.clone();
+        // Preferences > Defaults are per thread and a new thread starts from
+        // the factory ones: what the readers make takes the user's.
+        let defaults = operandi_core::user_defaults::current();
         std::thread::spawn(move || {
+            operandi_core::user_defaults::set_current(defaults);
             let out =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| import(&worker_watch)))
                     .unwrap_or_else(|_| Err("the import stopped on an internal error".into()));
@@ -342,34 +355,25 @@ impl Operandi {
             } else {
                 "Importing"
             };
-            crate::dialog_place::modal(ctx, Id::new("Kit import progress")).show(ctx, |ui| {
-                ui.set_max_width(360.);
-                ui.label(RichText::new(format!("{what} {name}")).strong());
-                // A helper that reports no fraction gets a moving bar;
-                // one that does still shows motion between its reports
-                // (a step of a big import can take seconds).
-                let bar = match progress.fraction {
-                    Some(f) => egui::ProgressBar::new(f).show_percentage().animate(true),
-                    None => egui::ProgressBar::new(0.).animate(true),
-                };
-                ui.add(bar);
-                let stage = if canceling {
-                    "Canceling…".to_owned()
-                } else if progress.text.is_empty() {
-                    "Working…".to_owned()
-                } else {
-                    progress.text.clone()
-                };
-                ui.label(stage);
-                ui.label(format!(
-                    "{elapsed} s · the scene is unchanged until it finishes"
-                ));
-                let why = crate::unavailable::unless(!canceling, "The import is already stopping");
-                let button = ui.gated(why, egui::Button::new("Cancel"));
-                if button.clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                    watch.cancel();
-                }
-            });
+            let stage = if canceling {
+                "Canceling…"
+            } else if progress.text.is_empty() {
+                "Working…"
+            } else {
+                &progress.text
+            };
+            let window = crate::dialog_place::Progress {
+                title: &format!("{what} {name}"),
+                fraction: progress.fraction,
+                stage,
+                note: &format!("{elapsed} s · the scene is unchanged until it finishes"),
+                button: "Cancel",
+                escape: true,
+                no_cancel: canceling.then_some("The import is already stopping"),
+            };
+            if crate::dialog_place::progress(ctx, Id::new("Kit import progress"), &window) {
+                watch.cancel();
+            }
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }

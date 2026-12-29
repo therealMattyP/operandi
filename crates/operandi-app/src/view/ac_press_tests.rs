@@ -214,28 +214,33 @@ fn element_picks_on_every_press() {
     }
 }
 
-/// C-ELEM: any mesh the view shows can be picked, active or not, and the
-/// active mesh and its selection stay as they are. The same press then
-/// drags the tool about the new centre.
+/// C-ELEM, AS-10 (#1844): only the active mesh's elements are picked. A
+/// press on another mesh picks nothing (the last centre stays, as on empty
+/// space), and the active mesh and its selection stay as they are. A pick
+/// on the active mesh then drags the tool about the new centre in the same
+/// press.
 #[test]
-fn element_picks_a_mesh_that_is_not_active_and_drags_in_the_same_press() {
+fn element_picks_only_the_active_mesh_and_drags_in_the_same_press() {
     let mut rig = Rig::new(Mode::Polygon);
     rig.a.choose_element_center();
     rig.activate(Tool::Rotate);
     let selection = rig.a.editor.scene.selection.clone();
     assert_eq!(selection.item, Some(rig.grid));
     assert!(!rig.a.editor.scene.active_meshes().contains(&rig.other));
+    // The other mesh: nothing picked, however the preference is set.
+    rig.a.selection_preferences.pick_other_meshes = true;
+    let context = rig.a.editor.action_context;
+    rig.press(DVec3::new(18., 2., 2.), Vec2::ZERO);
+    assert_eq!(rig.a.editor.action_context, context, "nothing picked");
+    assert_eq!(rig.a.editor.scene.selection, selection);
+    // The active mesh's polygon 8, dragged in the same press.
     let before = rig.a.editor.scene.active().unwrap().mesh.vertices.clone();
-    rig.press(DVec3::new(18., 2., 2.), vec2(60., 0.));
-    close(
-        rig.center(),
-        DVec3::new(18., 2., 2.),
-        "the other mesh's polygon",
-    );
+    let pivot = DVec3::new(10., 10., 0.);
+    rig.press(pivot, vec2(60., 0.));
+    close(rig.center(), pivot, "polygon 8");
     assert_eq!(rig.a.editor.scene.selection, selection);
     // The drag turned the selected polygon about that centre.
     let after = rig.a.editor.scene.active().unwrap().mesh.vertices.clone();
-    let pivot = DVec3::new(18., 2., 2.);
     for v in [5, 6, 9, 10] {
         assert!(after[v].distance(before[v]) > 0.1, "point {v} turned");
         assert!(
@@ -244,16 +249,37 @@ fn element_picks_a_mesh_that_is_not_active_and_drags_in_the_same_press() {
         );
     }
     // One more pick keeps that turn as its own step and starts afresh.
-    // (Polygon 8 shares a corner with the turned polygon, so its middle
-    // has moved a little.)
-    let middle = rig.a.editor.scene.active().unwrap().mesh.center(8);
+    let middle = rig.a.editor.scene.active().unwrap().mesh.center(0);
     rig.press(middle, Vec2::ZERO);
-    close(rig.center(), middle, "polygon 8");
+    close(rig.center(), middle, "polygon 0");
     let now = &rig.a.editor.scene.active().unwrap().mesh.vertices;
     for (v, (kept, was)) in now.iter().zip(&after).enumerate() {
         close(*kept, *was, &format!("point {v}: the first turn is kept"));
     }
     assert_eq!(rig.delta(), DVec3::ZERO);
+}
+
+/// AS-10 (#1844): Element's pick is its own, not snapping's: with
+/// Snapping on, a press picks exactly what it picks with Snapping off.
+#[test]
+fn element_picks_the_same_with_snapping_on_or_off() {
+    // 14 px into polygon 5 from its corner point 7 at (12, 4): past the
+    // pick reach of the point and both edges, inside snapping's range.
+    const INTO: f32 = 14.;
+    let mut picked = Vec::new();
+    for snapping in [false, true] {
+        let mut rig = Rig::new(Mode::Polygon);
+        assert!(rig.a.pick_radius() < INTO);
+        rig.a.choose_element_center();
+        rig.activate(Tool::Rotate);
+        rig.a.snapping.enabled = snapping;
+        let at = rig.screen(DVec3::new(12., 4., 0.)) + vec2(-INTO, -INTO);
+        assert!(INTO * 2f32.sqrt() < rig.a.snapping.inner_range);
+        rig.press_near(at);
+        picked.push((rig.center(), rig.axes()));
+    }
+    close(picked[0].0, DVec3::new(10., 6., 0.), "polygon 5's middle");
+    assert_eq!(picked[0], picked[1], "snapping changes nothing");
 }
 
 /// A press on a handle always wins: with Element on, a press on the

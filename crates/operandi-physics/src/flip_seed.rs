@@ -19,10 +19,11 @@
 use rapier3d::math::{Pose as RPose, Vector};
 use rapier3d::parry::bounding_volume::Aabb;
 
+use crate::clock::Clock;
 use crate::flip::{FlipDesc, FlipEmitter, FlipEmitterShape, FlipFrame, FlipShape};
 use crate::particle_world::blend_poses;
 use crate::rapier_solver::rapier_pose;
-use crate::setup::Pose;
+use crate::setup::{Pose, Vec3};
 use crate::smoke_advect::Dims;
 use crate::smoke_world::{SmokeCollider, array, vector};
 
@@ -49,6 +50,10 @@ pub(crate) struct PlacedCollider<'a> {
     pub centre: Vector,
     pub linear: Vector,
     pub angular: Vector,
+    /// Whether it has no inside the grid can see (`flip_thin.rs`), and
+    /// then which of its sides are wet this step.
+    pub thin: bool,
+    pub votes: Option<crate::flip_thin::Votes>,
 }
 
 impl PlacedCollider<'_> {
@@ -65,14 +70,27 @@ impl PlacedCollider<'_> {
 }
 
 /// Whether a world point is inside one fill.
-enum Inside {
-    Box { unturn: RPose, half: [f32; 3] },
-    Sphere { centre: [f32; 3], radius: f32 },
+pub(crate) enum Inside {
+    Box {
+        unturn: RPose,
+        half: [f32; 3],
+    },
+    Sphere {
+        centre: [f32; 3],
+        radius: f32,
+    },
     Mesh(MeshParity),
+    /// What lands in `inner` moving by up to `by` (`flip_source.rs`),
+    /// tested at `samples` + 1 points along the way.
+    Swept {
+        inner: Box<Inside>,
+        by: [f32; 3],
+        samples: u32,
+    },
 }
 
 impl Inside {
-    fn contains(&self, p: [f32; 3]) -> bool {
+    pub(crate) fn contains(&self, p: [f32; 3]) -> bool {
         match self {
             Inside::Box { unturn, half } => {
                 let local = array(*unturn * vector(p));
@@ -83,13 +101,17 @@ impl Inside {
                 d <= radius * radius
             }
             Inside::Mesh(mesh) => mesh.contains(p),
+            Inside::Swept { inner, by, samples } => (0..=*samples).any(|s| {
+                let t = s as f32 / *samples as f32;
+                inner.contains([0, 1, 2].map(|a| p[a] + by[a] * t))
+            }),
         }
     }
 }
 
 /// A closed mesh in world space with its triangles binned by the voxel
 /// rows (along X) their y-z bounds touch.
-struct MeshParity {
+pub(crate) struct MeshParity {
     triangles: Vec<[[f64; 3]; 3]>,
     rows: Vec<Vec<u32>>,
     d: Dims,
@@ -158,7 +180,11 @@ impl MeshParity {
     }
 }
 
-fn inside_of(shape: &FlipShape, frame: Pose, d: &Dims) -> Option<(Inside, [f32; 3], [f32; 3])> {
+pub(crate) fn inside_of(
+    shape: &FlipShape,
+    frame: Pose,
+    d: &Dims,
+) -> Option<(Inside, [f32; 3], [f32; 3])> {
     let pose = rapier_pose(frame);
     let centre = frame.position;
     match shape {
@@ -207,7 +233,7 @@ fn inside_of(shape: &FlipShape, frame: Pose, d: &Dims) -> Option<(Inside, [f32; 
 }
 
 /// A fill's inside test, its world bounds (low, high) and its velocity.
-type FillShape = (Inside, [f32; 3], [f32; 3], [f32; 3]);
+pub(crate) type FillShape = (Inside, [f32; 3], [f32; 3], [f32; 3]);
 
 /// Whether a point is inside the domain's box.
 pub(crate) fn in_domain(d: &Dims, p: [f32; 3]) -> bool {
@@ -245,9 +271,42 @@ pub(crate) fn fill(desc: &FlipDesc, d: &Dims, seed: u64, bodies: &[PlacedCollide
         .iter()
         .filter_map(|f| inside_of(&f.shape, f.frame, d).map(|(i, lo, hi)| (i, lo, hi, f.velocity)))
         .collect();
-    if shapes.is_empty() {
-        return out;
+    seed_shapes(desc, d, [seed, desc.id.0], &shapes, &blocked, &mut out);
+    out
+}
+
+/// Liquid filling the inside of the closed `triangles` (world space),
+/// moving at `velocity`, seeded as a fill is but with `keys`, past the
+/// voxels `skip` turns down.
+pub(crate) fn fill_inside(
+    desc: &FlipDesc,
+    d: &Dims,
+    keys: [u64; 2],
+    (triangles, velocity): (Vec<[Vec3; 3]>, Vec3),
+    skip: &dyn Fn([f32; 3]) -> bool,
+    out: &mut FlipFrame,
+) {
+    let shape = FlipShape::Mesh { triangles };
+    if let Some((inside, lo, hi)) = inside_of(&shape, Pose::IDENTITY, d) {
+        seed_shapes(desc, d, keys, &[(inside, lo, hi, velocity)], skip, out);
     }
+}
+
+/// Seeds `desc.particles_per_cell` jittered particles in every voxel
+/// that overlaps `shapes`, where a shape holds them and `skip` doesn't
+/// turn them down, up to the cap.
+pub(crate) fn seed_shapes(
+    desc: &FlipDesc,
+    d: &Dims,
+    keys: [u64; 2],
+    shapes: &[FillShape],
+    skip: &dyn Fn([f32; 3]) -> bool,
+    out: &mut FlipFrame,
+) {
+    if shapes.is_empty() {
+        return;
+    }
+    let cap = desc.max_particles as usize;
     let range = |a: usize| {
         let lo = shapes.iter().map(|s| s.1[a]).fold(f32::INFINITY, f32::min);
         let hi = shapes
@@ -264,14 +323,13 @@ pub(crate) fn fill(desc: &FlipDesc, d: &Dims, seed: u64, bodies: &[PlacedCollide
     let ppc = desc.particles_per_cell as usize;
     let side = (ppc as f32).cbrt().round() as usize;
     let stratified = side * side * side == ppc;
-    let keys = [seed, desc.id.0];
     for k in range(2) {
         for j in range(1) {
             for i in range(0) {
                 let cell = d.cell(i, j, k) as u64;
                 for s in 0..ppc {
                     if out.len() >= cap {
-                        return out;
+                        return;
                     }
                     let r = |a: u64| unit(&[keys[0], keys[1], cell, s as u64, a]);
                     let jitter: [f32; 3] = if stratified {
@@ -285,14 +343,13 @@ pub(crate) fn fill(desc: &FlipDesc, d: &Dims, seed: u64, bodies: &[PlacedCollide
                     let Some(shape) = shapes.iter().find(|s| s.0.contains(p)) else {
                         continue;
                     };
-                    if !blocked(p) {
-                        push(&mut out, p, shape.3);
+                    if !skip(p) {
+                        out.push(p, shape.3, desc.rest.as_ref());
                     }
                 }
             }
         }
     }
-    out
 }
 
 /// An emitter's frame `t` through the step into `frame`.
@@ -317,15 +374,9 @@ fn window(e: &FlipEmitter, frame_start: i32) -> (f64, f64) {
 
 /// How many particles an emitter has made by `time` (frames since the
 /// start frame).
-fn made_by(
-    e: &FlipEmitter,
-    frame_start: i32,
-    frame_seconds: f64,
-    particle_volume: f64,
-    time: f64,
-) -> u64 {
-    let (from, to) = window(e, frame_start);
-    let seconds = (time.clamp(from, to) - from) * frame_seconds;
+fn made_by(e: &FlipEmitter, clock: &Clock, particle_volume: f64, time: f64) -> u64 {
+    let (from, to) = window(e, clock.frame_start());
+    let seconds = clock.seconds_between(from, time.clamp(from, to));
     let count = f64::from(e.rate) * seconds / particle_volume;
     if count.is_finite() && count > 0.0 {
         count.floor() as u64
@@ -335,10 +386,10 @@ fn made_by(
 }
 
 /// When a step runs: into `frame`, from `t0` to `t1` of the way through it.
-pub(crate) struct StepTime {
+pub(crate) struct StepTime<'a> {
     pub frame: i32,
-    pub frame_start: i32,
-    pub frame_seconds: f64,
+    /// Simulated time (slow motion).
+    pub clock: &'a Clock,
     pub t0: f32,
     pub t1: f32,
 }
@@ -346,18 +397,10 @@ pub(crate) struct StepTime {
 /// Adds what each emitter makes during one step, up to the cap.
 pub(crate) fn emit(desc: &FlipDesc, seed: u64, time: &StepTime, out: &mut FlipFrame) {
     let pv = f64::from(desc.particle_volume());
-    let base = f64::from(time.frame - 1 - time.frame_start);
+    let base = f64::from(time.frame - 1 - time.clock.frame_start());
     let cap = desc.max_particles as usize;
     for (n, e) in desc.emitters.iter().enumerate() {
-        let made = |t: f32| {
-            made_by(
-                e,
-                time.frame_start,
-                time.frame_seconds,
-                pv,
-                base + f64::from(t),
-            )
-        };
+        let made = |t: f32| made_by(e, time.clock, pv, base + f64::from(t));
         let (first, last) = (made(time.t0), made(time.t1));
         if first == last {
             continue;

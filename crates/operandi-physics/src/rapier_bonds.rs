@@ -4,16 +4,18 @@
 //!
 //! Dynamic bodies joined by [`ConstraintKind::Bond`] constraints become one
 //! Rapier body holding every piece's colliders; each piece keeps its frame
-//! in that body (`BodySlot::local`). After every substep the contact force
-//! on each piece (its contact impulses over the substep) loads the bonds
-//! around it: a piece shares its force evenly among its bonds, and the
-//! load reaches [`REACH`] bonds further, falling by [`FALLOFF`] per piece
-//! it passes. A bond whose load passes its break force breaks for good.
-//! When a compound falls apart into islands, every island but the one
-//! holding its lowest piece moves to a new body that starts with the
-//! velocity its points had. This is a provisional model of our own
-//! (PHYS-Q19): a rigid compound carries no stress of its own, so only
-//! hits break it, not its own weight.
+//! in that body (`BodySlot::local`). After every substep each piece's
+//! outside impulse (contacts with other bodies, less what only holds up
+//! the body's weight, and its force-field push) is set against its mass
+//! times its velocity change; the bonds carry the difference, spread over
+//! them as the least-squares flow of rapier_bond_stress.rs, into the joints
+//! that hold the compound to the world. A bond whose load passes its break
+//! force breaks for good, and the substep is taken again with it broken
+//! (rapier_solver.rs `step_breaking`), so the pieces that came loose take
+//! the hit instead of the whole compound. When a compound falls apart
+//! into islands, every island but the one holding its lowest piece moves
+//! to a new body that starts with the velocity its points had. This is a
+//! provisional model of our own (PHYS-Q19).
 //!
 //! A bond to a static or kinematic body or to the world stays a fixed
 //! joint (`rapier_joints.rs`), and breaks by its joint force.
@@ -25,13 +27,9 @@ use rapier3d::prelude::{
 use serde::{Deserialize, Serialize};
 
 use crate::constraint::{ConstraintDesc, ConstraintId, ConstraintKind};
+use crate::rapier_bond_stress::bond_impulses;
 use crate::rapier_solver::{BodySlot, rapier_pose};
-use crate::setup::{BodyKind, Pose, SimSetup};
-
-/// A bond's share of a hit falls by this much with each piece it passes.
-pub(crate) const FALLOFF: f32 = 0.5;
-/// How many pieces past the one it hits a hit still loads bonds.
-pub(crate) const REACH: u32 = 3;
+use crate::setup::{BodyKind, Pose, SimSetup, Vec3};
 
 /// One bond inside a compound.
 #[derive(Clone, Debug)]
@@ -111,45 +109,113 @@ fn islands(count: usize, bonds: &[BondSlot], alive: &[bool]) -> Vec<usize> {
     (0..count).map(|i| find(&mut parent, i)).collect()
 }
 
-/// After a substep: loads the bonds with the pieces' contact forces,
-/// breaks the overloaded ones and splits compounds that fell apart.
-/// Returns whether any bond broke.
+/// How every Rapier body moved just before a substep, by body slot: what
+/// [`overloaded`] measures each piece's velocity change from.
+pub(crate) fn motions_before(world: &PhysicsWorld, slots: &[BodySlot]) -> Vec<Motion> {
+    slots
+        .iter()
+        .map(|slot| {
+            world
+                .bodies
+                .get(slot.handle)
+                .map_or(Motion::STILL, |b| Motion {
+                    linear: b.linvel(),
+                    angular: b.angvel(),
+                    com: b.center_of_mass(),
+                })
+        })
+        .collect()
+}
+
+/// After a substep: the bonds that what the pieces' contacts and pushes
+/// (`load`) did not move them by, as the compound moved, overloads
+/// (rapier_bond_stress.rs), each with its load over its break force (past
+/// 1), in bond order.
+pub(crate) fn overloaded(
+    world: &PhysicsWorld,
+    slots: &[BodySlot],
+    bonds: &[BondSlot],
+    alive: &[bool],
+    load: &PieceLoad,
+) -> Vec<(usize, f32)> {
+    let dt = world.integration_parameters.dt.max(f32::MIN_POSITIVE);
+    let unbalanced = unbalanced(world, slots, load);
+    // No bond carries more than all the pieces' unbalanced impulse
+    // together (twice, for the share taken out on a free compound): below
+    // the weakest bond's break force there is nothing to solve.
+    let weakest = (bonds.iter().zip(alive))
+        .filter(|(_, alive)| **alive)
+        .map(|(b, _)| b.break_force)
+        .fold(f32::INFINITY, f32::min);
+    let most: f32 = unbalanced.iter().flatten().map(|v| v.abs()).sum();
+    if 2.0 * most / dt <= weakest {
+        return Vec::new();
+    }
+    let impulses = bond_impulses(&unbalanced, &load.masses, &load.anchored, bonds, alive);
+    (bonds.iter().zip(alive).zip(impulses).enumerate())
+        .filter(|(_, ((_, alive), _))| **alive)
+        .map(|(k, ((bond, _), impulse))| (k, impulse / dt / bond.break_force))
+        .filter(|&(_, ratio)| ratio > 1.0)
+        .collect()
+}
+
+/// Breaks `which` bonds for good and splits the compounds that fell apart.
 pub(crate) fn break_bonds(
     world: &mut PhysicsWorld,
     slots: &mut [BodySlot],
     bonds: &[BondSlot],
     alive: &mut [bool],
-) -> bool {
-    if !bonds
-        .iter()
-        .zip(alive.iter())
-        .any(|(b, a)| *a && b.break_force.is_finite())
-    {
-        return false;
+    which: impl IntoIterator<Item = usize>,
+) {
+    for k in which {
+        alive[k] = false;
     }
-    let forces = hit_forces(world, slots);
-    if forces.iter().all(|&f| f <= 0.0) {
-        return false;
-    }
-    let loads = loads(&forces, bonds, alive);
-    let mut broke = false;
-    for ((bond, alive), load) in bonds.iter().zip(alive.iter_mut()).zip(loads) {
-        if *alive && load > bond.break_force {
-            *alive = false;
-            broke = true;
-        }
-    }
-    if broke {
-        split(world, slots, bonds, alive);
-    }
-    broke
+    split(world, slots, bonds, alive);
 }
 
-/// Each piece's contact force over the last substep (N), from bodies other
-/// than its own compound.
-fn hit_forces(world: &PhysicsWorld, slots: &[BodySlot]) -> Vec<f32> {
-    let dt = world.integration_parameters.dt.max(f32::MIN_POSITIVE);
-    let mut forces = vec![0.0; slots.len()];
+/// What [`overloaded`] needs to know of each piece besides the world.
+pub(crate) struct PieceLoad {
+    /// Each piece's mass, kg.
+    pub masses: Vec<f32>,
+    /// Each piece's force-field impulse over the substep, N·s.
+    pub pushed: Vec<Vec3>,
+    /// Pieces a joint holds to the world or a body that isn't dynamic.
+    pub anchored: Vec<bool>,
+    /// [`motions_before`] the substep.
+    pub before: Vec<Motion>,
+}
+
+/// Per piece: its outside impulse over the last substep (contacts with
+/// other bodies, less the part that only holds up its body's weight, and
+/// its force-field push) less its mass times its velocity change.
+fn unbalanced(world: &PhysicsWorld, slots: &[BodySlot], load: &PieceLoad) -> Vec<Vec3> {
+    let mut hits = contact_impulses(world, slots);
+    for (hit, pushed) in hits.iter_mut().zip(&load.pushed) {
+        for a in 0..3 {
+            hit[a] += pushed[a];
+        }
+    }
+    (slots.iter().enumerate())
+        .map(|(i, slot)| {
+            let (Some(body), Some(before)) = (world.bodies.get(slot.handle), load.before.get(i))
+            else {
+                return [0.0; 3];
+            };
+            let at = (*body.position() * rapier_pose(slot.local)) * Vector::from(slot.com);
+            let now = body.linvel() + body.angvel().cross(at - body.center_of_mass());
+            let then = before.linear + before.angular.cross(at - before.com);
+            let change = (now - then) * load.masses[i];
+            [0, 1, 2].map(|a| hits[i][a] - change[a])
+        })
+        .collect()
+}
+
+/// Each piece's contact impulse over the last substep (N·s), from bodies
+/// other than its own compound, without the share that only holds up its
+/// body's weight.
+fn contact_impulses(world: &PhysicsWorld, slots: &[BodySlot]) -> Vec<Vec3> {
+    let mut impulses = vec![[0.0; 3]; slots.len()];
+    let mut sizes = vec![0.0f32; slots.len()];
     for pair in world.contact_pairs() {
         if !pair.has_any_active_contact() {
             continue;
@@ -163,91 +229,51 @@ fn hit_forces(world: &PhysicsWorld, slots: &[BodySlot]) -> Vec<f32> {
         if c1.parent() == c2.parent() {
             continue;
         }
-        let force = pair.total_impulse_magnitude() / dt;
-        for c in [c1, c2] {
+        // Rapier's impulse is the one on the first collider's body.
+        let impulse = pair.total_impulse();
+        for (c, sign) in [(c1, 1.0), (c2, -1.0)] {
             if let Ok(i) = slots.binary_search_by_key(&c.user_data, |s| u128::from(s.id.0)) {
-                forces[i] += force;
+                for a in 0..3 {
+                    impulses[i][a] += sign * impulse[a];
+                }
+                sizes[i] += impulse.length();
             }
         }
     }
-    without_weight(world, slots, &mut forces);
-    forces
+    let shares = without_weight(world, slots, &sizes);
+    for (impulse, share) in impulses.iter_mut().zip(shares) {
+        *impulse = impulse.map(|v| v * share);
+    }
+    impulses
 }
 
-/// Takes out of each body's contact forces the part that only holds up
-/// its weight, so a compound resting on something breaks only when hit:
-/// every piece keeps the share of its force that its body's total force
-/// has past its weight.
-fn without_weight(world: &PhysicsWorld, slots: &[BodySlot], forces: &mut [f32]) {
+/// Per piece, the share of its contact impulse to keep so a compound
+/// resting on something isn't strained by its own weight: the share its
+/// body's total contact impulse has past the body's weight over a substep.
+fn without_weight(world: &PhysicsWorld, slots: &[BodySlot], sizes: &[f32]) -> Vec<f32> {
+    let dt = world.integration_parameters.dt;
     let gravity = world.gravity.length();
     let mut totals: Vec<(RigidBodyHandle, f32)> = Vec::new();
-    for (slot, &f) in slots.iter().zip(forces.iter()) {
+    for (slot, &f) in slots.iter().zip(sizes) {
         match totals.iter_mut().find(|(h, _)| *h == slot.handle) {
             Some((_, total)) => *total += f,
             None => totals.push((slot.handle, f)),
         }
     }
-    for (slot, f) in slots.iter().zip(forces.iter_mut()) {
-        let Some(&(_, total)) = totals.iter().find(|(h, _)| *h == slot.handle) else {
-            continue;
-        };
-        let weight = world.bodies.get(slot.handle).map_or(0.0, |b| b.mass()) * gravity;
-        *f *= if total > 0.0 {
-            ((total - weight) / total).max(0.0)
-        } else {
-            0.0
-        };
-    }
-}
-
-/// Every bond's load (N) from the pieces' forces.
-fn loads(forces: &[f32], bonds: &[BondSlot], alive: &[bool]) -> Vec<f32> {
-    let mut around: Vec<Vec<usize>> = vec![Vec::new(); forces.len()];
-    for (k, bond) in bonds.iter().enumerate().filter(|(k, _)| alive[*k]) {
-        around[bond.a].push(k);
-        around[bond.b].push(k);
-    }
-    let mut loads = vec![0.0; bonds.len()];
-    let mut hops = vec![u32::MAX; forces.len()];
-    let mut seen = Vec::new();
-    for (hit, &force) in forces.iter().enumerate() {
-        if force <= 0.0 || around[hit].is_empty() {
-            continue;
-        }
-        // Breadth first from the hit piece, REACH pieces out.
-        hops[hit] = 0;
-        seen.push(hit);
-        let mut next = 0;
-        while next < seen.len() {
-            let piece = seen[next];
-            next += 1;
-            if hops[piece] >= REACH {
-                continue;
+    slots
+        .iter()
+        .map(|slot| {
+            let Some(&(_, total)) = totals.iter().find(|(h, _)| *h == slot.handle) else {
+                return 0.0;
+            };
+            let weight = world.bodies.get(slot.handle).map_or(0.0, |b| b.mass()) * gravity * dt;
+            if total > 0.0 {
+                ((total - weight) / total).max(0.0)
+            } else {
+                0.0
             }
-            for &k in &around[piece] {
-                let other = if bonds[k].a == piece {
-                    bonds[k].b
-                } else {
-                    bonds[k].a
-                };
-                if hops[other] == u32::MAX {
-                    hops[other] = hops[piece] + 1;
-                    seen.push(other);
-                }
-            }
-        }
-        let share = force / around[hit].len() as f32;
-        for (k, bond) in bonds.iter().enumerate().filter(|(k, _)| alive[*k]) {
-            let hop = hops[bond.a].min(hops[bond.b]);
-            if hop <= REACH {
-                loads[k] += share * FALLOFF.powi(hop as i32);
-            }
-        }
-        for piece in seen.drain(..) {
-            hops[piece] = u32::MAX;
-        }
-    }
-    loads
+        })
+        .collect()
 }
 
 /// Moves every island but a body's first onto a body of its own.
@@ -305,13 +331,21 @@ fn split(world: &mut PhysicsWorld, slots: &mut [BodySlot], bonds: &[BondSlot], a
     settle_velocities(world, &motions);
 }
 
-/// How a body moved and turned before a split.
+/// How a body moved and turned (before a split, or a substep).
 #[derive(Clone, Copy)]
-struct Motion {
+pub(crate) struct Motion {
     linear: Vector,
     angular: Vector,
     /// Its centre of mass, world space.
     com: Vector,
+}
+
+impl Motion {
+    const STILL: Motion = Motion {
+        linear: Vector::ZERO,
+        angular: Vector::ZERO,
+        com: Vector::ZERO,
+    };
 }
 
 /// Puts `members` (pieces of one body) on a new body; returns it.

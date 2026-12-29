@@ -558,3 +558,99 @@ fn the_scene_snapshot_reads_another_time() {
             .is_err()
     );
 }
+
+/// Every command makes copies of the scene and undo keeps two per step, so
+/// they must share the keys: a motion clip of 549,000 keys used to be
+/// copied several times by a command that changed nothing, and 100 undo
+/// steps held 6 GB of it.
+#[test]
+fn commands_and_undo_steps_share_the_keys_they_do_not_change() {
+    let mut e = one_item();
+    let id = e.scene.items[0].id;
+    let (px, py) = (ChannelKey::new(id, "pos.X"), ChannelKey::new(id, "pos.Y"));
+    e.key_channels(&[px.clone(), py.clone()], "Set Key")
+        .unwrap();
+    let keys = |s: &Scene, k: &ChannelKey| s.animation.channels[k].curve.keys.clone();
+
+    // A command that leaves the animation alone copies none of it.
+    let before = e.scene.clone();
+    e.dispatch(Command::Mode(Mode::Polygon)).unwrap();
+    assert!(Shared::same(&before.animation, &e.scene.animation));
+
+    // Keying one channel copies that channel's keys only.
+    let at = frame(&e, 10);
+    e.set_key_time(Some(at));
+    e.key_channels(std::slice::from_ref(&px), "Set Key")
+        .unwrap();
+    assert_eq!(keys(&e.scene, &px).len(), 2);
+    assert_eq!(keys(&before, &px).len(), 1, "the older copy keeps its keys");
+    assert!(Shared::same(&keys(&before, &py), &keys(&e.scene, &py)));
+    let step = e.history.undo.last().unwrap();
+    assert!(Shared::same(
+        &keys(&step.before, &py),
+        &keys(&step.after, &py)
+    ));
+
+    // Undo and redo give back the very same data.
+    let keyed = e.scene.clone();
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(keys(&e.scene, &px), keys(&before, &px));
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(e.scene, keyed);
+}
+
+/// A camera's Film Offset is a channel: a tool can set it, and it can be
+/// keyed (a matchmove's principal point, a shifted lens).
+#[test]
+fn camera_film_offset_is_a_keyable_channel() {
+    use operandi_core::camera_light::CameraEdit;
+    let mut e = Editor::default();
+    e.dispatch(Command::NewCamera).unwrap();
+    let cam = e.scene.active().unwrap().id;
+    ok(
+        &mut e,
+        &format!("item.channel name:filmOffsetX value:0.002 item:{cam}"),
+    );
+    ok(
+        &mut e,
+        &format!("item.channel name:filmOffsetY value:-0.001 item:{cam}"),
+    );
+    let offset = e
+        .scene
+        .item(cam)
+        .unwrap()
+        .camera
+        .as_ref()
+        .unwrap()
+        .film_offset;
+    near(offset[0], 0.002);
+    near(offset[1], -0.001);
+    let t = channels::Target::Item(cam);
+    near(
+        channels::get(&e.scene, t, "filmOffsetX")
+            .unwrap()
+            .parse()
+            .unwrap(),
+        0.002,
+    );
+    let of = |e: &Editor, c: Command| animation::channel_of_command(&e.scene, &c).map(|(_, n)| n);
+    assert_eq!(
+        of(
+            &e,
+            Command::EditCamera {
+                item: cam,
+                edit: CameraEdit::FilmOffsetY(0.003)
+            }
+        ),
+        Some(vec!["filmOffsetY".to_string()])
+    );
+    ok(
+        &mut e,
+        &format!("operandi.key.set channels:{cam}:filmOffsetX"),
+    );
+    assert!(
+        e.scene
+            .animation
+            .is_animated(&ChannelKey::new(cam, "filmOffsetX"))
+    );
+}

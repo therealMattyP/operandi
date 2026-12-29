@@ -10,7 +10,12 @@ Auto Rig (a port of the ACS3 biped rig, MIT, credit Lukasz Pazera).
 
 - `rig.rs`: rig pieces as scene data (constraints, dynamic parents,
   pivots). `rig_commands.rs`: their commands, each one undo step.
+- `rig_carry.rs`: character rigs, IK settings and the ids a piece keeps as
+  text, renumbered when a scene joins another. A new id kept as text in
+  `Piece::names` must be added there.
 - `rig_eval.rs`: the world matrix of every item a rig moves, in order.
+- `channel_graph.rs`: which channel feeds which, for the loop check and the
+  evaluation order (RG-02).
 - `skeleton.rs`: joints (ordinary items in the hierarchy).
 - `skin.rs`, `skin_bind.rs`, `skin_weights.rs`, `skin_influence.rs`,
   `skin_commands.rs`: the skin is a Mesh Stack op that moves points by
@@ -22,6 +27,15 @@ Auto Rig (a port of the ACS3 biped rig, MIT, credit Lukasz Pazera).
 - `rig_expression.rs`: the expression language for rig modifiers.
 - `rig_list.rs`, `rig_schematic.rs`, `schematic_layout.rs`,
   `schematic_pages.rs`: what the Items list and Schematic show.
+- `title_metrics.rs`: how wide a node title reads without a GUI (a
+  width per character covering both UI fonts), so a compact node's size
+  (`schematic_layout::compact_size`) fits its whole name and Arrange
+  stays repeatable (NG-75a).
+- `node_rows.rs`: an expanded node's rows and its three columns' widths
+  (NG-90, NG-91), read by Arrange and by the canvas.
+- `composed_ports.rs`: vectors and colours as one port (NG-27..29c):
+  three matching links shown as one whole wire, parts opened into rows on
+  a page (`operandi.graph.split`), parts blocked under a whole wire.
 - `rig_node_maps.rs`: item nodes' mapped channels (`Rig::node_maps`,
   NG-17a) and `operandi.graph.map`; `rig_schematic::build` adds them as
   item ports. Unmapping uses `rig_commands::unwire`, the same removal as

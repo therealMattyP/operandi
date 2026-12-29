@@ -79,6 +79,9 @@ pub(crate) struct PenUi {
     /// TP-04: the background constraint and snapping as they were before
     /// the Topology tab's button started the pen, put back on drop.
     pub restore: Option<(bool, bool)>,
+    /// SBR-06: the background constraint before the Topology tab's Smooth
+    /// Brush, put back when the brush drops (topology_tab.rs).
+    pub smooth_brush_restore: Option<super::topology_tab::ConstraintBefore>,
     /// Fill's pre-highlight for the last hover (pointer, scene revision).
     fill_cache: std::cell::RefCell<Option<FillHover>>,
 }
@@ -176,7 +179,7 @@ impl Operandi {
             self.pen.hinted = item;
             self.status = "Topology Pen: no background mesh, so points go on the work plane".into();
         }
-        self.work_point(pos, r, self.actual_plane(), self.workplane_center())
+        self.placed_point(pos, r, self.workplane_center())
     }
 
     /// The world matrix of the active mesh.
@@ -201,7 +204,7 @@ impl Operandi {
         let o = self.pen_options();
         let (shift, ctrl) = (modifiers.shift, modifiers.ctrl);
         let pick = self.tweak_pick(pos, r);
-        let element = pick.map(|p| p.grab.element);
+        let element = pick.as_ref().map(|p| p.grab.element);
         let on_edge = matches!(element, Some(TweakElement::Edge(..)));
         match (button, shift, ctrl) {
             (PointerButton::Primary, false, false) => match o.mode {
@@ -811,7 +814,7 @@ impl Operandi {
     /// Snap; the element's own points never snap to each other.
     pub(crate) fn topology_pen_snap(
         &mut self,
-        pick: viewport::tweak_view::TweakPick,
+        pick: &viewport::tweak_view::TweakPick,
         delta: DVec3,
         r: Rect,
     ) -> DVec3 {
@@ -882,7 +885,7 @@ impl Operandi {
     /// The release of a pen Move drag. With a weld waiting: the move and
     /// the weld are one edit (true). Otherwise remembers the element and
     /// offset for the Offset fields and lets the move commit (false).
-    pub(crate) fn pen_tweak_release(&mut self, pick: viewport::tweak_view::TweakPick) -> bool {
+    pub(crate) fn pen_tweak_release(&mut self, pick: &viewport::tweak_view::TweakPick) -> bool {
         let welds = std::mem::take(&mut self.pen.weld);
         self.pen.weld_at = None;
         let Some(live) = self.editor.session.live.as_ref() else {

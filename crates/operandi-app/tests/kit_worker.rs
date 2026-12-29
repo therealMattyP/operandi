@@ -10,6 +10,8 @@ use operandi_kit_worker::api::fixture::{Recording, Reply};
 use operandi_kit_worker::api::identity::{Sequence, SnapshotBasis};
 use operandi_kit_worker::{Event, WORKER_ARG, Worker};
 use std::fs;
+#[cfg(unix)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -19,7 +21,8 @@ const RECORDING: &str = include_str!("../../../fixtures/kit-api/v1/exchanges.jso
 const WAIT: Duration = Duration::from_secs(10);
 // The full suite may launch a newly linked debug app cold while other test
 // programs start. Production uses the already-running host executable.
-const COLD_APP_START: Duration = Duration::from_secs(30);
+// 30 s timed out in Mac merge checks (2026-12-17: 7 tests at once).
+const COLD_APP_START: Duration = Duration::from_secs(90);
 
 struct Scratch(PathBuf);
 
@@ -221,6 +224,10 @@ fn kit_worker_native_child_loads_lane_a_frozen_binary() {
     .unwrap();
     expect_echo(&mut start(WorkerPackage::read(&root.0).unwrap()), 1, None);
 }
+
+#[cfg(feature = "python")]
+#[path = "kit_worker/jobs.rs"]
+mod jobs;
 
 #[cfg(feature = "python")]
 mod live_sample {
@@ -602,4 +609,467 @@ fn kit_worker_runs_a_typed_channel_driver_as_one_batch() {
             values: vec![Value::Number(3.0), Value::Number(6.0)]
         }
     );
+}
+
+/// Kit items that draw themselves: the sample kit's `draw_marker` runs in a
+/// real Python worker and answers one request with its whole draw list,
+/// which the shared validator accepts as an item drawing.
+#[cfg(feature = "python")]
+#[test]
+fn kit_worker_runs_an_item_drawing_callback() {
+    use operandi_core::kits::kit_draw_check::{self, Profile};
+    use operandi_kit_api::fixture::{EvaluationKind, Target};
+    use operandi_kit_api::interaction::{Input, Primitive, Space};
+    use serde_json::json;
+
+    let scratch = Scratch::new("item-draw");
+    let root = &scratch.0;
+    let manifest = include_str!("../../../fixtures/kit-api/item-draw/kit.toml");
+    let source = include_bytes!("../../../fixtures/kit-api/item-draw/marker.py");
+    let python = operandi_python::version().unwrap();
+    let minor = python.split('.').nth(1).unwrap();
+    fs::write(root.join("marker.py"), source).unwrap();
+    fs::write(
+        root.join(LOCK_FILE),
+        format!(
+            "target = {:?}\npython_tag = \"cpython-3{minor}\"\n{}",
+            this_platform(),
+            lock_entry("marker.py", source, "0.1.0")
+        ),
+    )
+    .unwrap();
+    fs::write(root.join("kit.toml"), manifest).unwrap();
+    let package = WorkerPackage::read(root).unwrap();
+    assert_eq!(package.items()[0].draw.as_deref(), Some("draw_marker"));
+    let mut worker = start(package);
+    let mut request = serde_json::from_str::<Recording>(RECORDING)
+        .unwrap()
+        .exchanges
+        .remove(0)
+        .request;
+    request.stamp.generation = worker.generation();
+    request.stamp.sequence = Sequence(1);
+    request.target = Target::Evaluate {
+        callback: "draw_marker".into(),
+        kind: EvaluationKind::ItemDraw,
+    };
+    request.input = Input::Evaluate {
+        arguments: json!({
+            "item": 5,
+            "name": "Ring Marker",
+            "values": { "radius": 2.0, "spokes": 3, "outline": true, "solid": true },
+        }),
+    };
+    worker.submit(request.clone(), WAIT).unwrap();
+    let Event::Reply(reply) = wait(&mut worker, Some(request.basis)) else {
+        panic!("expected an item drawing");
+    };
+    assert_eq!(reply.stamp, request.stamp);
+    let Reply::Drawn { basis, draw } = reply.body else {
+        panic!("expected a drawn reply");
+    };
+    assert_eq!(basis, request.basis);
+    // Ring, centre, label, three spokes, the dashed outline and the
+    // shaded pyramid.
+    assert_eq!(draw.len(), 8);
+    assert!(draw.iter().all(|mark| mark.space == Space::ItemMetres));
+    assert!(matches!(
+        draw[0].primitive,
+        Primitive::Ring { radius, .. } if radius == 2.0
+    ));
+    assert!(matches!(
+        &draw[6].primitive,
+        Primitive::Polyline { points, closed: true, dashed: true } if points.len() == 4
+    ));
+    assert_eq!(
+        draw[6].color,
+        Some([1., 0.5, 0.]),
+        "the outline's own colour"
+    );
+    assert_eq!(draw[0].color, None, "the ring keeps the theme's");
+    assert!(matches!(
+        &draw[7].primitive,
+        Primitive::Mesh { points, triangles, colors }
+            if points.len() == 5 && triangles.len() == 6 && colors.len() == 5
+    ));
+    assert_eq!(
+        kit_draw_check::check(&draw, &Profile::item(1 << 20)),
+        Ok(())
+    );
+}
+
+/// Compiled kits' tools and whole-mesh steps (`op_mesh_evaluate_<name>`),
+/// with the example kit `examples/kits/native_demo`.
+#[cfg(unix)]
+mod native_mesh {
+    use super::*;
+    use glam::{DVec2, DVec3};
+    use operandi_core::kits::mesh_packet::{Applied, Outgoing, apply};
+    use operandi_core::meshop_types::SelElement;
+    use operandi_core::{Face, Mesh};
+    use operandi_kit_api::fixture::{EvaluationKind, Request, Target};
+    use operandi_kit_api::interaction::Input;
+    use serde_json::{Value, json};
+
+    const BASIS: u64 = 41;
+
+    /// The example kit's package with `source` as its library, compiled
+    /// for this computer the way the example's package.py does it.
+    fn package(root: &Scratch, source: &Path, define: Option<&str>) -> WorkerPackage {
+        let path = &root.0;
+        let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/kits");
+        let library = format!("native_demo{}", std::env::consts::DLL_SUFFIX);
+        let compiled = Command::new("cc")
+            .args([
+                "-std=c11", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+            ])
+            .args(define)
+            .arg("-I")
+            .arg(example.join("../../crates/operandi-kit-api/include"))
+            .arg(source)
+            .arg("-o")
+            .arg(path.join(&library))
+            .arg("-lm")
+            .status()
+            .unwrap();
+        assert!(compiled.success());
+        fs::copy(example.join("native_demo/kit.toml"), path.join("kit.toml")).unwrap();
+        let bytes = fs::read(path.join(&library)).unwrap();
+        fs::write(
+            path.join(LOCK_FILE),
+            format!(
+                "target = {:?}\n{}",
+                this_platform(),
+                lock_entry(&library, &bytes, "1.0.0")
+            ),
+        )
+        .unwrap();
+        WorkerPackage::read(path).unwrap()
+    }
+
+    /// The example kit, running.
+    fn demo(root: &Scratch) -> Worker {
+        let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/kits");
+        let source = example.join("native_demo/native_demo.c");
+        start(package(root, &source, None))
+    }
+
+    /// A kit with the example's two tools whose library was built for
+    /// another layout of the evaluators: calling one would read the wrong
+    /// bytes, so each stops the program. `SAYS` is the revision it names.
+    const OTHER_BUILD: &str = r#"
+#include "operandi_kit_v4.h"
+#include <stdlib.h>
+
+OP_EXPORT OpStatus op_kit_open(const OpHostV4 *host, OpKitV4 *kit) {
+    (void)host;
+#ifdef SAYS
+    kit->mesh_evaluate_revision = SAYS;
+#else
+    (void)kit;
+#endif
+    return OP_OK;
+}
+
+OP_EXPORT OpStatus op_mesh_evaluate_lift(const OpHostV4 *host, const OpMeshCall *call) {
+    (void)host;
+    (void)call;
+    abort();
+}
+
+OP_EXPORT OpStatus op_mesh_evaluate_poke(const OpHostV4 *host, const OpMeshCall *call) {
+    (void)host;
+    (void)call;
+    abort();
+}
+"#;
+
+    /// Why a kit built from [`OTHER_BUILD`] isn't started.
+    fn turned_down(tag: &str, define: Option<&str>) -> String {
+        let root = Scratch::new(tag);
+        // Outside the kit's folder: every file in there is part of the kit.
+        let sources = Scratch::new(&format!("{tag}-source"));
+        let source = sources.0.join("other_build.c");
+        fs::write(&source, OTHER_BUILD).unwrap();
+        let package = package(&root, &source, define);
+        let stage = package.stage().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_operandi-app"));
+        command.arg(WORKER_ARG).arg(stage.directory());
+        let mut worker = Worker::spawn(&mut command, COLD_APP_START).unwrap();
+        worker.keep_alive(stage);
+        let end = Instant::now() + COLD_APP_START;
+        loop {
+            match worker.poll(None) {
+                Ok(None) => {
+                    assert!(
+                        Instant::now() < end,
+                        "the kit neither started nor said why not"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(Some(event)) => panic!("the kit was started: {event:?}"),
+                Err(error) => return error.to_string(),
+            }
+        }
+    }
+
+    /// While compiled tools are experimental their layout may change. A kit
+    /// built for another version of it, or one that doesn't say, is turned
+    /// down when it starts, in words, and none of its functions is called.
+    #[test]
+    fn a_kit_built_for_another_version_of_compiled_tools_is_turned_down_in_words() {
+        const REBUILD: &str = "Its maker needs to build it again with this Operandi's kit headers.";
+        let other = turned_down("native-other-revision", Some("-DSAYS=99"));
+        assert_eq!(
+            other,
+            format!(
+                "This kit's compiled tools were built for version 99 of the experimental \
+                 compiled-tool interface, and this Operandi has version 1. {REBUILD}"
+            )
+        );
+        let silent = turned_down("native-no-revision", None);
+        assert_eq!(
+            silent,
+            format!(
+                "This kit's compiled tools don't say which version of the experimental \
+                 compiled-tool interface they were built for. {REBUILD}"
+            )
+        );
+    }
+
+    /// Two quads side by side, points 0-5, with a UV map and a weight map:
+    /// "Red" on the left, "Blue" on the right.
+    fn quads() -> Mesh {
+        let face = |vertices: [u32; 4], material: &str| Face {
+            vertices: vertices.to_vec(),
+            uv: None,
+            material: material.into(),
+            smooth: true,
+            part: None,
+            material_label: None,
+        };
+        let mut mesh = Mesh {
+            vertices: (0..6)
+                .map(|i| DVec3::new(f64::from(i % 3), 0.0, f64::from(i / 3)))
+                .collect(),
+            faces: vec![face([0, 3, 4, 1], "Red"), face([1, 4, 5, 2], "Blue")].into(),
+            ..Default::default()
+        };
+        let corner = |p: &u32| {
+            let at = mesh.vertices[*p as usize];
+            Some(DVec2::new(at.x, at.z))
+        };
+        let uvs: Vec<Vec<_>> = mesh
+            .faces
+            .iter()
+            .map(|f| f.vertices.iter().map(corner).collect())
+            .collect();
+        mesh.uv_maps.insert("Texture".into(), uvs);
+        mesh.attributes
+            .point_weights
+            .insert("Bend".into(), [(1, 0.25), (5, 1.0)].into());
+        mesh.validate().unwrap();
+        mesh
+    }
+
+    struct Session {
+        worker: Worker,
+        sequence: u64,
+        _root: Scratch,
+    }
+
+    impl Session {
+        fn new(tag: &str) -> Self {
+            let root = Scratch::new(tag);
+            Self {
+                worker: demo(&root),
+                sequence: 0,
+                _root: root,
+            }
+        }
+
+        fn request(&mut self, callback: &str, arguments: Value) -> Request {
+            self.sequence += 1;
+            let mut request = serde_json::from_str::<Recording>(RECORDING)
+                .unwrap()
+                .exchanges
+                .remove(0)
+                .request;
+            request.stamp.generation = self.worker.generation();
+            request.stamp.sequence = Sequence(self.sequence);
+            request.target = Target::Evaluate {
+                callback: callback.into(),
+                kind: EvaluationKind::Mesh,
+            };
+            request.input = Input::Evaluate { arguments };
+            request
+        }
+
+        /// The reply packet of `callback` for `arguments` and the mesh
+        /// packet `packet` (empty: one the kit already has).
+        fn call(&mut self, callback: &str, arguments: Value, packet: &[u8]) -> Vec<u8> {
+            let request = self.request(callback, arguments);
+            let page = (!packet.is_empty()).then(|| {
+                let page = operandi_kit_worker::publish(
+                    self.worker.pages(),
+                    &request.target,
+                    packet.into(),
+                );
+                page.unwrap()
+            });
+            self.worker
+                .submit_bulk(request.clone(), page, WAIT)
+                .unwrap();
+            if let Some(page) = page {
+                self.worker.pages().release(page);
+            }
+            let Event::BulkReply(reply, page) = wait(&mut self.worker, Some(request.basis)) else {
+                panic!("expected a mesh packet");
+            };
+            assert_eq!(reply.stamp, request.stamp);
+            let bytes = self.worker.pages().read(page).unwrap().as_ref().to_vec();
+            self.worker.pages().release(page);
+            bytes
+        }
+
+        /// What `callback` makes of `mesh` with polygon 1 selected.
+        fn step(&mut self, callback: &str, mesh: &Mesh, height: f64) -> Applied {
+            let mut out = Outgoing::new(mesh, BASIS);
+            out.selection = Some((SelElement::Polygon, &[1]));
+            out.falloff = Some((0..mesh.vertices.len()).map(|p| p as f64 / 5.0).collect());
+            let arguments = json!({ "values": { "height": height }, "seconds": null });
+            let reply = self.call(callback, arguments, &out.encode().unwrap());
+            apply(&reply, mesh, BASIS).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_compiled_step_moves_points_and_keeps_everything_else() {
+        let mut kit = Session::new("native-lift");
+        let mesh = quads();
+        let made = kit.step("lift", &mesh, 2.0);
+        assert!(made.same_elements);
+        // Polygon 1 has points 1, 2, 4 and 5; each moves by its falloff.
+        for (p, (now, was)) in made.mesh.vertices.iter().zip(&mesh.vertices).enumerate() {
+            let moved = if [1, 2, 4, 5].contains(&p) {
+                2.0 * p as f64 / 5.0
+            } else {
+                0.0
+            };
+            assert_eq!(*now, *was + DVec3::Y * moved, "point {p}");
+        }
+        assert_eq!(made.mesh.uv_maps, mesh.uv_maps);
+        assert_eq!(made.mesh.attributes, mesh.attributes);
+        assert_eq!(made.mesh.faces, mesh.faces);
+        // No result at all means "as it was".
+        let same = kit.step("lift", &mesh, 0.0);
+        assert!(same.same_elements);
+        assert_eq!(same.mesh, mesh);
+    }
+
+    /// Room for later versions: a row of a kind the kit's header doesn't
+    /// know (here with a number type, a domain and reserved fields from the
+    /// future) is skipped, and the rest of the packet reads as before.
+    #[test]
+    fn a_compiled_kit_skips_streams_of_a_kind_it_does_not_know() {
+        const FALLOFF: u32 = 51;
+        let field = |bytes: &[u8], at: usize| {
+            u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+        };
+        let mut kit = Session::new("native-later");
+        let mesh = quads();
+        let mut out = Outgoing::new(&mesh, BASIS);
+        out.selection = Some((SelElement::Polygon, &[1]));
+        out.falloff = Some(vec![0.5; mesh.vertices.len()]);
+        let mut packet = out.encode().unwrap();
+        let (entry_bytes, table, count) =
+            (field(&packet, 20), field(&packet, 40), field(&packet, 48));
+        let row = (0..count)
+            .map(|i| table + i * entry_bytes)
+            .find(|&row| field(&packet, row + 4) == FALLOFF as usize)
+            .expect("the packet has a falloff");
+        // kind, number type, domain, reserved0, reserved1.
+        for (at, value) in [(4, 9999u32), (8, 77), (20, 99), (28, 7), (56, 7)] {
+            packet[row + at..row + at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for height in [2.0, 0.0] {
+            let arguments = json!({ "values": { "height": height }, "seconds": null });
+            let reply = kit.call("lift", arguments, &packet);
+            let made = apply(&reply, &mesh, BASIS).unwrap();
+            // With the falloff gone from what the kit knows, every point of
+            // polygon 1 moves the whole way.
+            for p in [1, 2, 4, 5] {
+                assert_eq!(made.mesh.vertices[p].y, height, "point {p}");
+            }
+            assert_eq!(made.mesh.vertices[0].y, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_compiled_step_adds_points_and_polygons_and_maps_follow() {
+        let mut kit = Session::new("native-poke");
+        let mesh = quads();
+        let made = kit.step("poke", &mesh, 0.0);
+        assert!(!made.same_elements);
+        let new = &made.mesh;
+        new.validate().unwrap();
+        assert_eq!((new.vertices.len(), new.faces.len()), (7, 5));
+        assert_eq!(new.vertices[6], DVec3::new(1.5, 0.0, 0.5));
+        assert_eq!(new.faces[0], mesh.faces[0]);
+        for face in &new.faces[1..] {
+            assert_eq!(face.material, mesh.faces[1].material);
+            assert_eq!(face.vertices[2], 6);
+        }
+        // Old corners keep their UVs; the new middle has none yet.
+        let uvs = &new.uv_maps["Texture"];
+        assert_eq!(uvs[0], mesh.uv_maps["Texture"][0]);
+        assert_eq!(uvs[1][..2], mesh.uv_maps["Texture"][1][..2]);
+        assert_eq!(uvs[1][2], None);
+        assert_eq!(new.attributes.point_weights, mesh.attributes.point_weights);
+    }
+
+    #[test]
+    fn a_compiled_tool_keeps_its_mesh_between_values_and_says_why_it_fails() {
+        let mut kit = Session::new("native-tool");
+        let mesh = quads();
+        let out = Outgoing::new(&mesh, BASIS);
+        let tool = |height: f64| {
+            json!({
+                "values": { "height": height },
+                "seconds": null,
+                "tool": { "input": BASIS, "context": {} },
+            })
+        };
+        let first = kit.call("lift", tool(1.0), &out.encode().unwrap());
+        let first = apply(&first, &mesh, BASIS).unwrap();
+        assert_eq!(first.mesh.vertices[0].y, 1.0);
+        // The same mesh again: only the values travel.
+        let second = kit.call("lift", tool(3.0), &[]);
+        let second = apply(&second, &mesh, BASIS).unwrap();
+        assert_eq!(second.mesh.vertices[0].y, 3.0);
+        let forget = json!({ "tool": { "forget": [BASIS] } });
+        let request = kit.request("lift", forget);
+        kit.worker.submit_bulk(request.clone(), None, WAIT).unwrap();
+        assert!(matches!(
+            wait(&mut kit.worker, Some(request.basis)),
+            Event::Reply(_)
+        ));
+        // A mesh with nothing to poke: the kit's own sentence comes back.
+        let points = Mesh {
+            vertices: vec![DVec3::ZERO],
+            ..Default::default()
+        };
+        let packet = Outgoing::new(&points, BASIS).encode().unwrap();
+        let request = kit.request("poke", json!({ "values": { "height": 0.0 } }));
+        let page = operandi_kit_worker::publish(kit.worker.pages(), &request.target, packet.into());
+        let basis = request.basis;
+        kit.worker.submit_bulk(request, page, WAIT).unwrap();
+        let Event::Refused(why) = wait(&mut kit.worker, Some(basis)) else {
+            panic!("expected the kit's reason");
+        };
+        assert_eq!(why, "Poke needs a polygon with three or more points");
+        // Saying no is an answer like any other: the kit takes the next call.
+        let after = kit.step("lift", &mesh, 1.0);
+        assert_eq!(after.mesh.vertices[5].y, 1.0);
+    }
 }

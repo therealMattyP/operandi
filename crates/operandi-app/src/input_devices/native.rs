@@ -26,6 +26,22 @@ fn number_key(code: u16, pressed: bool) -> Option<NumberKey> {
             pressed,
         });
     }
+    // kVK_ANSI_Minus and kVK_ANSI_KeypadMinus.
+    if code == 0x1b || code == 0x4e {
+        return Some(NumberKey {
+            digit: crate::input::MINUS_DIGIT,
+            keypad: code == 0x4e,
+            pressed,
+        });
+    }
+    // kVK_ANSI_Equal and kVK_ANSI_KeypadPlus.
+    if code == 0x18 || code == 0x45 {
+        return Some(NumberKey {
+            digit: crate::input::PLUS_DIGIT,
+            keypad: code == 0x45,
+            pressed,
+        });
+    }
     let main = [0x1d, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19];
     let keypad = [0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5b, 0x5c];
     main.iter()
@@ -93,6 +109,7 @@ mod mac {
                 }
             }
             record_tablet(event, kind);
+            activate_on_click(event, kind);
             if let Some(original) = ORIGINAL_EVENT.get() {
                 original(app, selector, event);
             }
@@ -193,6 +210,56 @@ mod mac {
                     pos,
                 });
             }
+        }
+    }
+    /// A press inside one of our windows while another app is still
+    /// active makes Operandi the active app and that window the key window,
+    /// so the keys typed next (Q to drop the tool) come here.
+    ///
+    /// macOS normally does this itself, but with some pen tablet drivers a
+    /// pen press reaches the window (the tool draws) while the other app
+    /// keeps the keyboard. Command held is the macOS "click in the
+    /// background" gesture and is left alone.
+    ///
+    /// # Safety
+    /// Main thread, inside sendEvent:, with a live `event` of type `kind`.
+    unsafe fn activate_on_click(event: &NSEvent, kind: NSEventType) {
+        use objc2_app_kit::NSEventModifierFlags;
+        let press = [
+            NSEventType::LeftMouseDown,
+            NSEventType::RightMouseDown,
+            NSEventType::OtherMouseDown,
+        ]
+        .contains(&kind);
+        if !press {
+            return;
+        }
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        // SAFETY: main thread; mouse-down events carry a window (or none)
+        // and modifier flags; isActive, activateIgnoringOtherApps: and
+        // makeKeyWindow are plain main-thread AppKit calls.
+        unsafe {
+            if event
+                .modifierFlags()
+                .contains(NSEventModifierFlags::NSEventModifierFlagCommand)
+            {
+                return;
+            }
+            let Some(window) = event.window(mtm) else {
+                return;
+            };
+            let app = NSApplication::sharedApplication(mtm);
+            if app.isActive() {
+                return;
+            }
+            // activateIgnoringOtherApps: is deprecated from macOS 14 but
+            // still activates on every version we ship; sent by name so the
+            // deprecation doesn't fail the build.
+            let _: () =
+                objc2::msg_send![&*app, activateIgnoringOtherApps: objc2::runtime::Bool::YES];
+            window.makeKeyWindow();
         }
     }
     pub fn take_keypad_enters() -> usize {
@@ -315,5 +382,14 @@ mod tests {
         assert_eq!(slash.digit, crate::input::SLASH_DIGIT);
         assert_eq!(divide.digit, slash.digit);
         assert!(!slash.keypad && divide.keypad);
+        for (main, pad, digit) in [
+            (0x1b, 0x4e, crate::input::MINUS_DIGIT),
+            (0x18, 0x45, crate::input::PLUS_DIGIT),
+        ] {
+            let main = super::number_key(main, true).unwrap();
+            let pad = super::number_key(pad, true).unwrap();
+            assert_eq!((main.digit, main.keypad), (digit, false));
+            assert_eq!((pad.digit, pad.keypad), (digit, true));
+        }
     }
 }

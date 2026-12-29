@@ -34,12 +34,54 @@ pub struct Profile {
     pub chains: Vec<(Vec<usize>, bool)>,
     /// Lines and curves used up by the sweep (LT-13).
     pub used_up: Vec<usize>,
-    /// The polygon whose material, part and smoothing the new polygons
-    /// take (LT-28).
-    pub template: Option<usize>,
+    /// For each chain, the face each of its spans belongs to: the new
+    /// polygons swept from the span take its material, part and smoothing
+    /// (LT-28, as measured 2026-12-24). `None`: a line's or a curve's span,
+    /// which gives the defaults.
+    pub faces: Vec<Vec<Option<usize>>>,
+}
+
+/// The two point ids of an edge, smaller first.
+fn edge_key(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}
+
+/// The face each span of `chain` belongs to.
+fn span_faces(
+    chain: &[u32],
+    closed: bool,
+    face_of: impl Fn((u32, u32)) -> Option<usize>,
+) -> Vec<Option<usize>> {
+    (0..chain.len().saturating_sub(usize::from(!closed)))
+        .map(|j| face_of(edge_key(chain[j], chain[(j + 1) % chain.len()])))
+        .collect()
+}
+
+/// The face each of `edges` belongs to; an edge several faces share goes
+/// to the one last in the mesh's polygon order. Lines and curves pass
+/// nothing on.
+fn faces_of_edges(mesh: &Mesh, edges: &[(u32, u32)]) -> HashMap<(u32, u32), usize> {
+    let wanted: BTreeSet<(u32, u32)> = edges.iter().copied().collect();
+    let mut out = HashMap::new();
+    for (fi, face) in mesh.faces.iter().enumerate() {
+        if mesh.is_polyline(fi) {
+            continue;
+        }
+        let n = face.vertices.len();
+        for i in 0..n {
+            let key = edge_key(face.vertices[i], face.vertices[(i + 1) % n]);
+            if wanted.contains(&key) {
+                out.insert(key, fi);
+            }
+        }
+    }
+    out
 }
 
 impl Profile {
+    fn span_face(&self, chain: usize, span: usize) -> Option<usize> {
+        self.faces.get(chain)?.get(span).copied().flatten()
+    }
     fn point(
         &mut self,
         at: &mut HashMap<(u32, bool), usize>,
@@ -113,7 +155,7 @@ pub fn profile(scene: &Scene, full_turn: bool) -> Profile {
         Mode::Edge if !s.edges.is_empty() => Some(
             s.edges
                 .iter()
-                .map(|&(a, b)| (a.min(b), a.max(b)))
+                .map(|&(a, b)| edge_key(a, b))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
@@ -136,7 +178,10 @@ pub fn profile(scene: &Scene, full_turn: bool) -> Profile {
             && edges
                 .iter()
                 .all(|e| counts.get(e).copied().unwrap_or(0) <= 1);
+        let owner = faces_of_edges(mesh, &edges);
         for (chain, closed) in chains_of(&edges) {
+            out.faces
+                .push(span_faces(&chain, closed, |e| owner.get(&e).copied()));
             let ids = chain
                 .iter()
                 .map(|&v| out.point(&mut at, mesh, v, reuse))
@@ -154,12 +199,15 @@ pub fn profile(scene: &Scene, full_turn: bool) -> Profile {
     } else {
         (0..mesh.faces.len()).collect()
     };
-    let mut outline: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    // How many of the faces have each edge, and one of them.
+    let mut outline: BTreeMap<(u32, u32), (usize, usize)> = BTreeMap::new();
     for fi in faces {
         let face = &mesh.faces[fi];
         match mesh.attributes.representations.get(fi) {
             Some(PolygonRepresentation::Polyline { closed, curve }) => {
                 out.used_up.push(fi);
+                // A line or curve passes nothing on.
+                out.faces.push(Vec::new());
                 if curve.is_line() {
                     let ids = face
                         .vertices
@@ -183,23 +231,22 @@ pub fn profile(scene: &Scene, full_turn: bool) -> Profile {
                 }
             }
             _ => {
-                out.template.get_or_insert(fi);
                 let n = face.vertices.len();
                 for i in 0..n {
-                    let (a, b) = (face.vertices[i], face.vertices[(i + 1) % n]);
-                    *outline.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+                    let key = edge_key(face.vertices[i], face.vertices[(i + 1) % n]);
+                    outline.entry(key).or_insert((0, fi)).0 += 1;
                 }
             }
         }
     }
     // Faces sweep the outline of their region: edges two of them share
     // would sweep twice into the same place.
-    let border: Vec<(u32, u32)> = outline
-        .into_iter()
-        .filter(|&(_, n)| n == 1)
-        .map(|(e, _)| e)
-        .collect();
+    outline.retain(|_, (count, _)| *count == 1);
+    let border: Vec<(u32, u32)> = outline.keys().copied().collect();
     for (chain, closed) in chains_of(&border) {
+        out.faces.push(span_faces(&chain, closed, |e| {
+            outline.get(&e).map(|&(_, face)| face)
+        }));
         let ids = chain
             .iter()
             .map(|&v| out.point(&mut at, mesh, v, false))
@@ -219,6 +266,8 @@ struct NewFace {
     vertices: Vec<u32>,
     uv: Vec<Option<DVec2>>,
     cap: bool,
+    /// The profile face it takes its material, part and smoothing from.
+    from: Option<usize>,
 }
 /// Refuses a sweep that can't be made: bad values, too many polygons, or
 /// a profile with branches.
@@ -355,7 +404,7 @@ impl<'a> Rings<'a> {
             })
         };
         let mut faces: Vec<NewFace> = Vec::new();
-        for (chain, closed) in &profile.chains {
+        for (ci, (chain, closed)) in profile.chains.iter().enumerate() {
             if chain.len() < 2 {
                 continue;
             }
@@ -374,6 +423,7 @@ impl<'a> Rings<'a> {
                 if pole[pa] && pole[pb] {
                     continue; // LT-24: an edge along the axis makes nothing.
                 }
+                let from = profile.span_face(ci, j);
                 let (sa, sb) = (along[j] / total, along[j + 1] / total);
                 for k in 0..steps {
                     let (u0, u1) = (k as f64 / steps as f64, (k + 1) as f64 / steps as f64);
@@ -404,6 +454,7 @@ impl<'a> Rings<'a> {
                             vertices,
                             uv: uvs,
                             cap: false,
+                            from,
                         });
                     }
                 }
@@ -450,7 +501,11 @@ impl<'a> Rings<'a> {
         // axis at the same feet (with no Offset), so they share those
         // points and the edge between them, instead of each adding its own
         // and leaving a doubled edge on the axis.
-        for (chain, closed) in &profile.chains {
+        for (ci, (chain, closed)) in profile.chains.iter().enumerate() {
+            // One cap closes the whole chain; where it runs round several
+            // faces it takes the first one's (the reference caps each face
+            // on its own, docs/questions/radial-sweep-tags.md).
+            let from = profile.faces.get(ci).and_then(|f| f.iter().flatten().min());
             let mut feet: Vec<u32> = Vec::new();
             for (k, at_start, on) in [
                 (0, true, lathe.sweep.cap_start),
@@ -506,6 +561,7 @@ impl<'a> Rings<'a> {
                     vertices: v,
                     uv: vec![None; corners],
                     cap: true,
+                    from: from.copied(),
                 });
             }
         }
@@ -514,12 +570,13 @@ impl<'a> Rings<'a> {
 
 /// The swept surface of `profile` as its own mesh (local space, the
 /// first ring as new points), with the generated point standing for each
-/// reused profile point.
+/// reused profile point. `tags` gives a polygon with the material, part and
+/// smoothing of a profile face, or the defaults for `None`.
 pub fn sweep_geometry(
     profile: &Profile,
     world: DMat4,
     lathe: &Lathe,
-    template: Face,
+    tags: impl Fn(Option<usize>) -> Face,
 ) -> Result<(Mesh, Vec<(usize, u32)>)> {
     check_sweep(profile, lathe)?;
     let c = &lathe.circle;
@@ -539,10 +596,11 @@ pub fn sweep_geometry(
         mesh.faces.push(Face {
             vertices: f.vertices.clone(),
             uv: None,
-            ..template.clone()
+            ..tags(f.from)
         });
     }
-    mesh.uv_maps.insert("Texture".into(), texture);
+    mesh.uv_maps
+        .insert(crate::user_defaults::texture_map(), texture);
     for (fi, f) in faces.iter().enumerate() {
         if (!outward && !f.cap) != lathe.sweep.flip {
             reverse_corners(&mut mesh, fi);
@@ -610,7 +668,7 @@ pub(crate) fn mesh_lathe(scene: &mut Scene, lathe: &Lathe) -> Result<()> {
         return Err("Radial Sweep needs an invertible item transform".into());
     }
     let mesh = &scene.active().ok_or("Select a mesh")?.mesh;
-    let template = match profile.template {
+    let tags = |from: Option<usize>| match from {
         Some(f) => Face {
             vertices: Vec::new(),
             uv: None,
@@ -619,13 +677,13 @@ pub(crate) fn mesh_lathe(scene: &mut Scene, lathe: &Lathe) -> Result<()> {
         None => Face {
             vertices: Vec::new(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
         },
     };
-    let (generated, reused) = sweep_geometry(&profile, world, lathe, template)?;
+    let (generated, reused) = sweep_geometry(&profile, world, lathe, tags)?;
     let loose: BTreeSet<u32> = mesh
         .used_points()
         .iter()

@@ -1,17 +1,20 @@
 //! The cloth commands (physics stage 6, core side): making meshes cloth,
-//! editing it, pinning points and freezing the simulated shape into the
-//! mesh. They run as `operandi.physics.cloth.*` lines, like the other
+//! editing it, pinning points, attaching points to rigid bodies and
+//! freezing the simulated shape into the mesh. They run as `operandi.physics.cloth.*` lines, like the other
 //! physics commands.
 //!
 //! The names are Operandi's own placeholders (docs/COMMAND_NAMES.md);
 //! placement and defaults are *provisional* (PHYS-Q15).
-use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use crate::physics_cloth::{ClothEdit, ClothSettings, local_points, pinned_points, set_pins};
-use crate::physics_commands::{PhysicsCommand, boolean, id_arg, number, text};
+use crate::physics_cloth::{
+    ClothAttach, ClothEdit, ClothSettings, attach_map, local_points, pinned_points, set_pins,
+    set_weights, weighted_points,
+};
+use crate::physics_commands::{PhysicsCommand, boolean, id_arg, number, text, vector};
 use crate::physics_items::PhysicsData;
+use crate::physics_strands::StrandEdit;
 use crate::{Command, Editor, Result};
 
 type Args = Map<String, Value>;
@@ -40,10 +43,22 @@ pub enum ClothCommand {
         points: Vec<u32>,
         pinned: bool,
     },
+    /// Attaches `points` of cloth `item` to rigid body item `body` through
+    /// weight map `map` (or takes them off it; no points takes them all
+    /// off). Attached points stop being pinned.
+    Attach {
+        item: u64,
+        body: u64,
+        map: Option<String>,
+        points: Vec<u32>,
+        attached: bool,
+    },
     /// Writes the simulated points at the current frame into the meshes
-    /// and ends their cloth.
+    /// and ends their cloth. With `duplicate`, new mesh items take the
+    /// simulated shape and the cloths stay as they are.
     Freeze {
         items: Vec<u64>,
+        duplicate: bool,
     },
 }
 
@@ -111,7 +126,17 @@ impl Editor {
                 {
                     return Err("That item isn't a Dynamics Solver".into());
                 }
+                if let ClothEdit::RideOn(Some(id)) = edit
+                    && !self.scene.item(id).is_some_and(|i| i.is_mesh())
+                {
+                    return Err("A cloth rides on a mesh item".into());
+                }
                 let items = self.cloths_among(items)?;
+                if let ClothEdit::RideOn(Some(id)) = edit
+                    && items.contains(&id)
+                {
+                    return Err("A cloth can't ride on itself".into());
+                }
                 let before = self.scene.clone();
                 for id in items {
                     if let Some(c) = self.scene.item_mut(id).and_then(|i| i.cloth_mut()) {
@@ -147,8 +172,87 @@ impl Editor {
                 self.record(label.into(), before);
                 Ok(())
             }
-            ClothCommand::Freeze { items } => self.physics_freeze_cloth(items),
+            ClothCommand::Attach {
+                item,
+                body,
+                map,
+                points,
+                attached,
+            } => self.physics_attach_cloth(item, body, map, points, attached),
+            ClothCommand::Freeze { items, duplicate } => {
+                self.physics_freeze_cloth(items, duplicate)
+            }
         }
+    }
+
+    /// [`ClothCommand::Attach`]: one undo step.
+    fn physics_attach_cloth(
+        &mut self,
+        item: u64,
+        body: u64,
+        map: Option<String>,
+        points: Vec<u32>,
+        attached: bool,
+    ) -> Result<()> {
+        let cloth = self
+            .scene
+            .item(item)
+            .filter(|i| i.is_cloth())
+            .ok_or(NOT_CLOTH)?;
+        if self
+            .scene
+            .item(body)
+            .and_then(|b| b.physics_body())
+            .is_none()
+        {
+            return Err("Attach to a rigid body item".into());
+        }
+        let c = cloth.cloth().expect("checked");
+        let known = c
+            .attachments
+            .iter()
+            .find(|a| a.body == body)
+            .map(|a| a.map.clone());
+        let map = map.or(known).unwrap_or_else(|| attach_map(body));
+        let count = cloth.mesh.vertices.len();
+        let points: Vec<u32> = points
+            .into_iter()
+            .filter(|&v| (v as usize) < count)
+            .collect();
+        if attached && points.is_empty() {
+            return Err("Select the points to attach".into());
+        }
+        let before = self.scene.clone();
+        let i = self.scene.item_mut(item).expect("checked");
+        if attached {
+            // A point hangs on one body: off the others, and unpinned.
+            let others: Vec<String> = (i.cloth().expect("checked").attachments.iter())
+                .filter(|a| a.body != body)
+                .map(|a| a.map.clone())
+                .collect();
+            for other in &others {
+                set_weights(&mut i.mesh, other, &points, false);
+            }
+            set_weights(&mut i.mesh, &map, &points, true);
+            set_pins(&mut i.mesh, &points, false);
+        } else if points.is_empty() {
+            i.mesh.attributes.typed_maps.remove(&map);
+        } else {
+            set_weights(&mut i.mesh, &map, &points, false);
+        }
+        let mesh = i.mesh.clone();
+        let c = i.cloth_mut().expect("checked");
+        c.attachments.retain(|a| a.body != body);
+        c.attachments.push(ClothAttach { body, map });
+        c.attachments
+            .retain(|a| !weighted_points(&mesh, &a.map).is_empty());
+        let label = if attached {
+            "Attach Points"
+        } else {
+            "Detach Points"
+        };
+        self.record(label.into(), before);
+        Ok(())
     }
 
     fn cloths_among(&self, items: Vec<u64>) -> Result<Vec<u64>> {
@@ -165,8 +269,9 @@ impl Editor {
     /// Freeze Simulation on cloth: the points simulated at the current
     /// frame become the mesh's own, and the meshes stop being cloth. One
     /// undo step. Uses the cache when it holds the frame, else simulates
-    /// (physics_simulated_now.rs).
-    fn physics_freeze_cloth(&mut self, items: Vec<u64>) -> Result<()> {
+    /// (physics_simulated_now.rs). With `duplicate` it is Duplicate and
+    /// Freeze instead (`physics_duplicate_frozen`).
+    fn physics_freeze_cloth(&mut self, items: Vec<u64>, duplicate: bool) -> Result<()> {
         let items = self.cloths_among(items)?;
         let shows = |s: &crate::Scene| items.iter().all(|&id| s.cloth_points.get(id).is_some());
         let simulated = self.physics_simulated_now(shows)?;
@@ -179,31 +284,92 @@ impl Editor {
             if points.len() != item.mesh.vertices.len() {
                 continue;
             }
-            frozen.push((id, local_points(points, self.scene.world_matrix(id)?)));
+            let cut = simulated.cloth_points.cut(id).cloned();
+            frozen.push((id, local_points(points, self.scene.world_matrix(id)?), cut));
         }
         drop(simulated);
         if frozen.is_empty() {
             return Err("Simulate the cloth first: nothing is simulated at this frame".into());
         }
+        if duplicate {
+            return self.physics_duplicate_frozen(frozen);
+        }
         let before = self.scene.clone();
-        for (id, points) in &frozen {
+        for (id, points, cut) in &frozen {
             if let Some(item) = self.scene.item_mut(*id) {
                 item.mesh.vertices = points.clone();
+                if let Some(cut) = cut {
+                    crate::physics_cloth::drop_cut(&mut item.mesh, cut)?;
+                }
                 item.common.physics = None;
             }
         }
-        let rest: BTreeMap<u64, _> = self
-            .scene
-            .cloth_points
-            .iter()
-            .filter(|(id, _)| !frozen.iter().any(|(f, _)| f == id))
-            .map(|(id, p)| (id, p.clone()))
-            .collect();
-        self.scene.cloth_points = crate::physics_cloth::ClothPoints::new(rest);
+        let gone: Vec<u64> = frozen.iter().map(|f| f.0).collect();
+        self.scene.cloth_points = self.scene.cloth_points.without(&gone);
         self.record("Freeze Simulation".into(), before);
         Ok(())
     }
+
+    /// Duplicate and Freeze on cloth (#2645): each cloth in `frozen` (its
+    /// id, simulated points in its own space and what the simulation cut)
+    /// gets a new mesh item right after it with that shape and no cloth,
+    /// like the Mesh Stack's Duplicate and Freeze. The cloths and their
+    /// simulation stay as they are; the new items are selected. One undo
+    /// step.
+    fn physics_duplicate_frozen(&mut self, frozen: Vec<Frozen>) -> Result<()> {
+        if self.scene.next_id >= u64::MAX - frozen.len() as u64
+            || self.scene.items.len() + frozen.len() > crate::MAX_SCENE_ITEMS
+        {
+            return Err("Scene item/identity budget exhausted".into());
+        }
+        let before = self.scene.clone();
+        let mut copies = Vec::new();
+        for (id, points, cut) in frozen {
+            let item = self.scene.item(id).expect("checked");
+            let mut mesh = (*item.mesh).clone();
+            mesh.vertices = points;
+            if let Some(cut) = &cut {
+                crate::physics_cloth::drop_cut(&mut mesh, cut)?;
+            }
+            let taken = |n: &str| self.scene.items.iter().any(|i| i.name == n);
+            let name = crate::user_defaults::free_name(&item.name, taken);
+            let copy_id = self.scene.next_id;
+            let mut copy = crate::ItemData {
+                id: copy_id,
+                name,
+                mesh: mesh.into(),
+                elements: Default::default(),
+                source_id: None,
+                ..crate::ItemData::clone(item)
+            };
+            copy.common.physics = None;
+            self.scene.next_id += 1;
+            let at = self
+                .scene
+                .item_index(id)
+                .map_or(self.scene.items.len(), |p| p + 1);
+            self.scene.items.insert(at, crate::Item::from(copy));
+            copies.push(copy_id);
+        }
+        let primary = copies.pop();
+        self.scene.selection = crate::Selection {
+            item: primary,
+            also: copies.into_iter().collect(),
+            mode: self.scene.selection.mode,
+            ..Default::default()
+        };
+        self.record("Duplicate and Freeze".into(), before);
+        Ok(())
+    }
 }
+
+/// A cloth to freeze: its id, its simulated points in its own space and
+/// what the simulation tore or burnt.
+type Frozen = (
+    u64,
+    Vec<glam::DVec3>,
+    Option<std::sync::Arc<crate::physics_cloth::ClothCut>>,
+);
 
 fn items_arg(e: &Editor, a: &Args) -> Result<Vec<u64>> {
     match id_arg(a, "item")? {
@@ -230,10 +396,20 @@ fn optional_id(a: &Args) -> Result<Option<u64>> {
     Ok((v != 0.0).then_some(v as u64))
 }
 
+/// A whole number `value:` for `name`.
+fn whole(a: &Args, name: &str) -> Result<u32> {
+    let v = number(a)?;
+    if v.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&v) {
+        return Err(format!("{name} is a whole number"));
+    }
+    Ok(v as u32)
+}
+
 /// `operandi.physics.cloth.set attr:<name> value:<v>`'s edit.
 fn cloth_edit(a: &Args) -> Result<ClothEdit> {
     Ok(match attr(a)? {
         "solver" => ClothEdit::Solver(optional_id(a)?),
+        "rideOn" => ClothEdit::RideOn(optional_id(a)?),
         "enable" => ClothEdit::Enabled(boolean(a)?),
         "mass" => ClothEdit::MassPerArea(number(a)?),
         "stretch" => ClothEdit::Stretch(number(a)?),
@@ -249,14 +425,33 @@ fn cloth_edit(a: &Args) -> Result<ClothEdit> {
         "thickness" => ClothEdit::Thickness(number(a)?),
         "friction" => ClothEdit::Friction(number(a)?),
         "selfCollide" => ClothEdit::SelfCollide(boolean(a)?),
+        "pushBodies" => ClothEdit::PushBodies(boolean(a)?),
+        "meetCloths" => ClothEdit::MeetCloths(boolean(a)?),
         "shape" => ClothEdit::Shape(number(a)?),
         "massPerLength" => ClothEdit::MassPerLength(number(a)?),
-        "substeps" => {
-            let v = number(a)?;
-            if v.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&v) {
-                return Err("substeps is a whole number".into());
-            }
-            ClothEdit::Substeps(v as u32)
+        "substeps" => ClothEdit::Substeps(whole(a, "substeps")?),
+        "passes" => ClothEdit::Passes(whole(a, "passes")?),
+        "strands" => ClothEdit::Strand(StrandEdit::Enabled(boolean(a)?)),
+        "strandTwist" => ClothEdit::Strand(StrandEdit::TwistScale(number(a)?)),
+        "rootsFollow" => ClothEdit::Strand(StrandEdit::RootsFollow(boolean(a)?)),
+        "styleHold" => ClothEdit::Strand(StrandEdit::StyleHold(number(a)?)),
+        "styleTip" => ClothEdit::Strand(StrandEdit::StyleTip(number(a)?)),
+        "strandVolume" => ClothEdit::Strand(StrandEdit::Volume(boolean(a)?)),
+        "volumeCell" => ClothEdit::Strand(StrandEdit::VolumeCell(number(a)?)),
+        "volumeFriction" => ClothEdit::Strand(StrandEdit::VolumeFriction(number(a)?)),
+        "volumeRepulsion" => ClothEdit::Strand(StrandEdit::VolumeRepulsion(number(a)?)),
+        "tubeSides" => ClothEdit::Strand(StrandEdit::TubeSides(whole(a, "tubeSides")?)),
+        "velocity" => ClothEdit::Velocity(vector(a)?),
+        "value" => {
+            let (name, v) = crate::physics_values::args(a)?;
+            ClothEdit::Value(name, v)
+        }
+        "method" => {
+            let name = a.get("value").and_then(|v| v.as_str()).unwrap_or_default();
+            ClothEdit::Method(
+                crate::physics_cloth::ClothMethod::from_name(name)
+                    .ok_or("method is xpbd or vbd")?,
+            )
         }
         other => return Err(format!("Unknown cloth setting {other}")),
     })
@@ -273,13 +468,59 @@ fn pin_command(e: &Editor, a: &Args) -> Result<ClothCommand> {
             .item
             .ok_or("Select the points of a mesh to pin")?,
     };
+    let points = points_arg(e, a, item)?;
+    Ok(ClothCommand::Pin {
+        item,
+        points,
+        pinned: flag(a, "pinned")?,
+    })
+}
+
+/// `operandi.physics.cloth.attach body:<item>`: the cloth (`item:` or the
+/// selected mesh), its points (`points:[...]` or the selected ones), the
+/// weight map (`map:`) and `attached:false` to take them off.
+fn attach_command(e: &Editor, a: &Args) -> Result<ClothCommand> {
+    let item = match id_arg(a, "item")? {
+        Some(id) => id,
+        None => e
+            .scene
+            .selection
+            .item
+            .ok_or("Select the points of a cloth to attach")?,
+    };
+    let body = id_arg(a, "body")?.ok_or("body names the rigid body item")?;
+    let map = match a.get("map") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        Some(_) => return Err("map is a weight map's name".into()),
+    };
+    Ok(ClothCommand::Attach {
+        item,
+        body,
+        map,
+        points: points_arg(e, a, item)?,
+        attached: flag(a, "attached")?,
+    })
+}
+
+/// A true-or-false argument that is true when left out.
+fn flag(a: &Args, name: &str) -> Result<bool> {
+    match a.get(name) {
+        None | Some(Value::Null) => Ok(true),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(format!("{name} is true or false")),
+    }
+}
+
+/// `points:[...]` or, without it, the selected points of mesh `item`.
+fn points_arg(e: &Editor, a: &Args, item: u64) -> Result<Vec<u32>> {
     let bad = || "points is a list of point indices".to_string();
     let index = |v: f64| {
         (v.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&v))
             .then_some(v as u32)
             .ok_or_else(bad)
     };
-    let points = match a.get("points") {
+    Ok(match a.get("points") {
         Some(Value::Array(list)) => list
             .iter()
             .map(|v| v.as_f64().ok_or_else(bad).and_then(index))
@@ -300,16 +541,6 @@ fn pin_command(e: &Editor, a: &Args) -> Result<ClothCommand> {
                 Vec::new()
             }
         }
-    };
-    let pinned = match a.get("pinned") {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(b)) => *b,
-        Some(_) => return Err("pinned is true or false".into()),
-    };
-    Ok(ClothCommand::Pin {
-        item,
-        points,
-        pinned,
     })
 }
 
@@ -332,8 +563,14 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<Command>> {
             edit: cloth_edit(a)?,
         },
         "operandi.physics.cloth.pin" => pin_command(e, a)?,
+        "operandi.physics.cloth.attach" => attach_command(e, a)?,
         "operandi.physics.cloth.freeze" => ClothCommand::Freeze {
             items: items_arg(e, a)?,
+            duplicate: match a.get("duplicate") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err("duplicate is true or false".into()),
+            },
         },
         _ => return Err(format!("Unknown physics command {name}")),
     };
@@ -365,10 +602,21 @@ pub fn query(e: &Editor) -> Vec<Value> {
                 "thickness": c.thickness,
                 "friction": c.friction,
                 "selfCollide": c.self_collide,
+                "pushBodies": c.push_bodies,
+                "meetCloths": c.meet_cloths,
                 "substeps": c.substeps,
                 "shape": c.shape,
                 "massPerLength": c.mass_per_length,
+                "method": c.method.name(),
+                "passes": c.passes,
+                "strands": c.strands,
+                "velocity": c.velocity.to_array(),
                 "pinned": pinned_points(&item.mesh),
+                "attachments": c.attachments.iter().map(|a| json!({
+                    "body": a.body,
+                    "map": a.map,
+                    "points": weighted_points(&item.mesh, &a.map),
+                })).collect::<Vec<_>>(),
                 "simulated": e.scene.cloth_points.get(item.id).is_some(),
             })
         })

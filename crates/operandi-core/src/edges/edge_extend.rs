@@ -487,15 +487,17 @@ fn extend(
     Ok((out, outer))
 }
 
-/// The UV map Make UVs fills: "Texture" when the mesh has it or has no
-/// map, else its first map (provisional, EXT-RS-Q4).
-pub const EXTEND_UV_MAP: &str = "Texture";
+/// The factory name of the UV map Make UVs fills: the Default Texture Map
+/// when the mesh has it or has no map, else its first map (provisional,
+/// EXT-RS-Q4).
+pub const EXTEND_UV_MAP: &str = crate::PRIMITIVE_UV_MAP;
 
 fn write_uvs(out: &mut Mesh, first_new: usize, uvs: Vec<Vec<Option<DVec2>>>) {
-    let name = if out.uv_maps.contains_key(EXTEND_UV_MAP) || out.uv_maps.is_empty() {
-        EXTEND_UV_MAP.to_string()
+    let default = crate::user_defaults::texture_map();
+    let name = if out.uv_maps.contains_key(&default) || out.uv_maps.is_empty() {
+        default
     } else {
-        out.uv_maps.keys().next().cloned().unwrap_or_default()
+        crate::scene_items::vertex_map_order::first_uv_map(out).unwrap_or_default()
     };
     if !out.uv_maps.contains_key(&name) {
         let empty: Vec<Vec<Option<DVec2>>> = out

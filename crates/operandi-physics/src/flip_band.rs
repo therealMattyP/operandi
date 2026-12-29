@@ -319,7 +319,7 @@ fn seed_band(
             }
             let r = |a: u64| unit(&[keys[0], keys[1], keys[2], keys[3], keys[4], c as u64, k, a]);
             let p = [0, 1, 2].map(|a| d.origin[a] + (ijk[a] as f32 + r(a as u64)) * d.dx);
-            if s.bodies.iter().any(|b| b.contains(p)) {
+            if s.bodies.iter().any(|b| b.blocks(p)) {
                 continue;
             }
             let g = grid_point(d, p);

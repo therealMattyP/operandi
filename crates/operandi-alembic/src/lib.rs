@@ -2,6 +2,13 @@
 //! Reads the transform hierarchy and every polygon and subdivision mesh at
 //! its first sample, each mesh in its own space under its transform node;
 //! writes polygon meshes. Ogawa archives only (HDF5 is not built in).
+//!
+//! A damaged file can crash the C++ library, which nothing inside the same
+//! program can catch, so the app reads in a helper process (helper.rs).
+mod helper;
+
+pub use helper::{read_in, read_watched, serve_if_asked};
+
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 
@@ -48,6 +55,7 @@ unsafe extern "C" {
         error: *mut c_char,
         error_len: usize,
     ) -> i32;
+    fn oa_exit_on_crash(code: i32);
 }
 
 /// A polygon mesh in its own space: points, polygon sizes and corner
@@ -103,13 +111,28 @@ fn message(buffer: &[c_char]) -> String {
         .into_owned()
 }
 
-unsafe extern "C" fn collect_node(context: *mut c_void, node: *const OaNode) {
-    // SAFETY: `context` is the `Archive` `read` passed in, alive for the
+/// Takes what an archive holds as the C++ library reads it.
+trait Sink {
+    fn node(&mut self, node: Node);
+    fn mesh(&mut self, mesh: Mesh);
+}
+
+impl Sink for Archive {
+    fn node(&mut self, node: Node) {
+        self.nodes.push(node);
+    }
+    fn mesh(&mut self, mesh: Mesh) {
+        self.meshes.push(mesh);
+    }
+}
+
+unsafe extern "C" fn collect_node<S: Sink>(context: *mut c_void, node: *const OaNode) {
+    // SAFETY: `context` is the sink `read_into` passed in, alive for the
     // whole call; `node` and its name are valid for this callback.
     unsafe {
-        let out = &mut *(context as *mut Archive);
+        let out = &mut *(context as *mut S);
         let n = &*node;
-        out.nodes.push(Node {
+        out.node(Node {
             name: CStr::from_ptr(n.name).to_string_lossy().into_owned(),
             parent: index(n.parent),
             matrix: n.matrix,
@@ -118,12 +141,12 @@ unsafe extern "C" fn collect_node(context: *mut c_void, node: *const OaNode) {
     }
 }
 
-unsafe extern "C" fn collect(context: *mut c_void, mesh: *const OaMesh) {
-    // SAFETY: `context` is the `Archive` `read` passed in, alive for the
+unsafe extern "C" fn collect<S: Sink>(context: *mut c_void, mesh: *const OaMesh) {
+    // SAFETY: `context` is the sink `read_into` passed in, alive for the
     // whole call; `mesh` and every array in it are valid for this callback
     // with the lengths the shim gives.
     unsafe {
-        let out = &mut (*(context as *mut Archive)).meshes;
+        let out = &mut *(context as *mut S);
         let m = &*mesh;
         let slice = |p: *const f64, n: usize| {
             if n == 0 {
@@ -155,7 +178,7 @@ unsafe extern "C" fn collect(context: *mut c_void, mesh: *const OaMesh) {
                 .0
                 .to_vec()
         });
-        out.push(Mesh {
+        out.mesh(Mesh {
             name: CStr::from_ptr(m.name).to_string_lossy().into_owned(),
             points,
             face_counts: ints(m.face_counts, m.face_count),
@@ -167,20 +190,28 @@ unsafe extern "C" fn collect(context: *mut c_void, mesh: *const OaMesh) {
     }
 }
 
-/// Every transform node and mesh in the archive at `path`.
+/// Every transform node and mesh in the archive at `path`, read in this
+/// process: a damaged file can crash it. Programs that open people's files
+/// use [`read_watched`].
 pub fn read(path: &Path) -> Result<Archive, String> {
-    let path = c_path(path)?;
     let mut archive = Archive::default();
+    read_into(path, &mut archive)?;
+    Ok(archive)
+}
+
+/// Hands `sink` each transform node and mesh in the archive at `path`.
+fn read_into<S: Sink>(path: &Path, sink: &mut S) -> Result<(), String> {
+    let path = c_path(path)?;
     let mut error = vec![0 as c_char; 1024];
     // SAFETY: every pointer is valid for the call; `collect_node` and
-    // `collect` match the callback types and only touch `archive` through
-    // `context`.
+    // `collect` match the callback types and only touch `sink` through
+    // `context`, as the type it is.
     let failed = unsafe {
         oa_read(
             path.as_ptr(),
-            &mut archive as *mut Archive as *mut c_void,
-            collect_node,
-            collect,
+            sink as *mut S as *mut c_void,
+            collect_node::<S>,
+            collect::<S>,
             error.as_mut_ptr(),
             error.len(),
         )
@@ -188,7 +219,7 @@ pub fn read(path: &Path) -> Result<Archive, String> {
     if failed != 0 {
         return Err(message(&error));
     }
-    Ok(archive)
+    Ok(())
 }
 
 /// Write `nodes` (each after its parent) and `meshes` (each under its

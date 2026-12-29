@@ -7,8 +7,8 @@
 //! a new selection or another edit settles it. Drags still drive the tool
 //! (DRAG-Q01, UIC-76). When
 //! the tool can't apply, nothing changes and the status line says why.
-//! Clicks never select while the tool is on (the maintainer, 2026-11-25):
-//! select first, then pick the tool.
+//! Clicks apply while the tool is on (the maintainer, 2026-11-25).
+//! With Select Through on, Bridge selects on its working mesh (#1951).
 use crate::*;
 use input::NumericDrag;
 
@@ -58,6 +58,16 @@ impl Operandi {
         } else if self.editor.session.spike.is_some() && !self.editor.spike_result_live() {
             self.click_apply_spike();
             self.numeric_press_applied = true;
+        }
+    }
+
+    /// Bridge: the press couldn't make a bridge with the segments it
+    /// started from (two polygons on one flat strip give a flat one at 0),
+    /// so the drag makes it as soon as its segments allow it. Before, the
+    /// drag changed only the panel and nothing showed until Apply.
+    pub(crate) fn apply_bridge_while_dragging(&mut self) {
+        if self.numeric_press_applied && !self.editor.bridge_result_live() {
+            self.click_apply_bridge();
         }
     }
 

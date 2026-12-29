@@ -139,6 +139,8 @@ fn primitive_radius(a: &Operandi) -> DVec3 {
 
 #[test]
 fn linked_primitive_radii_keep_scaling_through_zero() {
+    // Research 2026-12-16: the radii never clamp at 0; a negative radius
+    // is kept as typed (the shape mirrors, `signed_radius`).
     for tool in [Tool::Cylinder, Tool::Sphere] {
         let (mut a, ctx) = app(tool);
         let mut params = a.editor.session.live.as_ref().unwrap().params.clone();
@@ -157,7 +159,7 @@ fn linked_primitive_radii_keep_scaling_through_zero() {
         type_field(&mut a, &ctx, "radius1", "-1", Modifiers::NONE);
         assert_eq!(
             primitive_radius(&a),
-            DVec3::new(2., 0., 1.),
+            DVec3::new(2., -1., 1.),
             "{tool:?}: {}",
             a.status
         );
@@ -168,53 +170,76 @@ fn linked_primitive_radii_keep_scaling_through_zero() {
         type_field(&mut a, &ctx, "radius1", "-1", Modifiers::NONE);
         assert_eq!(
             primitive_radius(&a),
-            DVec3::new(1., 1., 0.5),
+            DVec3::new(-1., -1., -0.5),
             "{tool:?}: {}",
             a.status
+        );
+
+        a.link_modes.insert("radius".into(), LinkMode::Copy);
+        type_field(&mut a, &ctx, "radius0", "0", Modifiers::NONE);
+        assert_eq!(primitive_radius(&a), DVec3::ZERO, "{tool:?}: {}", a.status);
+    }
+}
+
+/// Drag `key`'s mini-slider left one point at a time for `points` points
+/// and return every radius the tool showed on the way.
+fn drag_left(a: &mut Operandi, ctx: &Context, key: &str, points: u32) -> Vec<DVec3> {
+    let at = arrows_rect(a, key).center();
+    draw(a, ctx, SIZE, vec![Event::PointerMoved(at)]);
+    draw(a, ctx, SIZE, vec![pointer(at, true, Modifiers::NONE)]);
+    let mut seen = vec![primitive_radius(a)];
+    for pixels in 1..=points {
+        let to = at - vec2(pixels as f32, 0.);
+        draw(a, ctx, SIZE, vec![Event::PointerMoved(to)]);
+        let r = primitive_radius(a);
+        if seen.last() != Some(&r) {
+            seen.push(r);
+        }
+    }
+    let end = at - vec2(points as f32, 0.);
+    draw(a, ctx, SIZE, vec![pointer(end, false, Modifiers::NONE)]);
+    seen
+}
+
+#[test]
+fn a_linked_radius_drag_reaches_zero_and_carries_on() {
+    // Jason 2026-12-16: a linked Sphere drag stuck at its last step above
+    // 0 (0.54737 mm): 0 itself was refused and the drag snapped back.
+    for mode in [LinkMode::Copy, LinkMode::Proportional, LinkMode::Relative] {
+        let (mut a, ctx) = app(Tool::Sphere);
+        let mut params = a.editor.session.live.as_ref().unwrap().params.clone();
+        params.radial.as_mut().unwrap().radius = DVec3::splat(0.505);
+        a.run(Command::Preview(params));
+        a.link_modes.insert("radius".into(), mode);
+        settle(&mut a, &ctx);
+        let seen = drag_left(&mut a, &ctx, "radius0", 200);
+        assert!(seen.contains(&DVec3::ZERO), "{mode:?}: {seen:?}");
+        let end = *seen.last().unwrap();
+        assert!(end.max_element() < -0.2, "{mode:?}: {end:?} {}", a.status);
+        assert!(
+            (end - DVec3::splat(end.x)).length() < 1e-9,
+            "{mode:?}: {end:?}"
         );
     }
 }
 
 #[test]
-fn linked_primitive_radii_keep_scaling_during_a_proportional_drag() {
+fn a_proportional_radius_drag_keeps_its_ratio_through_zero() {
     let (mut a, ctx) = app(Tool::Cylinder);
     let mut params = a.editor.session.live.as_ref().unwrap().params.clone();
     params.radial.as_mut().unwrap().radius = DVec3::new(1., 0.5, 1.5);
     a.run(Command::Preview(params));
     a.link_modes.insert("radius".into(), LinkMode::Proportional);
     settle(&mut a, &ctx);
-
-    let at = arrows_rect(&a, "radius1").center();
-    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
-    draw(&mut a, &ctx, SIZE, vec![pointer(at, true, Modifiers::NONE)]);
-    let drag = |a: &mut Operandi, pixels: f32| {
-        draw(
-            a,
-            &ctx,
-            SIZE,
-            vec![Event::PointerMoved(at - vec2(pixels, 0.))],
-        );
-    };
-    drag(&mut a, 40.);
-    let near_zero = primitive_radius(&a);
-    assert!((near_zero.y - 0.1).abs() < 1e-9, "{near_zero:?}");
-    // Small pointer moves must carry through the zero detent and beyond.
-    for pixels in 49..=65 {
-        drag(&mut a, pixels as f32);
-    }
-    drag(&mut a, 100.);
-    let end = primitive_radius(&a);
-    assert!(end.y > 0.3, "{end:?}: {}", a.status);
+    let seen = drag_left(&mut a, &ctx, "radius1", 100);
+    assert!(seen.contains(&DVec3::ZERO), "{seen:?}");
+    let end = *seen.last().unwrap();
+    assert!(end.y < -0.3, "{end:?}: {}", a.status);
     assert!(
         (end - DVec3::new(2., 1., 3.) * end.y).length() < 1e-9,
         "{end:?}"
     );
-    draw(
-        &mut a,
-        &ctx,
-        SIZE,
-        vec![pointer(at - vec2(100., 0.), false, Modifiers::NONE)],
-    );
+    // The release keeps the last value.
     assert_eq!(primitive_radius(&a), end);
 }
 

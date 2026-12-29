@@ -655,6 +655,7 @@ fn instances_save_and_reopen_with_their_overrides() {
     set_opacity(&mut e, inst, 0.5);
     // A pre-OpenPBR material, so the older version is what is tested.
     e.scene.shader_tree.legacy_openpbr();
+    e.scene.legacy_textures();
     let text = String::from_utf8(persistence::encode(&e.scene).unwrap()).unwrap();
     assert!(text.contains("\"version\": 32"));
     assert!(text.contains("/layer/opacity"));

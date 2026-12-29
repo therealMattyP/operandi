@@ -30,7 +30,9 @@
 //! Item mode always has (IT-07, MAM-Q10; ACR-Q31).
 use crate::Mode;
 use crate::pivot_service::PivotRequest;
-use crate::scene_items::center_pivot::{frame, parent_world, rotation, set_center, set_pivot};
+use crate::scene_items::center_pivot::{
+    CenterEdit, frame, parent_world, rotation, set_center, set_pivot,
+};
 use crate::{ActionContext, ActionFrame, AxisOrientation, CenterMode, Parameters, Result};
 use crate::{Scene, Tool, Transform};
 use glam::{DMat3, DMat4, DQuat, DVec3};
@@ -156,7 +158,7 @@ fn primary_item(scene: &Scene) -> Result<u64> {
 /// square to each other, and two of them line up when the middle channel
 /// is a quarter turn (gimbal lock, IRS-12). The parent frame is the
 /// parent's axes with its scale taken out (IRS-11), turned by the item's
-/// rig pivot; the World's for an item without a parent (IRS-09).
+/// pivot; the World's for an item without a parent (IRS-09).
 pub fn gimbal_axes(scene: &Scene, id: u64, extra: DVec3) -> Result<DMat3> {
     let item = scene.item(id).ok_or("Select an item")?;
     let parent = match item.parent {
@@ -221,7 +223,7 @@ pub fn handle_frame(
     // with World arrows a child of a turned parent slid off the arrow
     // while dragged.
     let several = scene.item_transform_targets().is_some();
-    if item_edit(context, scene, placed, several) == ItemEdit::Channels
+    if item_edit(context, scene, placed, several, None) == ItemEdit::Channels
         && let Some(parent) = scene.item(primary).and_then(|item| item.parent)
     {
         frame.basis = own_axes(scene.world_matrix(parent)?);
@@ -263,17 +265,26 @@ pub(super) fn channel_axes(scene: &Scene, targets: &[ItemTarget]) -> Result<Opti
 const CHANNEL_AXIS_VOLUME_FLOOR: f64 = 1e-12;
 
 /// How the items take the tool's values under `context`. (none) writes
-/// straight into the channels (ACR-Q31) while its axes are the World's;
-/// with the work plane set off world its axes are the work plane's
-/// (A-NONE is "as A-AUTO", ACR-Q38), so the items take the values in that
-/// frame.
+/// straight into the channels (ACR-Q31) while its axes are the World's.
+/// With the work plane on YZ or XY its axes are the work plane's (A-NONE
+/// is "as A-AUTO", ACR-Q38), so the items take the values in that frame.
+/// With the plane tilted any other way only Move follows it (WPT-20 to
+/// 22, 30): Rotate and Scale still write into the item's own channels
+/// (WPT-31, WPT-33). `tool` is `None` for the handle, which Move draws.
 fn item_edit(
     context: ActionContext,
     scene: &Scene,
     placed: Option<DVec3>,
     several: bool,
+    tool: Option<Tool>,
 ) -> ItemEdit {
-    if context != ActionContext::default() || placed.is_some() || scene.workplane_axes().is_some() {
+    let tilted_move =
+        scene.workplane_axes().is_some() && tool.is_none_or(|tool| tool == Tool::Move);
+    if context != ActionContext::default()
+        || placed.is_some()
+        || scene.workplane_upright()
+        || tilted_move
+    {
         ItemEdit::About
     } else if several {
         ItemEdit::ChannelsWorldMove
@@ -287,7 +298,13 @@ impl PivotRequest<'_> {
     /// channels take the values. Empty when every selected item is locked.
     pub fn item_targets(&self) -> Result<Vec<ItemTarget>> {
         let (ids, several) = target_ids(self.scene)?;
-        let edit = item_edit(self.context, self.scene, self.placed, several);
+        let edit = item_edit(
+            self.context,
+            self.scene,
+            self.placed,
+            several,
+            Some(self.tool),
+        );
         ids.into_iter()
             .map(|item| {
                 Ok(ItemTarget {
@@ -391,11 +408,13 @@ fn about(
     if moves_only {
         return Ok(next);
     }
-    // The item's own rotation and scale, R·S, sit inside its parent's
-    // space and its rig pivot's turn: world linear = P·Rp·(R·S)·Rpᵀ. The
-    // edit goes in front of that, so R'·S' = Rpᵀ·P⁻¹·edit·P·Rp·(R·S).
+    // The item's own turn R and shape S sit inside its parent's space, R
+    // between the pivot's turns: world linear = P·Q·R·I·S (ITS-14). The
+    // edit goes in front of that, so with O = P·Q,
+    // R'·I·S' = O⁻¹·edit·O·R·I·S.
     let outer = DMat3::from_mat4(parent) * pivot_turn;
-    let own = DMat3::from_quat(before.rotation_quat());
+    let tilt = DMat3::from_quat(base.pivot_of(id).unwrap_or_default().turn());
+    let own = DMat3::from_quat(before.rotation_quat()) * tilt.transpose();
     let linear =
         outer.inverse() * edit * outer * own * crate::item_shear::shape(before.shear, before.scale);
     let columns = [linear.x_axis, linear.y_axis, linear.z_axis];
@@ -452,7 +471,8 @@ fn about(
     // A turn that leaves the item's rotation as it was keeps the channel
     // values exactly; otherwise the angles nearest the ones it had.
     if !rotation.abs_diff_eq(own, 1e-12) {
-        next.rotation = nearest_angles(before, DQuat::from_mat3(&rotation).normalize());
+        let turned = rotation * tilt;
+        next.rotation = nearest_angles(before, DQuat::from_mat3(&turned).normalize());
     }
     if !scale.abs_diff_eq(
         before.scale,
@@ -545,7 +565,7 @@ pub(crate) fn transform_frames(
             about + turn * (start - about) + delta,
         );
         if mode == Mode::Center {
-            set_center(scene, id, desired)?;
+            set_center(scene, id, desired, CenterEdit::Tool)?;
         } else {
             set_pivot(scene, id, desired)?;
         }

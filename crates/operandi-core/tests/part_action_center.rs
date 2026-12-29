@@ -7,9 +7,9 @@ fn quad(v: [u32; 4], part: Option<&str>) -> Face {
     Face {
         vertices: v.to_vec(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
-        part: part.map(str::to_owned),
+        part: part.map(Into::into),
         material_label: None,
     }
 }

@@ -19,6 +19,12 @@ pub(crate) use crate::nodes::node_board_canvas::board_canvas;
 pub(crate) struct BoardState {
     /// The selected box, by view name.
     pub selected: Option<String>,
+    /// The selected wire, by its two ends (NG-160): a click on a wire
+    /// alone selects it, and Delete cuts it.
+    pub(crate) selected_wire: Option<operandi_core::node_view_board::Link>,
+    /// The next left-drag draws the cut line (X, NG-184a): the Schematic's
+    /// own flag, lent to the board for the frame.
+    pub(crate) cut_armed: bool,
     /// "As rendered": the read-only expanded form instead (slice 1).
     pub as_rendered: bool,
     /// The box being moved has had a step made already (later frames
@@ -26,6 +32,8 @@ pub(crate) struct BoardState {
     pub(crate) moved: bool,
     /// What the open right-click menu is for, and where it opened.
     pub(crate) menu: Option<(Option<String>, Pos2)>,
+    /// Rows sliding after a port was split or joined (NG-124).
+    pub(crate) slide: Option<crate::nodes::node_board_canvas::Slide>,
 }
 
 /// What a frame's gestures ask for; run after the window is drawn.
@@ -38,12 +46,43 @@ pub(crate) enum BoardAction {
     Open(NodeId),
 }
 
-/// The board's right-click menu: Delete and Hide on a box; Add and Show
-/// All on empty space (NE-06, NE-07, NE-12).
+/// The board's right-click menu: Delete, Remove from Page and Hide on a
+/// box; Add, Add to Page and Show All on empty space (NE-06, NE-07, NE-12,
+/// NG-201).
+/// Split Output / Join Output on a free node whose output splits into
+/// parts (NG-28, plan 3.3): its parts show as rows at the box's bottom.
+fn split_output_item(
+    ui: &mut Ui,
+    board: &Board,
+    group: NodeId,
+    name: &str,
+    out: &mut Vec<BoardAction>,
+) {
+    use operandi_core::node_view_board::{shown_split, splits};
+    let Some(b) = board.get(name).filter(|b| splits(b, "out")) else {
+        return;
+    };
+    let split = !shown_split(b, "out");
+    let edit = NodeEdit::SetSplit {
+        port: format!("{name}.out"),
+        split,
+    };
+    let tip = format!(
+        "Show the output's parts (r g b, x y z...) as their own rows, to wire one part\n{}",
+        edit_line(group, &edit).unwrap_or_default()
+    );
+    let label = if split { "Split Output" } else { "Join Output" };
+    if ui.button(label).on_hover_text(tip).clicked() {
+        out.push(BoardAction::Edit(edit));
+        ui.close();
+    }
+}
+
 pub(crate) fn board_menu(
     response: &egui::Response,
     board: &Board,
     tree: &operandi_core::shader_tree::ShaderTree,
+    group: NodeId,
     state: &BoardState,
     out: &mut Vec<BoardAction>,
 ) {
@@ -67,10 +106,12 @@ pub(crate) fn board_menu(
                     out.push(BoardAction::Edit(NodeEdit::Delete(vec![name.clone()])));
                     ui.close();
                 }
+                remove_from_page_item(ui, name, locked || output, out);
                 if ui.button("Hide Node").clicked() {
                     out.push(BoardAction::Edit(NodeEdit::Hide(vec![name.clone()])));
                     ui.close();
                 }
+                split_output_item(ui, board, group, name, out);
                 // NG-153: Open goes into the level the box holds.
                 if let Some(layer) = crate::nodes::node_board_canvas::opens_level(tree, name)
                     && ui
@@ -105,6 +146,7 @@ pub(crate) fn board_menu(
                         });
                     }
                 });
+                add_to_page_menu(ui, &tree.removed_boxes(group), out);
                 let any_hidden = board.boxes.iter().any(|b| b.hidden);
                 if ui
                     .gated(
@@ -116,6 +158,40 @@ pub(crate) fn board_menu(
                     out.push(BoardAction::Edit(NodeEdit::ShowAll));
                     ui.close();
                 }
+            }
+        }
+    });
+}
+
+/// Remove from Page on a box's menu (NG-201): the mixing nodes and the
+/// Output belong to the material and stay.
+fn remove_from_page_item(ui: &mut Ui, name: &str, belongs: bool, out: &mut Vec<BoardAction>) {
+    let why = belongs.then_some("It belongs to the material and stays on the page");
+    if ui
+        .gated(why, egui::Button::new("Remove from Page"))
+        .on_hover_text("Take the box off this page; the layer or node stays in the material and its wires show as stubs (NG-201)\noperandi.nodes.removeFromPage")
+        .clicked()
+    {
+        out.push(BoardAction::Edit(NodeEdit::RemoveFromPage(vec![name.to_owned()])));
+        ui.close();
+    }
+}
+
+/// Add to Page on the background menu (NG-201): the boxes taken off the
+/// page, by title.
+fn add_to_page_menu(ui: &mut Ui, removed: &[(String, String)], out: &mut Vec<BoardAction>) {
+    if removed.is_empty() {
+        ui.gated(
+            Some("No nodes were taken off this page"),
+            egui::Button::new("Add to Page"),
+        );
+        return;
+    }
+    ui.menu_button("Add to Page", |ui| {
+        for (name, title) in removed {
+            if ui.button(title).clicked() {
+                out.push(BoardAction::Edit(NodeEdit::AddToPage(vec![name.clone()])));
+                ui.close();
             }
         }
     });
@@ -141,7 +217,7 @@ pub(crate) fn box_value(
         match &s.value {
             Value::Choice(options, current) => {
                 let mut pick = *current;
-                egui::ComboBox::from_id_salt(id)
+                ComboBox::from_id_salt(id)
                     .width(cell.width())
                     .selected_text(options.get(pick).copied().unwrap_or_default())
                     .show_ui(ui, |ui| {
@@ -210,6 +286,7 @@ pub(crate) fn box_value(
 pub(crate) fn board_values(
     ui: &mut Ui,
     board: &Board,
+    group: NodeId,
     tree: &operandi_core::shader_tree::ShaderTree,
     w: &mut crate::node_material_ui::GraphWindow,
     out: &mut Vec<BoardAction>,
@@ -220,7 +297,7 @@ pub(crate) fn board_values(
     };
     ui.strong(&b.title);
     if b.dimmed && b.role == Role::Free {
-        ui.weak("Feeds nothing yet: drag from its output to an input.");
+        ui.weak("Feeds nothing yet: wire its output to an input.");
     }
     match b.role {
         Role::Layer(id) | Role::Mix(id) => {
@@ -242,7 +319,7 @@ pub(crate) fn board_values(
                     }
                 });
                 let mut blend = edited.layer.blend;
-                egui::ComboBox::from_label("Blend")
+                ComboBox::from_label("Blend")
                     .selected_text(blend.label())
                     .show_ui(ui, |ui| {
                         for m in BlendMode::ALL {
@@ -303,7 +380,11 @@ pub(crate) fn board_values(
             }
         }
         Role::Free => {
-            for s in &b.inputs {
+            if let Some(op) = tree.free_math_op(group, &b.name) {
+                math_operation_menu(ui, group, &b.name, op, out);
+            }
+            // A part row (plan 3.3) edits through its port's own value.
+            for s in b.inputs.iter().filter(|s| !s.name.contains('.')) {
                 let Value::Numbers(v) = &s.value else {
                     ui.horizontal(|ui| {
                         ui.label(&s.label);
@@ -351,6 +432,44 @@ pub(crate) fn board_values(
     }
 }
 
+/// NG-271: a Math node's Operation, as on the rig; picking one saves the
+/// node as that operation's MaterialX node (one undo step).
+fn math_operation_menu(
+    ui: &mut Ui,
+    group: NodeId,
+    node: &str,
+    current: &operandi_core::nodes::value_nodes::MathOp,
+    out: &mut Vec<BoardAction>,
+) {
+    ui.horizontal(|ui| {
+        ui.label("Operation");
+        ComboBox::from_id_salt(("node-view-math-op", node))
+            .selected_text(current.label)
+            .show_ui(ui, |ui| {
+                for op in operandi_core::nodes::value_nodes::MATH_OPS {
+                    let edit = NodeEdit::SetOperation {
+                        node: node.to_string(),
+                        op: op.name.to_string(),
+                    };
+                    // UIC-04: every entry has a tooltip with its command line.
+                    let tip = format!(
+                        "Out = {}\n{}",
+                        op.formula,
+                        edit_line(group, &edit).unwrap_or_default()
+                    );
+                    if ui
+                        .selectable_label(op.name == current.name, op.label)
+                        .on_hover_text(tip)
+                        .clicked()
+                        && op.name != current.name
+                    {
+                        out.push(BoardAction::Edit(edit));
+                    }
+                }
+            });
+    });
+}
+
 fn node_view_set(
     m: &mut operandi_core::shader_tree::MaterialChannels,
     ch: operandi_core::shader_eval::Ch,
@@ -370,16 +489,30 @@ pub(crate) fn edit_line(group: NodeId, edit: &NodeEdit) -> Option<String> {
             at[1].round()
         ),
         NodeEdit::Delete(n) => format!("operandi.nodes.delete {g} node:{}", list(n)),
-        NodeEdit::Connect { from, to, .. } => {
+        NodeEdit::Connect { from, output, to } => {
+            // A part of the output (plan 3.3) is named; `out` is the default.
+            let output = if output == "out" {
+                String::new()
+            } else {
+                format!(" output:{output}")
+            };
             format!(
-                "operandi.nodes.connect {g} from:{from} to:{}",
+                "operandi.nodes.connect {g} from:{from}{output} to:{}",
                 target_text(to)
             )
         }
         NodeEdit::Disconnect(to) => format!("operandi.nodes.disconnect {g} to:{}", target_text(to)),
+        NodeEdit::Cut(targets) => {
+            let to: Vec<String> = targets.iter().map(target_text).collect();
+            format!("operandi.nodes.disconnect {g} to:{}", to.join(","))
+        }
         NodeEdit::Hide(n) => format!("operandi.nodes.hide {g} node:{}", list(n)),
         NodeEdit::Show(n) => format!("operandi.nodes.show {g} node:{}", list(n)),
         NodeEdit::ShowAll => format!("operandi.nodes.showAll {g}"),
+        NodeEdit::RemoveFromPage(n) => {
+            format!("operandi.nodes.removeFromPage {g} node:{}", list(n))
+        }
+        NodeEdit::AddToPage(n) => format!("operandi.nodes.addToPage {g} node:{}", list(n)),
         NodeEdit::Move { places, .. } => {
             let (name, at) = places.first()?;
             format!(
@@ -391,6 +524,12 @@ pub(crate) fn edit_line(group: NodeId, edit: &NodeEdit) -> Option<String> {
         NodeEdit::SetValue {
             node, input, value, ..
         } => format!("operandi.nodes.setValue {g} node:{node} input:{input} value:{value}"),
+        NodeEdit::SetOperation { node, op } => {
+            format!("operandi.nodes.setOperation {g} node:{node} op:{op}")
+        }
+        NodeEdit::SetSplit { port, split } => {
+            format!("operandi.nodes.setSplit {g} port:{port} split:{split}")
+        }
     })
 }
 

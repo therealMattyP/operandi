@@ -60,7 +60,13 @@ pub fn mesh_packs(mesh: &crate::Mesh) -> bool {
 /// True when `mesh` writes a vertex normal map packed (so its scene needs
 /// version 93: older builds read a normal map only as arrays).
 pub fn mesh_packs_normals(mesh: &crate::Mesh) -> bool {
-    let maps = &mesh.attributes.corner_normals;
+    attributes_pack_normals(&mesh.attributes)
+}
+
+/// `mesh_packs_normals` from a mesh's attributes alone, which a packed
+/// mesh keeps as they are (`MeshSlot::read_attributes`).
+pub fn attributes_pack_normals(attributes: &crate::MeshAttributes) -> bool {
+    let maps = &attributes.corner_normals;
     maps.values().any(|m| packs(m.len()))
 }
 
@@ -472,10 +478,10 @@ impl Packable for Vec<Face> {
             faces.push(Face {
                 vertices: indices[at..at + c].to_vec(),
                 uv: face_uv,
-                material: string(material[i])?,
+                material: string(material[i])?.into(),
                 smooth: flag & SMOOTH != 0,
-                part: face_part,
-                material_label: face_label,
+                part: face_part.map(Into::into),
+                material_label: face_label.map(Into::into),
             });
             at += c;
         }
@@ -625,6 +631,162 @@ pub mod uv_maps {
     }
 }
 
+/// Saving a mesh from its lists (a packed mesh, `MeshRead`) without
+/// building its open form: the same four fields, in the same order and
+/// with the same bytes, as `Mesh`'s own `Serialize`. A scene of 2,000
+/// packed parts took twice as long to save through a temporary open copy
+/// of each (huge-scene scene b, 2026-12-22).
+pub mod from_lists {
+    use super::*;
+    use crate::packed_mesh::{MeshRead, UvMapRef};
+    use serde::ser::SerializeStruct;
+
+    /// True when every array of `mesh` is written packed, which is all
+    /// this writer does (a mesh with a short list is saved open).
+    pub fn writes(mesh: &dyn MeshRead) -> bool {
+        packs(mesh.point_count()) && packs(mesh.polygon_count())
+    }
+
+    struct Points<'a>(&'a dyn MeshRead);
+    impl Serialize for Points<'_> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            let points = self.0.points();
+            let mut p = Packed::new("points", points.len());
+            p.put(
+                "xyz",
+                le_f64(points.iter().flat_map(|v| v.to_array()), points.len() * 3),
+            )
+            .map_err(serde::ser::Error::custom)?;
+            p.serialize(s)
+        }
+    }
+
+    struct Polygons<'a>(&'a dyn MeshRead);
+    impl Polygons<'_> {
+        /// As `Vec<Face>::pack`, list for list.
+        fn pack(&self) -> Result<Packed<'static>, String> {
+            let mesh = self.0;
+            let n = mesh.polygon_count();
+            let mut p = Packed::new("polygons", n);
+            let mut table: BTreeMap<String, u32> = BTreeMap::new();
+            let mut strings = Vec::new();
+            let mut intern = |s: &str| -> Result<u32, String> {
+                if let Some(&i) = table.get(s) {
+                    return Ok(i);
+                }
+                let i = count_u32(strings.len())?;
+                strings.push(s.to_string());
+                table.insert(s.to_string(), i);
+                Ok(i)
+            };
+            let mut corners = Vec::with_capacity(n);
+            let mut flags = Vec::with_capacity(n);
+            let mut material = Vec::with_capacity(n);
+            let (mut part, mut label, mut uv) = (Vec::new(), Vec::new(), Vec::new());
+            let mut indices = Vec::with_capacity(mesh.corner_count());
+            for f in 0..n {
+                let polygon = mesh.polygon(f);
+                corners.push(count_u32(polygon.len())?);
+                indices.extend_from_slice(polygon);
+                let mut flag = 0;
+                if mesh.smooth(f) {
+                    flag |= SMOOTH;
+                }
+                if mesh.has_face_uv(f) {
+                    flag |= HAS_UV;
+                    for c in 0..polygon.len() {
+                        let v = mesh
+                            .face_uv(f, c)
+                            .ok_or("polygon UV count differs from its corners")?;
+                        uv.extend(v.to_array());
+                    }
+                }
+                if let Some(s) = mesh.part(f) {
+                    flag |= HAS_PART;
+                    part.push(intern(s)?);
+                }
+                if let Some(s) = mesh.material_label(f) {
+                    flag |= HAS_LABEL;
+                    label.push(intern(s)?);
+                }
+                material.push(intern(mesh.material(f))?);
+                flags.push(flag);
+            }
+            p.put("corners", le_u32(corners.iter().copied(), corners.len()))?;
+            p.put("indices", le_u32(indices.iter().copied(), indices.len()))?;
+            p.put("flags", flags)?;
+            p.put("material", le_u32(material.iter().copied(), material.len()))?;
+            p.put("part", le_u32(part.iter().copied(), part.len()))?;
+            p.put("label", le_u32(label.iter().copied(), label.len()))?;
+            p.put("uv", le_f64(uv.iter().copied(), uv.len()))?;
+            p.strings = strings;
+            Ok(p)
+        }
+    }
+    impl Serialize for Polygons<'_> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            self.pack().map_err(serde::ser::Error::custom)?.serialize(s)
+        }
+    }
+
+    struct UvMap<'a>(&'a dyn MeshRead, UvMapRef<'a>);
+    impl UvMap<'_> {
+        /// As `Vec<Vec<Option<DVec2>>>::pack`.
+        fn pack(&self) -> Result<Packed<'static>, String> {
+            let n = self.0.polygon_count();
+            let mut p = Packed::new("uv map", n);
+            let mut corners = Vec::with_capacity(n);
+            let mut present = Vec::with_capacity(self.0.corner_count());
+            let mut values = Vec::new();
+            for f in 0..n {
+                let count = self.0.polygon(f).len();
+                corners.push(count_u32(count)?);
+                for c in 0..count {
+                    let v = self.1.get(f, c);
+                    present.push(u8::from(v.is_some()));
+                    if let Some(v) = v {
+                        values.extend([v.x, v.y]);
+                    }
+                }
+            }
+            p.put("corners", le_u32(corners.iter().copied(), corners.len()))?;
+            p.put("present", present)?;
+            p.put("uv", le_f64(values.iter().copied(), values.len()))?;
+            Ok(p)
+        }
+    }
+    impl Serialize for UvMap<'_> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            self.pack().map_err(serde::ser::Error::custom)?.serialize(s)
+        }
+    }
+
+    struct UvMaps<'a>(&'a dyn MeshRead);
+    impl Serialize for UvMaps<'_> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            let mesh = self.0;
+            let mut names = mesh.uv_map_names();
+            // `Mesh::uv_maps` is a sorted map.
+            names.sort_unstable();
+            s.collect_map(
+                names
+                    .into_iter()
+                    .filter_map(|name| Some((name, UvMap(mesh, mesh.uv_map(name)?)))),
+            )
+        }
+    }
+
+    /// Writes `mesh` as `Mesh` writes itself. Only when [`writes`] says so.
+    pub fn serialize<S: Serializer>(mesh: &dyn MeshRead, s: S) -> Result<S::Ok, S::Error> {
+        let mut out = s.serialize_struct("Mesh", 4)?;
+        out.serialize_field("attributes", mesh.attributes())?;
+        out.serialize_field("vertices", &Points(mesh))?;
+        out.serialize_field("faces", &Polygons(mesh))?;
+        out.serialize_field("uv_maps", &UvMaps(mesh))?;
+        out.end()
+    }
+}
+
 /// One vertex normal map: per polygon, per corner, a normal or none.
 /// Normals are held at single precision (normal_rows.rs), so they are
 /// packed at it: 12 bytes a corner where the array form took about 25
@@ -766,7 +928,7 @@ mod tests {
             .map(|i| Face {
                 vertices: vec![i as u32, i as u32 + 1, i as u32 + 2],
                 uv: (i % 2 == 0).then(|| vec![DVec2::new(0.1, 0.2); 3]),
-                material: format!("M{}", i % 3),
+                material: format!("M{}", i % 3).into(),
                 smooth: i % 5 == 0,
                 part: (i % 4 == 0).then(|| "Part".into()),
                 material_label: (i % 6 == 0).then(|| "Label \"quoted\"".into()),

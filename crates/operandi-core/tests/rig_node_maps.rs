@@ -1,5 +1,6 @@
 //! Node graph 2.2a (#1394): item nodes' channel maps on the rig level
 //! (NG-17..17d), through `operandi.graph.map`.
+use operandi_core::rigging::rig_node_maps::map_of;
 use operandi_core::*;
 
 fn line(e: &mut Editor, text: &str) -> Result<Option<String>> {
@@ -56,19 +57,21 @@ fn ng17_a_mapped_channel_is_a_port_with_a_direction_on_every_page() {
         .unwrap()
         .unwrap();
     assert!(q.contains("\"pos\":\"vector3\""), "{q}");
-    // An unwired mapping can change side.
+    // The other side is added beside it (NG-17b).
     ok(
         &mut e,
         &format!("operandi.graph.map node:item:{a} channel:pos as:output"),
     );
-    assert_eq!(ports(&e, a).1, ["rot.Y", "pos"]);
+    assert_eq!(
+        ports(&e, a),
+        (vec!["pos".into()], vec!["rot.Y".into(), "pos".into()])
+    );
 }
 
 #[test]
 fn ng34_mapping_refusals_say_why_and_change_nothing() {
     let mut e = Editor::default();
     let a = item(&mut e);
-    let b = item(&mut e);
     ok(
         &mut e,
         &format!("operandi.graph.map node:item:{a} channel:pos as:input"),
@@ -103,21 +106,77 @@ fn ng34_mapping_refusals_say_why_and_change_nothing() {
         &format!("operandi.graph.map level:material node:item:{a} channel:pos as:input"),
     );
     assert!(err.contains("Only the rig level"), "{err}");
-    // A wired channel can't take the other side: it would read itself back.
+    let err = refused(
+        &mut e,
+        &format!("operandi.graph.map node:item:{a} channel:pos as:output side:input"),
+    );
+    assert!(err.contains("only goes with as:none"), "{err}");
+}
+
+/// NG-17b: a channel is an input and an output at once, wired or not; each
+/// side comes off alone, and only a real loop is refused.
+#[test]
+fn ng17b_a_channel_is_both_an_input_and_an_output() {
+    let mut e = Editor::default();
+    let (a, b, c) = (item(&mut e), item(&mut e), item(&mut e));
+    // a's pos.X drives b's scl.Z, whose output drives c's pos.Y.
     ok(
         &mut e,
-        &format!("operandi.rig.linkAdd driven:{b}:scl.Z driver:{a}:rot.X"),
+        &format!("operandi.rig.linkAdd driven:{b}:scl.Z driver:{a}:pos.X"),
     );
-    let err = refused(
-        &mut e,
-        &format!("operandi.graph.map node:item:{a} channel:rot as:input"),
-    );
-    assert!(err.contains("reading it back would make a loop"), "{err}");
-    let err = refused(
+    ok(
         &mut e,
         &format!("operandi.graph.map node:item:{b} channel:scl.Z as:output"),
     );
-    assert!(err.contains("reading it back would make a loop"), "{err}");
+    ok(
+        &mut e,
+        &format!("operandi.rig.linkAdd driven:{c}:pos.Y driver:{b}:scl.Z"),
+    );
+    let sides = |e: &Editor| {
+        let (ins, outs) = ports(e, b);
+        let has = |l: Vec<String>| l.iter().any(|p| p == "scl.Z");
+        (has(ins), has(outs))
+    };
+    assert_eq!(sides(&e), (true, true));
+    // Bringing it back into where it came from is a loop.
+    let steps = e.history.undo.len();
+    refused(
+        &mut e,
+        &format!("operandi.rig.linkAdd driven:{a}:pos.X driver:{b}:scl.Z"),
+    );
+    assert_eq!(e.history.undo.len(), steps);
+    // Its output comes off with its wire; its input stays wired.
+    ok(
+        &mut e,
+        &format!("operandi.graph.map node:item:{b} channel:scl.Z as:none side:output"),
+    );
+    assert_eq!(e.history.undo.len(), steps + 1);
+    assert_eq!(sides(&e), (true, false));
+    assert_eq!(e.scene.animation.rig.pieces.len(), 1);
+    let err = refused(
+        &mut e,
+        &format!("operandi.graph.map node:item:{b} channel:scl.Z as:none side:output"),
+    );
+    assert!(err.contains("isn't an output"), "{err}");
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(sides(&e), (true, true));
+    // Without wires, mapping the other side adds it; none takes both off.
+    for side in ["input", "output"] {
+        ok(
+            &mut e,
+            &format!("operandi.graph.map node:item:{a} channel:rot.Y as:{side}"),
+        );
+    }
+    let map = map_of(&e.scene, a).expect("a's map").clone();
+    assert_eq!(
+        (map.inputs, map.outputs),
+        (vec!["rot.Y".into()], vec!["rot.Y".into()])
+    );
+    ok(
+        &mut e,
+        &format!("operandi.graph.map node:item:{a} channel:rot.Y as:none"),
+    );
+    assert!(map_of(&e.scene, a).is_none());
 }
 
 #[test]

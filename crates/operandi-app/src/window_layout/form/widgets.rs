@@ -6,8 +6,7 @@ use super::{Kind, Row, Unit, Value};
 use crate::theme;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Pos2, Rect, Response,
-    Sense, Shape, Stroke, StrokeKind, TextEdit, TextStyle, Ui, UiBuilder, WidgetInfo, WidgetType,
-    pos2, vec2,
+    Sense, Shape, Stroke, StrokeKind, TextStyle, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 use std::collections::BTreeMap;
 
@@ -46,6 +45,10 @@ impl Fields {
     /// Whether something was typed into the focused field (UIC-85).
     pub(super) fn typed(&self) -> bool {
         self.edited || !self.drafts.is_empty()
+    }
+    /// Whether a number field holds text that couldn't be read.
+    pub(super) fn unread(&self) -> bool {
+        !self.drafts.is_empty()
     }
     /// Commits the text typed into number fields (OK pressed while
     /// typing). Returns an error for text that isn't a number.
@@ -91,10 +94,27 @@ fn text_colour(ui: &Ui) -> Color32 {
     }
 }
 
+/// Text drawn on a field's fill (text boxes, dropdowns, unchosen
+/// segments): the Field Text colour, so a scheme with light fields can
+/// give them dark text; dim when the row is greyed (UIC-92).
+fn field_text_colour(ui: &Ui) -> Color32 {
+    if ui.is_enabled() {
+        theme::field_ink()
+    } else {
+        theme::disabled_text()
+    }
+}
+
 /// The dark inset every field sits on.
 fn paint_field(ui: &Ui, rect: Rect, hovered: bool) {
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(RADIUS), theme::field());
+    // See-through over a view.
+    let fill = if super::captions::on() {
+        ui.visuals().extreme_bg_color
+    } else {
+        theme::field()
+    };
+    painter.rect_filled(rect, CornerRadius::same(RADIUS), fill);
     let stroke = if hovered && ui.is_enabled() {
         theme::hover_outline()
     } else {
@@ -166,12 +186,26 @@ pub(super) fn text_width(ui: &Ui, text: &str) -> f32 {
 /// row is greyed (UIC-92), cut with "…" when too long (UIC-111). The
 /// tooltip covers the row's help and, when cut, the full label.
 pub(super) fn label(ui: &mut Ui, rect: Rect, text: &str, tooltip: &str) -> Response {
+    label_over(ui, rect, text, tooltip, None)
+}
+
+/// `label`, but the response covers `area` instead of just the text:
+/// a channel row's label takes clicks over the whole box its selection
+/// highlight fills, so a one-letter "Y" is as easy to hit as "Position X"
+/// (Jason, 2026-12-17; UIC-119).
+pub(super) fn label_over(
+    ui: &mut Ui,
+    rect: Rect,
+    text: &str,
+    tooltip: &str,
+    area: Option<Rect>,
+) -> Response {
     let (galley, cut) = fitted(ui, text, rect.width(), text_colour(ui));
     let at = pos2(
         rect.right() - galley.size().x,
         rect.center().y - galley.size().y / 2.,
     );
-    let shown = Rect::from_min_size(at, galley.size());
+    let shown = area.unwrap_or_else(|| Rect::from_min_size(at, galley.size()));
     // #133: `unique_id`, not `id`: the Item Transform rows each sit in their
     // own `ui.horizontal`, whose children share `ui.id()`, so the "Y" and
     // "Z" labels of Position, Rotation and Scale were one widget and only
@@ -225,7 +259,7 @@ pub(super) fn field(
             text_field(ui, rect, id, row, suggestions, text, fields)
         }
         (Kind::Colour, Value::Colour(rgb)) => colour(ui, rect, rgb),
-        (Kind::Button, _) => button(ui, rect, id, &row.label, row.icon),
+        (Kind::Button, _) => button(ui, rect, id, row),
         (Kind::Message, _) => message(ui, rect, &row.label),
         _ => {
             // A value of the wrong kind; `check_rows` refuses these, so
@@ -237,6 +271,43 @@ pub(super) fn field(
             }
         }
     }
+}
+
+/// The error outline of a field whose typed text was refused.
+fn outline_refused(ui: &Ui, rect: Rect) {
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(RADIUS),
+        Stroke::new(1.0f32, theme::error()),
+        StrokeKind::Inside,
+    );
+}
+
+/// Puts the keyboard in a field the dialog asked to open on, with its text
+/// selected if it asked for that too.
+fn focus_field(field: &Response, text: &str, fields: &mut Fields) {
+    if !fields.select_on_focus {
+        field.request_focus();
+        fields.focus = None;
+        return;
+    }
+    crate::numeric_tab::focus_and_select_on_open(field, text, &mut fields.select_on_focus);
+    // A dialog's first frame can draw its fields disabled; keep the
+    // request until the field could take it, or nothing is selected.
+    if !fields.select_on_focus {
+        fields.focus = None;
+    }
+}
+
+/// In the value strip a field that isn't open shows fewer digits (UIC-332).
+/// Returns whether `text` was shortened.
+fn shorten(text: &mut String, unit: Unit) -> bool {
+    let short = crate::scrub::short_text(text, unit.scrub());
+    let shortened = short.is_some();
+    if let Some(short) = short {
+        *text = short;
+    }
+    shortened
 }
 
 /// UIC-90: the standard number field, value left-aligned with its unit,
@@ -256,7 +327,7 @@ fn number(
 ) -> Out {
     let text_id = id.with("text");
     let focused = ui.memory(|m| m.has_focus(text_id));
-    let arrows = Rect::from_min_max(pos2(rect.right() - END, rect.top()), rect.max);
+    let arrows = arrows_cell(rect);
     let text_rect = Rect::from_min_max(rect.min, pos2(arrows.left(), rect.bottom()));
     let hovered = ui.rect_contains_pointer(rect);
     paint_field(ui, rect, hovered);
@@ -269,36 +340,31 @@ fn number(
         None if mixed => MIXED.to_owned(),
         None => unit.format(*value),
     };
+    let short = !(focused || refused || mixed) && shorten(&mut text, unit);
     if refused {
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(RADIUS),
-            Stroke::new(1.0f32, theme::error()),
-            StrokeKind::Inside,
-        );
+        outline_refused(ui, rect);
     }
     let edit = ui.put(
         text_rect.shrink2(vec2(INSET, 0.)),
-        TextEdit::singleline(&mut text)
+        crate::controls::field_edit::singleline(&mut text)
             .id(text_id)
             .frame(false)
             .margin(vec2(0., 2.))
-            .horizontal_align(Align::LEFT)
+            .horizontal_align(crate::scrub::text_align())
             .vertical_align(Align::Center)
-            .text_color(text_colour(ui)),
+            .text_color(field_text_colour(ui)),
     );
     fields.text_ids.push(text_id);
     if fields.focus.as_deref() == Some(row.key.as_str()) {
-        edit.request_focus();
-        fields.focus = None;
+        focus_field(&edit, &text, fields);
     }
     let mut changed = false;
-    if edit.has_focus() && edit.gained_focus() && !refused && mixed {
+    if edit.has_focus() && edit.gained_focus() && !refused && (mixed || short) {
         text = unit.format(*value);
     }
     // Tab and Shift+Tab move between the form's fields (UIC-51).
     crate::numeric_tab::register(ui, &edit, Some(&text));
-    let shown = if mixed {
+    let shown = if mixed || short {
         unit.format(*value)
     } else {
         text.clone()
@@ -413,8 +479,18 @@ fn number(
     Out { response, changed }
 }
 
+/// The arrows' place at the right end of number field `rect`; empty when
+/// they are off.
+fn arrows_cell(rect: Rect) -> Rect {
+    let width = if crate::scrub::arrows_off() { 0. } else { END };
+    Rect::from_min_max(pos2(rect.right() - width, rect.top()), rect.max)
+}
+
 /// Two small opposed triangles, one each side of the centre.
 fn paint_arrows(ui: &Ui, rect: Rect, color: Color32) {
+    if crate::scrub::arrows_off() {
+        return;
+    }
     let c = rect.center();
     let (w, h, gap) = (3., 3.5, 1.);
     for points in [
@@ -485,7 +561,7 @@ fn check(ui: &mut Ui, rect: Rect, id: Id, text: &str, on: &mut bool, mixed: bool
         let y = boxed.center().y;
         painter.line_segment(
             [pos2(boxed.left() + 3.5, y), pos2(boxed.right() - 3.5, y)],
-            Stroke::new(1.6f32, text_colour(ui)),
+            Stroke::new(1.6f32, field_text_colour(ui)),
         );
     } else if *on {
         let r = boxed.shrink(3.);
@@ -541,13 +617,13 @@ fn choice(
     } else {
         options.get(*index).map_or("", |o| leaf(o))
     };
-    let (galley, _) = fitted(ui, shown, rect.width() - INSET - END, text_colour(ui));
+    let (galley, _) = fitted(ui, shown, rect.width() - INSET - END, field_text_colour(ui));
     let at = pos2(rect.left() + INSET, rect.center().y - galley.size().y / 2.);
-    ui.painter().galley(at, galley, text_colour(ui));
+    ui.painter().galley(at, galley, field_text_colour(ui));
     paint_down(
         ui,
         pos2(rect.right() - END / 2. - 1., rect.center().y),
-        text_colour(ui),
+        field_text_colour(ui),
     );
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, enabled, shown));
@@ -559,7 +635,7 @@ fn choice(
             let mut picked = None;
             let filter = if options.len() > FILTER_FROM {
                 let edit = ui.add(
-                    TextEdit::singleline(&mut fields.filter)
+                    crate::controls::field_edit::singleline(&mut fields.filter)
                         .hint_text("Filter")
                         .desired_width(f32::INFINITY),
                 );
@@ -670,6 +746,7 @@ fn segments(ui: &mut Ui, rect: Rect, id: Id, options: &[String], index: &mut usi
     let mut response = ui.interact(rect, id, Sense::hover());
     let mut changed = false;
     let enabled = ui.is_enabled();
+    let mut lit = None;
     for (i, option) in options.iter().enumerate() {
         let cell = Rect::from_min_size(
             pos2(rect.left() + width * i as f32, rect.top()),
@@ -678,8 +755,8 @@ fn segments(ui: &mut Ui, rect: Rect, id: Id, options: &[String], index: &mut usi
         let r = ui.interact(cell, id.with(i), Sense::click());
         let chosen = i == *index;
         let fill = match (chosen, enabled) {
-            (true, true) => theme::orange(),
-            (true, false) => theme::orange().gamma_multiply(0.45),
+            (true, true) => theme::lit::fill(),
+            (true, false) => theme::lit::fill().gamma_multiply(0.45),
             (false, _) if r.hovered() && enabled => theme::control(),
             _ => theme::field(),
         };
@@ -690,10 +767,16 @@ fn segments(ui: &mut Ui, rect: Rect, id: Id, options: &[String], index: &mut usi
             se: if i + 1 == n { RADIUS } else { 0 },
         };
         ui.painter().rect_filled(cell, radius, fill);
+        if chosen {
+            lit = Some((cell, radius));
+        }
         let color = if chosen && enabled {
-            theme::on_orange()
-        } else {
+            theme::lit::ink()
+        } else if !chosen && r.hovered() && enabled {
+            // Hovered cells take the button fill, so button text.
             text_colour(ui)
+        } else {
+            field_text_colour(ui)
         };
         let (galley, _) = fitted(ui, option, cell.width() - 4., color);
         ui.painter()
@@ -719,6 +802,10 @@ fn segments(ui: &mut Ui, rect: Rect, id: Id, options: &[String], index: &mut usi
             [pos2(x, rect.top()), pos2(x, rect.bottom())],
             Stroke::new(1.0f32, theme::border()),
         );
+    }
+    // UIC-23: the chosen segment's solid rim, over the shared outline.
+    if enabled && let Some((cell, radius)) = lit {
+        theme::lit::paint_rim(ui, cell, radius);
     }
     if changed {
         response.mark_changed();
@@ -749,27 +836,18 @@ fn text_field(
     let before = text.clone();
     let mut response = ui.put(
         text_rect.shrink2(vec2(INSET, 0.)),
-        TextEdit::singleline(text)
+        crate::controls::field_edit::singleline(text)
             .id(text_id)
             .frame(false)
             .margin(vec2(0., 2.))
             .horizontal_align(Align::LEFT)
             .vertical_align(Align::Center)
-            .text_color(text_colour(ui)),
+            .text_color(field_text_colour(ui)),
     );
     fields.text_ids.push(text_id);
     crate::numeric_tab::register(ui, &response, Some(text));
     if fields.focus.as_deref() == Some(row.key.as_str()) {
-        if fields.select_on_focus {
-            crate::numeric_tab::focus_and_select_on_open(
-                &response,
-                text,
-                &mut fields.select_on_focus,
-            );
-        } else {
-            response.request_focus();
-        }
-        fields.focus = None;
+        focus_field(&response, text, fields);
     }
     if has_list {
         let arrow = ui
@@ -777,7 +855,7 @@ fn text_field(
             .on_hover_text("Existing names");
         let enabled = ui.is_enabled();
         arrow.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, enabled, "Existing names"));
-        paint_down(ui, list_rect.center(), text_colour(ui));
+        paint_down(ui, list_rect.center(), field_text_colour(ui));
         let picked = egui::Popup::menu(&arrow)
             .width(rect.width())
             .align(egui::RectAlign::BOTTOM_END)
@@ -824,10 +902,11 @@ fn colour(ui: &mut Ui, rect: Rect, rgb: &mut [f64; 3]) -> Out {
 }
 
 /// UIC-116: a button the full width of the field column.
-fn button(ui: &mut Ui, rect: Rect, id: Id, text: &str, icon: Option<crate::icons::Icon>) -> Out {
+fn button(ui: &mut Ui, rect: Rect, id: Id, row: &Row) -> Out {
     let response = ui.interact(rect, id, Sense::click());
-    let Some(icon) = icon else {
-        paint_button(ui, rect, &response, text, None, false);
+    let text = row.label.as_str();
+    let Some(icon) = row.icon else {
+        paint_button_lit(ui, rect, &response, text, None, false, row.lit);
         let changed = response.clicked();
         return Out { response, changed };
     };
@@ -838,7 +917,7 @@ fn button(ui: &mut Ui, rect: Rect, id: Id, text: &str, icon: Option<crate::icons
         pos2(rect.left() + INSET, rect.center().y - side / 2.),
         vec2(side, side),
     );
-    paint_button(ui, rect, &response, "", None, false);
+    paint_button_lit(ui, rect, &response, "", None, false, row.lit);
     // paint_text_only starts the text INSET + 1 in: 3 px after the icon.
     let after = Rect::from_min_max(pos2(at.right() + 3. - INSET - 1., rect.top()), rect.max);
     paint_text_only(ui, after, &response, text);

@@ -2806,14 +2806,21 @@ impl crate::editor::Editor {
                 return Err("Sculpted points must exist and stay within the scene range".into());
             }
             let pinned = crate::Protection::of(&item.mesh, &item.elements).map(|p| p.pinned);
+            // MRF-14: with a morph picked the stroke shaped the morphed
+            // points, and writes the morph.
+            let morph = self
+                .edit_morph()
+                .filter(|n| item.mesh.attributes.relative_morphs.contains_key(*n))
+                .map(str::to_owned);
+            let at = |v: u32| match &morph {
+                Some(n) => crate::morph_maps::morphed_point(&item.mesh, n, v),
+                None => item.mesh.vertices[v as usize],
+            };
             let moves: Vec<(u32, DVec3)> = e
                 .points
                 .iter()
                 .copied()
-                .filter(|&(v, p)| {
-                    !pinned.as_ref().is_some_and(|f| f[v as usize])
-                        && item.mesh.vertices[v as usize] != p
-                })
+                .filter(|&(v, p)| !pinned.as_ref().is_some_and(|f| f[v as usize]) && at(v) != p)
                 .collect();
             if moves.is_empty() {
                 continue;
@@ -2823,8 +2830,13 @@ impl crate::editor::Editor {
                 .item_mut(e.item)
                 .ok_or("A sculpted mesh no longer exists")?;
             let mesh = &mut *item.mesh;
-            for (v, p) in moves {
-                mesh.vertices[v as usize] = p;
+            match &morph {
+                Some(n) => crate::morph_maps::write_points(mesh, n, &moves),
+                None => {
+                    for (v, p) in moves {
+                        mesh.vertices[v as usize] = p;
+                    }
+                }
             }
             changed = true;
         }
@@ -2876,7 +2888,7 @@ mod tests {
                 mesh.faces.push(Face {
                     vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,

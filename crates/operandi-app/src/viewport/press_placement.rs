@@ -53,6 +53,22 @@ impl Operandi {
     /// (`press_depth_from`). `None` when the press meets neither the plane
     /// nor the view plane at the centre's depth.
     pub(crate) fn center_press_point(&self, center: DVec3, pos: Pos2, r: Rect) -> Option<DVec3> {
+        if let Some(turned) = self.camera.turned() {
+            // The same rule along the work plane's axes, from its centre.
+            let view = self.press_view(pos, r);
+            let view = PressView {
+                origin: turned.numbers_of(view.origin),
+                direction: turned.axes.transpose() * view.direction,
+                forward: turned.axes.transpose() * view.forward,
+                ..view
+            };
+            let plane = PressPlane {
+                height: 0.,
+                ..self.press_plane()
+            };
+            let point = view.point(plane, turned.numbers_of(center))?;
+            return Some(turned.to_world(point));
+        }
         self.press_view(pos, r).point(self.press_plane(), center)
     }
 

@@ -1,5 +1,5 @@
 //! The shared snap service (architecture review 2026-11-14, pick B): the
-//! screen grid finds what a full search finds, hidden points never snap,
+//! screen grid finds what a full search finds, opaque views hide points,
 //! big meshes snap, the grid is built once per view, and a query on a
 //! million-point mesh stays fast.
 use crate::snap_service::{Role, SnapService};
@@ -10,7 +10,7 @@ fn quad(vertices: [u32; 4]) -> Face {
     Face {
         vertices: vertices.to_vec(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -151,6 +151,80 @@ fn a_point_behind_a_surface_never_snaps_for_any_role() {
             (found.hit.point, found.owner),
             (DVec3::X, crate::snap_service::Owner::Point { item, v: 1 }),
             "{role:?}"
+        );
+    }
+}
+
+#[test]
+fn snapping_through_meshes_follows_the_view_style() {
+    use crate::view_display::{Style, TransparencyMode};
+
+    let (mut app, rect) = front_view(
+        Mesh {
+            vertices: vec![DVec3::ZERO, DVec3::X],
+            ..Default::default()
+        },
+        DVec3::ZERO,
+        200.,
+    );
+    let rear = app.editor.scene.active().unwrap().id;
+    let z = 0.5 * app.camera.basis().0.z.signum();
+    app.run(Command::NewMesh);
+    app.editor.scene.active_mut().unwrap().mesh = Mesh {
+        vertices: vec![
+            DVec3::new(-0.3, -0.3, z),
+            DVec3::new(0.3, -0.3, z),
+            DVec3::new(0.3, 0.3, z),
+            DVec3::new(-0.3, 0.3, z),
+        ],
+        faces: vec![quad([0, 1, 2, 3])].into(),
+        ..Default::default()
+    }
+    .into();
+    app.run(Command::SelectItem(Some(rear)));
+    app.run(Command::Mode(Mode::Vertex));
+    app.editor.scene.selection.vertices = vec![1].into();
+    app.snapping.enabled = true;
+    app.snapping.global = Targets::vertex_only();
+    app.snapping.component = Targets::vertex_only();
+    let at = screen(&app, DVec3::ZERO, rect);
+
+    for (style, transparency, expected) in [
+        (Style::Shaded, TransparencyMode::Normal, None),
+        (
+            Style::Wireframe,
+            TransparencyMode::Normal,
+            Some(DVec3::ZERO),
+        ),
+        (Style::Shaded, TransparencyMode::Ghost, Some(DVec3::ZERO)),
+        (Style::Shaded, TransparencyMode::XRay, Some(DVec3::ZERO)),
+        (Style::HiddenLine, TransparencyMode::Normal, None),
+    ] {
+        app.display.settings.active.style = style;
+        app.display.settings.active.transparency.mode = transparency;
+        app.display.settings.inactive = app.display.settings.active;
+        assert_eq!(
+            app.snap_scene_point(at, Role::JoinPoint, rect, &|_| false)
+                .map(|hit| hit.hit.point),
+            expected,
+            "scene point in {style:?}/{transparency:?}"
+        );
+        assert_eq!(
+            app.snap_draw_point(DVec3::ZERO, &[], &[], None, rect),
+            expected,
+            "draw point in {style:?}/{transparency:?}"
+        );
+    }
+
+    app.snap_session = Default::default();
+    app.activate(Tool::Move);
+    for (style, expected) in [(Style::Wireframe, Some(DVec3::ZERO)), (Style::Shaded, None)] {
+        app.display.settings.active.style = style;
+        app.display.settings.inactive.style = style;
+        assert_eq!(
+            app.snap_point(DVec3::ZERO, None, rect),
+            expected,
+            "tool handle in {style:?}"
         );
     }
 }
@@ -340,6 +414,7 @@ fn find_with(
             skip,
             extra: &[],
             max_depth: None,
+            cull_hidden: app.snap_culls_hidden(),
             surface: &surface,
             camera: &app.camera,
             rect,
@@ -438,7 +513,7 @@ fn intersection_is_where_an_edge_passes_through_a_polygon() {
     faces.push(Face {
         vertices: vec![4, 5, 6],
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

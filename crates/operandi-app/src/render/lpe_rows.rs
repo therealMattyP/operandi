@@ -4,8 +4,9 @@
 //! modal error). Greyed for the other output types with the reason
 //! (UIC-117), like Cryptomatte's rows.
 use crate::Operandi;
+use crate::controls::dropdown::ComboBox;
 use crate::unavailable::{Gate, unless};
-use eframe::egui::{self, ComboBox, RichText, Ui};
+use eframe::egui::{RichText, Ui};
 use operandi_core::light_path_expressions::{self as lpe, Status};
 use operandi_core::render_outputs::OutputSettings;
 use operandi_core::shader_tree::OutputEffect;
@@ -27,7 +28,7 @@ impl Operandi {
                 crate::option_row::field_row(ui, "Light Path Expression", |ui| {
                     let response = ui
                         .add(
-                            egui::TextEdit::singleline(&mut s.lpe)
+                            crate::controls::field_edit::singleline(&mut s.lpe)
                                 .hint_text("Type an expression")
                                 .desired_width(120.),
                         )

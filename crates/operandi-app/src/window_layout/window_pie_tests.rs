@@ -164,6 +164,36 @@ fn the_three_zones_take_their_places_around_the_views() {
 }
 
 #[test]
+fn left_viewport_and_quad_maximise_are_independent() {
+    let (mut a, ctx) = app();
+    let view = a.active_view;
+    a.make_quad(view);
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.corner.areas.len(), 4);
+    a.toggle_maximized(view);
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.corner.areas.len(), 1);
+
+    run(&mut a, &ctx, &Zone::Left.line());
+    let left = zone_rect(&a, Zone::Left);
+    assert_eq!(a.views.maximized_in(None), Some(view));
+    assert_eq!(a.corner.areas.len(), 1);
+    assert!(left.right() <= a.corner.areas[&view].left() + 1.);
+
+    for count in [4, 1] {
+        a.toggle_maximized(view);
+        frames(&mut a, &ctx, 2);
+        assert_eq!(a.corner.areas.len(), count);
+        assert!(close(zone_rect(&a, Zone::Left), left));
+    }
+
+    run(&mut a, &ctx, &Zone::Left.line());
+    assert!(!a.zone_open(Zone::Left));
+    assert_eq!(a.views.maximized_in(None), Some(view));
+    assert_eq!(a.corner.areas.len(), 1);
+}
+
+#[test]
 fn closing_one_zone_gives_back_just_its_room() {
     for (first, second) in [
         (Zone::Left, Zone::Lower),
@@ -542,7 +572,7 @@ fn every_panel_of_the_zone_menu_opens_and_draws_in_each_zone() {
     let (mut a, ctx) = app();
     let groups = (a.upper_frame.clone(), a.lower_frame.clone());
     for zone in Zone::BUILD {
-        for (_, contents) in crate::window_layout::zone_menu::all_panels() {
+        for (_, contents) in crate::window_layout::zone_menu::all_panels(&[]) {
             for content in contents {
                 let line = crate::window_layout::zone_menu::show_line(zone, content);
                 run(&mut a, &ctx, &line);
@@ -557,4 +587,262 @@ fn every_panel_of_the_zone_menu_opens_and_draws_in_each_zone() {
     }
     assert_eq!(a.upper_frame.tabs, groups.0.tabs);
     assert_eq!(a.lower_frame.tabs, groups.1.tabs);
+}
+
+#[test]
+fn the_preset_browser_opens_in_a_zone_on_folder_tiles_and_keeps_its_own_layout() {
+    use crate::preset_browser::BrowserLayout;
+    let (mut a, ctx) = app();
+    assert_eq!(a.preset_browser.layout, BrowserLayout::Tree, "side default");
+    assert_eq!(a.preset_browser.zone_layout, BrowserLayout::Folders);
+    let line = format!("{ZONE} zone:lower show:{{Preset Browser}}");
+    run(&mut a, &ctx, &line);
+    assert!(lit(&a, &line));
+    assert!(a.registry_panel_open(PanelKind::PresetBrowser));
+    assert!(a.preset_browser.last_in_zone, "it drew in the zone");
+    // Outside the zone's drawing the side layout is back in place.
+    assert_eq!(a.preset_browser.layout, BrowserLayout::Tree);
+    // The layout command switches the browser on screen: the zone's.
+    run(&mut a, &ctx, "operandi.pbview.layout layout:tree");
+    assert_eq!(a.preset_browser.zone_layout, BrowserLayout::Tree);
+    assert_eq!(a.preset_browser.layout, BrowserLayout::Tree);
+    run(&mut a, &ctx, "operandi.pbview.layout layout:?");
+    assert_eq!(a.status, "tree");
+    run(&mut a, &ctx, "operandi.pbview.layout");
+    assert_eq!(a.preset_browser.zone_layout, BrowserLayout::Folders);
+    assert_eq!(
+        a.preset_browser.layout,
+        BrowserLayout::Tree,
+        "side untouched"
+    );
+    // Saved and read back.
+    a.save_preset_browser();
+    let mut b = Operandi::with_environment(a.environment.clone());
+    b.load_preset_browser();
+    assert_eq!(b.preset_browser.zone_layout, BrowserLayout::Folders);
+    assert_eq!(b.preset_browser.layout, BrowserLayout::Tree);
+}
+
+#[test]
+fn the_preset_browser_reads_its_folder_in_a_zone() {
+    // Only the side columns and the browser's own window took finished
+    // folder readings, so in a zone it stayed on "Reading the folder…".
+    let (mut a, ctx) = app();
+    let folder = a.environment.paths().data_root().join("Bar");
+    std::fs::create_dir_all(folder.join("Inside")).unwrap();
+    std::fs::write(folder.join("note.txt"), "x").unwrap();
+    let line = format!("{ZONE} zone:lower show:{{Preset Browser}}");
+    run(&mut a, &ctx, &line);
+    a.preset_browser.show_folder(folder.clone());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while a.preset_browser.listing_busy() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still reading the folder"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frames(&mut a, &ctx, 1);
+    }
+    let (read, listing) = a.preset_browser.listing.as_ref().expect("a listing");
+    assert_eq!(read, &folder);
+    assert_eq!(listing.folders, [folder.join("Inside")]);
+}
+
+/// Whether `zone`'s pane draws in the next frame.
+fn zone_draws(a: &mut Operandi, ctx: &Context, zone: Zone) -> bool {
+    a.window_pie.strips.clear();
+    frames(a, ctx, 1);
+    a.zone_pane(zone)
+        .is_some_and(|pane| a.window_pie.strips.contains_key(&pane))
+}
+
+/// A quad with one view maximised.
+fn single_of_quad() -> (Operandi, Context, u32) {
+    let (mut a, ctx) = app();
+    let view = a.active_view;
+    a.make_quad(view);
+    frames(&mut a, &ctx, 2);
+    a.toggle_maximized(view);
+    frames(&mut a, &ctx, 2);
+    (a, ctx, view)
+}
+
+/// Jason, 2026-12-23: in single view the Lower and Right buttons lit but
+/// nothing opened, since a zone's 3D or UV view hid as one of the quad's.
+#[test]
+fn zones_open_in_single_view_whatever_they_show() {
+    let (mut a, ctx, view) = single_of_quad();
+    for zone in Zone::BUILD {
+        for (content, name, _) in CONTENTS {
+            if !content.offered_in(Some(zone)) {
+                continue;
+            }
+            let show = format!("{ZONE} zone:{} show:{{{name}}}", zone.word());
+            run(&mut a, &ctx, &show);
+            assert!(zone_draws(&mut a, &ctx, zone), "{zone:?} {name}");
+            assert_eq!(a.views.maximized_in(None), Some(view), "{zone:?} {name}");
+            assert!(a.corner.areas.contains_key(&view), "{zone:?} {name}");
+        }
+        run(&mut a, &ctx, &zone.line());
+        assert!(!a.zone_open(zone));
+    }
+}
+
+#[test]
+fn a_zone_view_stays_through_single_and_quad() {
+    let (mut a, ctx) = app();
+    let view = a.active_view;
+    run(&mut a, &ctx, &format!("{ZONE} zone:lower show:{{3D View}}"));
+    let lower = zone_rect(&a, Zone::Lower);
+    // The lone view builds a quad: the zone isn't in its group.
+    for count in [4, 1, 4, 1] {
+        a.toggle_maximized(view);
+        frames(&mut a, &ctx, 2);
+        assert!(zone_draws(&mut a, &ctx, Zone::Lower), "{count}");
+        assert_eq!(a.corner.areas.len(), count + 1, "the views and the zone's");
+        assert!(close(zone_rect(&a, Zone::Lower), lower), "{count}");
+    }
+    // UIC-70: the zone's own view maximises and comes back too.
+    a.toggle_maximized(view);
+    let zone = a.zone_pane(Zone::Lower).and_then(Pane::view_key).unwrap();
+    a.toggle_maximized(zone);
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.corner.areas.keys().copied().collect::<Vec<_>>(), [zone]);
+    a.toggle_maximized(zone);
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.corner.areas.len(), 5);
+}
+
+#[test]
+fn collapsed_side_columns_and_bottom_row_leave_the_zones() {
+    for (bar, zone) in [
+        ("left", Zone::Left),
+        ("right", Zone::Right),
+        ("bottom", Zone::Lower),
+    ] {
+        let (mut a, ctx) = app();
+        run(
+            &mut a,
+            &ctx,
+            &format!("operandi.bar.collapse bar:{bar} on:true"),
+        );
+        run(&mut a, &ctx, &zone.line());
+        assert!(zone_draws(&mut a, &ctx, zone), "{bar}");
+        run(&mut a, &ctx, &zone.line());
+        assert!(!a.zone_open(zone), "{bar}");
+    }
+}
+
+#[test]
+fn a_double_click_on_the_divider_closes_a_zone_in_single_view() {
+    let (mut a, ctx, view) = single_of_quad();
+    run(&mut a, &ctx, &Zone::Lower.line());
+    let tiles = &a.views.main.tiles;
+    let id = tiles.find_pane(&a.zone_pane(Zone::Lower).unwrap()).unwrap();
+    let r = tiles.rect(id).unwrap();
+    let at = pos2(r.center().x, r.top() - operandi_layout::GAP / 2.);
+    crate::tests::draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+    for pressed in [true, false, true, false] {
+        let press = Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw_held(
+            &mut a,
+            &ctx,
+            SIZE,
+            vec![Event::PointerMoved(at), press],
+            Modifiers::NONE,
+        );
+    }
+    frames(&mut a, &ctx, 2);
+    assert!(!a.zone_open(Zone::Lower), "{}", a.status);
+    assert!(!a.layouts.bottom_collapsed, "the zone closes, not the row");
+    assert_eq!(a.views.maximized_in(None), Some(view));
+}
+
+#[test]
+fn opening_a_zone_beside_a_maximised_zone_panel_shows_it() {
+    let (mut a, ctx) = app();
+    run(&mut a, &ctx, &Zone::Right.line());
+    let right = a.zone_pane(Zone::Right).unwrap();
+    a.toggle_panel_maximized(right);
+    frames(&mut a, &ctx, 2);
+    assert_eq!(a.panel_maximized, Some(right));
+    run(&mut a, &ctx, &Zone::Lower.line());
+    assert_eq!(a.panel_maximized, None);
+    assert!(zone_draws(&mut a, &ctx, Zone::Lower));
+    assert!(zone_draws(&mut a, &ctx, Zone::Right));
+}
+
+#[test]
+fn single_and_quad_round_trips_keep_every_view_as_it_was() {
+    let (mut a, ctx, first) = single_of_quad();
+    a.toggle_maximized(first);
+    frames(&mut a, &ctx, 2);
+    for (i, view) in a.views.views().into_iter().enumerate() {
+        a.activate_view(view);
+        a.camera.distance = 5. + i as f64;
+        a.camera.target.x = 0.1 * i as f64;
+        a.display.settings.active.style =
+            [view_display::Style::Wireframe, view_display::Style::Solid][i % 2];
+        frames(&mut a, &ctx, 1);
+    }
+    for zone in [None, Some(Zone::Lower), Some(Zone::Right)] {
+        if let Some(zone) = zone {
+            run(&mut a, &ctx, &zone.line());
+        }
+        frames(&mut a, &ctx, 1);
+        let (cameras, displays) = (a.cameras.clone(), a.displays.clone());
+        let areas = a.corner.areas.clone();
+        for view in a.views.group_views(None) {
+            for _ in 0..6 {
+                a.toggle_maximized(view);
+                frames(&mut a, &ctx, 2);
+            }
+            assert_eq!(a.active_view, view);
+            assert_eq!(a.corner.areas, areas);
+            for (key, before) in &cameras {
+                let now = &a.cameras[key];
+                assert_eq!(now.view, before.view);
+                assert_eq!(now.target, before.target);
+                assert!(
+                    (now.distance - before.distance).abs() < 1e-3,
+                    "view {key}: {} {}",
+                    now.distance,
+                    before.distance
+                );
+                assert_eq!(a.displays[key].settings, displays[key].settings);
+            }
+        }
+    }
+}
+
+/// A window left in single view with zones on 3D and UV views, and the
+/// bottom row collapsed (what a stuck window saved), opens whole.
+#[test]
+fn a_window_saved_in_single_view_with_zone_views_opens_whole() {
+    let root = data_root();
+    let (mut a, ctx) = app_at(&root);
+    let view = a.active_view;
+    a.make_quad(view);
+    frames(&mut a, &ctx, 2);
+    run(&mut a, &ctx, &format!("{ZONE} zone:lower show:{{3D View}}"));
+    run(&mut a, &ctx, &format!("{ZONE} zone:right show:{{UV View}}"));
+    a.toggle_maximized(view);
+    run(&mut a, &ctx, "operandi.bar.collapse bar:bottom on:true");
+    drop(a);
+    let (mut b, ctx) = app_at(&root);
+    frames(&mut b, &ctx, 2);
+    let shown = b.views.maximized_in(None).expect("still single view");
+    assert_eq!(b.active_view, shown);
+    for zone in [Zone::Lower, Zone::Right] {
+        assert!(zone_draws(&mut b, &ctx, zone), "{zone:?}");
+    }
+    b.toggle_maximized(shown);
+    frames(&mut b, &ctx, 2);
+    assert_eq!(b.views.group_views(None).len(), 4);
+    assert_eq!(b.corner.areas.len(), 6, "the quad and both zones");
 }

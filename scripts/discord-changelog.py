@@ -8,8 +8,8 @@
 published. It looks for the heading `## 0.1.2` (anything after the number,
 like the date, is fine) and sends the lines up to the next `## ` heading.
 If the section is missing or empty it stops with an error and sends
-nothing, so a forgotten "Unreleased" rename shows up as a failed run
-instead of an empty post.
+nothing, so a forgotten `scripts/notes.py release` shows up as a failed
+run instead of an empty post.
 
 Discord allows 4096 characters per embed and 6000 per message, so a long
 section is split between bullet points over several messages. Only the

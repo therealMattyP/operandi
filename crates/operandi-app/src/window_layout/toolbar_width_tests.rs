@@ -148,6 +148,26 @@ fn open_is_never_dragged_wider_than_its_buttons_need() {
 }
 
 #[test]
+fn the_uv_set_drags_as_wide_as_the_model_set() {
+    // Greg (via the maintainer, 2026-12-17): UV's few short names capped
+    // its bar far narrower than Model's, and the cap came back each time
+    // the bar was narrowed. Every set now stops at the same width.
+    let (mut a, ctx) = model();
+    let model_full = a.open_full_width(&ctx);
+    a.select_tool_set(crate::toolbox::ToolSet::Uv);
+    idle(&mut a, &ctx, SIZE);
+    assert_eq!(a.open_full_width(&ctx), model_full, "one cap for every set");
+    drag_to_width(&mut a, &ctx, model_full + 300.);
+    let bar = leaf(&a, Pane::Toolbox).width();
+    assert!((bar - model_full).abs() < 1.5, "{bar} not {model_full}");
+    // Narrowed and dragged out again, it still reaches the same width.
+    drag_to_width(&mut a, &ctx, 200.);
+    drag_to_width(&mut a, &ctx, model_full + 300.);
+    let bar = leaf(&a, Pane::Toolbox).width();
+    assert!((bar - model_full).abs() < 1.5, "{bar} not {model_full}");
+}
+
+#[test]
 fn collapsed_draws_one_grip() {
     // Sylvain, 2026-12-02: its strip's grip only, not the bar's as well.
     let (mut a, ctx) = model();

@@ -322,6 +322,70 @@ fn the_instance_command() {
     assert_eq!(e.scene, scene);
 }
 
+/// Measured 2026-12-22: Instance takes everything under the selected item
+/// along; Instance Without Children only what is selected.
+#[test]
+fn instances_with_and_without_children() {
+    for (pick_child, command, new_items, picked) in [
+        (false, Command::InstanceItems, 3, 1),
+        (false, Command::InstanceItemsAlone, 1, 1),
+        (true, Command::InstanceItems, 3, 2),
+        (true, Command::InstanceItemsAlone, 2, 2),
+    ] {
+        // Parent > child > grandchild.
+        let mut e = editor(DVec3::ZERO, Mode::Item);
+        let top = source(&e);
+        let mut line = vec![top];
+        for k in 1..3 {
+            e.dispatch(Command::NewMesh).unwrap();
+            let id = e.scene.selection.item.unwrap();
+            let item = e.scene.item_mut(id).unwrap();
+            item.parent = Some(line[k - 1]);
+            item.transform.translation = DVec3::X * k as f64;
+            line.push(id);
+        }
+        let mut pick = vec![top];
+        pick.extend(pick_child.then_some(line[1]));
+        e.scene.select_item(Some(top));
+        e.scene.selection.also = pick[1..].to_vec().into();
+        let before = e.scene.clone();
+        let children = matches!(command, Command::InstanceItems);
+        e.dispatch(command).unwrap();
+        let case = format!("children come along: {children}, child picked: {pick_child}");
+        let made: Vec<&Item> = e
+            .scene
+            .items
+            .iter()
+            .filter(|i| before.item(i.id).is_none())
+            .collect();
+        assert_eq!(made.len(), new_items, "{case}");
+        // Each is an instance of its own original, nested the same way.
+        let copy_of = |id: u64| made.iter().find(|i| i.instance_of == Some(id));
+        for (k, id) in line.iter().take(new_items).enumerate() {
+            let copy = copy_of(*id).unwrap_or_else(|| panic!("{case}: no copy of {k}"));
+            let parent = k.checked_sub(1).map(|p| copy_of(line[p]).unwrap().id);
+            assert_eq!(copy.parent, parent, "{case}: {k}");
+            assert_eq!(
+                e.scene.world_matrix(copy.id).unwrap(),
+                e.scene.world_matrix(*id).unwrap(),
+                "{case}: {k}"
+            );
+        }
+        let selected = e.scene.selected_items();
+        let want: Vec<u64> = line[..picked]
+            .iter()
+            .map(|id| copy_of(*id).unwrap().id)
+            .collect();
+        assert_eq!(selected, want, "{case}");
+        // The originals stay as they were, and it is one undo step.
+        for item in &before.items {
+            assert_eq!(e.scene.item(item.id).unwrap().parent, item.parent, "{case}");
+        }
+        e.dispatch(Command::Undo).unwrap();
+        assert_eq!(e.scene.items.len(), 3, "{case}");
+    }
+}
+
 /// Forum report (2026-11-24): instancing a big mesh took seconds a copy,
 /// because each new item's point, polygon and edge IDs were built and
 /// checked from the polygons again. A new item sharing another's polygons

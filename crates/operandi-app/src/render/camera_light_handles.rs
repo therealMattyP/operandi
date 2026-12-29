@@ -15,6 +15,7 @@
 //!
 //! Each drag is one tweak of the active tool (one undo step inside it).
 use crate::camera_light_ui::{Mark, ring};
+use crate::light_preview::LightPreview;
 use crate::*;
 use operandi_core::camera_light::{
     CameraEdit, Frame, ItemChannelEdit, LightEdit, LightKind, item_frame, tool_shows_item_channels,
@@ -58,10 +59,23 @@ fn frame_at(f: &Frame, at: DVec3) -> glam::DMat4 {
     )
 }
 
+/// `handles_shown` with no light drag running (tests).
+#[cfg(test)]
+pub(crate) fn handles_for(scene: &Scene, id: u64, spot_distance: f64) -> Option<Handles> {
+    handles_shown(scene, id, spot_distance, None)
+}
+
 /// Where item `id`'s handles are. `spot_distance` is how far down its axis
 /// a spot's circles sit (metres; the caller keeps it a fixed screen
-/// distance). `None` for a directional light or a non-light item.
-pub(crate) fn handles_for(scene: &Scene, id: u64, spot_distance: f64) -> Option<Handles> {
+/// distance). `None` for a directional light or a non-light item. A light
+/// Properties drag `preview` moves them with the row being dragged
+/// (light_preview.rs).
+pub(crate) fn handles_shown(
+    scene: &Scene,
+    id: u64,
+    spot_distance: f64,
+    preview: Option<&LightPreview>,
+) -> Option<Handles> {
     let item = scene.item(id)?;
     let f = item_frame(scene, id)?;
     let mut grabs = Vec::new();
@@ -69,7 +83,7 @@ pub(crate) fn handles_for(scene: &Scene, id: u64, spot_distance: f64) -> Option<
     if let Some(c) = &item.camera {
         grabs.push((Grab::CameraFocus, f.position + f.forward * c.focus_distance));
     } else {
-        let light = item.light.as_ref()?;
+        let light = crate::light_preview::shown(preview, id, item.light.as_ref()?);
         match light.kind {
             LightKind::Directional
             | LightKind::Cylinder
@@ -222,7 +236,12 @@ impl Operandi {
         if item.camera.is_none() && item.light.is_none() {
             return None;
         }
-        handles_for(scene, item.id, self.spot_handle_distance(item.id, r)?)
+        handles_shown(
+            scene,
+            item.id,
+            self.spot_handle_distance(item.id, r)?,
+            self.light_preview(),
+        )
     }
 
     /// Metres down a spot's axis that keep its handle circles a fixed

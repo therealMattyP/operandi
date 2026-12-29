@@ -54,6 +54,9 @@ pub(crate) const UV_EDITOR: &str = "uvEditor";
 /// preset_browser.rs).
 pub(crate) const PRESET_BROWSER: &str = crate::preset_browser::WINDOW_HASH;
 
+/// What a kit panel palette's hash starts with (kit_ui.rs `palette_hash`).
+const KIT_PANEL: &str = "kit.";
+
 /// What a palette shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Content {
@@ -116,6 +119,9 @@ pub(crate) struct Palettes {
     /// Open palettes (side-panel and panel palettes; view palettes and the
     /// Preset Browser answer from their own state).
     pub open: BTreeSet<String>,
+    /// Kit panels that were open when their kit went off, or at the last
+    /// quit while their kit isn't on yet: they open when it is (UIC-73).
+    waiting: BTreeSet<String>,
     /// Side-panel palettes (Toolbox, Items, Properties) opened from the
     /// Windows/Palettes menu while the panel is docked: an extra floating
     /// copy, the docked panel stays (Jason, 2026-12-12, #1191). Not saved.
@@ -199,6 +205,7 @@ impl Default for Palettes {
         Self {
             list: Self::read(SHIPPED, None),
             open: BTreeSet::new(),
+            waiting: BTreeSet::new(),
             copies: BTreeSet::new(),
             places: BTreeMap::new(),
             hidden: false,
@@ -247,6 +254,26 @@ impl Palettes {
         self.list.iter().find(|p| p.hash.eq_ignore_ascii_case(hash))
     }
 
+    /// Kit panel `hash` left with its kit; an open one waits for it.
+    pub fn kit_panel_gone(&mut self, hash: &str) {
+        if self.open.remove(hash) {
+            self.waiting.insert(hash.to_owned());
+        }
+    }
+
+    /// Kit panel `hash` is here (again): it opens if it was open.
+    pub fn kit_panel_back(&mut self, hash: &str) {
+        if self.waiting.remove(hash) {
+            self.open.insert(hash.to_owned());
+        }
+    }
+
+    /// Kit `kit` was removed: none of its panels wait for it.
+    pub fn forget_kit(&mut self, kit: &str) {
+        let own = format!("{KIT_PANEL}{kit}.");
+        self.waiting.retain(|hash| !hash.starts_with(&own));
+    }
+
     /// The palette showing a side panel.
     pub fn side_hash(&self, panel: Panel) -> Option<&str> {
         self.list
@@ -284,7 +311,7 @@ impl Operandi {
             .ok()
             .and_then(|t| serde_json::from_str::<StateFile>(&t).ok())
             .filter(|s| s.version == STATE_VERSION);
-        let (open, hidden, places, views) = match state {
+        let (open, hidden, places, mut views) = match state {
             Some(s) => (s.open, s.hidden, s.places, s.views),
             None => {
                 let old = std::fs::read_to_string(self.environment.paths().panel_layout())
@@ -312,9 +339,14 @@ impl Operandi {
             .into_iter()
             .filter(|(_, p)| p.size.iter().all(|v| v.is_finite() && *v >= 100.))
             .collect();
+        for window in &mut views {
+            layouts::views_open_at_home(&mut window.frame);
+        }
         self.palettes.pending_views = views;
         for hash in open {
-            if hash != PRESET_BROWSER {
+            if self.palettes.find(&hash).is_none() && hash.starts_with(KIT_PANEL) {
+                self.palettes.waiting.insert(hash);
+            } else if hash != PRESET_BROWSER {
                 let _ = self.set_palette_open(&hash, true);
             }
         }
@@ -477,7 +509,7 @@ impl Operandi {
     /// A UV view palette's window: a UV view of its own, at its place.
     fn open_view_palette(&mut self, p: &Palette) {
         let key = self.views.new_viewport_key();
-        self.cameras.insert(key, self.camera.clone());
+        self.cameras.insert(key, self.camera.unlocked());
         self.uv_views.entry(key).or_default();
         let place = self.palettes.place(&p.hash);
         self.views
@@ -678,9 +710,7 @@ impl Operandi {
                         let rect = ui.available_rect_before_wrap();
                         match kind {
                             Some(kind) => {
-                                ui.push_id(("palette", kind), |ui| {
-                                    (crate::panel_registry::panel_type(kind).draw)(app, ui, rect)
-                                });
+                                ui.push_id(("palette", kind), |ui| kind.draw(app, ui, rect));
                             }
                             None => match &content {
                                 Content::KitManager => app.kit_manager_ui(ui),
@@ -727,6 +757,7 @@ impl Operandi {
             .iter()
             .filter(|p| p.content != Content::PresetBrowser && self.palette_open(&p.hash))
             .map(|p| p.hash.clone())
+            .chain(self.palettes.waiting.iter().cloned())
             .collect();
         let state = StateFile {
             version: STATE_VERSION,

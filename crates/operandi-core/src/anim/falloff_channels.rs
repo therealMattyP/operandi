@@ -15,12 +15,13 @@
 //! Which channels an item has follows its kind: a Radial falloff has no
 //! Start. A key on a channel the item no longer has (the type changed)
 //! is skipped while posing, as for any channel whose item can't take it.
-//! Falloff groups (MSS-80) have rows, not values, and no channels.
+//! Falloff groups (MSS-80) have rows, not values, and no channels. A kit's
+//! falloff (meshop_kit_falloff.rs) has none yet.
 //!
 //! Channel names are Operandi's own and provisional (as every table's in
-//! channels.rs). A kit falloff kind (Kit API 4 `[[falloff]]`, proposed)
-//! would add its declared fields as channels of the same item the same
-//! way: a table whose `applies` checks the item's kind.
+//! channels.rs). A kit's `[[falloff]]` would add its declared fields as
+//! channels of the same item the same way: a table whose `applies` checks
+//! the item's kind.
 use crate::channels::{Channel, ChannelType, ChannelValue, Result, Target};
 use crate::falloff::{Falloff, FalloffShape, FalloffSymmetric};
 use crate::{Command, Scene, ShapeWeights};
@@ -274,7 +275,7 @@ fn layers(scene: &Scene, target: Target) -> Option<&ShapeWeights> {
         return None;
     };
     let f = scene.item(id)?.falloff.as_deref()?;
-    (!f.is_group()).then_some(&f.layers)
+    (!f.is_group() && f.kit.is_none()).then_some(&f.layers)
 }
 
 fn applies(n: usize, scene: &Scene, target: Target) -> bool {

@@ -85,6 +85,10 @@ labelled_enum! {
         FinalColor => "Final Color",
         Alpha => "Alpha",
         Depth => "Depth",
+        // Cycles placement spec CP-37: Cycles' Mist pass (its Start,
+        // Depth and Falloff are Cycles' film defaults until the
+        // Environment rows, CP-37a..c).
+        Mist => "Mist",
         ShadingNormal => "Shading Normal",
         GeometricNormal => "Geometric Normal",
         DiffuseShadingTotal => "Diffuse Shading (Total)",
@@ -98,6 +102,8 @@ labelled_enum! {
         DiffuseColor => "Diffuse Color",
         AmbientOcclusion => "Ambient Occlusion",
         ObjectCoordinates => "Object Coordinates",
+        // CP-38: Cycles' Position pass, beside Object Coordinates.
+        WorldCoordinates => "World Coordinates",
         MotionVector => "Motion Vector",
         ShadingIncidence => "Shading Incidence",
         // Material values (material_values.rs, MV-Q01..Q08): a material's
@@ -115,6 +121,12 @@ labelled_enum! {
         TransparentColor => "Transparent Color",
         Dpdu => "dPdu",
         Dpdv => "dPdv",
+        // #1192: a gradient or mask kept in a Driver, as a soft mask for
+        // compositing.
+        DriverA => "Driver A",
+        DriverB => "Driver B",
+        DriverC => "Driver C",
+        DriverD => "Driver D",
         // Cycles built-in outputs, group A (2026-11-20).
         IlluminationDirect => "Illumination (Direct)",
         IlluminationIndirect => "Illumination (Indirect)",
@@ -127,6 +139,10 @@ labelled_enum! {
         DiffuseShadingUnshadowed => "Diffuse Shading (Unshadowed)",
         LightPathExpressions => "Light Path Expressions",
         ShadedAaSamples => "Shaded AA Samples",
+        // CP-39, CP-40: the denoiser's guide pictures, for denoising later
+        // in compositing.
+        DenoisingAlbedo => "Denoising Albedo",
+        DenoisingNormal => "Denoising Normal",
     }
 }
 
@@ -199,6 +215,7 @@ impl OutputEffect {
             FinalColor => "Final Color Output",
             Alpha => "Alpha Output",
             Depth => "Depth Output",
+            Mist => "Mist Output",
             ShadingNormal => "Shading Normal Output",
             GeometricNormal => "Geometric Normal Output",
             DiffuseShadingTotal => "Diffuse Shading (Total) Output",
@@ -212,6 +229,7 @@ impl OutputEffect {
             DiffuseColor => "Diffuse Color Output",
             AmbientOcclusion => "Ambient Occlusion Output",
             ObjectCoordinates => "Object Coordinates Output",
+            WorldCoordinates => "World Coordinates Output",
             MotionVector => "Motion Vector Output",
             ShadingIncidence => "Shading Incidence Output",
             DiffuseAmount => "Diffuse Amount Output",
@@ -227,6 +245,10 @@ impl OutputEffect {
             TransparentColor => "Transparent Color Output",
             Dpdu => "dPdu Output",
             Dpdv => "dPdv Output",
+            DriverA => "Driver A Output",
+            DriverB => "Driver B Output",
+            DriverC => "Driver C Output",
+            DriverD => "Driver D Output",
             IlluminationDirect => "Illumination (Direct) Output",
             IlluminationIndirect => "Illumination (Indirect) Output",
             IlluminationTotal => "Illumination (Total) Output",
@@ -237,6 +259,8 @@ impl OutputEffect {
             DiffuseShadingUnshadowed => "Diffuse Shading (Unshadowed) Output",
             LightPathExpressions => "Light Path Expressions Output",
             ShadedAaSamples => "Shaded AA Samples Output",
+            DenoisingAlbedo => "Denoising Albedo Output",
+            DenoisingNormal => "Denoising Normal Output",
         }
     }
     /// The material value this output writes, `None` for the others.
@@ -257,6 +281,10 @@ impl OutputEffect {
             TransparentColor => V::TransparentColor,
             Dpdu => V::Dpdu,
             Dpdv => V::Dpdv,
+            DriverA => V::DriverA,
+            DriverB => V::DriverB,
+            DriverC => V::DriverC,
+            DriverD => V::DriverD,
             _ => return None,
         })
     }
@@ -278,6 +306,10 @@ impl OutputEffect {
             TransparentColor,
             Dpdu,
             Dpdv,
+            DriverA,
+            DriverB,
+            DriverC,
+            DriverD,
         ]
     };
     /// One plain line on what a material-value output writes (UIC-04).
@@ -301,6 +333,10 @@ impl OutputEffect {
             TransparentColor => "Writes each surface's Transparent Color.",
             Dpdu => "Writes the surface direction of increasing U, from the first UV map.",
             Dpdv => "Writes the surface direction of increasing V, from the first UV map.",
+            DriverA => "Writes what the layers with the Driver A effect add up to.",
+            DriverB => "Writes what the layers with the Driver B effect add up to.",
+            DriverC => "Writes what the layers with the Driver C effect add up to.",
+            DriverD => "Writes what the layers with the Driver D effect add up to.",
             _ => return None,
         })
     }
@@ -480,6 +516,10 @@ impl TagMask {
             TagMask::Name(n) => n,
         }
     }
+    /// Whether this is the tag called `name`.
+    pub fn is_named(&self, name: &str) -> bool {
+        matches!(self, TagMask::Name(n) if n == name)
+    }
 }
 
 /// Material Group mask and options (§6.2). The Scale block is not in this
@@ -555,7 +595,7 @@ impl GroupScale {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShaderTree {
-    pub nodes: Vec<Node>,
+    pub nodes: LayerList,
     pub next_id: NodeId,
     /// Render Output settings by layer id (render_outputs.rs; native v22).
     /// Layers without an entry use the starting values.
@@ -572,6 +612,26 @@ pub struct ShaderTree {
     /// (node_view.rs, NE-09/10; native v55).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub node_views: std::collections::BTreeMap<NodeId, crate::node_view::GroupNodes>,
+}
+
+impl ShaderTree {
+    /// Whether this tree gives the same picture as `other`: the same but for
+    /// where the nodes of its MaterialX graphs sit, so tidying a graph
+    /// doesn't restart a render.
+    pub fn same_picture(&self, other: &Self) -> bool {
+        let Self {
+            nodes,
+            next_id,
+            outputs,
+            node_graphs,
+            node_views,
+        } = self;
+        *next_id == other.next_id
+            && *nodes == other.nodes
+            && *outputs == other.outputs
+            && *node_views == other.node_views
+            && node_graphs.same_picture(&other.node_graphs)
+    }
 }
 
 impl Default for ShaderTree {
@@ -599,7 +659,8 @@ impl Default for ShaderTree {
                 ),
                 node(3, "Base Shader", NodeKind::Shader(Default::default())),
                 node(4, "Base Material", NodeKind::Material(Box::default())),
-            ],
+            ]
+            .into(),
             next_id: 5,
             outputs: Default::default(),
             node_graphs: Default::default(),
@@ -609,6 +670,18 @@ impl Default for ShaderTree {
 }
 
 impl ShaderTree {
+    /// A tree of just these layers, `next_id` being the first free id: what
+    /// a preset's own small scene holds.
+    pub(crate) fn of_nodes(nodes: Vec<Node>, next_id: NodeId) -> Self {
+        Self {
+            nodes: nodes.into(),
+            next_id,
+            outputs: Default::default(),
+            node_graphs: Default::default(),
+            node_views: Default::default(),
+        }
+    }
+
     /// The default layers. `next_id` doesn't count: a tree that only had
     /// layers added and deleted again saves like a new one. A Material
     /// with the pre-v41 OpenPBR values counts as untouched too: an older
@@ -637,17 +710,17 @@ impl ShaderTree {
                 })
     }
     pub fn get(&self, id: NodeId) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.id == id)
+        self.nodes.place(id).map(|i| &self.nodes[i])
     }
     pub(crate) fn index(&self, id: NodeId) -> Option<usize> {
-        self.nodes.iter().position(|n| n.id == id)
+        self.nodes.place(id)
     }
     /// A parent's children, top row first.
     pub fn children(&self, parent: Option<NodeId>) -> impl Iterator<Item = &Node> {
-        self.nodes.iter().filter(move |n| n.parent == parent)
+        self.nodes.children(parent)
     }
     pub fn has_children(&self, id: NodeId) -> bool {
-        self.nodes.iter().any(|n| n.parent == Some(id))
+        self.nodes.children(Some(id)).next().is_some()
     }
     /// The scene image (`Scene::images` id) layer `id` shows, if it is a
     /// layer with an image (an Image Map with one chosen).
@@ -676,21 +749,24 @@ impl ShaderTree {
     /// The rows in panel order with their depth (0 = directly under
     /// Render), skipping the children of collapsed rows.
     pub fn rows(&self, collapsed: &dyn Fn(NodeId) -> bool) -> Vec<(&Node, usize)> {
-        let mut out = Vec::new();
+        self.walk(collapsed).collect()
+    }
+    /// `rows`, one at a time, for a search that can stop early.
+    pub(crate) fn walk(
+        &self,
+        collapsed: impl Fn(NodeId) -> bool,
+    ) -> impl Iterator<Item = (&Node, usize)> {
         let mut stack: Vec<(&Node, usize)> = self.children(None).map(|n| (n, 0)).collect();
         stack.reverse();
-        while let Some((node, depth)) = stack.pop() {
-            out.push((node, depth));
+        std::iter::from_fn(move || {
+            let (node, depth) = stack.pop()?;
             if !collapsed(node.id) {
-                let mut kids: Vec<_> = self
-                    .children(Some(node.id))
-                    .map(|n| (n, depth + 1))
-                    .collect();
-                kids.reverse();
-                stack.extend(kids);
+                let first = stack.len();
+                stack.extend(self.children(Some(node.id)).map(|n| (n, depth + 1)));
+                stack[first..].reverse();
             }
-        }
-        out
+            Some((node, depth))
+        })
     }
     /// The Effect column (§4.2, Q-29).
     pub fn effect_label(&self, node: &Node) -> String {
@@ -980,9 +1056,42 @@ impl ShaderTree {
         node.validate()?;
         let mut node = node;
         node.name = node.name.trim().to_owned();
-        self.nodes[i] = node;
+        self.nodes.replace_in_place(i, node);
         Ok(())
     }
+    /// The nearest enclosing Material Group, through any folders. Report
+    /// its own named material mask only, never a display name or a guess
+    /// at which polygons the full stack shades.
+    pub fn material_group_for_layer(&self, layer: NodeId) -> Option<(NodeId, Option<&str>)> {
+        let node = self.get(layer)?;
+        if !matches!(node.kind, NodeKind::Material(_)) {
+            return None;
+        }
+        let mut parent = node.parent;
+        // Bound the walk as in is_within, in case folders form a loop.
+        for _ in 0..self.nodes.len() {
+            let node = self.get(parent?)?;
+            match &node.kind {
+                NodeKind::Folder => parent = node.parent,
+                NodeKind::Group(mask) => {
+                    let tag = match &mask.tag {
+                        TagMask::Name(name)
+                            if mask.tag_type == TagType::Material
+                                && !node.layer.invert
+                                && !name.trim().is_empty() =>
+                        {
+                            Some(name.as_str())
+                        }
+                        _ => None,
+                    };
+                    return Some((node.id, tag));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// The Material a material tag shades with: the lowest Material
     /// directly under Render for `Default`, else the first Material inside
     /// the first Material Group masked by that tag.
@@ -996,7 +1105,7 @@ impl ShaderTree {
         }
         let group = self.nodes.iter().find(|n| {
             matches!(&n.kind, NodeKind::Group(g)
-                if g.tag_type == TagType::Material && g.tag == TagMask::Name(tag.to_owned()))
+                if g.tag_type == TagType::Material && g.tag.is_named(tag))
                 && !self.in_library(n.id)
         })?;
         self.children(Some(group.id))
@@ -1026,7 +1135,7 @@ impl ShaderTree {
         }
         let (group, existing) = match self.nodes.iter().find(|n| {
             matches!(&n.kind, NodeKind::Group(g)
-                if g.tag_type == TagType::Material && g.tag == TagMask::Name(tag.to_owned()))
+                if g.tag_type == TagType::Material && g.tag.is_named(tag))
                 && !self.in_library(n.id)
         }) {
             Some(g) => (g.id, true),
@@ -1130,13 +1239,17 @@ impl crate::Scene {
     /// they are.
     pub fn map_materials_into_default_tree(&mut self) -> crate::Result<()> {
         if let Some(tree) = self.mapped_default_tree()? {
-            self.shader_tree = tree;
+            self.shader_tree = tree.into();
         }
         Ok(())
     }
     /// The default tree with the scene's materials mapped in, or `None`
     /// when the tree was edited or saved (it is then used as it is).
     pub(crate) fn mapped_default_tree(&self) -> crate::Result<Option<ShaderTree>> {
+        // Before collecting the names, which visits every mesh.
+        if !self.shader_tree.is_default() {
+            return Ok(None);
+        }
         self.map_names_into_default_tree(self.material_names())
     }
     /// `mapped_default_tree` with only the stored materials mapped in: no
@@ -1158,7 +1271,7 @@ impl crate::Scene {
         if !self.shader_tree.is_default() {
             return Ok(None);
         }
-        let mut tree = self.shader_tree.clone();
+        let mut tree = self.shader_tree.to_owned_value();
         for name in names {
             let material = self.material_or_default(&name);
             if crate::material::is_default_name(&name) {
@@ -1178,6 +1291,10 @@ impl crate::Scene {
 mod channels;
 pub use channels::*;
 
+#[path = "shader_tree/layer_list.rs"]
+mod layer_list;
+pub use layer_list::*;
+
 #[path = "shader_tree/layers.rs"]
 mod layers;
 pub use layers::*;
@@ -1186,6 +1303,14 @@ pub use layers::*;
 mod edits;
 pub use edits::*;
 
+#[path = "shader_tree/clip_edits.rs"]
+mod clip_edits;
+pub use clip_edits::ClipEdit;
+
+#[path = "shader_tree/image_names.rs"]
+mod image_names;
+pub use image_names::{NameEffect, effect_for_name, image_layer_name};
+
 #[cfg(test)]
 #[path = "shader_tree/tests.rs"]
 mod tests;
@@ -1193,6 +1318,10 @@ mod tests;
 #[cfg(test)]
 #[path = "shader_tree/editor_tests.rs"]
 mod editor_tests;
+
+#[cfg(test)]
+#[path = "shader_tree/image_name_tests.rs"]
+mod image_name_tests;
 
 #[cfg(test)]
 #[path = "shader_tree/mask_tests.rs"]

@@ -24,13 +24,19 @@ mod commands;
 mod lookup;
 pub mod scene_sample;
 pub mod scene_snapshot;
+mod scene_snapshot_lights;
+mod scene_snapshot_maps;
+pub mod selection_query;
+pub mod state_query;
 #[cfg(test)]
 mod tests;
 mod tool_ids;
+mod window_commands;
 
 pub use commands::{COMMANDS, EXPORT_FORMATS};
 pub use lookup::{deprecation, find, find_line, list, matching, matching_in, parser_spelling};
 pub use tool_ids::{TOOL_IDS, TOOL_PHRASES, tool_phrase};
+pub use window_commands::{WINDOW_COMMANDS, is_window_command};
 
 /// The scripting surface's version. Bumped when a command is removed or an
 /// argument changes meaning; adding commands or optional arguments doesn't.
@@ -247,6 +253,14 @@ const STATS_HIDE_ARGS: &[JsonArg] = &[
     jopt("action", "string", "\"hide\" (default) or \"unhide\"."),
 ];
 const STATS_RENAME_ARGS: &[JsonArg] = &[STATS_ROW, jreq("name", "string", "The new name.")];
+const STATS_MOVE_ARGS: &[JsonArg] = &[
+    STATS_ROW,
+    jreq(
+        "index",
+        "integer",
+        "The vertex map's new place among its kind's maps, 0 = first.",
+    ),
+];
 const STATS_PASTE_ARGS: &[JsonArg] = &[STATS_ROW, jreq("from", "string", "The copied row.")];
 
 /// Item id argument that defaults to the active item.

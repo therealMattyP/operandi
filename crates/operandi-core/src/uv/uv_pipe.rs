@@ -170,10 +170,7 @@ impl UvProxy {
         let hidden = crate::Protection::of(mesh, &item.elements)
             .map(|p| p.face_hidden)
             .unwrap_or_default();
-        let expanded = tear_off
-            .then(|| tear_off_faces(mesh, rows, &base.selection))
-            .flatten();
-        let selection = expanded.as_ref().unwrap_or(&base.selection);
+        let selection = &base.selection;
         let torn: BTreeSet<u32> = if tear_off && selection.mode == Mode::Polygon {
             selection.faces.iter().copied().collect()
         } else {
@@ -262,7 +259,7 @@ impl UvProxy {
             .into_values()
             .filter(|uses| uses.len() > 1)
             .collect();
-        let proxy_selection = map_selection(selection, mesh, &corners, &points)?;
+        let proxy_selection = map_selection(selection, mesh, map, &corners, &points)?;
         let mut scene = base.clone();
         scene.items.retain(|i| i.id == item.id);
         let it = scene.items.first_mut().expect("the active item");
@@ -272,7 +269,7 @@ impl UvProxy {
         // proxy once here. An out-of-budget starting UV can still be moved
         // back into range, so only the resulting preview must pass.
         let _ = it.mesh.validate();
-        it.transform = Default::default();
+        it.place_whole(Default::default());
         it.parent = None;
         it.subdivision = None;
         it.elements = Default::default();
@@ -487,68 +484,6 @@ impl UvProxy {
     }
 }
 
-/// UVT-313 / UVT-Q30 (provisional): promote a component selection to the
-/// polygons using it. A UV-picked point refers to its picked UV copy
-/// (UVP-01), so a polygon across an existing seam stays outside the piece.
-fn tear_off_faces(mesh: &Mesh, rows: &[Vec<Option<DVec2>>], s: &Selection) -> Option<Selection> {
-    let selected = match s.mode {
-        Mode::Vertex if !s.vertices.is_empty() => {
-            let picked = s.uv_copy_picks();
-            let whole: BTreeSet<_> = s
-                .vertices
-                .iter()
-                .copied()
-                .filter(|p| !picked.is_some_and(|m| m.contains_key(p)))
-                .collect();
-            let coords = |f: usize, c: usize| rows.get(f)?.get(c)?.map(uv_key);
-            let copies: BTreeSet<_> = picked
-                .into_iter()
-                .flat_map(|m| m.iter())
-                .filter(|(p, _)| s.vertices.contains(p))
-                .flat_map(|(&p, corners)| {
-                    corners
-                        .iter()
-                        .filter_map(move |&(f, c)| Some((p, coords(f as usize, c as usize)?)))
-                })
-                .collect();
-            mesh.faces
-                .iter()
-                .enumerate()
-                .filter(|(f, face)| {
-                    face.vertices.iter().enumerate().any(|(c, p)| {
-                        whole.contains(p)
-                            || coords(*f, c).is_some_and(|uv| copies.contains(&(*p, uv)))
-                    })
-                })
-                .map(|(f, _)| f as u32)
-                .collect::<Vec<_>>()
-        }
-        Mode::Edge if !s.edges.is_empty() => {
-            let edges: BTreeSet<_> = s.edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
-            mesh.faces
-                .iter()
-                .enumerate()
-                .filter(|(_, face)| {
-                    let v = &face.vertices;
-                    v.iter()
-                        .zip(v.iter().cycle().skip(1))
-                        .any(|(&a, &b)| edges.contains(&edge_key(a, b)))
-                })
-                .map(|(f, _)| f as u32)
-                .collect()
-        }
-        _ => return None,
-    };
-    // Retain the original component selection when invalid so the UV
-    // proxy rejects it through the normal selection validation.
-    (!selected.is_empty()).then(|| Selection {
-        mode: Mode::Polygon,
-        item: s.item,
-        faces: selected.into(),
-        ..Default::default()
-    })
-}
-
 /// The selected points as proxy points: every UV position of a point
 /// selected whole (UVP-02), only the picked UV copies of a point selected
 /// in a UV view (UVP-01, UVP-08; uv_copy_selection.rs).
@@ -570,13 +505,14 @@ fn proxy_vertices(s: &Selection, corners: &[Vec<u32>], points: &[u32]) -> Vec<u3
 }
 
 /// The real selection in proxy indices: polygons keep their polygon (by
-/// position in the proxy), points become all their UV positions, edges all
-/// their UV edges. Item mode, or nothing selected, is nothing selected
+/// position in the proxy). Whole points and edges become all their UV
+/// copies; UV-picked components keep only the picked copies. Item mode, or nothing selected, is nothing selected
 /// (all visible polygons, UVT-02). A selection with nothing left in the
 /// proxy (all hidden or unmapped) is an error, not "everything".
 fn map_selection(
     s: &Selection,
     mesh: &Mesh,
+    map: &str,
     corners: &[Vec<u32>],
     points: &[u32],
 ) -> Result<Selection> {
@@ -616,12 +552,20 @@ fn map_selection(
         Mode::Edge => {
             let chosen: BTreeSet<(u32, u32)> =
                 s.edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
+            let picks = s.uv_edge_picks(map);
             let mut edges = BTreeSet::new();
             for (f, ids) in corners.iter().enumerate() {
                 let v = &mesh.faces[f].vertices;
                 for i in 0..ids.len() {
                     let j = (i + 1) % ids.len();
-                    if chosen.contains(&edge_key(v[i], v[j])) {
+                    let edge = edge_key(v[i], v[j]);
+                    if chosen.contains(&edge)
+                        && picks
+                            .and_then(|p| p.face(edge))
+                            .is_none_or(|picked| picked == f as u32)
+                    {
+                        // Joined UV edges already share proxy points. Selecting
+                        // the picked side therefore keeps them joined as well.
                         edges.insert(edge_key(ids[i], ids[j]));
                     }
                 }
@@ -751,6 +695,9 @@ impl crate::Editor {
         let live = self.session.live.as_ref().ok_or("No active tool")?;
         let tool = live.tool;
         let space = p.uv.as_mut().ok_or("Not a UV tool")?;
+        if live.base.selection.mode != Mode::Polygon {
+            space.set_tear_off(false);
+        }
         let proxy = self.uv_proxy(space)?;
         space.proxy = Some(proxy.clone());
         // UVT-Q05 (provisional): Snapping lands the moved centre on the grid.
@@ -813,6 +760,9 @@ impl crate::Editor {
     /// Share the switch across UV tools and redo any current preview
     /// from the same base. A refused edit keeps the previous setting.
     pub(crate) fn set_uv_tear_off(&mut self, on: bool) -> Result<()> {
+        if on && self.scene.selection.mode != Mode::Polygon {
+            return Err("This option only applies in polygon selection mode.".into());
+        }
         if self.uv_tear_off == on {
             return Ok(());
         }
@@ -882,7 +832,9 @@ impl crate::Editor {
                 Some(map)
             }
         };
-        let tear_off = self.uv_tear_off && supports_tear_off(tool);
+        let tear_off = self.uv_tear_off
+            && supports_tear_off(tool)
+            && live.base.selection.mode == Mode::Polygon;
         let mut proxy_cache = None;
         let (frame, fit_scene) = match &map {
             Some(map) => {
@@ -948,6 +900,8 @@ impl crate::Editor {
         live.params.rotation_delta = DVec3::ZERO;
         live.params.scale_delta = DVec3::ONE;
         live.params.tweak = None;
+        live.params.tweak_more.clear();
+        live.params.tweak_at = None;
         live.params.tweak_plan = None;
         if redo_start {
             self.scene = live.base.clone();

@@ -191,7 +191,7 @@ fn face(vertices: Vec<u32>) -> Face {
     Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -479,7 +479,9 @@ pub struct CapsuleParameters {
     pub sides: u32,
     pub segments: u32,
     pub end_segments: u32,
-    /// Height of each rounded end.
+    /// Height of each rounded end, up to half the length: a longer End Size
+    /// leaves no straight middle. Only the built shape is limited; drawing
+    /// and resizing never write this setting (CES-01..04).
     pub end_size: f64,
     pub ends: CapsuleEnds,
     pub bulge: f64,
@@ -533,23 +535,6 @@ impl CapsuleParameters {
         self.axis = self.axis.min(2);
         self.bulge = clamp_bulge(self.bulge);
         self
-    }
-    /// Give a drawn base its height (`half` = half the total height along
-    /// the axis; Jason, 2026-11-06). The rounded ends grow first: each end
-    /// is as tall as the base's larger radius (a hemisphere, as on the unit
-    /// capsule) and is squashed while the total height is under twice that,
-    /// so a short drag gives a rounded, sphere-like shape with no straight
-    /// sides. Past that the ends stay full and the straight sides make up
-    /// the rest. End Size comes from the base every time, never from the
-    /// previous value, so dragging down and up again can't shrink the ends.
-    pub fn set_drawn_height(&mut self, half: f64) {
-        let a = self.axis.min(2);
-        let across = (0..3)
-            .filter(|&i| i != a)
-            .map(|i| self.radius[i])
-            .fold(0., f64::max);
-        self.radius[a] = half;
-        self.end_size = across.min(half);
     }
     pub fn validate(&self) -> Result<()> {
         finite_position("Capsule", self.position)?;
@@ -920,6 +905,36 @@ impl ArcParameters {
         }
         self.reorient(d);
     }
+    /// Turns the whole arc about Center so that Start points at `start`,
+    /// and takes the radius from it (the Start handle, ARC-02). The angle
+    /// and the plane stay, so the arc never changes sides.
+    pub fn turn_start_to(&mut self, start: DVec3) {
+        let d = start - self.center;
+        let flat = d - self.normal * self.normal.dot(d);
+        if flat.length() <= 1e-12 || !flat.is_finite() {
+            return;
+        }
+        self.radius = flat.length();
+        self.start_direction = flat.normalize();
+    }
+    /// The signed turn from Start along the drawn edge, in degrees: the
+    /// angle, or with Reverse the rest of the circle the other way.
+    fn sweep(&self) -> f64 {
+        if self.reverse {
+            self.angle - 360.
+        } else {
+            self.angle
+        }
+    }
+    /// How far the drawn edge runs, in degrees.
+    pub fn drawn_angle(&self) -> f64 {
+        self.sweep().abs()
+    }
+    /// The middle of the drawn edge.
+    pub fn middle(&self) -> DVec3 {
+        let half = self.sweep().to_radians() * 0.5;
+        self.center + rotate(self.start_direction, self.normal, half) * self.radius
+    }
     fn reorient(&mut self, end_direction: DVec3) {
         let normal = self.start_direction.cross(end_direction);
         if normal.length() > 1e-12 * end_direction.length() {
@@ -973,12 +988,7 @@ impl ArcParameters {
 pub fn arc_geometry(parameters: &ArcParameters) -> Result<Mesh> {
     let p = parameters.clone().normalized();
     p.validate()?;
-    let sweep = if p.reverse {
-        -(360. - p.angle)
-    } else {
-        p.angle
-    }
-    .to_radians();
+    let sweep = p.sweep().to_radians();
     let mut mesh = Mesh::default();
     for k in 0..=p.segments {
         let t = f64::from(k) / f64::from(p.segments);
@@ -1008,6 +1018,8 @@ pub struct TubeParameters {
     /// Degrees of turn from the first ring to the last.
     pub twist: f64,
     pub make_uvs: bool,
+    /// Narrows the tube along its length (#1457).
+    pub profile: crate::TubeProfile,
 }
 impl Default for TubeParameters {
     fn default() -> Self {
@@ -1021,6 +1033,7 @@ impl Default for TubeParameters {
             by_length: false,
             twist: 0.,
             make_uvs: true,
+            profile: Default::default(),
         }
     }
 }
@@ -1110,8 +1123,12 @@ impl TubeCurve {
                 let c_in = points[i] - before;
                 let c_out = after - points[i];
                 let (l_in, l_out) = (c_in.length(), c_out.length());
-                if l_in + l_out == 0. {
-                    DVec3::ZERO
+                // An end whose extrapolated chord comes out as nothing
+                // (spans of 1 and 2) takes its real one (measured, #1457).
+                if l_in == 0. {
+                    c_out
+                } else if l_out == 0. {
+                    c_in
                 } else {
                     (c_in * l_out + c_out * l_in) / (l_in + l_out)
                 }
@@ -1179,33 +1196,26 @@ fn tube_reference(t: DVec3) -> DVec3 {
     })
 }
 
-/// NPR-TUB-01..03. By Length spaces rings evenly along the curve; Twist
-/// turns ring k by Twist·k/(rings−1) about the curve (provisional, NPR-Q08).
-pub fn tube_geometry(parameters: &TubeParameters) -> Result<Mesh> {
-    let p = parameters.clone().normalized();
-    p.validate()?;
-    let curve = TubeCurve::new(&p.points, p.closed);
-    let spans = curve.spans();
-    let steps = spans * p.segments as usize;
-    let rings = if p.closed { steps } else { steps + 1 };
-    let mut params: Vec<f64> = (0..rings)
-        .map(|k| k as f64 / f64::from(p.segments))
+/// How many straight pieces per span measure the curve for By Length.
+const LENGTH_SAMPLES: usize = 64;
+
+/// The curve parameter at each fraction (0..=1) of the curve's length.
+fn by_length(curve: &TubeCurve, fractions: impl Iterator<Item = f64>) -> Vec<f64> {
+    let total = curve.spans() * LENGTH_SAMPLES;
+    let us: Vec<f64> = (0..=total)
+        .map(|k| k as f64 / LENGTH_SAMPLES as f64)
         .collect();
-    if p.by_length {
-        // Dense samples per span, then equal arc-length steps.
-        const SAMPLES: usize = 64;
-        let total = spans * SAMPLES;
-        let us: Vec<f64> = (0..=total).map(|k| k as f64 / SAMPLES as f64).collect();
-        let mut lengths = vec![0.];
-        let mut previous = curve.eval(0.).0;
-        for &u in &us[1..] {
-            let q = curve.eval(u).0;
-            lengths.push(lengths.last().unwrap() + (q - previous).length());
-            previous = q;
-        }
-        let full = *lengths.last().unwrap();
-        for (k, value) in params.iter_mut().enumerate() {
-            let s = full * k as f64 / steps as f64;
+    let mut lengths = vec![0.];
+    let mut previous = curve.eval(0.).0;
+    for &u in &us[1..] {
+        let q = curve.eval(u).0;
+        lengths.push(lengths.last().unwrap() + (q - previous).length());
+        previous = q;
+    }
+    let full = *lengths.last().unwrap();
+    fractions
+        .map(|fraction| {
+            let s = full * fraction;
             let j = lengths
                 .partition_point(|&l| l <= s)
                 .saturating_sub(1)
@@ -1216,18 +1226,42 @@ pub fn tube_geometry(parameters: &TubeParameters) -> Result<Mesh> {
             } else {
                 0.
             };
-            *value = us[j] + f * (us[j + 1] - us[j]);
-        }
-    }
-    let centres: Vec<DVec3> = params.iter().map(|&u| curve.eval(u).0).collect();
+            us[j] + f * (us[j + 1] - us[j])
+        })
+        .collect()
+}
+
+/// NPR-TUB-01..03. By Length spaces rings evenly along the curve; Twist
+/// turns ring k by Twist·k/(rings−1) about the curve (provisional, NPR-Q08;
+/// per ring with a profile too, TP-12).
+pub fn tube_geometry(parameters: &TubeParameters) -> Result<Mesh> {
+    let p = parameters.clone().normalized();
+    p.validate()?;
+    let curve = TubeCurve::new(&p.points, p.closed);
+    let spans = curve.spans();
+    let layout = p.profile.rings(spans, p.segments as usize, p.closed)?;
+    let rings = layout.len();
+    let params: Vec<f64> = if p.by_length {
+        by_length(&curve, layout.iter().map(|r| r.along))
+    } else {
+        layout.iter().map(|r| r.along * spans as f64).collect()
+    };
     let tangents: Vec<DVec3> = params.iter().map(|&u| curve.direction(u)).collect();
     // Rotation-minimizing frames from the first ring's reference.
     let mut reference = tube_reference(tangents[0]);
     let n = p.sides;
+    // A ring the profile closes to nothing is one point (TP-28: no
+    // zero-size cap, a deliberate difference).
+    let closes: Vec<bool> = layout
+        .iter()
+        .map(|r| r.width.abs() <= CLOSED_WIDTH)
+        .collect();
+    let bands = if p.closed { rings } else { rings - 1 };
+    let mut starts = Vec::with_capacity(rings);
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(rings * n as usize);
     let twist = p.twist.to_radians();
-    let twist_steps = if p.closed { rings } else { rings - 1 }.max(1) as f64;
+    let twist_steps = bands.max(1) as f64;
     for k in 0..rings {
         let t = tangents[k];
         if k > 0 {
@@ -1241,47 +1275,90 @@ pub fn tube_geometry(parameters: &TubeParameters) -> Result<Mesh> {
                 .try_normalize()
                 .unwrap_or_else(|| t.any_orthonormal_vector());
         }
+        let centre = curve.eval(params[k]).0;
+        starts.push(mesh.vertices.len() as u32);
+        if closes[k] {
+            // Between two others closed to nothing it has no polygons.
+            let open_after = (k < bands).then(|| closes[(k + 1) % rings]);
+            let open_before = (k > 0 || p.closed).then(|| closes[(k + rings - 1) % rings]);
+            if [open_before, open_after].contains(&Some(false)) {
+                mesh.vertices.push(centre);
+            }
+            continue;
+        }
         let turn = twist * k as f64 / twist_steps;
+        let radius = p.radius * layout[k].width;
         for i in 0..n {
             let angle = TAU * f64::from(i) / f64::from(n) + turn;
             mesh.vertices
-                .push(centres[k] + rotate(reference, t, angle) * p.radius);
+                .push(centre + rotate(reference, t, angle) * radius);
         }
     }
-    let at = |k: usize, i: u32| (k % rings) as u32 * n + i % n;
+    let uvs = tube_faces(&mut mesh, &p, &starts, &closes, bands);
+    // Make UVs: walls unrolled (U around, V along); caps have no published
+    // layout and are left without UVs (provisional).
+    finish(mesh, p.make_uvs.then_some(uvs))
+}
+
+/// A ring this share of the Radius or less is a single point.
+const CLOSED_WIDTH: f64 = 1e-9;
+
+/// The tube's caps and walls, and their UVs. Ring `k` starts at vertex
+/// `starts[k]`; one that `closes` is a single point, met by triangles.
+fn tube_faces(
+    mesh: &mut Mesh,
+    p: &TubeParameters,
+    starts: &[u32],
+    closes: &[bool],
+    bands: usize,
+) -> Vec<Vec<Option<DVec2>>> {
+    let n = p.sides;
+    let rings = starts.len();
+    let at = |k: usize, i: u32| {
+        let k = k % rings;
+        starts[k] + if closes[k] { 0 } else { i % n }
+    };
     let mut uvs = Vec::new();
-    let v_of = |k: usize| k as f64 / if p.closed { rings } else { rings - 1 } as f64;
-    let wall_uv = |i: u32, k: usize| Some(DVec2::new(f64::from(i) / f64::from(n), v_of(k)));
-    if p.caps {
+    let wall_uv = |i: f64, k: usize| Some(DVec2::new(i / f64::from(n), k as f64 / bands as f64));
+    if p.caps && !closes[0] {
         mesh.faces
             .push(face((0..n).map(|i| at(0, n - i)).collect()));
         uvs.push(vec![None; n as usize]);
     }
-    let bands = if p.closed { rings } else { rings - 1 };
     for k in 0..bands {
+        let (low, high) = (closes[k], closes[(k + 1) % rings]);
+        if low && high {
+            continue;
+        }
         for i in 0..n {
-            mesh.faces.push(face(vec![
-                at(k, i),
-                at(k, i + 1),
-                at(k + 1, i + 1),
-                at(k + 1, i),
-            ]));
-            uvs.push(vec![
-                wall_uv(i, k),
-                wall_uv(i + 1, k),
-                wall_uv(i + 1, k + 1),
-                wall_uv(i, k + 1),
-            ]);
+            let (left, right) = (f64::from(i), f64::from(i + 1));
+            let middle = (left + right) / 2.;
+            let mut ids = Vec::with_capacity(4);
+            let mut corners = Vec::with_capacity(4);
+            if low {
+                ids.push(at(k, i));
+                corners.push(wall_uv(middle, k));
+            } else {
+                ids.extend([at(k, i), at(k, i + 1)]);
+                corners.extend([wall_uv(left, k), wall_uv(right, k)]);
+            }
+            if high {
+                ids.push(at(k + 1, i));
+                corners.push(wall_uv(middle, k + 1));
+            } else {
+                ids.extend([at(k + 1, i + 1), at(k + 1, i)]);
+                corners.extend([wall_uv(right, k + 1), wall_uv(left, k + 1)]);
+            }
+            mesh.faces.push(face(ids));
+            uvs.push(corners);
         }
     }
-    if p.caps {
+    if p.caps && !closes[rings - 1] {
         mesh.faces
             .push(face((0..n).map(|i| at(rings - 1, i)).collect()));
         uvs.push(vec![None; n as usize]);
     }
-    // Make UVs: walls unrolled (U around, V along); caps have no published
-    // layout and are left without UVs (provisional).
-    finish(mesh, p.make_uvs.then_some(uvs))
+    uvs
 }
 
 /// Shape's last-used values (preset_store.rs).

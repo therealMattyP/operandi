@@ -51,7 +51,7 @@ impl Editor {
             .scene
             .active()
             .ok_or("Select a mesh before Polygon Reduction")?;
-        if !item.visible {
+        if !self.scene.shows_to_edit(item) {
             return Err("Show the mesh before Polygon Reduction".into());
         }
         // Reduction works in the mesh's own space; item transforms don't matter.
@@ -303,6 +303,7 @@ fn reduced_selection(
         // Point and edge IDs change, so UV copy picks no longer apply.
         uv_copies: None,
         uv_edge_picks: None,
+        instance_copies: None,
         vertices: selection
             .vertices
             .iter()

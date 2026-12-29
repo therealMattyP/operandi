@@ -16,6 +16,10 @@ use operandi_core::editor::transform_options::{
 
 /// Why a hands-on row is greyed.
 const NOT_MEASURED: &str = "Not measured yet: waits for the hands-on pass";
+/// Why Slip UVs and Morph are greyed with Element Move's Normal on (EMV-30).
+const NORMAL_ON: &str = "Set Normal to None first";
+/// With a morph picked, a drag edits that morph (EMV-45).
+const MORPH_PICKED: &str = "A picked morph map takes the move itself";
 /// Why an item-only row is greyed in a component mode (TX-05).
 const ITEMS_ONLY: &str = "Only applies to items";
 
@@ -47,6 +51,7 @@ impl Operandi {
             f.items.splice(at..at, switches.items);
             item_option_rows(item_mode, f);
         }
+        let normal_on = tool == Tool::Tweak && p.hands_on.normal_maps != NormalMaps::None;
         if slips_uvs(tool) && !item_mode && !in_uv_view {
             f.field(
                 tf::check(
@@ -55,12 +60,19 @@ impl Operandi {
                     |p: &LiveP| p.params.slip_uvs,
                     |p, on| p.params.slip_uvs = on,
                 )
-                .tip("Moved points take the UVs of the surface where they land, so the texture stays put"),
+                .tip("Moved points take the UVs of the surface where they land, so the texture stays put")
+                // EMV-30.
+                .enabled_if(!normal_on, NORMAL_ON),
             );
             // Smooth has Slip UVs but no Morph row (LO-06).
-            if tool != Tool::Smooth {
-                morph_row(f);
+            if tool == Tool::Tweak {
+                self.element_map_rows(normal_on, f);
+            } else if tool != Tool::Smooth {
+                morph_row(f, Some(NOT_MEASURED));
             }
+        }
+        if tool == Tool::Tweak && self.editor.takes_falloff(tool) {
+            element_item_rows(item_mode && !in_uv_view, in_uv_view, f);
         }
         match tool {
             Tool::Jitter => {
@@ -100,9 +112,8 @@ impl Operandi {
 }
 
 /// Radial Align's Center and Radial Handle X/Y/Z (TX-07): where its
-/// on-screen handles sit. Typing them didn't change the reference's
-/// result. Center fills in when a click in the view places the handles
-/// (PF-11a) and then moves the centre gizmo; Radial Handle stays stored
+/// on-screen handles sit. Center fills in when a click in the view
+/// places the handles (PF-11a) and then moves the circle (RAC-17); Radial Handle stays stored
 /// only (the edge point follows Radius and Start Angle).
 fn radial_handle_rows(f: &mut ToolForm<LiveP>, placed: bool) {
     let center = tf::vector(
@@ -118,7 +129,7 @@ fn radial_handle_rows(f: &mut ToolForm<LiveP>, placed: bool) {
     for field in center {
         f.field(
             field
-                .tip("Where the centre handle sits; it doesn't change the result")
+                .tip("The middle of the circle. In Arc and N-Sided it only moves the handle")
                 .enabled_if(placed, "Click in the view to place the handles"),
         );
     }
@@ -215,8 +226,41 @@ fn grey_switched_off_rows(p: &Parameters, f: &mut ToolForm<LiveP>) {
     }
 }
 
-/// Morph (TX-02), stored and greyed until it's measured.
-fn morph_row(f: &mut ToolForm<LiveP>) {
+impl Operandi {
+    /// Element Move's Morph and Normal (EMV-30, EMV-43..45), greyed with
+    /// why where they have nothing to act on.
+    fn element_map_rows(&self, normal_on: bool, f: &mut ToolForm<LiveP>) {
+        use operandi_core::tweak_maps;
+        let refused = |why: fn(&operandi_core::Mesh) -> Option<&'static str>| {
+            let mesh = self.editor.scene.active().filter(|i| i.is_mesh());
+            mesh.map_or(Some("Select a mesh"), |item| why(&item.mesh))
+        };
+        let picked = self.editor.edit_morph().map(|_| MORPH_PICKED);
+        let morph = picked
+            .or_else(|| normal_on.then_some(NORMAL_ON))
+            .or_else(|| refused(tweak_maps::morph_refusal));
+        morph_row(f, morph);
+        let normal = picked.or_else(|| refused(tweak_maps::normal_refusal));
+        f.field(
+            tf::choice(
+                "element_normal",
+                "Normal",
+                &[
+                    (NormalMaps::None, "None"),
+                    (NormalMaps::Edit, "Edit"),
+                    (NormalMaps::Update, "Update"),
+                ],
+                |p: &LiveP| p.params.hands_on.normal_maps,
+                |p, n| p.params.hands_on.normal_maps = n,
+            )
+            .tip("None: stored normals stay. Update: the moved points' normals lean with the move. Edit: only the normals lean, the points stay")
+            .enabled_if(normal.is_none(), normal.unwrap_or("Nothing to work on")),
+        );
+    }
+}
+
+/// Morph (TX-02), greyed with `why`: outside Element Move it isn't measured.
+fn morph_row(f: &mut ToolForm<LiveP>, why: Option<&'static str>) {
     f.field(
         tf::choice(
             "transform_morph",
@@ -224,13 +268,41 @@ fn morph_row(f: &mut ToolForm<LiveP>) {
             &[
                 (MorphMode::None, "None"),
                 (MorphMode::Transform, "Transform"),
-                (MorphMode::Keep, "Keep"),
+                (MorphMode::Keep, "Keep Positions"),
             ],
             |p: &LiveP| p.params.hands_on.morph,
             |p, m| p.params.hands_on.morph = m,
         )
-        .tip("What the tool does to the selected morph map")
-        .enabled_if(false, NOT_MEASURED),
+        .tip("Works on every morph map. Transform: the morphed shapes move along. Keep Positions: they stay where they were. None: a relative morph moves along, an absolute one stays")
+        .enabled_if(why.is_none(), why.unwrap_or(NOT_MEASURED)),
+    );
+}
+
+/// Element Move's Pivot and Child Compensate (EMV-30, EMV-56..58). The UV
+/// editor has Pivot only (EMV-61).
+fn element_item_rows(moves_items: bool, in_uv_view: bool, f: &mut ToolForm<LiveP>) {
+    f.field(
+        tf::check(
+            "element_pivot",
+            "Pivot",
+            |p: &LiveP| p.params.hands_on.pivot,
+            |p, on| p.params.hands_on.pivot = on,
+        )
+        .tip("Move the selected items' pivots and leave the items where they are")
+        .enabled_if(moves_items, ITEMS_ONLY),
+    );
+    if in_uv_view {
+        return;
+    }
+    f.field(
+        tf::check(
+            "element_child_compensate",
+            "Child Compensate",
+            |p: &LiveP| p.params.hands_on.compensation,
+            |p, on| p.params.hands_on.compensation = on,
+        )
+        .tip("Children stay where they are while their parent moves")
+        .enabled_if(moves_items, ITEMS_ONLY),
     );
 }
 

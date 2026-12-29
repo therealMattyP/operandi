@@ -71,11 +71,23 @@ pub(crate) fn marked_boxes(geo: &ScreenGeometry, lasso: bool, points: &[Pos2]) -
     let rect = Rect::from_two_pos(*first, *last);
     geo.boxes()
         .filter(|(b, _)| !b.hidden)
-        .filter(|(_, r)| {
-            if lasso {
-                inside(points, r.center())
-            } else {
-                rect.intersects(*r)
+        .filter(|(b, r)| {
+            // A frame is marked only when the shape takes in all of it,
+            // so a drag started inside it picks its members, not it
+            // (Sylvain's QA, 2026-12-16).
+            let whole = b.display == super::model::Display::Frame;
+            match (lasso, whole) {
+                (true, false) => inside(points, r.center()),
+                (true, true) => [
+                    r.left_top(),
+                    r.right_top(),
+                    r.left_bottom(),
+                    r.right_bottom(),
+                ]
+                .iter()
+                .all(|c| inside(points, *c)),
+                (false, false) => rect.intersects(*r),
+                (false, true) => rect.contains_rect(*r),
             }
         })
         .map(|(b, _)| b.id.clone())
@@ -101,9 +113,11 @@ pub(crate) fn wires_between(model: &CanvasModel, boxes: &[BoxId]) -> Vec<String>
 pub(crate) fn crossed_wires(geo: &ScreenGeometry, a: Pos2, b: Pos2) -> Vec<String> {
     geo.wire_curves()
         .filter(|(w, _)| !w.ignores_pointer)
-        .filter(|(_, pts)| {
-            let at = |i: usize| bezier(*pts, i as f32 / CUT_SAMPLES as f32);
-            (0..CUT_SAMPLES).any(|i| segments_cross(a, b, at(i), at(i + 1)))
+        .filter(|(_, pieces)| {
+            pieces.iter().any(|pts| {
+                let at = |i: usize| bezier(*pts, i as f32 / CUT_SAMPLES as f32);
+                (0..CUT_SAMPLES).any(|i| segments_cross(a, b, at(i), at(i + 1)))
+            })
         })
         .map(|(w, _)| w.id.clone())
         .collect()

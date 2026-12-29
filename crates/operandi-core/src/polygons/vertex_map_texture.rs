@@ -244,6 +244,13 @@ impl crate::Scene {
                 });
             }
         }
+        // A Particle Surface's maps come with its built surface.
+        for name in self.surface_value_names() {
+            out.insert(VertexMapRef {
+                name,
+                kind: VertexMapKind::Weight,
+            });
+        }
         out.into_iter().collect()
     }
 }

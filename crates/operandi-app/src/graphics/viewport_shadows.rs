@@ -44,7 +44,7 @@ impl Projection {
     }
 }
 
-pub(super) fn layer_count(light: Light, cascades: u32) -> u32 {
+pub(super) fn layer_count(light: &Light, cascades: u32) -> u32 {
     if !light.casts {
         return 0;
     }
@@ -55,7 +55,7 @@ pub(super) fn layer_count(light: Light, cascades: u32) -> u32 {
     }
 }
 
-fn spot_fov(light: Light) -> Option<f32> {
+fn spot_fov(light: &Light) -> Option<f32> {
     let fov = 2. * light.rows[2][3].clamp(-1., 1.).acos();
     (fov > 0. && fov < std::f32::consts::PI).then_some(fov)
 }
@@ -161,7 +161,7 @@ fn up_axis(direction: Vec3) -> Vec3 {
 }
 
 fn directional(
-    light: Light,
+    light: &Light,
     bounds: Bounds,
     camera: &[f32; 24],
     count: u32,
@@ -233,7 +233,7 @@ fn directional(
 }
 
 pub(super) fn project(
-    light: Light,
+    light: &Light,
     bounds: Bounds,
     camera: &[f32; 24],
     count: u32,
@@ -299,7 +299,7 @@ mod tests {
                 },
             )
             .unwrap();
-        viewport_lighting::lights(&scene, Some(Lighting::Scene), false, Vec3::Y)[0]
+        viewport_lighting::lights(&scene, Some(Lighting::Scene), false, Vec3::Y).remove(0)
     }
 
     #[test]
@@ -317,7 +317,7 @@ mod tests {
         let bounds = ([-3.; 3], [3.; 3]);
         let camera = [0.; 24];
         let point = light(LightKind::Point, DVec3::ZERO);
-        let maps = project(point, bounds, &camera, layer_count(point, 4), 1024);
+        let maps = project(&point, bounds, &camera, layer_count(&point, 4), 1024);
         assert_eq!(maps.len(), 6);
         for (map, axis) in maps.iter().zip([
             Vec3::X,
@@ -337,7 +337,7 @@ mod tests {
             )));
         }
         let spot = light(LightKind::Spot, DVec3::Z * 3.);
-        let map = &project(spot, bounds, &camera, layer_count(spot, 4), 1024)[0];
+        let map = &project(&spot, bounds, &camera, layer_count(&spot, 4), 1024)[0];
         assert!(map.intersects(([-0.1; 3], [0.1; 3])));
         assert!(!map.intersects(([2.8, -0.1, 1.], [3., 0.1, 1.2])));
     }
@@ -353,7 +353,7 @@ mod tests {
         let mut sun = light(LightKind::Directional, DVec3::ZERO);
         sun.rows[1] = [0., -1., 0., 0.];
         let bounds = ([-20., -1., -100.], [20., 10., -0.1]);
-        let maps = project(sun, bounds, &camera, 3, 1024);
+        let maps = project(&sun, bounds, &camera, 3, 1024);
         let near = &maps[0];
         let far = &maps[2];
         assert!(near.end_depth < maps[1].end_depth && maps[1].end_depth < far.end_depth);

@@ -98,7 +98,7 @@ impl Scene {
         probe.selection.faces = faces.into();
         let item = probe.item_mut(primary).ok_or("Missing mesh")?;
         item.mesh = mesh.into();
-        item.transform = Default::default();
+        item.place_whole(Default::default());
         item.parent = None;
         Ok(probe)
     }

@@ -220,6 +220,9 @@ fn display_visible_no_hides_a_mesh_from_picking() {
         items: vec![mesh],
         edit: ItemCommonEdit::Visible(DisplayVisible::No),
     });
+    // Its selection still shows it here (#2764), but not in Items mode.
+    assert!(a.pick_component(at, r).is_some());
+    a.run(Command::Mode(Mode::Item));
     assert!(a.pick_component(at, r).is_none());
     a.run(Command::Undo);
     assert!(a.pick_component(at, r).is_some());
@@ -659,8 +662,8 @@ fn groups_tab_makes_and_selects_groups() {
     a.run(Command::SelectItem(Some(mesh)));
     a.run(Command::ToggleItemSelection(light));
     let ctx = Context::default();
-    a.new_group_from_selection(&ctx);
-    let g = a.picked_group(&ctx).unwrap();
+    a.new_group_from_selection();
+    let g = a.picked_group().unwrap();
     assert_eq!(a.editor.scene.group_members(g), [mesh, light]);
     // The Groups tab lists it under the tool row (UIC-153) ...
     a.upper_frame.show_page(crate::groups_ui::GROUPS_PAGE);

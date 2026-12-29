@@ -291,7 +291,9 @@ fn conditional_row(
     ui.separator();
     let name = ui.horizontal(|ui| {
         ui.label("Name");
-        let name = ui.text_edit_singleline(&mut conditional.name);
+        let name = ui.add(crate::controls::field_edit::singleline(
+            &mut conditional.name,
+        ));
         crate::numeric_tab::register(ui, &name, Some(&conditional.name));
         let name = name.id;
         if ui
@@ -307,7 +309,7 @@ fn conditional_row(
         name
     });
     let cases = ui.add(
-        egui::TextEdit::multiline(&mut conditional.cases)
+        crate::controls::field_edit::multiline(&mut conditional.cases)
             .desired_rows(CASE_LINES)
             .desired_width(f32::INFINITY)
             .code_editor(),

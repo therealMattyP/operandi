@@ -30,7 +30,7 @@
       "icon": "uv-unwrap"
     },
     {
-      "label": "Cut Map…",
+      "label": "Seams…",
       "icon": "uv-seam",
       "form": {
         "style": "menu",
@@ -61,21 +61,9 @@
           },
           {
             "command": "operandi.uv.seam action:delete",
-            "label": "Delete Map",
-            "tooltip": "Delete Seam Map · remove the seam map",
+            "label": "Delete Seam Map",
+            "tooltip": "Delete Seam Map · remove the seam map these buttons use (picked with UV Seam...); the UV map stays",
             "icon": "uv-delete-map"
-          },
-          {
-            "command": "operandi.uv.unwrapSeams",
-            "label": "Unwrap Tool",
-            "tooltip": "Unwrap Tool · Unwrap cutting at the seam map",
-            "icon": "uv-unwrap-tool"
-          },
-          {
-            "command": "operandi.uv.unwrapSeams pelt",
-            "label": "Unwrap & Relax",
-            "tooltip": "Unwrap & Relax · cutting at the seam map",
-            "icon": "uv-unwrap-relax"
           },
           {
             "command": "operandi.uv.seam action:marker",
@@ -210,7 +198,13 @@
             "variants": {
               "shift": "operandi.uv.preset uv.alignUp shift",
               "alt": "operandi.uv.preset uv.alignUp alt",
-              "ctrl": "operandi.uv.preset uv.alignUp options"
+              "ctrl": {
+                "line": "operandi.uv.preset uv.alignUp options",
+                "label": "Align Up…",
+                "icon": "uv-align-up-options",
+                "tooltip": "Align Up options · choose how the selected UVs line up before they move",
+                "tag": "Opt"
+              }
             },
             "icon": "uv-align-up"
           },
@@ -222,10 +216,24 @@
             "variants": {
               "shift": "operandi.uv.preset uv.alignDown shift",
               "alt": "operandi.uv.preset uv.alignDown alt",
-              "ctrl": "operandi.uv.preset uv.alignDown options"
+              "ctrl": {
+                "line": "operandi.uv.preset uv.alignDown options",
+                "label": "Align Down…",
+                "icon": "uv-align-down-options",
+                "tooltip": "Align Down options · choose how the selected UVs line up before they move",
+                "tag": "Opt"
+              }
             },
             "icon": "uv-align-down"
-          },
+          }
+        ],
+        "icons": "both"
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "controls": [
           {
             "command": "operandi.uv.preset uv.alignLeft",
             "label": "Align Left",
@@ -234,7 +242,13 @@
             "variants": {
               "shift": "operandi.uv.preset uv.alignLeft shift",
               "alt": "operandi.uv.preset uv.alignLeft alt",
-              "ctrl": "operandi.uv.preset uv.alignLeft options"
+              "ctrl": {
+                "line": "operandi.uv.preset uv.alignLeft options",
+                "label": "Align Left…",
+                "icon": "uv-align-left-options",
+                "tooltip": "Align Left options · choose how the selected UVs line up before they move",
+                "tag": "Opt"
+              }
             },
             "icon": "uv-align-left"
           },
@@ -246,12 +260,18 @@
             "variants": {
               "shift": "operandi.uv.preset uv.alignRight shift",
               "alt": "operandi.uv.preset uv.alignRight alt",
-              "ctrl": "operandi.uv.preset uv.alignRight options"
+              "ctrl": {
+                "line": "operandi.uv.preset uv.alignRight options",
+                "label": "Align Right…",
+                "icon": "uv-align-right-options",
+                "tooltip": "Align Right options · choose how the selected UVs line up before they move",
+                "tag": "Opt"
+              }
             },
             "icon": "uv-align-right"
           }
         ],
-        "icons": "icon"
+        "icons": "both"
       }
     },
     {
@@ -272,7 +292,15 @@
             "label": "Quick U",
             "tooltip": "Quick Align Horizontal · the first selected edge along U",
             "icon": "uv-quick-u"
-          },
+          }
+        ],
+        "icons": "both"
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "controls": [
           {
             "command": "operandi.uv.quickAlign mode:vertical",
             "label": "Quick V",
@@ -280,7 +308,33 @@
             "icon": "uv-quick-v"
           }
         ],
-        "icons": "icon"
+        "icons": "both"
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "controls": [
+          {
+            "command": "operandi.uv.straighten",
+            "label": "Straighten",
+            "icon": "uv-straighten",
+            "tooltip": "Straighten · each chain of selected edges goes onto a straight line along U or V between its ends · Shift: keep the chain's length · Alt: along the line between its ends, at any angle",
+            "variants": {
+              "shift": {
+                "line": "operandi.uv.straighten keepLength:true",
+                "label": "Straighten Keep Length",
+                "tag": "Len"
+              },
+              "alt": {
+                "line": "operandi.uv.straighten align:false",
+                "label": "Straighten Free",
+                "tag": "Free"
+              }
+            }
+          }
+        ],
+        "icons": "both"
       }
     },
     {
@@ -493,20 +547,28 @@
               "ctrl": "operandi.uv.dialog sew"
             },
             "icon": "uv-sew"
-          },
+          }
+        ],
+        "icons": "both"
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "controls": [
           {
             "command": "operandi.uv.moveSew",
             "label": "Move and Sew",
-            "tooltip": "Move and Sew · move the island across the seam to meet it, then join · Shift: this island goes · Alt: the other comes · Ctrl: options",
+            "tooltip": "Move and Sew · bring both islands together halfway, then join · Shift: the island you picked stays · Alt: the other one stays · Ctrl: options",
             "variants": {
-              "shift": "operandi.uv.moveSew connect:unselected",
-              "alt": "operandi.uv.moveSew connect:selected",
+              "shift": "operandi.uv.moveSew connect:selected",
+              "alt": "operandi.uv.moveSew connect:unselected",
               "ctrl": "operandi.uv.dialog moveSew"
             },
             "icon": "uv-move-sew"
           }
         ],
-        "icons": "icon"
+        "icons": "both"
       }
     },
     {
@@ -528,7 +590,15 @@
             "label": "Sym U",
             "tooltip": "UV Symmetry U · edits in the UV view mirror across the U line at Center",
             "icon": "uv-sym-u"
-          },
+          }
+        ],
+        "icons": "both"
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "controls": [
           {
             "command": "operandi.uv.symmetry axis:v",
             "label": "Sym V",
@@ -536,7 +606,7 @@
             "icon": "uv-sym-v"
           }
         ],
-        "icons": "icon"
+        "icons": "both"
       }
     },
     {
@@ -556,7 +626,7 @@
             "icon": "uv-sym-center"
           }
         ],
-        "icons": "icon"
+        "icons": "both"
       }
     },
     {
@@ -566,7 +636,7 @@
     {
       "command": "operandi.uv.dialog errors",
       "label": "Select Error UVs…",
-      "tooltip": "Select Error UVs... · overlapping, twisted, flipped, stacked, tile-crossing or zero-area UV polygons",
+      "tooltip": "Select Error UVs... · add overlapping, twisted, flipped, stacked, tile-crossing or zero-area UV polygons to the selection",
       "icon": "uv-errors"
     },
     {

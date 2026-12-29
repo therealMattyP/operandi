@@ -5,12 +5,12 @@
 //! their placement (SAFE-07..09, meshop_types.rs).
 //!
 //! - **Boolean** (`boolean.meshop.item`): the direct Boolean's engine
-//!   (`boolean::boolean_gathered`: pre-flight, Manifold with the boolmesh
+//!   (`boolean::boolean_with`: pre-flight, Manifold with the boolmesh
 //!   cross-check, polygons rebuilt from provenance) with the mesh below as
 //!   the target and one linked Driver Surface (BOP-30). Use World
 //!   Transform on places the driver where it appears relative to the
 //!   target; off, as if the target sat at the origin (BOP-22). Union All
-//!   is a fifth Operation (BOP-31).
+//!   is a fifth Operation (BOP-31), where the driver is optional (BTY-02).
 //! - **Merge Meshes** (`pmodel.meshmerge`): adds each source's result to
 //!   the mesh below, nothing welded (MM-07/08), placed by the source's
 //!   world transform without undoing the target's, or by its own points
@@ -21,7 +21,8 @@
 //! Operandi keeps the links in the op's values (`driver`, `sources`,
 //! `hierarchy`); reference files store them as links and a tag (BOP-01,
 //! MM-02/03), which the LXO reader and writer translate.
-use crate::boolean::{BooleanOp, Gathered, Input, boolean_gathered};
+use crate::boolean::{BooleanOp, Gathered, Input, boolean_with};
+use crate::boolean_smoothing::Kinds;
 use crate::meshop_types::{
     Field, FieldKind, OpContext, OpDef, Source, Typed, TypedOp, field_links,
 };
@@ -63,24 +64,19 @@ impl Default for BooleanMeshOp {
 
 impl TypedOp for BooleanMeshOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
-        let (op, label) = match self.mode {
-            0..=3 => {
-                let op = BooleanOp::ALL[self.mode as usize];
-                (op, op.label())
-            }
-            // Every driver already acts as one solid (BOOL-07), so Union
-            // All is Union with all of them (BOP-20).
-            4 => (BooleanOp::Union, BOOLEAN_MODES[4]),
-            _ => return Err("Boolean Operation must be 0 (Union) to 4 (Union All)".into()),
-        };
-        let what = format!("Boolean {label}");
-        if self.driver == 0 {
+        let op = *BooleanOp::ALL
+            .get(self.mode as usize)
+            .ok_or("Boolean Operation must be 0 (Union) to 4 (Union All)")?;
+        let what = format!("Boolean {}", op.label());
+        // BTY-02: Union All joins the mesh's own pieces, driver or not.
+        let alone = op == BooleanOp::UnionAll;
+        if self.driver == 0 && !alone {
             return Err(format!("{what}: choose its Driver Surface"));
         }
-        let Some(g) = gather(ctx, self.use_world, &what)? else {
+        let Some(g) = gather(ctx, self.use_world, !alone, &what)? else {
             return Ok(ctx.input.clone());
         };
-        Ok(boolean_gathered(&g, op, &what)?.0)
+        Ok(boolean_with(&g, op, &what, true, op.kinds(Kinds::Join))?.0)
     }
 }
 
@@ -88,8 +84,14 @@ impl TypedOp for BooleanMeshOp {
 /// item's space, for the Boolean and drill engines. `None` when the mesh
 /// below is empty (nothing to cut). Faces from the mesh below are tagged
 /// `geometry` and from drivers `driver` (PG), and the tags ride through
-/// the engines' rebuild.
-fn gather(ctx: &OpContext, use_world: bool, what: &str) -> Result<Option<Gathered>> {
+/// the engines' rebuild. Without any driver polygons it's an error when
+/// `needs_driver`.
+fn gather(
+    ctx: &OpContext,
+    use_world: bool,
+    needs_driver: bool,
+    what: &str,
+) -> Result<Option<Gathered>> {
     let sources = ctx.sources()?;
     if ctx.input.faces.is_empty() {
         return Ok(None);
@@ -129,7 +131,7 @@ fn gather(ctx: &OpContext, use_world: bool, what: &str) -> Result<Option<Gathere
             point_offset,
         });
     }
-    if drivers.is_empty() {
+    if drivers.is_empty() && needs_driver {
         return Err(format!("{what}: the driver has no polygons"));
     }
     let n = ctx.input.faces.len() as u32;
@@ -140,6 +142,7 @@ fn gather(ctx: &OpContext, use_world: bool, what: &str) -> Result<Option<Gathere
         combined,
         target,
         drivers,
+        aside: Vec::new(),
         // Everything is already in this item's space.
         to_world: glam::DMat4::IDENTITY,
     }))
@@ -153,7 +156,8 @@ fn gather(ctx: &OpContext, use_world: bool, what: &str) -> Result<Option<Gathere
 pub struct DrillMeshOp {
     /// 0 Core, 1 Tunnel, 2 Stencil, 3 Slice.
     pub mode: u32,
-    /// Axis Drill only: 0 X, 1 Y, 2 Z.
+    /// Axis Drill only: 0 X, 1 Y, 2 Z, 3 Auto (the flat outline's own
+    /// direction, BTY-21).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axis: Option<u32>,
     pub material: String,
@@ -161,7 +165,7 @@ pub struct DrillMeshOp {
     #[serde(rename = "useWorldXfrm")]
     pub use_world: bool,
     /// Axis Drill's Select Sliced Edges, Edge Selection Set and Front Face
-    /// Only: kept, not built yet (MOQ-26).
+    /// Only (BTY-22/23).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub select_edges: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,6 +187,8 @@ impl Default for DrillMeshOp {
         }
     }
 }
+/// The Axis Drill step's Axis value after X, Y and Z.
+const DRILL_AUTO: usize = crate::DrillAxis::ALL.len();
 impl DrillMeshOp {
     fn run_as(&self, ctx: &OpContext, kind: crate::DrillKind) -> Result<Mesh> {
         let op = *[
@@ -193,17 +199,32 @@ impl DrillMeshOp {
         ]
         .get(self.mode as usize)
         .ok_or("Operation must be 0 (Core) to 3 (Slice)")?;
-        let axis = match self.axis.unwrap_or(2) {
-            0 => crate::DrillAxis::X,
-            1 => crate::DrillAxis::Y,
-            2 => crate::DrillAxis::Z,
-            _ => return Err("Axis must be 0 (X), 1 (Y) or 2 (Z)".into()),
+        let axis = self.axis.unwrap_or(2) as usize;
+        let auto = axis == DRILL_AUTO;
+        let axis = match crate::DrillAxis::ALL.get(axis) {
+            Some(&axis) => axis,
+            None if auto => crate::DrillAxis::default(),
+            None => return Err("Axis must be 0 (X), 1 (Y), 2 (Z) or 3 (Auto)".into()),
+        };
+        let name = self
+            .selection_set_name
+            .as_deref()
+            .unwrap_or_default()
+            .trim();
+        let select = self.select_edges.unwrap_or(false);
+        if select && name.is_empty() {
+            return Err("Select Sliced Edges needs an Edge Selection Set name".into());
+        }
+        let step = crate::drill_front::StepOptions {
+            auto,
+            front_only: self.front_only.unwrap_or(false),
+            sliced_edges: select.then(|| name.to_owned()),
         };
         let what = format!("{} {}", kind.label(), op.label());
         if self.driver == 0 {
             return Err(format!("{what}: choose its driver"));
         }
-        let Some(g) = gather(ctx, self.use_world, &what)? else {
+        let Some(g) = gather(ctx, self.use_world, true, &what)? else {
             return Ok(ctx.input.clone());
         };
         let o = crate::DrillOptions {
@@ -212,7 +233,7 @@ impl DrillMeshOp {
             material: self.material.clone(),
             ..Default::default()
         };
-        Ok(crate::drill::drill_mesh(&g, kind, &o, &what)?.0)
+        Ok(crate::drill::drill_mesh(&g, kind, &o, &step, &what)?.0)
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -240,6 +261,10 @@ impl Default for AxisDrillOp {
 impl TypedOp for AxisDrillOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         self.0.run_as(ctx, crate::DrillKind::Axis)
+    }
+    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        let on = values["selectEdges"].as_bool().unwrap_or(false);
+        (key == "selectionSetName" && !on).then(|| "Used by Select Sliced Edges".into())
     }
 }
 
@@ -421,6 +446,7 @@ impl MergeMeshesOp {
         if !self.copy_color {
             a.corner_colors.clear();
             a.point_colors.clear();
+            a.rgba_colors.clear();
         }
         if !self.copy_selection_set {
             a.vertex_sets.clear();
@@ -522,6 +548,9 @@ impl<T: TypedOp> OpDef for ExpandLinks<T> {
     }
     fn groups(&self) -> Vec<(String, String)> {
         self.inner.groups()
+    }
+    fn field_unavailable(&self, key: &str, values: &serde_json::Value) -> Option<String> {
+        self.inner.field_unavailable(key, values)
     }
     fn run(&self, ctx: &OpContext, values: &serde_json::Value) -> Result<Mesh> {
         self.inner.run(ctx, values)
@@ -647,14 +676,14 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                     Field::new(
                         "axis",
                         "Axis",
-                        FieldKind::Choice(vec!["X".into(), "Y".into(), "Z".into()]),
+                        FieldKind::Choice(["X", "Y", "Z", "Auto"].map(Into::into).into()),
                     ),
                     Field::new("material", "Material", FieldKind::Text),
                     Field::new("driver", "Template Surface", FieldKind::Item),
                     check("useWorldXfrm", "Use World Transform"),
-                    Field::new("selectEdges", "selectEdges", FieldKind::Hidden),
-                    Field::new("selectionSetName", "selectionSetName", FieldKind::Hidden),
-                    Field::new("frontOnly", "frontOnly", FieldKind::Hidden),
+                    check("frontOnly", "Front Face Only"),
+                    check("selectEdges", "Select Sliced Edges"),
+                    Field::new("selectionSetName", "Edge Selection Set", FieldKind::Text),
                 ],
             ),
             expand: boolean_links,

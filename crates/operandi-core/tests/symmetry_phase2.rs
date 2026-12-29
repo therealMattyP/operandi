@@ -176,6 +176,30 @@ fn poly_haul_tear_hauls_the_mirror_corner() {
 }
 
 #[test]
+fn poly_haul_split_cuts_the_mirror_polygon() {
+    let m = long_box();
+    let (top, side) = (dvec3(1.5, 0.5, 0.), dvec3(0.5, 0.5, 0.));
+    for centre in [top, side] {
+        // Whatever the polygon's corner order: along the plane and across it.
+        for later in 0..4 {
+            let mut m = m.clone();
+            let polygon = face_at(&m, centre);
+            m.faces[polygon as usize].vertices.rotate_left(later);
+            let mut e = editor(m.clone(), Symmetry::x());
+            e.dispatch(Command::Mode(Mode::Polygon)).unwrap();
+            live(&mut e, Tool::PolyHaul, |p| {
+                p.poly_haul_mode = PolyHaulMode::Split;
+                p.poly_haul_target = HaulTarget::Polygon(polygon);
+                p.poly_haul_amount.position = 0.7;
+            });
+            let out = mesh(&e);
+            assert_eq!(out.faces.len(), m.faces.len() + 2, "{centre} {later}");
+            symmetric(&out);
+        }
+    }
+}
+
+#[test]
 fn sketch_extrude_follows_the_mirrored_path() {
     let m = long_box();
     let mut e = editor(m.clone(), Symmetry::x());
@@ -245,6 +269,7 @@ fn slices_cut_the_mirror_side_too() {
     let (on, off) = slice_counts(Tool::AxisSlice, |_, p| {
         p.slice.axis_slice.number = [1, 0, 0];
         p.slice.axis_slice.offset = dvec3(0.3, 0., 0.);
+        p.slice.axis_slice.started = true;
     });
     assert_eq!((on, off), (8, 4), "Axis Slice");
     // Pen Slice from the top: an open line at x = 1.5.
@@ -326,7 +351,7 @@ fn lathe_turns_the_mirror_profile_the_other_way() {
         m.faces.push(Face {
             vertices: (start..start + 4).collect(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

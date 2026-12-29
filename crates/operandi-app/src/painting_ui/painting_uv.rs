@@ -67,12 +67,49 @@ impl Operandi {
         hover.is_some_and(|p| r.contains(p)) && (down || released)
     }
 
-    /// The paint target's image over the 0..1 tile.
-    pub(crate) fn paint_uv_backdrop(&self, painter: &egui::Painter, tile: Rect) {
-        if self.painting.brush.tool.is_none() {
+    /// Is the paint target's image shown behind `uv`'s map?
+    pub(crate) fn uv_shows_image(&self, uv: &crate::uv_view::UvView) -> bool {
+        uv.show_image.unwrap_or(self.painting.brush.tool.is_some())
+    }
+
+    /// The UV view's **Show Image** button (#2622).
+    pub(crate) fn uv_show_image_button(&mut self, ui: &mut Ui, uv: &mut crate::uv_view::UvView) {
+        let mut visible = self.uv_shows_image(uv);
+        if crate::theme::lit::toggle(ui, &mut visible, "Show Image")
+            .on_hover_text("Show the texture image behind the UVs: the selected Image Map layer's, else the top one's")
+            .clicked()
+        {
+            uv.show_image = Some(visible);
+            uv.unread_image = None;
+            if visible && self.paint_target_image().is_none() {
+                self.status = "There is no texture image to show yet".into();
+            }
+        }
+        self.load_uv_image(uv);
+    }
+
+    /// Reads the shown image's file when nothing has yet (painting and the
+    /// image window do so for themselves).
+    fn load_uv_image(&mut self, uv: &mut crate::uv_view::UvView) {
+        if !self.uv_shows_image(uv) {
             return;
         }
-        let Some(image) = self.current_image() else {
+        let Some(image) = self.paint_target_image() else {
+            return;
+        };
+        if uv.unread_image == Some(image) {
+            return;
+        }
+        uv.unread_image = None;
+        if let Err(e) = self.editor.image_pixels(image) {
+            self.status = e;
+            uv.unread_image = Some(image);
+        }
+    }
+
+    /// The paint target's image over the 0..1 tile.
+    pub(crate) fn paint_uv_backdrop(&self, painter: &egui::Painter, tile: Rect) {
+        let Some(image) = self.paint_target_image() else {
             return;
         };
         let Some(px) = self.editor.scene.paint.buffers.get(&image) else {

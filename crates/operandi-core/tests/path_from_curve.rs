@@ -266,6 +266,44 @@ fn ec33_the_first_click_takes_a_curve_from_a_background_mesh() {
 }
 
 #[test]
+fn cpc01_the_curve_made_first_wins_wherever_it_is_listed() {
+    let mut e = editor(quad());
+    let quad_item = e.scene.active().unwrap().id;
+    let moved = |by: f64| {
+        path3()
+            .iter()
+            .map(|p| *p + DVec3::X * by)
+            .collect::<Vec<_>>()
+    };
+    let mut made = Vec::new();
+    for by in [10., 20.] {
+        e.dispatch(Command::NewMesh).unwrap();
+        made.push(e.scene.active().unwrap().id);
+        e.scene.active_mut().unwrap().mesh = curve_only(&moved(by)).into();
+    }
+    e.scene.selection.item = Some(quad_item);
+    e.scene.selection.also.clear();
+    e.scene.selection.faces = vec![0].into();
+    let taken = |e: &Editor| path_from_curve::click_curve(&e.scene).unwrap().points;
+    assert_eq!(taken(&e), moved(10.));
+    // The newer one listed above the older: still the older.
+    let at = |e: &Editor, id| e.scene.items.iter().position(|i| i.id == id).unwrap();
+    let (older, newer) = (at(&e, made[0]), at(&e, made[1]));
+    e.scene.items.swap(older, newer);
+    assert_eq!(taken(&e), moved(10.));
+    // The same after saving and reopening, and a new item still counts as
+    // the newest: the file keeps the id counter, so no id comes back.
+    let next = e.scene.next_id;
+    e.scene = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+    assert_eq!(taken(&e), moved(10.));
+    assert_eq!(e.scene.next_id, next);
+    assert!(made.iter().all(|&id| id < next));
+    // The older one hidden: the newer.
+    e.scene.item_mut(made[0]).unwrap().visible = false;
+    assert_eq!(taken(&e), moved(20.));
+}
+
+#[test]
 fn ec33_an_unselected_curve_in_the_edited_mesh_is_not_taken() {
     let mut e = editor(quad_and_curve(&path3(), smooth(), false));
     e.scene.selection.faces = vec![0].into();

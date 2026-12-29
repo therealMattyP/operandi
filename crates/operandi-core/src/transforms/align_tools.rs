@@ -158,7 +158,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| i.is_mesh() && self.scene.shows(i))
+            .filter(|i| i.is_mesh() && self.scene.shows_to_edit(i))
             .ok_or_else(|| format!("Select a visible mesh for {what}"))?;
         let world = self.scene.world_matrix(item.id)?;
         if world.determinant().abs() < 1e-15 {

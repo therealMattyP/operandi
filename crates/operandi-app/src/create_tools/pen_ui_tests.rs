@@ -190,7 +190,7 @@ fn pen_rev02_line_visibility_uses_span_point_not_cursor_ray() {
         mesh.faces.push(Face {
             vertices: vec![0, 1, 2, 3],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -267,7 +267,7 @@ fn pen_rev05_edge_visibility_uses_perspective_correct_span_point() {
         occ.faces.push(Face {
             vertices: vec![0, 1, 2, 3],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

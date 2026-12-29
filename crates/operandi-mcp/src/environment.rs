@@ -126,6 +126,24 @@ const FIELDS: &[(&str, &str, On, &str)] = &[
         On::Material,
         "Layered fog's falloff with height",
     ),
+    (
+        "mist_start",
+        "mistStart",
+        On::Item,
+        "m, where the Mist output starts",
+    ),
+    (
+        "mist_depth",
+        "mistDepth",
+        On::Item,
+        "m past Mist Start to full mist",
+    ),
+    (
+        "mist_falloff",
+        "mistFalloff",
+        On::Item,
+        "power the mist rises by (1 even)",
+    ),
 ];
 
 /// The `tools/list` entry.

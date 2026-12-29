@@ -3,7 +3,7 @@
 //!
 //! The Input Map file holds every action with its chord, so a map saved
 //! before these keys existed says "" for the actions that had no key then
-//! (Mirror, Radial Sweep, Vertex Map Set Value) and lacks the new actions
+//! (Mirror, Radial Sweep, Edge Weight) and lacks the new actions
 //! altogether. [`migrate`] gives such a map the new keys, except where the
 //! map already uses the chord for something that can apply at the same
 //! time: that action keeps it and the new one starts unassigned (the rule
@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 const SAVED_AFTER: &str = "Polygon Bevel";
 
 /// Actions that existed without a key and have one now.
-const NEWLY_BOUND: &[&str] = &["Mirror", "Radial Sweep", "Vertex Map Set Value"];
+/// (Shift+W moved from Vertex Map Set Value to Edge Weight, SW-01.)
+const NEWLY_BOUND: &[&str] = &["Mirror", "Radial Sweep", "Edge Weight"];
 
 /// Actions added with their keys (KD-01..05, WP-71).
 const ADDED: &[&str] = &[
@@ -85,6 +86,7 @@ pub(crate) fn migrate(
             bindings.insert(action.into(), String::new());
         }
     }
+    crate::input_devices::new_defaults::migrate_version_1(stored, bindings);
     if stored.contains_key(SAVED_AFTER) {
         return;
     }
@@ -104,7 +106,7 @@ pub(crate) fn migrate(
 
 /// Whether another action in `stored` uses `default`'s chord where both
 /// can apply at once.
-fn chord_taken(stored: &BTreeMap<String, String>, action: &str, default: &str) -> bool {
+pub(crate) fn chord_taken(stored: &BTreeMap<String, String>, action: &str, default: &str) -> bool {
     let Some((mods, key)) = chord(default) else {
         return false;
     };
@@ -141,8 +143,8 @@ mod tests {
             ("Soft Drag", "Ctrl+T"),
             ("Make Closed Curve", "Ctrl+P"),
             ("Make Open Curve", "Shift+O"),
-            ("Vertex Map Set Value", "Shift+W"),
-            ("Items: Duplicate Hierarchy", "Cmd+D"),
+            ("Edge Weight", "Shift+W"),
+            ("Items: Duplicate Hierarchy", "Ctrl+D"),
             ("Items: Duplicate", "Ctrl+Alt+D"),
             ("Items: Frame Selection", "F"),
             ("Action Center Selection Center Auto Axis", "Alt+D"),
@@ -185,10 +187,11 @@ mod tests {
         assert!(on("Reset Tool Attributes", Mode::Item, true));
         assert!(on("Reset Tool Attributes", Mode::Polygon, false));
         assert!(!on("Reset Tool Attributes", Mode::Item, false));
-        // Shift+W: Set Value in components, Key Position in Items mode.
-        assert!(on("Vertex Map Set Value", Mode::Vertex, false));
-        assert!(!on("Vertex Map Set Value", Mode::Item, false));
-        assert!(!contexts_overlap("Vertex Map Set Value", "Key Position"));
+        // Shift+W: Edge Weight in components, Key Position in Items mode.
+        assert!(on("Edge Weight", Mode::Polygon, false));
+        assert!(on("Edge Weight", Mode::Vertex, false));
+        assert!(!on("Edge Weight", Mode::Item, false));
+        assert!(!contexts_overlap("Edge Weight", "Key Position"));
         // F: Flip in Polygon mode, framing in Items mode.
         assert!(!contexts_overlap("Items: Frame Selection", "Flip"));
         // Ctrl+P makes a curve only in component modes, and parents only
@@ -284,13 +287,30 @@ mod tests {
     #[test]
     fn the_shipped_ctrl_d_and_shift_w_never_block_the_items_keys() {
         // Every old map has Cmd+D on Reset Tool Attributes and Shift+W on
-        // Key Position; neither applies where the new keys do.
-        let path = saved("shipped", &[]);
+        // Key Position; neither applies where the new keys do. The old
+        // factory Cmd+D moves to the real Control key (#1990).
+        let path = saved(
+            "shipped",
+            &[
+                ("Reset Tool Attributes", "Cmd+D"),
+                ("Items: Duplicate Hierarchy", "Cmd+D"),
+            ],
+        );
         let map = input::load_bindings(&path);
-        assert_eq!(map["Reset Tool Attributes"], "Cmd+D");
-        assert_eq!(map["Items: Duplicate Hierarchy"], "Cmd+D");
+        assert_eq!(map["Reset Tool Attributes"], "Ctrl+D");
+        assert_eq!(map["Items: Duplicate Hierarchy"], "Ctrl+D");
         assert_eq!(map["Key Position"], "Shift+W");
-        assert_eq!(map["Vertex Map Set Value"], "Shift+W");
+        assert_eq!(map["Edge Weight"], "Shift+W");
+        assert_eq!(map["Vertex Map Set Value"], "");
+    }
+
+    #[test]
+    fn a_reset_key_of_the_users_own_survives_the_ctrl_d_move() {
+        // #1990: only the old factory Cmd+D moves; a chosen key stays.
+        let path = saved("own-reset", &[("Reset Tool Attributes", "Shift+F9")]);
+        let map = input::load_bindings(&path);
+        assert_eq!(map["Reset Tool Attributes"], "Shift+F9");
+        assert_eq!(map["Items: Duplicate Hierarchy"], "Ctrl+D");
     }
 
     #[test]
@@ -394,10 +414,15 @@ mod tests {
                 a.status
             );
         }
-        // Shift+W picks the Set Value brush (a sculpt brush, not a tool).
+        // Shift+W starts Edge Weight (SW-01).
         let mut a = app();
-        a.execute("Vertex Map Set Value");
-        assert!(a.status.contains("Set Value"), "{}", a.status);
+        a.run(crate::Command::Mode(Mode::Edge));
+        a.execute("Edge Weight");
+        assert!(a.last_failure.is_none(), "{}", a.status);
+        assert_eq!(
+            a.editor.session.live.as_ref().map(|l| l.tool),
+            Some(operandi_core::Tool::EdgeCrease)
+        );
         // F in Items mode frames without complaint.
         let mut a = app();
         a.run(crate::Command::Mode(Mode::Item));

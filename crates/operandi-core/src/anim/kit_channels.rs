@@ -1,9 +1,9 @@
 //! Typed channel access for immutable API 4 snapshots and resolved plans.
 use crate::animation::{self, AnimChannel, ChannelKey};
 use crate::channels::{self, ChannelType, ChannelValue, Target};
-use crate::editor::kit_edit::PackageRecord;
+use crate::editor::kit_edit::{Edit, EditPlan, PackageRecord};
 use crate::time_tick::Tick;
-use crate::{Result, Scene};
+use crate::{Command, Result, Scene};
 use operandi_kit_api::identity::ItemId;
 use operandi_kit_api::value::{ChannelAddress, Value};
 
@@ -115,6 +115,47 @@ pub(crate) fn saved_field_text(scene: &Scene, item: u64, key: &str) -> Option<Re
             Err(_) => data.to_string(),
         },
     ))
+}
+
+/// The command that sets field `key` (`<package>.<field>`) of a kit's data
+/// on `item` from text, as [`saved_field_text`] writes it. `None` when the
+/// item has no such field.
+pub(crate) fn saved_field_command(
+    scene: &Scene,
+    item: u64,
+    key: &str,
+    text: &str,
+) -> Option<Result<Command>> {
+    let (kind, field) = package_field(key)?;
+    let package = scene.item(item)?.common.kit_packages.get(kind)?;
+    package.data.get(field)?;
+    let address = ChannelAddress {
+        item: ItemId(item),
+        key: key.into(),
+    };
+    let bad = |takes: &str| format!("{key} takes {takes}, not \"{text}\"");
+    let value = authored(scene, &address).and_then(|(old, _, _)| {
+        let word = text.trim();
+        Ok(match old {
+            Value::Bool(_) => Value::Bool(crate::command_args::boolean(key, word)?),
+            Value::Integer(_) => Value::Integer(word.parse().map_err(|_| bad("a whole number"))?),
+            Value::Number(_) => Value::Number(crate::numeric::parse_quantity(
+                word,
+                crate::numeric::Quantity::Scalar,
+            )?),
+            Value::Text(_) => Value::Text(text.to_owned()),
+            Value::Item(_) => Value::Item(ItemId(word.parse().map_err(|_| bad("an item id"))?)),
+        })
+    });
+    Some(value.map(|value| {
+        Command::KitEdit(std::sync::Arc::new(EditPlan {
+            operations: vec![Edit::SetChannel {
+                address,
+                package_version: Some(package.version),
+                value,
+            }],
+        }))
+    }))
 }
 
 fn authored(scene: &Scene, address: &ChannelAddress) -> Result<(Value, Unit, bool)> {
@@ -243,9 +284,10 @@ pub(crate) fn set(
     let key = ChannelKey::new(address.item.0, &address.key);
     let value = checked_builtin_number(scene, address, value)?;
     animation::write(scene, &key, value)?;
+    let setup = scene.animation.setup;
     if let Some(entry) = scene.animation.channels.get_mut(&key) {
         entry.rest = value;
-        if !scene.animation.setup && !entry.curve.is_empty() {
+        if !setup && !entry.curve.is_empty() {
             let sampled = entry.curve.value_at(scene.time.current);
             animation::write(scene, &key, sampled)?;
         }
@@ -319,6 +361,7 @@ pub(crate) fn set_key(
         }
         _ => return Err("Kit channel schema does not match the saved package".into()),
     }
+    let setup = scene.animation.setup;
     let entry = scene
         .animation
         .channels
@@ -332,7 +375,7 @@ pub(crate) fn set_key(
         });
     entry.curve.set(time, value);
     if version.is_none() {
-        let posed = if scene.animation.setup {
+        let posed = if setup {
             entry.rest
         } else {
             entry.curve.value_at(scene.time.current)

@@ -138,6 +138,7 @@ fn tree_saves_as_version_15_and_reopens() {
     scene.shader_tree.replace(base).unwrap();
     // A pre-OpenPBR material, so the older version is what is tested.
     scene.shader_tree.legacy_openpbr();
+    scene.legacy_textures();
     let bytes = crate::persistence::encode(&scene).unwrap();
     let text = String::from_utf8(bytes.clone()).unwrap();
     assert!(text.contains("\"version\": 15"));
@@ -145,7 +146,7 @@ fn tree_saves_as_version_15_and_reopens() {
     // when read (texture_locator.rs).
     let mut expected = scene.clone();
     let mut next = expected.next_id;
-    expected.give_layers_locators(&mut next).unwrap();
+    expected.give_layers_locators(&mut next, false).unwrap();
     assert_eq!(crate::persistence::decode(&bytes).unwrap(), expected);
     // An older version number with a tree is refused.
     let old = text.replace("\"version\": 15", "\"version\": 13");
@@ -270,6 +271,7 @@ fn older_files_keep_their_values_and_their_look() {
         m.specular_amount = 0.3;
     }
     scene.shader_tree.replace(red_node).unwrap();
+    scene.legacy_textures();
 
     let read = crate::persistence::decode(&as_version_14(&scene)).unwrap();
     // Stored values stay; only the genuinely new channels take their
@@ -294,7 +296,7 @@ fn older_files_keep_their_values_and_their_look() {
     assert!(read.shader_tree.nodes.iter().any(|n| matches!(
         &n.kind,
         NodeKind::Texture(TextureLayer { source: TextureSource::ImageMap { settings, .. }, .. })
-            if **settings == ImageSettings::default()
+            if **settings == ImageSettings { measured: false, ..ImageSettings::default() }
     )));
     // The untouched old Base Material still renders as the clay.
     let ctx = crate::shader_eval::Context {
@@ -351,7 +353,7 @@ fn set_material_adds_and_updates_the_tag_group() {
         faces: vec![crate::Face {
             vertices: vec![0, 1, 2],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: true,
             part: None,
             material_label: None,

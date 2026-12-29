@@ -26,11 +26,16 @@ static RING: Mutex<Ring> = Mutex::new(Ring {
     last_status: String::new(),
 });
 
-/// Prints like `eprintln!` and keeps the line for reports.
+/// Prints like `eprintln!` and keeps the line for reports. A failed print
+/// (nobody reading stderr any more) is ignored instead of panicking like
+/// `eprintln!` does; the line is still kept.
 macro_rules! log_line {
     ($($arg:tt)*) => {{
         let line = format!($($arg)*);
-        eprintln!("{line}");
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr().lock(), "{line}");
+        }
         $crate::log_ring::push(line);
     }};
 }

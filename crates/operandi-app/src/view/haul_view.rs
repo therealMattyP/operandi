@@ -132,6 +132,13 @@ impl Owner {
     }
 }
 
+/// A kit's tool says itself what the left drag does (`haul = "left-x"`);
+/// Operandi's own tools have a drag of their own there, and their rows
+/// never list it.
+fn kit_left(owner: Owner, button: Button) -> bool {
+    button == Button::Left && matches!(owner, Owner::Tool(Tool::Kit(_)))
+}
+
 /// One haul in progress.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HaulDrag {
@@ -191,7 +198,7 @@ pub(crate) fn button_of(button: PointerButton) -> Option<Button> {
 }
 
 /// Which panel serves the owner's fields (`ToolFields::HAUL_PANEL`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Panel {
     Live,
     Primitive,
@@ -403,11 +410,11 @@ impl Operandi {
     }
 
     /// The owner, when the user (not the factory table) gave `button` a
-    /// value: then the drag beats the tool's built-in drag for that button
+    /// value, or a kit's tool lists the left one: then the drag beats the tool's built-in drag for that button
     /// (UIC-76, 318, 320, 326).
     pub(crate) fn haul_user_owner(&self, button: Button) -> Option<Owner> {
         self.haul_owner(button)
-            .filter(|o| self.haul_overrides.user_claims(&o.id(), button))
+            .filter(|o| self.haul_overrides.user_claims(&o.id(), button) || kit_left(*o, button))
     }
 
     /// A press with `button` that the user's own hauls take ahead of the
@@ -525,7 +532,7 @@ impl Operandi {
             Button::Right => true,
             // DT-09's Ctrl on a left drag off the handles, when the user's
             // left haul took that drag (UIC-318 amendment).
-            Button::Left => self.haul_overrides.user_claims(&owner.id(), button),
+            Button::Left => self.haul_user_owner(button).is_some(),
             Button::Middle => false,
         };
         let speed = if fine && self.handle_constrain {
@@ -539,7 +546,7 @@ impl Operandi {
             tracker: Tracker::new([pos.x, pos.y], &pair),
             click,
             locked: None,
-            metres_per_pixel: self.camera.distance / (r.height() as f64 * 0.9),
+            metres_per_pixel: self.haul_metres_per_pixel(owner, r),
             started: false,
             speed,
             percent_step: crate::controls::percent_snap::step(
@@ -547,6 +554,16 @@ impl Operandi {
                 self.handle_coarse,
             ),
         })))
+    }
+
+    /// The view's scale; for a kit's tool in the mesh's own units, as its
+    /// distances are.
+    fn haul_metres_per_pixel(&self, owner: Owner, r: Rect) -> f64 {
+        let metres = self.camera.distance / (r.height() as f64 * 0.9);
+        match owner {
+            Owner::Tool(tool @ Tool::Kit(_)) => metres / self.typed_unit(tool, None),
+            _ => metres,
+        }
     }
 
     /// What a press with `button` that never moves does.

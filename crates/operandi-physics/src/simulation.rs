@@ -2,31 +2,60 @@
 //! and the cache, steps frames on request, keeps checkpoints, marks frames
 //! stale when the setup changes and resumes from the nearest checkpoint.
 //!
+//! A frame is stepped in three moves: `begin_frame` takes the step out,
+//! `FrameStep::run` does the work without the simulation, `end_frame`
+//! puts the frame into the cache (stepper.rs). `advance_to` does all
+//! three in a row for whoever needn't read the cache meanwhile.
+//!
 //! The stepping loop is ported from aisPhysics (`live.py`, FrameStepper and
 //! LiveSession's stop) under the MIT licence; its copyright and permission
 //! notice is in LICENSES/MIT-aisPhysics.txt. Unlike the original it
 //! never calls back into the scene: kinematic poses come in the setup.
 
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
-use crate::cache::SimCache;
-use crate::cloth::ClothFrame;
-use crate::cloth_world::ClothWorld;
+use crate::abort::Abort;
+use crate::cache::{CacheMemory, SimCache};
 use crate::debug_draw::Segment;
 use crate::error::{PhysicsError, Result};
-use crate::events::{SimEvent, events_between};
-use crate::flip::FlipFrame;
-use crate::flip_world::FlipWorld;
-use crate::mpm::MpmFrame;
-use crate::mpm_world::MpmWorld;
-use crate::particle_world::{Impact, ParticleWorld, crack};
-use crate::particles::ParticleFrame;
 use crate::results::{CacheStatus, Contact, FrameState, FrameStatus, Outcome, Progress};
 use crate::setup::SimSetup;
 use crate::shape_cache::ShapeCache;
-use crate::smoke_world::{SmokeGrid, SmokeWorld};
-use crate::solver::{SolvedFrame, Solver, new_solver_reusing};
+use crate::solver::{ComputePath, SolvedFrame};
+use crate::stepper::{CheckpointPlan, FrameStep, Remake, Stepped, Stepper, bodies_of};
+use crate::whitewater_world::WhitewaterRuns;
+
+#[cfg(test)]
+thread_local! {
+    /// How many frames this thread's simulations stepped: how a test
+    /// sees that a change to the whitewater alone steps none.
+    pub(crate) static STEPPED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A frame that took at least this long is worth a snapshot to go back
+/// to when the next one is given up (stepper.rs); a quicker one is
+/// stepped again sooner than its snapshot is written.
+const SLOW_FRAME: Duration = Duration::from_millis(100);
+
+/// What became of a frame's step ([`Simulation::end_frame`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameEnd {
+    /// The frame is simulated and in the cache.
+    Stepped(i32),
+    /// The step gave the frame up part-way; nothing changed.
+    GaveUp,
+    /// The step was of a setup the simulation has left since; it is
+    /// thrown away.
+    Outdated,
+}
+
+/// A number no stepper has had yet (`Simulation::ticket`).
+fn new_ticket() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// A cached frame as core sees it.
 #[derive(Clone, Copy, Debug)]
@@ -37,50 +66,57 @@ pub struct FrameView<'a> {
     pub status: FrameStatus,
 }
 
+fn view(solved: &SolvedFrame, stale: bool) -> FrameView<'_> {
+    FrameView {
+        state: &solved.state,
+        contacts: &solved.contacts,
+        status: if stale {
+            FrameStatus::Stale
+        } else {
+            FrameStatus::Valid
+        },
+    }
+}
+
 pub struct Simulation {
     /// Normalised (`BodyId` order).
-    pub(crate) setup: SimSetup,
+    pub(crate) setup: Arc<SimSetup>,
     pub(crate) hash: u64,
     pub(crate) cache: SimCache,
-    solver: Box<dyn Solver>,
+    /// The solver and the worlds stepped after it; `None` while a frame
+    /// is stepped away from here (`begin_frame`).
+    pub(crate) stepper: Option<Stepper>,
+    /// Names `stepper` among every simulation's: what a step brings back
+    /// is taken only when it left with this number.
+    ticket: u64,
+    /// The step that is out: set when its frame isn't wanted any more.
+    /// Held by that step as well, so one that was dropped shows.
+    out: Option<Arc<AtomicBool>>,
+    /// The solver's name and the path that makes the frames, for when
+    /// the stepper is out.
+    solver_name: &'static str,
+    path: ComputePath,
+    /// The frame before took `SLOW_FRAME` or longer.
+    pub(crate) slow: bool,
     /// Built hulls and decompositions, kept for the next solver start.
     shapes: ShapeCache,
     /// Each collider's debug outline in its own space, in collider order;
     /// filled on the first debug drawing after a setup change.
     pub(crate) outlines: OnceLock<Vec<Vec<Segment>>>,
-    /// The frame the solver's state belongs to; `None` when it must be
-    /// restored from a checkpoint before it can step.
-    solver_at: Option<i32>,
     /// The user's step hook, handed to every solver this simulation
     /// starts.
     hook: Option<std::sync::Arc<dyn crate::hooks::StepHook>>,
-    /// The particle systems (stage 4), stepped after the solver; `None`
-    /// without any.
-    particles: Option<ParticleWorld>,
-    /// The particles where the solver is now (`solver_at`).
-    particle_state: Vec<ParticleFrame>,
-    /// The cloth (stage 6), stepped after the particles; `None` without
-    /// any.
-    cloths: Option<ClothWorld>,
-    /// The cloth where the solver is now (`solver_at`).
-    cloth_state: Vec<ClothFrame>,
-    /// Sand, snow, soil and liquid (stage 8), stepped after the cloth;
-    /// `None` without any.
-    mpms: Option<MpmWorld>,
-    /// The material points where the solver is now (`solver_at`).
-    mpm_state: Vec<MpmFrame>,
-    /// Smoke and fire (stage 9), stepped after the cloth; `None` without
-    /// any.
-    smokes: Option<SmokeWorld>,
-    /// The smoke where the solver is now (`solver_at`); it goes into every
-    /// checkpoint.
-    smoke_state: Vec<SmokeGrid>,
-    /// FLIP liquid (stage 10), stepped after the smoke; `None` without
-    /// any.
-    flips: Option<FlipWorld>,
-    /// The liquid where the solver is now (`solver_at`); a cached frame
-    /// holds all of it.
-    flip_state: Vec<FlipFrame>,
+    /// The shape hook (reshape.rs), handed to every stepper.
+    shape_hook: Option<std::sync::Arc<dyn crate::reshape::ShapeHook>>,
+}
+
+impl Drop for Simulation {
+    /// A frame being stepped for a simulation that is gone gives up.
+    fn drop(&mut self) {
+        if let Some(out) = &self.out {
+            out.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Simulation {
@@ -90,31 +126,21 @@ impl Simulation {
         setup.validate()?;
         let setup = setup.normalized();
         let mut shapes = ShapeCache::default();
-        let solver = new_solver_reusing(&setup, &mut shapes)?;
-        let particles = ParticleWorld::new(&setup, &mut shapes)?;
-        let cloths = ClothWorld::new(&setup, &mut shapes)?;
-        let mpms = MpmWorld::new(&setup, &mut shapes)?;
-        let smokes = SmokeWorld::new(&setup, &mut shapes)?;
-        let flips = FlipWorld::new(&setup, &mut shapes)?;
+        let stepper = Stepper::new(&setup, &mut shapes)?;
         let mut sim = Simulation {
-            flips,
-            flip_state: Vec::new(),
-            smokes,
-            smoke_state: Vec::new(),
-            particles,
-            cloths,
-            cloth_state: Vec::new(),
-            mpms,
-            mpm_state: Vec::new(),
-            particle_state: Vec::new(),
+            hash: setup.setup_hash(),
+            setup: Arc::new(setup),
+            cache: SimCache::default(),
+            solver_name: stepper.solver.name(),
+            path: stepper.compute_path(),
+            stepper: Some(stepper),
+            ticket: new_ticket(),
+            out: None,
+            slow: false,
             shapes,
             outlines: OnceLock::new(),
-            hash: setup.setup_hash(),
-            setup,
-            cache: SimCache::default(),
-            solver,
-            solver_at: None,
             hook: None,
+            shape_hook: None,
         };
         sim.cache_start_frame()?;
         Ok(sim)
@@ -126,6 +152,13 @@ impl Simulation {
         self.shapes.len()
     }
 
+    /// The steps the next frame takes from where the solver is now: each
+    /// smoke domain's, then each liquid's.
+    #[cfg(test)]
+    pub(crate) fn next_steps(&self) -> (Vec<u32>, Vec<u32>) {
+        (self.stepper.as_ref()).map_or_else(Default::default, Stepper::next_steps)
+    }
+
     pub fn setup(&self) -> &SimSetup {
         &self.setup
     }
@@ -135,20 +168,12 @@ impl Simulation {
     }
 
     pub fn solver_name(&self) -> &'static str {
-        self.solver.name()
+        self.solver_name
     }
 
     /// Which path makes this simulation's frames.
-    pub fn compute_path(&self) -> crate::solver::ComputePath {
-        #[cfg(feature = "gpu")]
-        if let Some(path) = self.particles.as_ref().and_then(|w| w.compute_path()) {
-            return path;
-        }
-        #[cfg(feature = "gpu")]
-        if let Some(path) = self.smokes.as_ref().and_then(|w| w.compute_path()) {
-            return path;
-        }
-        self.solver.compute_path()
+    pub fn compute_path(&self) -> ComputePath {
+        (self.stepper.as_ref()).map_or_else(|| self.path.clone(), Stepper::compute_path)
     }
 
     fn start(&self) -> i32 {
@@ -159,44 +184,78 @@ impl Simulation {
         self.setup.settings.frame_end
     }
 
-    /// Caches and checkpoints the solver's untouched state as the start frame.
+    /// Caches and checkpoints the stepper's untouched state as the start
+    /// frame.
     fn cache_start_frame(&mut self) -> Result<()> {
         let start = self.start();
-        let mut solved = self.solver.current(start);
-        self.particle_state = self.particles.as_ref().map_or_else(Vec::new, |w| w.start());
-        solved.state.particles = self.particle_state.clone();
-        self.cloth_state = self.cloths.as_ref().map_or_else(Vec::new, |w| w.start());
-        solved.state.cloths = self.cloth_state.clone();
-        self.mpm_state = self.mpms.as_ref().map_or_else(Vec::new, |w| w.start());
-        solved.state.mpms = self.mpm_state.clone();
-        self.smoke_state = self.smokes.as_ref().map_or_else(Vec::new, |w| w.start());
-        solved.state.smokes = self
-            .smokes
-            .as_ref()
-            .map_or_else(Vec::new, |w| w.frames(&self.smoke_state));
-        self.flip_state = self
-            .flips
-            .as_ref()
-            .map_or_else(Vec::new, |w| w.start(&solved.state));
-        solved.state.flips = self.flip_state.clone();
+        let Some(stepper) = self.stepper.as_mut() else {
+            return Err(stepping_elsewhere());
+        };
+        let solved = stepper.start_frame(start)?;
+        let snapshot = stepper.snapshot()?;
         self.cache.store_frame(solved);
-        self.cache.store_checkpoint(start, self.snapshot()?);
-        self.solver_at = Some(start);
+        self.cache.store_checkpoint(start, snapshot);
         Ok(())
     }
 
-    /// A cached frame, valid or stale. Never steps.
+    /// A cached frame, valid or stale. Never steps. A frame whose points,
+    /// cloth or voxels left memory (cache.rs) reads them back; whoever
+    /// reads many frames this way calls `trim_cache` after.
     pub fn frame(&self, frame: i32) -> Option<FrameView<'_>> {
         let cached = self.cache.frames.get(&frame)?;
-        Some(FrameView {
-            state: &cached.solved.state,
-            contacts: &cached.solved.contacts,
-            status: if cached.stale {
-                FrameStatus::Stale
-            } else {
-                FrameStatus::Valid
-            },
-        })
+        Some(view(cached.solved(), cached.stale))
+    }
+
+    /// A cached frame's bodies, broken constraints and contacts, which
+    /// are always in memory: for whoever looks through many frames (the
+    /// events, a body's track). The view's particles, liquid, cloth,
+    /// material points and smoke are empty when they aren't in memory.
+    pub fn frame_bodies(&self, frame: i32) -> Option<FrameView<'_>> {
+        let cached = self.cache.frames.get(&frame)?;
+        Some(view(cached.small(), cached.stale))
+    }
+
+    /// A number for what the cache holds of `frame`, `None` when it holds
+    /// nothing: the same number is the same frame, bodies, contacts and
+    /// all, and a frame simulated again has a new one. Whoever keeps
+    /// something worked out from the frames (the events) sees by it which
+    /// frames to look at again. Reads nothing.
+    pub fn frame_stamp(&self, frame: i32) -> Option<u64> {
+        self.cache.frames.get(&frame).map(|cached| cached.stamp())
+    }
+
+    /// Whether `frame` is simulated with the current setup, simulated
+    /// with an older one, or not at all. Reads nothing.
+    pub fn frame_status(&self, frame: i32) -> FrameStatus {
+        match self.cache.frames.get(&frame) {
+            None => FrameStatus::Missing,
+            Some(c) if c.stale => FrameStatus::Stale,
+            Some(_) => FrameStatus::Valid,
+        }
+    }
+
+    /// How much memory the cached frames' points, cloth and voxels may
+    /// take; past it the least recently read frames keep them in a
+    /// spill file. `DEFAULT_CACHE_BUDGET` unless set.
+    pub fn set_cache_budget(&mut self, bytes: u64) {
+        self.cache.set_budget(bytes);
+    }
+
+    /// Brings the cache back under its budget after frames were read.
+    pub fn trim_cache(&mut self) {
+        self.cache.trim();
+    }
+
+    /// How much room the cache takes in memory and in its spill file.
+    pub fn cache_memory(&self) -> CacheMemory {
+        self.cache.memory()
+    }
+
+    /// Why the cache can't keep to its budget (the spill file can't be
+    /// written: a full disk, say), or `None`. The frames then stay in
+    /// memory.
+    pub fn cache_problem(&self) -> Option<&str> {
+        self.cache.spill_error()
     }
 
     /// Valid, stale or missing for every frame of the range.
@@ -218,50 +277,258 @@ impl Simulation {
     /// valid. Checks `cancel` before each frame: a cancelled run keeps every
     /// frame it finished and leaves a checkpoint there, so the next run
     /// carries on without re-stepping. `on_progress` hears about every frame.
+    /// The simulation is held all the while; whoever reads its cache
+    /// meanwhile steps with `begin_frame` and `end_frame` instead.
     pub fn advance_to(
         &mut self,
         target: i32,
         cancel: &AtomicBool,
         mut on_progress: impl FnMut(Progress),
     ) -> Result<Progress> {
+        let target = target.clamp(self.start(), self.end());
+        let mut done = 0;
+        loop {
+            let Some(step) = self.begin_frame(target)? else {
+                if self.stepping() {
+                    return Err(stepping_elsewhere());
+                }
+                let p = progress(done, 0, Outcome::Finished);
+                if done > 0 {
+                    on_progress(p);
+                }
+                return Ok(p);
+            };
+            let left = u32::try_from(target - step.frame()).unwrap_or(0);
+            if cancel.load(Ordering::Relaxed) {
+                self.put_back(step);
+                self.checkpoint_here()?;
+                let p = progress(done, left + 1, Outcome::Cancelled);
+                on_progress(p);
+                return Ok(p);
+            }
+            let stepped = step.run_until(cancel, &Abort::never());
+            if !matches!(self.end_frame(stepped)?, FrameEnd::Stepped(_)) {
+                return Err(stepping_elsewhere());
+            }
+            done += 1;
+            on_progress(progress(done, left, Outcome::Running));
+        }
+    }
+
+    /// Takes the step of the next frame on the way to `target` out of the
+    /// simulation: the earliest frame up to it that isn't simulated, or a
+    /// simulated one before it that has to be stepped again to get there
+    /// (after a resume from a checkpoint). A frame that is stale in its
+    /// whitewater alone gets a step that makes only that again. Run the
+    /// step wherever the simulation isn't held, and give what comes of it
+    /// to `end_frame`. `None` when every frame up to `target` is
+    /// simulated, and while a step is out already (`stepping`).
+    pub fn begin_frame(&mut self, target: i32) -> Result<Option<FrameStep>> {
         let wanted = self.setup.hook_key;
         if wanted.is_some() && self.hook.as_ref().map(|h| h.key()) != wanted {
             return Err(PhysicsError::Solver(
                 "the setup's step hook isn't attached (or it changed): attach it first".into(),
             ));
         }
+        let wanted = self.setup.shape_hook_key;
+        if wanted.is_some() && self.shape_hook.as_ref().map(|h| h.key()) != wanted {
+            return Err(PhysicsError::Solver(
+                "the setup's shape hook isn't attached (or it changed): attach it first".into(),
+            ));
+        }
         let target = target.clamp(self.start(), self.end());
         let Some(first_missing) = (self.start()..=target).find(|&f| !self.cache.is_valid(f)) else {
-            return Ok(progress(0, 0, Outcome::Finished));
+            return Ok(None);
         };
-        let from = self.resume_solver_at(first_missing - 1)?;
-        let total = u32::try_from(target - from).unwrap_or(0);
-        for (done, frame) in (from + 1..=target).enumerate() {
-            let done = done as u32;
-            if cancel.load(Ordering::Relaxed) {
-                self.checkpoint_here()?;
-                let p = progress(done, total - done, Outcome::Cancelled);
-                on_progress(p);
-                return Ok(p);
-            }
-            let mut solved = self.solver.step_frame(frame)?;
-            self.step_particles(&mut solved, frame);
-            self.step_cloths(&mut solved, frame);
-            self.step_mpms(&mut solved, frame);
-            self.step_smokes(&mut solved, frame);
-            self.step_flips(&mut solved, frame);
-            self.solver_at = Some(frame);
-            if !self.cache.is_valid(frame) {
-                self.cache.store_frame(solved);
-            }
-            if (frame - self.start()) % self.setup.settings.checkpoint_interval as i32 == 0 {
-                self.cache.store_checkpoint(frame, self.snapshot()?);
-            }
-            on_progress(progress(done + 1, total - done - 1, Outcome::Running));
+        if self.cache.read_error() {
+            return Err(spill_lost());
         }
-        let p = progress(total, 0, Outcome::Finished);
-        on_progress(p);
-        Ok(p)
+        if !self.stepper_here()? {
+            return Ok(None);
+        }
+        // A frame stale in its whitewater alone is made valid where it
+        // is; the solver needn't come to it.
+        let remake = match self.cache.only_whitewater(first_missing) {
+            true => Some(self.remake_of(first_missing)?),
+            false => None,
+        };
+        let from = match remake {
+            Some(_) => first_missing - 1,
+            None => self.resume_solver_at(first_missing - 1)?,
+        };
+        let Some(stepper) = self.stepper.take() else {
+            return Ok(None);
+        };
+        let unwanted = Arc::new(AtomicBool::new(false));
+        self.out = Some(unwanted.clone());
+        let last = (self.cache.nearest_checkpoint(from)).map(|(at, c)| (at, c.len()));
+        let before = match remake {
+            Some(_) => None,
+            None => (self.cache.frames.get(&from)).map(|c| bodies_of(c.small())),
+        };
+        Ok(Some(FrameStep {
+            stepper,
+            setup: self.setup.clone(),
+            frame: from + 1,
+            before,
+            ticket: self.ticket,
+            unwanted,
+            checkpoints: CheckpointPlan {
+                start: self.start(),
+                interval: self.setup.settings.checkpoint_interval,
+                last,
+            },
+            rollback: self.slow && remake.is_none(),
+            remake,
+        }))
+    }
+
+    /// What frame `frame`, stale in its whitewater alone, is made valid
+    /// from: the whitewater of the frame before, and its own liquid and
+    /// bodies.
+    fn remake_of(&mut self, frame: i32) -> Result<Remake> {
+        let Some(stepper) = self.stepper.as_ref() else {
+            return Err(stepping_elsewhere());
+        };
+        let before = self.cache.frames.get(&(frame - 1));
+        let state = stepper.whitewater_in(before.map(|c| &c.solved().state));
+        let Some(cached) = self.cache.frames.get(&frame) else {
+            return Err(PhysicsError::Solver(format!("frame {frame} isn't cached")));
+        };
+        let remake = Remake::new(state, cached.solved());
+        if self.cache.read_error() {
+            return Err(spill_lost());
+        }
+        Ok(remake)
+    }
+
+    /// Takes back what came of a step: the frame goes into the cache (one
+    /// that was simulated already stays as it is), with its checkpoint
+    /// when one is due. A frame that was given up changes nothing; the
+    /// next step makes it again. What a step of an older setup brings
+    /// back is thrown away.
+    pub fn end_frame(&mut self, stepped: Stepped) -> Result<FrameEnd> {
+        if stepped.ticket != self.ticket || self.stepper.is_some() {
+            return Ok(FrameEnd::Outdated);
+        }
+        self.out = None;
+        if stepped.whitewater_only {
+            return self.end_remake(stepped);
+        }
+        let Stepped {
+            mut stepper,
+            frame,
+            result,
+            checkpoint,
+            rolled_back,
+            took,
+            ..
+        } = stepped;
+        stepper.at = None;
+        let solved = match result {
+            Ok(Some(solved)) => solved,
+            Ok(None) => {
+                self.stepper = Some(stepper);
+                // The solver and the smoke are back at the frame before;
+                // the rest comes from that frame in the cache.
+                if rolled_back {
+                    let _ = self.load_lists(frame - 1);
+                }
+                return Ok(FrameEnd::GaveUp);
+            }
+            Err(e) => {
+                self.stepper = Some(stepper);
+                return Err(e);
+            }
+        };
+        stepper.at = Some(frame);
+        self.path = stepper.compute_path();
+        self.slow = took >= SLOW_FRAME;
+        self.stepper = Some(stepper);
+        if !self.cache.is_valid(frame) {
+            self.cache.store_frame(solved);
+        } else {
+            // A catch-up over valid frames reads each one before it.
+            self.cache.trim();
+        }
+        if let Some(snapshot) = checkpoint {
+            self.cache.store_checkpoint(frame, snapshot);
+        }
+        Ok(FrameEnd::Stepped(frame))
+    }
+
+    /// Takes back a step that made a frame's whitewater again: the frame
+    /// gets it and is valid. The stepper is as it left, but for its own
+    /// whitewater when it stands at that frame.
+    fn end_remake(&mut self, stepped: Stepped) -> Result<FrameEnd> {
+        let Stepped {
+            mut stepper,
+            frame,
+            remade,
+            ..
+        } = stepped;
+        let Some(whitewaters) = remade else {
+            self.stepper = Some(stepper);
+            return Ok(FrameEnd::GaveUp);
+        };
+        if stepper.at == Some(frame) {
+            stepper.whitewater_state = whitewaters.clone();
+        }
+        self.stepper = Some(stepper);
+        if let Some(cached) = self.cache.frames.get_mut(&frame) {
+            cached.put_whitewaters(whitewaters);
+        }
+        if self.cache.read_error() {
+            return Err(spill_lost());
+        }
+        self.cache.trim();
+        Ok(FrameEnd::Stepped(frame))
+    }
+
+    /// Whether a frame's step is out (`begin_frame`) and not back yet.
+    pub fn stepping(&self) -> bool {
+        self.stepper.is_none() && self.out.as_ref().is_some_and(|o| Arc::strong_count(o) > 1)
+    }
+
+    /// A step that wasn't run goes back as it came.
+    fn put_back(&mut self, step: FrameStep) {
+        if step.ticket == self.ticket && self.stepper.is_none() {
+            self.out = None;
+            self.stepper = Some(step.unrun());
+        }
+    }
+
+    /// Whether the stepper is here to step with. One whose step never
+    /// came back (it was dropped) is made anew.
+    fn stepper_here(&mut self) -> Result<bool> {
+        if self.stepper.is_some() {
+            return Ok(true);
+        }
+        if self.stepping() {
+            return Ok(false);
+        }
+        let mut stepper = Stepper::new(&self.setup, &mut self.shapes)?;
+        self.arm(&mut stepper);
+        self.replace_stepper(stepper);
+        Ok(true)
+    }
+
+    /// Steps with `stepper` from now on.
+    fn replace_stepper(&mut self, stepper: Stepper) {
+        self.solver_name = stepper.solver.name();
+        self.path = stepper.compute_path();
+        self.stepper = Some(stepper);
+        self.retire_step();
+    }
+
+    /// A step that is out is told that its frame isn't wanted any more,
+    /// and what it brings back is thrown away.
+    fn retire_step(&mut self) {
+        if let Some(out) = self.out.take() {
+            out.store(true, Ordering::Relaxed);
+        }
+        self.ticket = new_ticket();
+        self.slow = false;
     }
 
     /// Brings the solver to a frame at or before `frame` from which stepping
@@ -272,29 +539,42 @@ impl Simulation {
         let (checkpoint, _) = self.cache.nearest_checkpoint(frame).ok_or_else(|| {
             PhysicsError::Solver(format!("no checkpoint at or before frame {frame}"))
         })?;
-        if let Some(at) = self.solver_at
+        if let Some(at) = self.stepper.as_ref().and_then(|s| s.at)
             && (checkpoint..=frame).contains(&at)
             && (at + 1..=frame).all(|f| self.cache.is_valid(f))
         {
             return Ok(at);
         }
         let at = self.restore_nearest(frame)?;
-        self.solver_at = Some(at);
-        // A cached frame holds the particles' whole state.
-        self.particle_state = match self.cache.frames.get(&at) {
-            Some(c) if !c.solved.state.particles.is_empty() => c.solved.state.particles.clone(),
-            _ => self.particles.as_ref().map_or_else(Vec::new, |w| w.start()),
+        self.load_lists(at)?;
+        Ok(at)
+    }
+
+    /// Brings the stepper's particles, cloth, material points, liquid
+    /// and whitewater to cached frame `at`, which holds all of theirs, and says it is at
+    /// that frame; its solver and smoke are there already (a checkpoint's
+    /// or a step's own snapshot).
+    fn load_lists(&mut self, at: i32) -> Result<()> {
+        let Some(stepper) = self.stepper.as_mut() else {
+            return Err(stepping_elsewhere());
         };
-        let fresh_cloth = self.cloths.as_ref().map_or_else(Vec::new, |w| w.start());
-        self.cloth_state = match self.cache.frames.get(&at) {
-            Some(c) if !c.solved.state.cloths.is_empty() => c.solved.state.cloths.clone(),
+        stepper.at = None;
+        let cached = self.cache.frames.get(&at).map(|c| &c.solved().state);
+        // A cached frame holds the particles' whole state.
+        stepper.particle_state = match cached {
+            Some(state) if !state.particles.is_empty() => state.particles.clone(),
+            _ => (stepper.particles.as_ref()).map_or_else(Vec::new, |w| w.start()),
+        };
+        let fresh_cloth = (stepper.cloths.as_ref()).map_or_else(Vec::new, |w| w.start());
+        stepper.cloth_state = match cached {
+            Some(state) if !state.cloths.is_empty() => state.cloths.clone(),
             _ => fresh_cloth.clone(),
         };
         // A damaged cache can hold cloth whose points don't match the
         // setup's (its pins index them): refuse it rather than panic
         // (review of #862).
-        let fits = self.cloth_state.len() == fresh_cloth.len()
-            && (self.cloth_state.iter().zip(&fresh_cloth)).all(|(c, f)| {
+        let fits = stepper.cloth_state.len() == fresh_cloth.len()
+            && (stepper.cloth_state.iter().zip(&fresh_cloth)).all(|(c, f)| {
                 c.cloth == f.cloth
                     && c.positions.len() == f.positions.len()
                     && c.velocities.len() == f.velocities.len()
@@ -304,119 +584,24 @@ impl Simulation {
                 "the cloth of frame {at} doesn't match its setup; simulate from the start"
             )));
         }
-        self.mpm_state = match self.cache.frames.get(&at) {
-            Some(c) if !c.solved.state.mpms.is_empty() => c.solved.state.mpms.clone(),
-            _ => self.mpms.as_ref().map_or_else(Vec::new, |w| w.start()),
+        stepper.mpm_state = match cached {
+            Some(state) if !state.mpms.is_empty() => state.mpms.clone(),
+            _ => (stepper.mpms.as_ref()).map_or_else(Vec::new, |w| w.start()),
         };
-        self.flip_state = match self.cache.frames.get(&at) {
-            Some(c) => c.solved.state.flips.clone(),
-            None => Vec::new(),
-        };
-        if self.flips.as_ref().map_or(0, |w| w.runs.len()) != self.flip_state.len() {
+        stepper.flip_state = cached.map_or_else(Vec::new, |state| state.flips.clone());
+        if stepper.flips.as_ref().map_or(0, |w| w.runs.len()) != stepper.flip_state.len() {
             return Err(PhysicsError::Solver(format!(
                 "the liquid of frame {at} isn't cached; simulate from the start"
             )));
         }
-        Ok(at)
-    }
-
-    /// Steps the particles into `frame` against the bodies of the frame
-    /// before (cached) and of `solved`, and puts them in `solved`.
-    fn step_particles(&mut self, solved: &mut SolvedFrame, frame: i32) {
-        let Some(world) = &self.particles else {
-            return;
-        };
-        let before = self.cache.frames.get(&(frame - 1)).map(|c| FrameView {
-            state: &c.solved.state,
-            contacts: &c.solved.contacts,
-            status: FrameStatus::Valid,
-        });
-        let now = FrameView {
-            state: &solved.state,
-            contacts: &solved.contacts,
-            status: FrameStatus::Valid,
-        };
-        let impacts: Vec<Impact> = events_between(before, now, 0.0)
-            .into_iter()
-            .filter_map(|e| match e {
-                SimEvent::Impact { point, impulse, .. } => Some(Impact {
-                    point,
-                    impulse,
-                    velocity: [0.0; 3],
-                    broke: false,
-                }),
-                SimEvent::Broke { constraint } => crack(&self.setup, constraint, &solved.state),
-            })
-            .collect();
-        let before_state = before.map_or(&solved.state, |b| b.state);
-        world.step(
-            &mut self.particle_state,
-            before_state,
-            &solved.state,
-            &impacts,
-            frame,
-        );
-        solved.state.particles = self.particle_state.clone();
-    }
-
-    /// Steps the cloth into `frame` against the bodies of the frame before
-    /// (cached) and of `solved`, and puts it in `solved`.
-    fn step_cloths(&mut self, solved: &mut SolvedFrame, frame: i32) {
-        let Some(world) = &self.cloths else {
-            return;
-        };
-        let before = self
-            .cache
-            .frames
-            .get(&(frame - 1))
-            .map_or(&solved.state, |c| &c.solved.state);
-        world.step(&mut self.cloth_state, before, &solved.state, frame);
-        solved.state.cloths = self.cloth_state.clone();
-    }
-
-    /// Steps the material bodies into `frame` against the bodies of the
-    /// frame before (cached) and of `solved`, and puts them in `solved`.
-    fn step_mpms(&mut self, solved: &mut SolvedFrame, frame: i32) {
-        let Some(world) = &self.mpms else {
-            return;
-        };
-        let before = self
-            .cache
-            .frames
-            .get(&(frame - 1))
-            .map_or(&solved.state, |c| &c.solved.state);
-        world.step(&mut self.mpm_state, before, &solved.state, frame);
-        solved.state.mpms = self.mpm_state.clone();
-    }
-
-    /// Steps the smoke into `frame` against the bodies of the frame before
-    /// (cached) and of `solved`, and puts it in `solved`.
-    fn step_smokes(&mut self, solved: &mut SolvedFrame, frame: i32) {
-        let Some(world) = &self.smokes else {
-            return;
-        };
-        let before = self
-            .cache
-            .frames
-            .get(&(frame - 1))
-            .map_or(&solved.state, |c| &c.solved.state);
-        world.step(&mut self.smoke_state, before, &solved.state, frame);
-        solved.state.smokes = world.frames(&self.smoke_state);
-    }
-
-    /// Steps the liquid into `frame` against the bodies of the frame before
-    /// (cached) and of `solved`, and puts it in `solved`.
-    fn step_flips(&mut self, solved: &mut SolvedFrame, frame: i32) {
-        let Some(world) = &self.flips else {
-            return;
-        };
-        let before = self
-            .cache
-            .frames
-            .get(&(frame - 1))
-            .map_or(&solved.state, |c| &c.solved.state);
-        world.step(&mut self.flip_state, before, &solved.state, frame);
-        solved.state.flips = self.flip_state.clone();
+        stepper.whitewater_state = stepper.whitewater_in(cached);
+        stepper.resume_worlds(cached, at)?;
+        stepper.body_values = stepper.body_values_in(cached);
+        stepper.constraint_values = stepper.constraint_values_in(cached, at);
+        stepper.redrive(at);
+        stepper.shape_state = stepper.shapes_in(cached);
+        stepper.at = Some(at);
+        Ok(())
     }
 
     /// Restores the solver from the latest checkpoint at or before `frame`
@@ -425,26 +610,20 @@ impl Simulation {
     /// snapshot holds less) is dropped and the one before it tried; the
     /// start frame's checkpoint is always fresh from the setup, so stepping
     /// can always go on from there. The cached frames stay: stepping again
-    /// gives the same result.
+    /// gives the same result. One the spill file no longer gives back is
+    /// an error: the frames there are lost with it.
     fn restore_nearest(&mut self, frame: i32) -> Result<i32> {
         loop {
-            let (at, snapshot) = self.cache.nearest_checkpoint(frame).ok_or_else(|| {
+            let (at, checkpoint) = self.cache.nearest_checkpoint(frame).ok_or_else(|| {
                 PhysicsError::Solver(format!("no checkpoint at or before frame {frame}"))
             })?;
-            let read = match &self.smokes {
-                Some(_) => crate::smoke_world::split_state(snapshot),
-                None => Ok((snapshot, Vec::new())),
-            }
-            .and_then(|(snapshot, smoke)| {
-                self.solver.restore(snapshot)?;
-                Ok(smoke)
-            });
-            match read {
-                Ok(smoke) => {
-                    self.smoke_state = smoke;
-                    return Ok(at);
-                }
-                Err(e) if at == self.start() => return Err(e),
+            let snapshot = checkpoint.read().map_err(|_| spill_lost())?;
+            let Some(stepper) = self.stepper.as_mut() else {
+                return Err(stepping_elsewhere());
+            };
+            match stepper.restore(&snapshot) {
+                Ok(()) => return Ok(at),
+                Err(e) if at == self.setup.settings.frame_start => return Err(e),
                 Err(_) => {
                     self.cache.checkpoints.remove(&at);
                 }
@@ -452,37 +631,60 @@ impl Simulation {
         }
     }
 
-    /// The solver's snapshot, with the smoke's whole state after it.
-    fn snapshot(&self) -> Result<Vec<u8>> {
-        let mut bytes = self.solver.snapshot()?;
-        if self.smokes.is_some() {
-            crate::smoke_world::append_state(&mut bytes, &self.smoke_state)?;
-        }
-        Ok(bytes)
-    }
-
-    /// A checkpoint where the solver is now, unless one is there already.
-    fn checkpoint_here(&mut self) -> Result<()> {
-        if let Some(at) = self.solver_at
+    /// A checkpoint where the stepper is now, unless one is there
+    /// already: the next run carries on from here without stepping again.
+    pub fn checkpoint_here(&mut self) -> Result<()> {
+        if let Some(stepper) = &self.stepper
+            && let Some(at) = stepper.at
             && !self.cache.checkpoints.contains_key(&at)
         {
-            self.cache.store_checkpoint(at, self.snapshot()?);
+            let snapshot = stepper.snapshot()?;
+            self.cache.store_checkpoint(at, snapshot);
         }
         Ok(())
+    }
+
+    /// Hands a new stepper this simulation's hooks.
+    fn arm(&self, stepper: &mut Stepper) {
+        stepper.set_hook(self.hook.clone());
+        stepper.shape_hook = self.shape_hook.clone();
+    }
+
+    /// Attaches the shape hook (reshape.rs). The setup's `shape_hook_key`
+    /// must name it; stepping refuses while they differ.
+    /// The attached shape hook, if any.
+    pub fn shape_hook(&self) -> Option<std::sync::Arc<dyn crate::reshape::ShapeHook>> {
+        self.shape_hook.clone()
+    }
+
+    /// Attaches the shape hook again (see [`Simulation::shape_hook`]).
+    pub fn set_shape_hook(&mut self, hook: Option<std::sync::Arc<dyn crate::reshape::ShapeHook>>) {
+        match self.stepper.as_mut() {
+            Some(stepper) => stepper.shape_hook = hook.clone(),
+            None => self.retire_step(),
+        }
+        self.shape_hook = hook;
     }
 
     /// Attaches the user's step hook. The setup's `hook_key` must name it
     /// (set it with [`Simulation::update_setup`]), so its frames are
     /// cached for this hook only; stepping refuses while they differ.
     pub fn set_hook(&mut self, hook: Option<std::sync::Arc<dyn crate::hooks::StepHook>>) {
-        self.solver.set_hook(hook.clone());
+        match self.stepper.as_mut() {
+            Some(stepper) => stepper.set_hook(hook.clone()),
+            // The step that is out has the hook before: its frame is
+            // thrown away, and the next one's stepper is made with this.
+            None => self.retire_step(),
+        }
         self.hook = hook;
     }
 
     /// Takes a changed setup. Frames from `from_frame` on turn stale when
     /// only kinematic tracks (or the last frame) changed; any other change
     /// turns the whole range stale. Stale frames stay visible until they are
-    /// simulated again.
+    /// simulated again. When only the whitewater changed, the frames keep
+    /// everything else and only their whitewater is made again. A frame
+    /// being stepped for the setup before gives up.
     pub fn update_setup(&mut self, new: SimSetup, from_frame: i32) -> Result<()> {
         new.validate()?;
         let new = new.normalized();
@@ -490,30 +692,81 @@ impl Simulation {
         if new_hash == self.hash {
             return Ok(());
         }
+        if new.hash_without_whitewater() == self.setup.hash_without_whitewater() {
+            return self.update_whitewater(new, new_hash);
+        }
         let only_tracks_or_end = new.static_hash() == self.setup.static_hash();
-        self.solver = new_solver_reusing(&new, &mut self.shapes)?;
-        self.particles = ParticleWorld::new(&new, &mut self.shapes)?;
-        self.cloths = ClothWorld::new(&new, &mut self.shapes)?;
-        self.mpms = MpmWorld::new(&new, &mut self.shapes)?;
-        self.smokes = SmokeWorld::new(&new, &mut self.shapes)?;
-        self.flips = FlipWorld::new(&new, &mut self.shapes)?;
-        self.solver.set_hook(self.hook.clone());
-        self.setup = new;
+        let mut stepper = Stepper::new(&new, &mut self.shapes)?;
+        self.arm(&mut stepper);
+        self.replace_stepper(stepper);
+        self.setup = Arc::new(new);
         self.hash = new_hash;
         self.outlines = OnceLock::new();
         self.cache.keep_range(self.start(), self.end());
         if only_tracks_or_end {
             // The start frame never depends on a track.
             self.cache.mark_stale_from(from_frame.max(self.start() + 1));
-            // The start checkpoint survives; the next run resumes from the
-            // nearest one before the change with the new tracks.
-            self.solver_at = None;
+            // The start checkpoint survives; the new stepper resumes
+            // from the nearest one before the change with the new tracks.
         } else {
             self.cache.mark_stale_from(self.start());
             self.cache_start_frame()?;
         }
         Ok(())
     }
+}
+
+impl Simulation {
+    /// Takes a setup that differs in its whitewater alone. The solver,
+    /// its checkpoints and every frame's bodies and liquid are as they
+    /// were: the frames after the start turn stale in their whitewater
+    /// only, and `begin_frame` makes that again without stepping.
+    fn update_whitewater(&mut self, new: SimSetup, new_hash: u64) -> Result<()> {
+        match self.stepper.as_mut() {
+            Some(stepper) => {
+                stepper.whitewaters = WhitewaterRuns::new(&new, &mut self.shapes);
+                // Only the rules on the whitewater differ, if any.
+                let clock = crate::clock::Clock::new(&new.settings);
+                stepper.rules = crate::rules::Rules::new(&new.rules, &clock)?;
+            }
+            // The step that is out has the whitewater before: what it
+            // brings back is thrown away, and a new stepper carries on.
+            None => {
+                let mut stepper = Stepper::new(&new, &mut self.shapes)?;
+                self.arm(&mut stepper);
+                self.replace_stepper(stepper);
+            }
+        }
+        self.setup = Arc::new(new);
+        self.hash = new_hash;
+        // The start frame holds no whitewater whatever the setup.
+        let start = self.start();
+        let fresh = (self.stepper.as_ref()).map_or_else(Vec::new, Stepper::fresh_whitewater);
+        if let Some(cached) = self.cache.frames.get_mut(&start) {
+            cached.put_whitewaters(fresh.clone());
+        }
+        if let Some(stepper) = self.stepper.as_mut()
+            && stepper.at == Some(start)
+        {
+            stepper.whitewater_state = fresh;
+        }
+        self.cache.mark_whitewater_stale_from(start + 1);
+        Ok(())
+    }
+}
+
+/// A frame of the simulation is out with its step (`begin_frame`): what
+/// needs the stepper waits for `end_frame`.
+fn stepping_elsewhere() -> PhysicsError {
+    PhysicsError::Solver("a frame of this simulation is being stepped elsewhere".into())
+}
+
+pub(crate) fn spill_lost() -> PhysicsError {
+    PhysicsError::Solver(
+        "frames of the cache couldn't be read back from its spill file; \
+         clear the cache and simulate again"
+            .into(),
+    )
 }
 
 fn progress(done: u32, left: u32, outcome: Outcome) -> Progress {

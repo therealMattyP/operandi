@@ -347,6 +347,67 @@ fn photometric_defaults_and_loading_a_file() {
     );
 }
 
+/// #2683: a script loads the file the way Browse... does.
+#[test]
+fn a_command_loads_a_photometry_file() {
+    use operandi_core::command_line::run_line;
+    let mut e = new_scene();
+    let id = new_light(&mut e, LightKind::Photometric);
+    let before = e.scene.clone();
+    let mut direct = e.clone();
+    direct
+        .dispatch(Command::LoadPhotometry {
+            item: id,
+            path: FIXTURE.into(),
+        })
+        .unwrap();
+    // By item, with something else active.
+    let spot = new_light(&mut e, LightKind::Spot);
+    let mut by_item = e.clone();
+    let line = format!("light.photometryFile filename:{{{FIXTURE}}} item:{id}");
+    run_line(&mut by_item, &line).unwrap().unwrap();
+    assert_eq!(light(&by_item, id), light(&direct, id));
+    assert_eq!(light(&by_item, id).photometry_file, FIXTURE);
+    // The active item is the default; one undo takes all of it back.
+    e.dispatch(Command::Undo).unwrap();
+    e.dispatch(Command::SelectItem(Some(id))).unwrap();
+    let steps = e.history.undo.len();
+    let line = format!("light.photometryFile {{{FIXTURE}}}");
+    run_line(&mut e, &line).unwrap().unwrap();
+    assert_eq!(light(&e, id), light(&direct, id));
+    assert_eq!(e.history.undo.len(), steps + 1);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene.items, before.items);
+    // A missing file, a missing argument and another kind of light change
+    // nothing and add no step.
+    let steps = by_item.history.undo.len();
+    let scene = by_item.scene.clone();
+    for line in [
+        format!("light.photometryFile filename:/nonexistent/x.ies item:{id}"),
+        format!("light.photometryFile item:{id}"),
+        format!("light.photometryFile filename:{{{FIXTURE}}} item:{spot}"),
+        format!("light.photometryFile filename:{{{FIXTURE}}} item:999999"),
+    ] {
+        assert!(run_line(&mut by_item, &line).unwrap().is_err(), "{line}");
+    }
+    assert_eq!(by_item.scene, scene);
+    assert_eq!(by_item.history.undo.len(), steps);
+}
+
+/// The scene keeps a full path, whatever folder the run started in.
+#[test]
+fn a_relative_photometry_path_is_made_absolute() {
+    let mut e = new_scene();
+    let id = new_light(&mut e, LightKind::Photometric);
+    // Tests run in the crate's folder.
+    let line = "light.photometryFile filename:../../fixtures/photometry/operandi-downlight.ies";
+    operandi_core::command_line::run_line(&mut e, line)
+        .unwrap()
+        .unwrap();
+    let kept = std::path::PathBuf::from(&light(&e, id).photometry_file);
+    assert!(kept.is_absolute() && kept.is_file(), "{}", kept.display());
+}
+
 // --- Physical Sun (LP-SUN) -------------------------------------------------
 
 fn sun_at(month: u32, day: u32, time: f64) -> PhysicalSun {

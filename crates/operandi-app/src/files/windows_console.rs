@@ -14,8 +14,12 @@
 //! - Output already redirected (a pipe or file, as build scripts do) keeps
 //!   working untouched.
 //!
+//! While the console is hidden, its output goes to a log file per launch
+//! instead (`log_to_file`, startup_log.rs), so a launch that dies before
+//! the window opens still leaves its last words (#1747).
+//!
 //! Debug builds keep the console as before, and macOS/Linux have none to
-//! hide; there `prepare` does nothing.
+//! hide; there `prepare` and `log_to_file` do nothing.
 
 /// The switch that asks for a console window.
 pub(crate) const CONSOLE_ARG: &str = "--console";
@@ -24,6 +28,8 @@ pub(crate) const CONSOLE_ARG: &str = "--console";
 /// terminal that started them without needing `--console`.
 const PRINTING_MODES: &[&str] = &[
     "--check-bundled-python",
+    "--check-bundled-usd",
+    "--mcp-list",
     "--render-matcap",
     "--rerender-thumbnails",
     "--write-starter-meshes",
@@ -41,6 +47,8 @@ pub(crate) enum Console {
     Normal,
     /// Hidden; the log is in Window > Diagnostics.
     Hidden,
+    /// Hidden, and its output goes to a log file (`log_to_file`).
+    LogFile,
     /// Output was already going to a pipe or file; left alone.
     Redirected,
     /// Printing into the terminal Operandi was started from.
@@ -55,6 +63,10 @@ impl Console {
         match self {
             Console::Normal => "Console: standard output (this build has no hidden console)",
             Console::Hidden => "Console: hidden (start Operandi with --console to show it)",
+            Console::LogFile => {
+                "Console: hidden, written to the logs folder in Operandi's data folder \
+                 (start Operandi with --console to show it)"
+            }
             Console::Redirected => {
                 "Console: output redirected by the program that started Operandi"
             }
@@ -66,9 +78,29 @@ impl Console {
 
 static STATE: std::sync::OnceLock<Console> = std::sync::OnceLock::new();
 
+/// Set once the hidden console's output goes to a log file.
+static LOGGING: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
 /// The console state chosen at launch.
 pub(crate) fn state() -> Console {
-    STATE.get().copied().unwrap_or(Console::Normal)
+    match STATE.get().copied().unwrap_or(Console::Normal) {
+        Console::Hidden if LOGGING.get().is_some() => Console::LogFile,
+        state => state,
+    }
+}
+
+/// Call once the data folder is known: a hidden console's output goes to
+/// this launch's log file in `<data_root>/logs` from here on.
+pub(crate) fn log_to_file(data_root: &std::path::Path) {
+    if state() != Console::Hidden {
+        return;
+    }
+    let Some(file) = crate::files::startup_log::create(data_root) else {
+        return;
+    };
+    if platform::send_output_to(file) {
+        let _ = LOGGING.set(());
+    }
 }
 
 /// What the launch arguments ask for: (wants a console, may open its own
@@ -93,6 +125,11 @@ pub(crate) fn prepare(args: &[String]) {
 mod platform {
     pub(super) fn prepare(_want: bool, _may_open: bool) -> super::Console {
         super::Console::Normal
+    }
+
+    // Never reached: `state()` is only Hidden on Windows release builds.
+    pub(super) fn send_output_to(_file: std::fs::File) -> bool {
+        false
     }
 }
 
@@ -159,6 +196,24 @@ mod platform {
         }
     }
 
+    /// Points the empty standard output and error handles at `file`.
+    /// Rust's `print!`/`eprintln!` look the handle up on every write, so
+    /// everything printed from here on lands in the file.
+    pub(super) fn send_output_to(file: std::fs::File) -> bool {
+        use std::os::windows::io::IntoRawHandle;
+        // Kept open for the life of the process, as a console's would be.
+        let handle = file.into_raw_handle() as HANDLE;
+        let mut any = false;
+        for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            if !usable(std_handle(which)) {
+                // SAFETY: `handle` is a valid file handle that is never
+                // closed, so it outlives every later write.
+                any |= unsafe { SetStdHandle(which, handle) } != 0;
+            }
+        }
+        any
+    }
+
     /// A GUI-subsystem program's standard handles stay empty after it
     /// attaches a console, so Rust's `eprintln!` would still go nowhere.
     /// Opening `CONOUT$` gives a handle to the console's screen.
@@ -215,6 +270,7 @@ mod tests {
         for state in [
             Console::Normal,
             Console::Hidden,
+            Console::LogFile,
             Console::Redirected,
             Console::Terminal,
             Console::OwnWindow,

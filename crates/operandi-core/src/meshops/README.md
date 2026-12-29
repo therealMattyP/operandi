@@ -23,13 +23,21 @@ each and look alike, so it is easier than it looks.
 - `mesh_stack_builtin.rs`, `mesh_stack_tools.rs`, `mesh_stack_deform.rs`,
   `mesh_stack_items.rs`: groups of built-in ops (direct tools as ops,
   Deform tools, Boolean and Merge Meshes).
+- `morph_run.rs`: a run of Morph Influences added up in one go, with the
+  meshes between them made only when read.
+- `stack_leftovers.rs`: what goes with a deleted step (its keys, links,
+  locks and ports).
+- `step_links.rs`: the items a step links, renumbered when a scene joins
+  another. Fields declared as item links are found by their kind; a link
+  kept any other way must be added there.
 - `meshop_<name>.rs`: one op each. `meshop_*_common.rs` hold what a
   family shares (deformers, curves, cutters, vertex maps).
 - `meshop_selection.rs`, `meshop_selection_items.rs`,
   `mesh_stack_selection.rs`: selection ops, selection items, and
   selecting on a stack's result.
 - `meshop_tool_chain.rs`, `meshop_tool_pipe.rs`: falloffs and tool-pipe
-  steps (Symmetry, Work Plane) inside a stack.
+  steps (Symmetry, Work Plane) inside a stack. `meshop_kit_falloff.rs`:
+  falloff rows whose weights a kit works out.
 - `meshop_effector.rs`, `meshop_effector_commands.rs`: effector items
   (a deformer's own locator, its rest pose and Deformation Mode) and
   their `operandi.effector.*` commands; `meshop_deformer_influence.rs`

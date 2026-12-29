@@ -42,6 +42,17 @@ macro_rules! both_solvers {
 }
 pub(crate) use both_solvers;
 
+/// Whether `OPERANDI_TEST_GPU=off` keeps tests off the graphics card, as on
+/// a build machine that only has Windows' slow software one.
+#[cfg(feature = "gpu")]
+pub fn gpu_tests_off() -> bool {
+    let off = std::env::var_os("OPERANDI_TEST_GPU").is_some_and(|value| value == "off");
+    if off {
+        println!("GPU tests disabled by OPERANDI_TEST_GPU");
+    }
+    off
+}
+
 pub const GROUND_ID: BodyId = BodyId(1);
 /// Earth gravity along -y, m/s².
 pub const EARTH_GRAVITY: Vec3 = [0.0, -9.81, 0.0];
@@ -58,6 +69,7 @@ pub fn settings(frame_end: i32) -> SolverSettings {
         checkpoint_interval: 10,
         method: METHOD.with(Cell::get),
         compute: crate::setup::Compute::Cpu,
+        time_scale: Vec::new(),
     }
 }
 
@@ -82,6 +94,11 @@ pub fn body(id: u64, kind: BodyKind, position: Vec3) -> BodyDesc {
         start_velocity: Velocity::default(),
         may_sleep: true,
         start_asleep: false,
+        linear_damping: 0.0,
+        angular_damping: 0.0,
+        gravity_scale: 1.0,
+        reshape: None,
+        temperature: 0.0,
     }
 }
 
@@ -115,15 +132,20 @@ pub fn falling_cubes(count: u64, frame_end: i32) -> SimSetup {
         bodies,
         colliders,
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: Vec::new(),
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: Vec::new(),
         cloths: Vec::new(),
         mpms: Vec::new(),
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     }
 }
 
@@ -145,15 +167,20 @@ pub fn mixed_shapes(frame_end: i32) -> SimSetup {
         bodies: vec![ground],
         colliders: vec![ground_collider],
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: Vec::new(),
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: Vec::new(),
         cloths: Vec::new(),
         mpms: Vec::new(),
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     };
     for (i, shape) in shapes.into_iter().enumerate() {
         let id = 200 + i as u64;

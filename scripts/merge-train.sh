@@ -13,7 +13,9 @@
 #    order given, on top of origin/main. The merges are made without
 #    touching any checkout (git merge-tree), so it's safe to run from the
 #    main checkout or any worktree. A conflict stops the train and names the
-#    branch: leave it out, or merge main into that branch first.
+#    branch: leave it out, or merge main into that branch first. New kinds
+#    of saved data then get their scene file versions
+#    (scripts/scene-features.py record).
 # 2. Saves the result as the local branch merge-train/<date-time>. With
 #    --push, it also pushes that branch so cloud CI runs on it (ci.yml
 #    runs on merge-train/** pushes); the Mac check's last line then shows
@@ -52,6 +54,12 @@ fi
 
 NAME=$(git config user.name)
 EMAIL=$(git config user.email)
+# Every train merge carries this email, and GitHub credits it to whoever owns
+# it: a placeholder like "x@x" put a stranger on the contributor list (12-19).
+if ! scripts/check-commit-emails.sh --email "$EMAIL"; then
+    echo "merge-train: set a real git email first (git config user.email 3344262+manfriday@users.noreply.github.com)." >&2
+    exit 1
+fi
 TIP=$(git rev-parse origin/main)
 LANDED=""
 for want in "$@"; do
@@ -90,6 +98,11 @@ if [ -z "$LANDED" ]; then
     exit 0
 fi
 
+# New kinds of saved data get their scene file versions here, in landing
+# order (crates/operandi-core/scene-features/README.md): one more commit on
+# the train when a branch brought any.
+TIP=$(python3 scripts/scene-features.py record --commit "$TIP")
+
 TRAIN="merge-train/$(date +%Y-%m-%d-%H%M%S)"
 git branch "$TRAIN" "$TIP"
 echo "merge-train: $TRAIN is $(git rev-parse --short "$TIP"):$LANDED"
@@ -98,7 +111,9 @@ if [ -n "$PUSH" ]; then
     echo "merge-train: pushed $TRAIN; cloud CI runs on it."
 fi
 
-if OPERANDI_MERGE_CHECK_COMMIT="$TRAIN" scripts/merge-check.sh; then
+# A train tests the whole workspace (OPERANDI_MERGE_CHECK_TRAIN): only
+# single branches narrow to the crates they changed (Jason, 2026-12-17).
+if OPERANDI_MERGE_CHECK_TRAIN=1 OPERANDI_MERGE_CHECK_COMMIT="$TRAIN" scripts/merge-check.sh; then
     echo
     echo "merge-train: passed. Once cloud CI is green and Jason says \"merge it\":"
     echo "  git push origin $(git rev-parse "$TIP"):main"

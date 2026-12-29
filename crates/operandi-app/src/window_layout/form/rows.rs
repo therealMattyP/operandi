@@ -58,6 +58,8 @@ struct State {
     /// Inside `plain`: rows are settings, not channels, so none shows a
     /// status light (UIC-112).
     plain: usize,
+    /// Inside `wide`: rows without a label start at the panel's left edge.
+    wide: usize,
     /// Sections whose fold differs from their default, by name.
     flipped: BTreeSet<String>,
     /// Labels of settings an instance overrides (shader layer menu §3):
@@ -73,6 +75,11 @@ struct State {
     anim: Option<AnimRow>,
     /// Command lines the rows asked for this frame (the app runs them).
     requests: Vec<String>,
+    /// NG-178c: the channels of the row whose right-click menu is open
+    /// this frame, so the app can say why its node port entries are
+    /// greyed; and what it said last, for those channels.
+    port_menu: Option<Vec<String>>,
+    port_why: Option<(Vec<String>, [Option<String>; 2])>,
     /// #133: the channel rows (first `item:name` of each) in the order
     /// drawn this pass and the last, for Shift-click ranges.
     order: Vec<String>,
@@ -175,6 +182,24 @@ fn take_anim() -> Option<AnimRow> {
     STATE.with(|s| s.borrow_mut().anim.take())
 }
 
+/// NG-178c: the channels of the row whose menu is open, if any, taken
+/// once a frame by the app, which answers with `set_port_why`.
+pub(crate) fn take_port_menu() -> Option<Vec<String>> {
+    STATE.with(|s| s.borrow_mut().port_menu.take())
+}
+
+/// NG-178c: why Add Node Port In and Out can't run for `channels`
+/// (`None` when they can), shown on the menu's next frame.
+pub(crate) fn set_port_why(channels: Vec<String>, why: [Option<String>; 2]) {
+    STATE.with(|s| s.borrow_mut().port_why = Some((channels, why)));
+}
+
+/// What `set_port_why` last stored, for the tests.
+#[cfg(test)]
+pub(super) fn port_why() -> Option<(Vec<String>, [Option<String>; 2])> {
+    STATE.with(|s| s.borrow().port_why.clone())
+}
+
 fn request(line: String) {
     STATE.with(|s| s.borrow_mut().requests.push(line));
 }
@@ -237,10 +262,29 @@ fn paint_selected(ui: &Ui, label: Rect, circle: Pos2) {
     ui.painter()
         .rect_filled(bar, CornerRadius::ZERO, theme::orange());
     ui.painter().rect_filled(
-        label.expand2(vec2(2., 0.)),
+        highlight_box(label),
         CornerRadius::same(2),
         theme::orange().gamma_multiply(0.25),
     );
+}
+
+/// How far a selected channel's highlight reaches past its label cell on
+/// each side, points.
+const HIGHLIGHT_SPILL: f32 = 2.;
+
+/// The box a selected channel row's label highlight fills. The label
+/// takes clicks over all of it, selected or not (Jason, 2026-12-17).
+fn highlight_box(label: Rect) -> Rect {
+    label.expand2(vec2(HIGHLIGHT_SPILL, 0.))
+}
+
+/// Tests find a channel row's whole label cell as "label box <channel>".
+#[cfg_attr(not(test), allow(unused_variables))]
+fn note_label_box(row: &AnimRow, cell: Rect) {
+    #[cfg(test)]
+    if let Some(first) = row.channels.first() {
+        crate::ui_inventory::row_rect(&format!("label box {first}"), cell);
+    }
 }
 
 /// The haul cell's width at a channel row's left edge (UIC-326), points:
@@ -297,6 +341,13 @@ fn haul_controls(ui: &mut Ui, row_rect: Rect, row: &AnimRow) {
     }
 }
 
+/// CC-22 (Jason 2026-12-16): Ctrl-click toggles a channel on every system,
+/// and so does Cmd-click on a Mac (egui's `command`), so a Mac user's Ctrl
+/// habit from other apps also works.
+fn toggles(m: &egui::Modifiers) -> bool {
+    m.command || m.ctrl
+}
+
 /// TK-20/24, UIC-119: a keyable row's light, label and right-click menu.
 fn anim_controls(ui: &mut Ui, label: &Response, circle: Pos2, row: &AnimRow) {
     if row.channels.is_empty() {
@@ -321,7 +372,7 @@ fn anim_controls(ui: &mut Ui, label: &Response, circle: Pos2, row: &AnimRow) {
         // #133: a drag over the labels selects the rows from here to the
         // one under the pointer, down or up; Cmd adds them to the
         // selection there was.
-        let add = ui.input(|i| i.modifiers.command);
+        let add = ui.input(|i| toggles(&i.modifiers));
         let current = if row.selected {
             // #54: a selected label carries the selection into the
             // Schematic, until the pointer reaches another row and makes
@@ -357,7 +408,7 @@ fn anim_controls(ui: &mut Ui, label: &Response, circle: Pos2, row: &AnimRow) {
     if label.clicked() {
         // #133: Cmd/Ctrl-click toggles one row, Shift-click selects the
         // rows from the last one clicked (Cmd+Shift adds them).
-        let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+        let (shift, command) = ui.input(|i| (i.modifiers.shift, toggles(&i.modifiers)));
         match range_to(first).filter(|_| shift) {
             Some(range) => request(format!(
                 "operandi.channel.select channels:{} add:{command}",
@@ -385,7 +436,36 @@ fn anim_controls(ui: &mut Ui, label: &Response, circle: Pos2, row: &AnimRow) {
                     ui.close();
                 }
             }
+            node_port_entries(ui, &row.channels);
         });
+    }
+}
+
+/// NG-178c: Add Node Port In / Out for the row's channels, greyed with the
+/// app's reason (`set_port_why`) while the map command would refuse.
+pub(super) fn node_port_entries(ui: &mut Ui, channels: &[String]) {
+    use super::node_ports::ENTRIES;
+    let keys: Vec<operandi_core::animation::ChannelKey> = channels
+        .iter()
+        .filter_map(|c| operandi_core::animation::ChannelKey::parse(c).ok())
+        .collect();
+    let why = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.port_menu = Some(channels.to_vec());
+        s.port_why
+            .as_ref()
+            .filter(|(c, _)| c == channels)
+            .map(|(_, w)| w.clone())
+    });
+    ui.separator();
+    for (i, (text, input)) in ENTRIES.into_iter().enumerate() {
+        let gate = why.as_ref().and_then(|w| w[i].as_deref());
+        if ui.gated(gate, egui::Button::new(text)).clicked() {
+            if let Some(line) = super::node_ports::node_port_line(&keys, input) {
+                request(line);
+            }
+            ui.close();
+        }
     }
 }
 
@@ -564,6 +644,15 @@ pub(crate) fn plain<R>(add: impl FnOnce() -> R) -> R {
     STATE.with(|s| s.borrow_mut().plain += 1);
     let r = add();
     STATE.with(|s| s.borrow_mut().plain -= 1);
+    r
+}
+
+/// Runs `add` with every row that has no label spanning the panel instead of
+/// the field column: for a panel that is mostly buttons (UIC-116).
+pub(crate) fn wide<R>(add: impl FnOnce() -> R) -> R {
+    STATE.with(|s| s.borrow_mut().wide += 1);
+    let r = add();
+    STATE.with(|s| s.borrow_mut().wide -= 1);
     r
 }
 
@@ -769,7 +858,20 @@ fn paint_status(ui: &Ui, at: Pos2, status: Option<ChannelStatus>) {
 /// Lays out a row's label, circle and field rect. `label` is `None` for
 /// rows with no left label (checkboxes, buttons; UIC-115/116).
 pub(crate) fn frame(ui: &mut Ui, label: Option<&str>, tooltip: &str) -> (RowRects, Response) {
+    let (mut rects, response) = frame_in_columns(ui, label, tooltip);
+    if label.is_none() && STATE.with(|s| s.borrow().wide > 0) {
+        rects.field.min.x = rects.label.left();
+    }
+    (rects, response)
+}
+
+fn frame_in_columns(ui: &mut Ui, label: Option<&str>, tooltip: &str) -> (RowRects, Response) {
     let status = take_status();
+    if super::captions::on() {
+        let rects = super::captions::frame(ui, label.unwrap_or_default());
+        let id = ui.unique_id().with("captioned");
+        return (rects, ui.interact(rects.label, id, Sense::hover()));
+    }
     let width = label.map_or(0., |l| widgets::text_width(ui, l).ceil());
     // #611: a vector's first row keeps its axis letter beside its field.
     let head = label
@@ -796,6 +898,9 @@ pub(crate) fn frame(ui: &mut Ui, label: Option<&str>, tooltip: &str) -> (RowRect
             )
         }
     };
+    let anim = take_anim();
+    // UIC-119: a channel row's whole label box selects it, not just the text.
+    let area = anim.as_ref().map(|_| highlight_box(rects.label));
     let response = match label {
         Some(text) if is_overridden(text) => {
             let tip = if tooltip.is_empty() {
@@ -803,18 +908,17 @@ pub(crate) fn frame(ui: &mut Ui, label: Option<&str>, tooltip: &str) -> (RowRect
             } else {
                 format!("{tooltip}\n{OVERRIDDEN_TIP}")
             };
-            let r = widgets::label(ui, rects.label, text, &tip);
+            let r = widgets::label_over(ui, rects.label, text, &tip, area);
             revert_menu(&r, text);
             r
         }
-        Some(text) => widgets::label(ui, rects.label, text, tooltip),
+        Some(text) => widgets::label_over(ui, rects.label, text, tooltip, area),
         None => ui.interact(
             rects.label,
             ui.id().with(("no-label", rects.row.top() as i32)),
             Sense::hover(),
         ),
     };
-    let anim = take_anim();
     if anim.as_ref().is_some_and(|r| r.selected) {
         paint_selected(ui, rects.label, rects.circle);
     }
@@ -823,6 +927,7 @@ pub(crate) fn frame(ui: &mut Ui, label: Option<&str>, tooltip: &str) -> (RowRect
         // Click selects (UIC-119); a drag carries the channels (#54) or
         // sweeps a selection (#133).
         let response = response.interact(Sense::click_and_drag());
+        note_label_box(&row, rects.label);
         anim_controls(ui, &response, rects.circle, &row);
         haul_controls(ui, rects.row, &row);
         return (rects, response);
@@ -924,11 +1029,15 @@ pub(crate) fn label_cell(ui: &mut Ui, label: &str) -> Response {
         paint_selected(ui, label_rect, circle);
     }
     paint_status(ui, circle, status);
-    let response = widgets::label(ui, label_rect, label, "");
+    // UIC-119: a channel row's whole label box selects it, not just the
+    // text, so the one-letter "Y" and "Z" rows are easy to hit.
+    let area = anim.as_ref().map(|_| highlight_box(label_rect));
+    let response = widgets::label_over(ui, label_rect, label, "", area);
     if let Some(row) = anim {
         // #133: a drag over the labels selects rows (Item Transform's
         // rows are drawn this way).
         let response = response.interact(Sense::click_and_drag());
+        note_label_box(&row, label_rect);
         anim_controls(ui, &response, circle, &row);
         return response;
     }
@@ -997,10 +1106,16 @@ pub(crate) fn check(ui: &mut Ui, label: &str, value: &mut bool) -> Response {
     let (rects, _) = frame(ui, None, "");
     let row = Row::check(label, label, false);
     let mut v = Value::Bool(*value);
-    let mixed = take_mixed();
+    let (mixed, layers) = crate::value_display::take_mixed_layers();
     let mut response = field(ui, rects.field, &row, &mut v, mixed);
     if let Value::Bool(on) = v {
         *value = on;
+    }
+    // MLE-07: a click on a mixed box over several Shader Tree layers
+    // turns it on for all of them.
+    if mixed && layers && response.changed() {
+        *value = true;
+        crate::value_display::note_mixed_commit();
     }
     if is_overridden(label) {
         response = widgets::hover(response, OVERRIDDEN_TIP);
@@ -1012,10 +1127,29 @@ pub(crate) fn check(ui: &mut Ui, label: &str, value: &mut bool) -> Response {
 /// A full-width button with no left label (UIC-116). A trailing "▾" in
 /// `label` marks a pop-up button.
 pub(crate) fn button(ui: &mut Ui, label: &str) -> Response {
+    button_with_key(ui, label, label)
+}
+
+/// A panel button with its own key when several rows have the same label.
+pub(crate) fn button_with_key(ui: &mut Ui, key: &str, label: &str) -> Response {
     let (rects, _) = frame(ui, None, "");
-    let row = Row::button(label, label);
+    let row = Row::button(key, label);
     let mut v = Value::None;
     field(ui, rects.field, &row, &mut v, false)
+}
+
+/// A panel button with its shortcut, if any, dim at its right end where it
+/// fits (UIC-22).
+pub(crate) fn button_with_hint(ui: &mut Ui, label: &str, hint: Option<&str>) -> Response {
+    #[cfg(test)]
+    crate::ui_inventory::row(label);
+    let (rects, _) = frame(ui, None, "");
+    let id = ui.id().with(("hint-button", label));
+    let response = ui.interact(rects.field, id, Sense::click());
+    let fits = widgets::button_width_for(ui, label, hint) <= rects.field.width();
+    let hint = hint.filter(|_| fits);
+    widgets::paint_button(ui, rects.field, &response, label, hint, false);
+    response
 }
 
 /// A full-width toggle button (UIC-116) that stays lit in the accent
@@ -1044,7 +1178,7 @@ pub(crate) fn popup_button<R: Default>(
     crate::ui_inventory::row(shown);
     let (rects, _) = frame(ui, None, "");
     let (inner, _) = in_field(ui, rects.field, |ui| {
-        let combo = eframe::egui::ComboBox::from_id_salt(id)
+        let combo = crate::controls::dropdown::ComboBox::from_id_salt(id)
             .width(ui.available_width().max(40.))
             .height(320.)
             .truncate()
@@ -1267,9 +1401,22 @@ pub(crate) fn text_d(
     default: &str,
     tip: &str,
 ) -> Response {
+    text_pick_d(ui, label, value, default, Vec::new(), tip)
+}
+
+/// A text row like [`text_d`] with a list of existing `names` to pick
+/// from beside the field (UIC-91).
+pub(crate) fn text_pick_d(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut String,
+    default: &str,
+    names: Vec<String>,
+    tip: &str,
+) -> Response {
     status(value != default);
     let (rects, _) = frame(ui, Some(label), tip);
-    let row = Row::text(label, label, default).tip(tip);
+    let row = Row::text(label, label, default).suggestions(names).tip(tip);
     let mut v = Value::Text(value.clone());
     let mut response = field(ui, rects.field, &row, &mut v, false);
     if let Value::Text(t) = v
@@ -1298,7 +1445,8 @@ pub(crate) fn is_folded(name: &str, folded_by_default: bool) -> bool {
     STATE.with(|s| s.borrow().flipped.contains(name)) != folded_by_default
 }
 
-fn flip(name: &str) {
+/// Folds the section `name` if open, opens it if folded.
+pub(crate) fn flip(name: &str) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         if !s.flipped.remove(name) {
@@ -1325,12 +1473,27 @@ pub(crate) fn section<R>(
     (!folded).then(|| add(ui))
 }
 
-/// A section's bar with its fold triangle (UIC-105/106, UIC-120: 18 high).
-/// Returns true when clicked.
-pub(crate) fn section_bar(ui: &mut Ui, width: f32, name: &str, open: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, SECTION_HEIGHT), Sense::click());
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::ZERO, theme::pressed());
+/// A section like [`section`], titled `title` but folded under its own
+/// `key`, for a window whose section names repeat other panels' (the Form
+/// Editor's "Look" is not the Item properties' "Look").
+pub(crate) fn section_keyed<R>(
+    ui: &mut Ui,
+    key: &str,
+    title: &str,
+    folded_by_default: bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    let folded = is_folded(key, folded_by_default);
+    let width = ui.available_width();
+    if section_bar(ui, width, title, !folded).clicked() {
+        flip(key);
+    }
+    (!folded).then(|| add(ui))
+}
+
+/// The fold triangle at the left of a bar in `rect`; returns where the
+/// bar's name starts.
+pub(crate) fn fold_triangle(painter: &egui::Painter, rect: Rect, open: bool) -> f32 {
     let c = pos2(rect.left() + LEFT_MARGIN + 4., rect.center().y);
     let color = theme::weak_text();
     let points = if open {
@@ -1347,8 +1510,18 @@ pub(crate) fn section_bar(ui: &mut Ui, width: f32, name: &str, open: bool) -> Re
         ]
     };
     painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+    c.x + 9.
+}
+
+/// A section's bar with its fold triangle (UIC-105/106, UIC-120: 18 high).
+/// Returns true when clicked.
+pub(crate) fn section_bar(ui: &mut Ui, width: f32, name: &str, open: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, SECTION_HEIGHT), Sense::click());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::ZERO, theme::pressed());
+    let after = fold_triangle(painter, rect, open);
     painter.text(
-        pos2(c.x + 9., rect.center().y),
+        pos2(after, rect.center().y),
         Align2::LEFT_CENTER,
         name,
         TextStyle::Body.resolve(ui.style()),

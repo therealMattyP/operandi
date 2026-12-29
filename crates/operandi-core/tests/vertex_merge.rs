@@ -325,3 +325,68 @@ fn the_merge_tool_keeps_squashed_polygons_when_asked() {
     e.dispatch(Command::Drop).unwrap();
     assert_eq!(e.scene.active().unwrap().mesh.faces.len(), 2);
 }
+
+/// Weight 1 at x = `full`, falling evenly to 0 at x = `none`.
+fn fade(e: &mut Editor, full: f64, none: f64) {
+    e.dispatch(Command::SpatialFalloff(Some(
+        LinearFalloff {
+            start: DVec3::X * full,
+            end: DVec3::X * none,
+            ..Default::default()
+        }
+        .into(),
+    )))
+    .unwrap();
+}
+
+fn merge_tool(e: &mut Editor, distance: f64) -> Mesh {
+    e.dispatch(Command::Activate(Tool::VertexMerge)).unwrap();
+    let mut p = e.session.live.as_ref().unwrap().params.clone();
+    p.shift = distance;
+    e.dispatch(Command::Preview(p)).unwrap();
+    e.scene.active().unwrap().mesh.to_owned_value()
+}
+
+/// SSF-06: however weak, a point the falloff reaches merges as without it,
+/// at the full Distance and the plain average.
+#[test]
+fn a_falloff_leaves_weak_points_merging_fully() {
+    let plain = merge_tool(&mut editor(three_near(), vec![0, 3, 6]), 0.1);
+    assert_eq!(plain.vertices.len(), 7);
+    // Weights 0.001 (points 0 and 6) and 0.051 (point 3).
+    let mut e = editor(three_near(), vec![0, 3, 6]);
+    fade(&mut e, 0.499, -0.501);
+    assert_eq!(merge_tool(&mut e, 0.1), plain);
+}
+
+/// SSF-06: a point of weight 0 is left out, and the rest merge.
+#[test]
+fn a_falloff_leaves_out_points_of_weight_zero() {
+    let row = mesh(
+        vec![
+            xz(0., 0.),
+            xz(-1., 0.),
+            xz(-1., 1.),
+            xz(0.02, 0.),
+            xz(1., -1.),
+            xz(1., 0.),
+            xz(0.04, 0.),
+            xz(1., 0.5),
+            xz(1., 1.),
+        ],
+        vec![vec![0, 1, 2], vec![3, 4, 5], vec![6, 7, 8]],
+    );
+    let mut e = editor(row.clone(), vec![0, 3, 6]);
+    fade(&mut e, -1., 0.03);
+    let m = merge_tool(&mut e, 0.1);
+    m.validate().unwrap();
+    assert_eq!(m.vertices.len(), 8);
+    assert!(has(&m, xz(0.01, 0.), 1e-9));
+    assert!(has(&m, xz(0.04, 0.), 1e-9));
+
+    // None in reach: nothing merges and the points stay selected.
+    let mut e = editor(row.clone(), vec![0, 3, 6]);
+    fade(&mut e, -3., -2.);
+    assert_eq!(merge_tool(&mut e, 0.1), row);
+    assert_eq!(e.scene.selection.vertices.to_vec(), vec![0, 3, 6]);
+}

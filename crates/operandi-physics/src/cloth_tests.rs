@@ -63,15 +63,20 @@ pub(crate) fn scene(desc: ClothDesc, frames: i32) -> SimSetup {
         bodies: vec![ground],
         colliders: vec![ground_collider],
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: Vec::new(),
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: Vec::new(),
         cloths: vec![desc],
         mpms: Vec::new(),
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     }
 }
 
@@ -247,8 +252,22 @@ fn pins_follow_their_moving_frame() {
             "pin {p}"
         );
     }
-    // The cloth trails behind its pins.
-    assert!(c.positions[143][0] < desc.points[143][0] + moved);
+    for f in (1..=SECOND).step_by(3) {
+        let c = cloth(&sim, f);
+        println!(
+            "f{f} lag {}",
+            desc.points[143][0] + (f - 1) as f32 * 0.04 - c.positions[143][0]
+        );
+    }
+    // The cloth trails behind its pins as they set off. (Later its bottom
+    // swings to and fro about them, a little behind or ahead.)
+    let set_off = cloth(&sim, 2);
+    let bottom = 132..144;
+    let lag: f32 = (bottom.clone())
+        .map(|p| desc.points[p][0] + 0.04 - set_off.positions[p][0])
+        .sum::<f32>()
+        / bottom.len() as f32;
+    assert!(lag > 0.01, "the bottom row trails by {lag}");
 }
 
 #[test]
@@ -259,6 +278,7 @@ fn a_force_naming_the_cloth_pushes_it() {
     let still = run(scene(desc.clone(), SECOND), SECOND);
     let mut setup = scene(desc, SECOND);
     setup.forces.push(ForceDesc {
+        by_value: None,
         id: ForceId(400),
         kind: ForceKind::Directional,
         // The axis (local +Y) turned to +Z.
@@ -276,6 +296,7 @@ fn a_force_naming_the_cloth_pushes_it() {
         falloff: None,
         bodies: Some(vec![BodyId(CLOTH)]),
         track: None,
+        surface: None,
     });
     let blown = run(setup, SECOND);
     let z = |sim: &Simulation| cloth(sim, SECOND).positions[143][2];
@@ -372,7 +393,7 @@ fn a_damaged_cloth_cache_is_refused_on_resume() {
     let mut damaged = Simulation::new(setup).unwrap();
     damaged.cache = half.cache.clone();
     for f in damaged.cache.frames.values_mut() {
-        for c in &mut f.solved.state.cloths {
+        for c in &mut f.solved_mut().state.cloths {
             c.positions.truncate(3);
             c.velocities.truncate(3);
         }
@@ -380,4 +401,47 @@ fn a_damaged_cloth_cache_is_refused_on_resume() {
     let done = damaged.advance_to(SECOND, &AtomicBool::new(false), |_| {});
     let error = done.expect_err("a damaged cache is refused").to_string();
     assert!(error.contains("doesn't match"), "{error}");
+}
+
+/// The largest speed of a point of a free sheet off the sheet's mean,
+/// after a second of free fall (no ground, no air).
+fn shake_in_free_fall(vertical: bool, edit: impl Fn(&mut ClothDesc)) -> f32 {
+    let (points, triangles) = grid(25, 1.0, [0.0, 3.0, 0.0], vertical);
+    let mut desc = ClothDesc::new(ClothId(CLOTH), points, triangles);
+    desc.collide = false;
+    desc.drag_normal = 0.0;
+    desc.drag_tangent = 0.0;
+    edit(&mut desc);
+    let sim = run(scene(desc, SECOND), SECOND);
+    let v = cloth(&sim, SECOND).velocities;
+    let mean = v
+        .iter()
+        .fold([0.0; 3], |m, p| [m[0] + p[0], m[1] + p[1], m[2] + p[2]]);
+    let mean = mean.map(|s| s / v.len() as f32);
+    let off = |p: &Vec3| (0..3).map(|k| (p[k] - mean[k]).powi(2)).sum::<f32>().sqrt();
+    v.iter().map(off).fold(0.0, f32::max)
+}
+
+type Edit = fn(&mut ClothDesc);
+
+#[test]
+fn a_falling_sheet_keeps_still_within_itself() {
+    // Gravity moves every point alike: nothing in the sheet should move.
+    // Float rounding seeds a vertical sheet with a little noise, which
+    // a one-way spring sweep blew up to 18 m/s (61 m/s at 80 substeps).
+    let cases: [(&str, bool, Edit); 4] = [
+        ("vertical", true, |_| {}),
+        ("vertical, 80 substeps", true, |d| d.substeps = 80),
+        ("vertical, soft stretch", true, |d| {
+            d.stretch_compliance = 1.0e-4
+        }),
+        ("flat", false, |_| {}),
+    ];
+    for (name, vertical, edit) in cases {
+        let shake = shake_in_free_fall(vertical, edit);
+        assert!(
+            shake < 0.01,
+            "{name}: a point moves {shake} m/s off the sheet"
+        );
+    }
 }

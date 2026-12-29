@@ -18,9 +18,9 @@ fn fixture() -> Editor {
         .enumerate()
     {
         f.uv = Some(vec![DVec2::splat(i as f64); f.vertices.len()]);
-        f.material = format!("material-{i}");
-        f.part = Some(format!("part-{i}"));
-        f.material_label = Some(format!("label-{i}"));
+        f.material = format!("material-{i}").into();
+        f.part = Some(format!("part-{i}").into());
+        f.material_label = Some(format!("label-{i}").into());
         f.smooth = i % 2 == 0;
     }
     e.scene.selection.faces = vec![5].into();

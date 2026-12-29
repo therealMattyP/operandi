@@ -49,7 +49,7 @@ anything odd next to it.
       layouts, most recent first, the next one outlined. Tab again moves
       the outline; releasing the keys switches to it.
 - [ ] Layout > Recent Layouts…: the same list; click one, or Esc closes.
-- [ ] Ctrl+`: the Layouts pie; pick a slot to switch.
+- [ ] Ctrl+Alt+` (was Ctrl+`): the Layouts pie; pick a slot to switch.
 
 ## Building from one empty panel (UIC-193, LAY-73, LAY-74)
 
@@ -220,6 +220,6 @@ The tab merge follows the [owner’s D-02/D-04 answer](SPECIFICATION_QUESTIONS.m
 
 - [ ] A fresh Model layout shows the mode bar at the top, under the tool set bar (Jason, 2026-12-14).
 - [ ] Drag the mode bar's grip to the bottom half: it docks at the bottom, above the command line; drag back up: top. Esc during the drag cancels.
-- [ ] Right-click the row. Dock at Top and Dock at Bottom are the only entries. Use each to move the bar. Repeat by Cmd/Ctrl+Shift+middle-dragging the row.
+- [ ] Right-click an empty stretch of the row (a right-click on one of its buttons opens only that button's options, #1665). Dock at Top and Dock at Bottom are the only entries. Use each to move the bar. Repeat by Cmd/Ctrl+Shift+middle-dragging the row.
 - [ ] Switch layouts and back: each keeps its own mode bar position; quit and reopen keeps it.
 - [ ] Status messages ("Ready", "Viewport maximised"…) show in a thin strip at the bottom of Tool Properties, not under each view; move Tool Properties and the strip follows.

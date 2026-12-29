@@ -95,9 +95,12 @@ fn attributes_subset(
         // Not carried: the copy is checked afresh (MC-Q4).
         extrude_edge_uses: _,
         relative_morphs,
+        absolute_morphs,
+        rgba_colors,
         smoothing_labels,
         representations,
         creases: _,
+        vertex_weights,
         uv_records,
         normal_map_order,
         corner_normals,
@@ -107,6 +110,7 @@ fn attributes_subset(
         // Whole-mesh records of the source, not carried (MC-Q4).
         solid_sketch: _,
         current_uv_map: _,
+        map_order,
     } = a;
     let (creases, edge_sets) = edge_records(a, id, edges);
     MeshAttributes {
@@ -122,10 +126,17 @@ fn attributes_subset(
         edge_sets,
         set_groups: set_groups.clone(),
         point_uvs: points(point_uvs, id),
+        // VW-01: kept points keep their SubD weight.
+        vertex_weights: vertex_weights
+            .iter()
+            .filter_map(|(&v, &w)| Some((id(v)?, w)))
+            .collect(),
         corner_weights: corner_maps(corner_weights, faces),
         corner_colors: corner_maps(corner_colors, faces),
         extrude_edge_uses: BTreeMap::new(),
         relative_morphs: points(relative_morphs, id),
+        absolute_morphs: absolute_morphs.clone(),
+        rgba_colors: rgba_colors.clone(),
         smoothing_labels: if smoothing_labels.is_empty() {
             Vec::new()
         } else {
@@ -148,6 +159,8 @@ fn attributes_subset(
         degenerate_faces: polygons(degenerate_faces, whole),
         solid_sketch: None,
         current_uv_map: None,
+        // The part keeps its maps' order (VMO-01).
+        map_order: map_order.clone(),
     }
 }
 
@@ -208,10 +221,10 @@ fn kept_faces(
             uv: uv
                 .as_ref()
                 .map(|uv| f.corners.iter().map(|&c| uv[c]).collect()),
-            material: material.clone(),
+            material: *material,
             smooth: *smooth,
-            part: part.clone(),
-            material_label: material_label.clone(),
+            part: *part,
+            material_label: *material_label,
         });
         if partial == PartialPolygonRecords::Kept || f.corners.len() == vertices.len() {
             whole.insert(f.source, i as u32);

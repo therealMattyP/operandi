@@ -409,6 +409,84 @@ fn lathe_full_turn_closes_with_poles() {
     assert!(volume(mesh(&e)) > 0.);
 }
 
+/// How many polygons past the first `old` have each material and part.
+fn swept_tags(m: &Mesh, old: usize) -> std::collections::BTreeMap<String, usize> {
+    let mut out = std::collections::BTreeMap::new();
+    for f in m.faces.iter().skip(old) {
+        let part = f.part.as_deref().unwrap_or("none");
+        *out.entry(format!("{}/{part}", f.material)).or_default() += 1;
+    }
+    out
+}
+
+/// Three quads side by side, A, B and C, away from the axis.
+fn tagged_strip() -> Mesh {
+    let mut m = Mesh {
+        vertices: (0..8)
+            .map(|i| DVec3::new(2. + f64::from(i / 2), f64::from(i % 2), 0.))
+            .collect(),
+        ..Default::default()
+    };
+    for (k, tag) in (0u32..3).zip(["A", "B", "C"]) {
+        let v = 2 * k;
+        let mut f = face(vec![v, v + 2, v + 3, v + 1]);
+        f.material = tag.into();
+        f.part = Some(tag.to_lowercase().into());
+        m.faces.push(f);
+    }
+    m.validate().unwrap();
+    m
+}
+
+/// LT-28 as measured 2026-12-24 (docs/questions/radial-sweep-tags.md):
+/// the new polygons take the tags of the face each swept edge belongs to.
+#[test]
+fn radial_sweep_keeps_the_tags_of_each_edges_face() {
+    let sweep = |mode: Mode, pick: &dyn Fn(&mut Selection), end: f64| {
+        let mut e = editor(tagged_strip(), mode);
+        pick(&mut e.scene.selection);
+        run(&mut e, Tool::Lathe, |d| {
+            d.lathe.circle.count = 8;
+            d.lathe.circle.end = end;
+        });
+        swept_tags(mesh(&e), 3)
+    };
+    let counts = |list: &[(&str, usize)]| {
+        (list.iter())
+            .map(|&(k, n)| (k.to_owned(), n))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    // One edge of A (its left side), a full turn.
+    let one = sweep(Mode::Edge, &|s| s.edges = vec![(0, 1)].into(), 360.);
+    assert_eq!(one, counts(&[("A/a", 8)]));
+    // The edge A and B share: the one later in the polygon order.
+    let shared = sweep(Mode::Edge, &|s| s.edges = vec![(2, 3)].into(), 360.);
+    assert_eq!(shared, counts(&[("B/b", 8)]));
+    // The bottom edges of A and C: each its own.
+    let two = sweep(Mode::Edge, &|s| s.edges = vec![(0, 2), (4, 6)].into(), 360.);
+    assert_eq!(two, counts(&[("A/a", 8), ("C/c", 8)]));
+    // Three edges of A over half a turn: the caps too.
+    let capped = sweep(
+        Mode::Edge,
+        &|s| s.edges = vec![(0, 1), (0, 2), (2, 3)].into(),
+        180.,
+    );
+    assert_eq!(capped.keys().collect::<Vec<_>>(), ["A/a", "B/b"]);
+    // Faces A and B selected: each face's outline its own, three edges
+    // each.
+    let faces = sweep(Mode::Polygon, &|s| s.faces = vec![0, 1].into(), 360.);
+    assert_eq!(faces, counts(&[("A/a", 24), ("B/b", 24)]));
+}
+
+/// A line passes nothing on, even with a material of its own.
+#[test]
+fn radial_sweep_of_a_line_gives_the_defaults() {
+    let mut e = editor(polyline(&glass()), Mode::Polygon);
+    run(&mut e, Tool::Lathe, |d| d.lathe.circle.count = 8);
+    let m = mesh(&e);
+    assert!(m.faces.iter().all(|f| f.material != "M"));
+}
+
 #[test]
 fn lathe_part_turn_open_or_capped() {
     // LT-41: open half shell.
@@ -813,4 +891,49 @@ fn radial_array_wedges_weld_into_a_ring() {
     let counts = m.edge_counts();
     assert_eq!(counts.values().filter(|&&c| c == 2).count(), 6);
     assert_eq!(counts.values().filter(|&&c| c == 1).count(), 12);
+}
+
+/// GitHub #2212: a closed cube centred on the mirror plane lands on itself.
+/// Its copy's polygons repeat the originals, facing the same way, so only
+/// the copies go.
+#[test]
+fn a_closed_mesh_mirrored_onto_itself_keeps_its_own_polygons() {
+    let source = cube_at(DVec3::ZERO);
+    for axis in [0, 1, 2] {
+        let mut e = editor(source.clone(), Mode::Polygon);
+        run(&mut e, Tool::Mirror, |d| {
+            d.mirror.axis = axis;
+            d.mirror.copies.merge = true;
+        });
+        let m = mesh(&e);
+        assert_eq!(m.faces, source.faces, "axis {axis}");
+        assert_eq!(m.vertices, source.vertices, "axis {axis}");
+    }
+}
+
+/// #2212: copies that land on each other keep one of the two.
+#[test]
+fn copies_on_top_of_the_source_leave_one_surface() {
+    let mut e = editor(cube_at(DVec3::ZERO), Mode::Polygon);
+    run(&mut e, Tool::Clone, |d| {
+        d.clone.count = 1;
+        d.clone.offset = DVec3::ZERO;
+        d.clone.copies.merge = true;
+    });
+    let m = mesh(&e);
+    assert!(closed(m));
+    assert_eq!((m.faces.len(), m.vertices.len()), (6, 8));
+    assert!((volume(m) - 1.).abs() < 1e-9);
+}
+
+/// MR-43 as before: a closed half cube's cap on the plane meets its mirror
+/// image back to back, so both go and one closed box is left.
+#[test]
+fn a_cap_on_the_mirror_plane_still_goes_with_its_image() {
+    let mut e = editor(cube_at(DVec3::new(0.5, 0., 0.)), Mode::Polygon);
+    run(&mut e, Tool::Mirror, |d| d.mirror.copies.merge = true);
+    let m = mesh(&e);
+    assert!(closed(m));
+    assert_eq!((m.faces.len(), m.vertices.len()), (10, 12));
+    assert!((volume(m) - 2.).abs() < 1e-9);
 }

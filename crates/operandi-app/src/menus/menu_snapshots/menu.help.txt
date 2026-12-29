@@ -1,40 +1,56 @@
 ## empty: Help
 User Guide
+Tips
 What's This?	F1
 Report Bug or Idea…
+Star Us on GitHub
 Check for Updates
 ## mesh: Help
 User Guide
+Tips
 What's This?	F1
 Report Bug or Idea…
+Star Us on GitHub
 Check for Updates
 ## scenes: Help
 User Guide
+Tips
 What's This?	F1
 Report Bug or Idea…
+Star Us on GitHub
 Check for Updates
 ## tool: Help
 User Guide
+Tips
 What's This?	F1
 Report Bug or Idea…
+Star Us on GitHub
 Check for Updates
 ## item: Help
 User Guide
+Tips
 What's This?	F1
 Report Bug or Idea…
+Star Us on GitHub
 Check for Updates
 ## session: Help
 User Guide
+Tips
 What's This?	F1
 Report Bug or Idea…
+Star Us on GitHub
 Check for Updates
 ## modal: Help
 User Guide (greyed: Finish the open dialog, menu or drag first)
+Tips (greyed: Finish the open dialog, menu or drag first)
 What's This?	F1 (greyed: Finish the open dialog, menu or drag first)
 Report Bug or Idea… (greyed: Finish the open dialog, menu or drag first)
+Star Us on GitHub (greyed: Finish the open dialog, menu or drag first)
 Check for Updates (greyed: Finish the open dialog, menu or drag first)
 ## bound: Help
 User Guide
+Tips
 What's This?	F1
 Report Bug or Idea…
+Star Us on GitHub
 Check for Updates

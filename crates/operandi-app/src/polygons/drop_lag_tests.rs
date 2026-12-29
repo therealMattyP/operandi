@@ -23,7 +23,7 @@ fn grid(n: u32, x0: f64, y0: f64) -> operandi_core::Mesh {
             mesh.faces.push(Face {
                 vertices: vec![a, a + 1, a + n + 2, a + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

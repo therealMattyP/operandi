@@ -20,7 +20,7 @@
     {
       "command": "Bridge",
       "label": "Bridge",
-      "icon": "bridge",
+      "icon": "edge-bridge",
       "noShortcut": true,
       "tooltip": "Bridge · join two selected border edge chains with polygons · tool.set edge.bridge on{binding}"
     },
@@ -51,33 +51,32 @@
       "command": "Edge Weight"
     },
     {
-      "space": 4
-    },
-    {
       "heading": "Commands",
       "id": "Edge Commands"
     },
     {
-      "command": "Grow Quads",
+      "command": "edge.growQuads",
       "compactIcon": "edge-grow-quads",
-      "tooltip": "Grow Quads · edge.growQuads{binding}"
+      "label": "Grow Quads...",
+      "tooltip": "Grow Quads... · add a row of quads along the selected border edges · edge.growQuads"
     },
     {
       "command": "Fill Quads",
       "compactIcon": "edge-fill-quads",
-      "tooltip": "Fill Quads · edge.fillQuads{binding}"
+      "label": "Fill Quads...",
+      "tooltip": "Fill Quads... · fill the hole inside the selected border edges · edge.fillQuads{binding}"
     },
     {
       "command": "Set Position",
-      "compactIcon": "edge-set-position",
+      "compactIcon": "edge-position",
       "label": "Set Position...",
       "tooltip": "Set Position... · vert.set{binding}"
     },
     {
       "command": "Edge Split",
       "compactIcon": "edge-split",
-      "label": "Split",
-      "tooltip": "Split · edge.split{binding}"
+      "label": "Split...",
+      "tooltip": "Split... · edge.split{binding}"
     },
     {
       "command": "Split Normals",
@@ -120,7 +119,7 @@
     },
     {
       "command": "Edges To Curves",
-      "tooltip": "Edges To Curves · edges.toCurve{binding}",
+      "tooltip": "Edges To Curves · pmodel.edgeToCurveCMD{binding}",
       "icon": "edges-to-curves"
     },
     {
@@ -131,7 +130,14 @@
     {
       "command": "Edge Subdivide",
       "compactIcon": "edge-subdivide",
-      "tooltip": "Edge Subdivide · edge.subdivide{binding}"
+      "tooltip": "Edge Subdivide · edge.subdivide{binding}\n{variants}",
+      "variants": {
+        "alt": {
+          "line": "Edge Subdivide Options",
+          "label": "Options...",
+          "tooltip": "Edge Subdivide options · choose where the new point goes and how many pieces each edge becomes\n{variants}"
+        }
+      }
     }
   ]
 }

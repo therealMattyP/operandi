@@ -114,6 +114,51 @@ fn set_query_and_adjust_with_normalize() {
     }
 }
 
+/// WX-02: with edges or polygons selected, a weight command without
+/// `points` changes just their points, never the whole mesh, and points
+/// left selected in Vertices mode don't count.
+#[test]
+fn adjust_without_points_follows_the_selection_mode() {
+    let (mut e, mesh, _) = bound();
+    let count = e.scene.item(mesh).unwrap().mesh.open().vertices.len();
+    let edge = e.scene.item(mesh).unwrap().mesh.open().edges()[0];
+    let face = e.scene.item(mesh).unwrap().mesh.open().faces[3]
+        .vertices
+        .clone();
+    let leftover: Vec<u32> = (0..count as u32)
+        .filter(|p| ![edge.0, edge.1].contains(p) && !face.contains(p))
+        .take(3)
+        .collect();
+    let adjusted = |e: &mut Editor| {
+        ok(
+            e,
+            &format!("operandi.weight.adjust item:{mesh} map:Picked additive:false weight:0.4"),
+        );
+        let points: Vec<u32> = weights(e, mesh)["Picked"].keys().copied().collect();
+        e.dispatch(Command::Undo).unwrap();
+        points
+    };
+    let sorted = |mut points: Vec<u32>| {
+        points.sort_unstable();
+        points
+    };
+    e.scene.selection.item = Some(mesh);
+    e.scene.selection.vertices = leftover.iter().copied().collect();
+    e.scene.selection.edges = [edge].into_iter().collect();
+    e.scene.selection.faces = [3].into_iter().collect();
+
+    e.scene.selection.mode = Mode::Edge;
+    assert_eq!(adjusted(&mut e), sorted(vec![edge.0, edge.1]));
+    e.scene.selection.mode = Mode::Polygon;
+    assert_eq!(adjusted(&mut e), sorted(face));
+    e.scene.selection.mode = Mode::Vertex;
+    assert_eq!(adjusted(&mut e), sorted(leftover));
+    // Nothing selected in the current mode: every point.
+    e.scene.selection.mode = Mode::Edge;
+    e.scene.selection.edges = Default::default();
+    assert_eq!(adjusted(&mut e).len(), count);
+}
+
 #[test]
 fn sk42_mirror_swaps_left_and_right() {
     let (mut e, mesh, _) = bound();

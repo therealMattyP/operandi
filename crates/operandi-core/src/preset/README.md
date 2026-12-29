@@ -23,6 +23,9 @@ browser UI is in the app's [`presets/`](../../../operandi-app/src/presets/README
 - `placement.rs`, `animation.rs`, `modo.rs`: where an imported preset
   lands, carrying animation along, and what can be learned from a file
   without reading it.
+- `import_scene.rs`: File > Import. A whole scene joins this one through
+  `Editor::scene_joined`; every link its items hold is renumbered
+  (`../scene_items/new_ids.rs`).
 
 ## Testing
 

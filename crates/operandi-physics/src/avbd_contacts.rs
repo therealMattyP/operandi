@@ -28,8 +28,12 @@ use crate::setup::CollisionGroup;
 /// [`stiffness_scale`]), so a 1000 kg cube at 96 substeps a second behaves
 /// like the original's.
 pub(crate) mod tuning {
-    /// How much of a contact's starting overlap is left for later steps.
-    pub const ALPHA: f32 = 0.99;
+    /// How much of a contact's starting overlap, or a joint's starting
+    /// error, is left for later steps. Lower than the original's 0.99: at
+    /// 1 % a substep an overlap left by a landing took over a second to go,
+    /// and a stack fell asleep still sunk into itself (12 bricks: 8 mm; a
+    /// bonded brick wall: 18 mm).
+    pub const ALPHA: f32 = 0.95;
     /// How fast stiffness ramps up per metre of error, per kg.
     pub const BETA: f32 = 100_000.0;
     /// How much force and stiffness carry over to the next step.
@@ -37,6 +41,12 @@ pub(crate) mod tuning {
     /// Stiffness bounds, per kg.
     pub const PENALTY_MIN: f32 = 1.0;
     pub const PENALTY_MAX: f32 = 1.0e10;
+    /// A contact is never softer than this, per kg: with the stiffness
+    /// scale, the lighter body's own mass over the squared substep, so a
+    /// new contact holds from its first sweep. Starting at
+    /// [`PENALTY_MIN`] it let every body in a stack sink about g·h² before
+    /// the stiffness ramped up, whatever the bodies' size.
+    pub const CONTACT_PENALTY_MIN: f32 = 1.0 / (REFERENCE_STEP * REFERENCE_STEP);
     /// A sliding contact moving less than this in a step sticks, metres.
     pub const STICK_THRESHOLD: f32 = 1.0e-5;
     /// Contacts are found this far apart (on top of both margins and how
@@ -45,6 +55,9 @@ pub(crate) mod tuning {
     /// A contact whose normal turned more than this (a cosine, about 25°)
     /// since the last step starts afresh.
     pub const KEEP_NORMAL: f32 = 0.9;
+    /// A sticking point's anchor that has moved this far off the contact
+    /// plane (a ball rolled on) is dropped, metres.
+    pub const RESEAT: f32 = 1.0e-4;
     /// The original's step, seconds.
     pub const REFERENCE_STEP: f32 = 1.0 / 60.0;
 }
@@ -117,6 +130,9 @@ pub(crate) struct BodyView {
     /// Moved since the start of the step (linear, rotation vector).
     pub dx: Vector,
     pub dq: Vector,
+    /// Rotation at the start of the step: contact errors are linearised
+    /// there (see [`error_and_force`]).
+    pub q0: parry3d::math::Rotation,
     /// Kilograms; zero for bodies the solver doesn't move.
     pub mass: f32,
 }
@@ -230,7 +246,7 @@ pub(crate) fn update_pair(
         points,
     };
     if let Some(old) = old {
-        carry_over(&mut pair, old);
+        carry_over(&mut pair, old, a, b);
     }
     start_step(&mut pair, a, b, skin);
     Some(pair)
@@ -242,7 +258,15 @@ pub(crate) fn update_pair(
 /// the tangents are rebuilt from the new normal and can swing round, so it
 /// is re-expressed along them (the original reuses it along whatever the
 /// new tangents are, which pumps energy into tumbling piles).
-fn carry_over(pair: &mut Pair, old: &Pair) {
+///
+/// A sticking point's old anchors only say how far it slid: that is taken
+/// between them and kept in `c0` for [`start_step`], while the point itself
+/// (the normal error and the lever arms) is the new one. The original keeps
+/// the old anchors for every row, which suits boxes but not a ball: as it
+/// rolls its anchor turns up off the ground, the contact reads as apart and
+/// the ball sinks. An anchor that has left the contact plane like that
+/// ([`tuning::RESEAT`]) is dropped and the point starts sticking afresh.
+fn carry_over(pair: &mut Pair, old: &Pair, a: &BodyView, b: &BodyView) {
     for p in &mut pair.points {
         let Some(o) = old.points.iter().find(|o| o.key == p.key) else {
             continue;
@@ -258,10 +282,14 @@ fn carry_over(pair: &mut Pair, old: &Pair) {
             friction.dot(p.basis[2]),
         );
         p.penalty = Vector::new(o.penalty.x, slide_penalty, slide_penalty);
-        p.stick = o.stick;
-        if o.stick {
-            p.r_a = o.r_a;
-            p.r_b = o.r_b;
+        let (anchor_a, anchor_b) = (a.x + a.q * o.r_a, b.x + b.q * o.r_b);
+        let (now_a, now_b) = (a.x + a.q * p.r_a, b.x + b.q * p.r_b);
+        let n = p.basis[0];
+        let off_plane = n.dot(anchor_a - now_a).abs() + n.dot(anchor_b - now_b).abs();
+        p.stick = o.stick && off_plane < tuning::RESEAT;
+        if p.stick {
+            let slid = anchor_a - anchor_b;
+            p.c0 = Vector::new(0.0, p.basis[1].dot(slid), p.basis[2].dot(slid));
         }
     }
 }
@@ -270,7 +298,7 @@ fn carry_over(pair: &mut Pair, old: &Pair) {
 /// stiffness (paper, eq. 19).
 fn start_step(pair: &mut Pair, a: &BodyView, b: &BodyView, skin: f32) {
     use tuning::*;
-    let (lo, hi) = (PENALTY_MIN * pair.scale, PENALTY_MAX * pair.scale);
+    let (lo, hi) = (CONTACT_PENALTY_MIN * pair.scale, PENALTY_MAX * pair.scale);
     for p in &mut pair.points {
         let xa = a.x + a.q * p.r_a;
         let xb = b.x + b.q * p.r_b;
@@ -282,11 +310,14 @@ fn start_step(pair: &mut Pair, a: &BodyView, b: &BodyView, skin: f32) {
         } else {
             normal
         };
-        p.c0 = Vector::new(
-            normal,
-            p.basis[1].dot(d) * (1.0 - ALPHA),
-            p.basis[2].dot(d) * (1.0 - ALPHA),
-        );
+        // A sticking point measures its slide from its old anchors
+        // (`carry_over`), a fresh one from where it touches now.
+        let (t1, t2) = if p.stick {
+            (p.c0.y, p.c0.z)
+        } else {
+            (p.basis[1].dot(d), p.basis[2].dot(d))
+        };
+        p.c0 = Vector::new(normal, t1 * (1.0 - ALPHA), t2 * (1.0 - ALPHA));
         p.lambda *= ALPHA * GAMMA;
         p.penalty = (p.penalty * GAMMA).clamp(Vector::splat(lo), Vector::splat(hi));
     }
@@ -304,9 +335,16 @@ struct Eval {
     ang_b: [Vector; 3],
 }
 
+/// The error is linearised at the start of the step: the lever arms are
+/// turned by the bodies' starting rotations, not by where the sweep has
+/// turned them since. Taking today's lever arm but the whole turn since the
+/// start (as the original does) reads a turn of θ as lifting the point by
+/// about r·θ²/2, which for a rolling ball (θ well over 0.1 a substep) is
+/// most of its weight: the contact thought it was opening, and the ball sank
+/// through the floor.
 fn error_and_force(p: &Point, a: &BodyView, b: &BodyView, friction: f32) -> Eval {
-    let ra = a.q * p.r_a;
-    let rb = b.q * p.r_b;
+    let ra = a.q0 * p.r_a;
+    let rb = b.q0 * p.r_b;
     let ang_a = p.basis.map(|n| ra.cross(n));
     let ang_b = p.basis.map(|n| rb.cross(-n));
     let c = Vector::new(

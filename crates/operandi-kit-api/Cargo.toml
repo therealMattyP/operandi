@@ -2,7 +2,7 @@
 name = "operandi-kit-api"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "MIT"
 
 [dependencies]
 serde.workspace = true

@@ -285,6 +285,35 @@ fn bevel_fields_show_their_own_drag() {
     assert!(own_drag_slots(Owner::Tool(Tool::Move), "shift").is_empty());
 }
 
+/// Jason 2026-12-18: the Cube's Segments rows showed no lit haul icon,
+/// though its right drag changes them sideways (DT-13, measured).
+#[test]
+fn cube_segments_show_their_right_drag() {
+    use crate::haul_view::Owner;
+    use crate::window_layout::tool_form_haul::{cell_rect_id, own_drag_slots};
+    let ctx = Context::default();
+    let mut a = strip_app(&ctx);
+    a.activate(Tool::Box);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    for key in ["segments0", "segments1", "segments2"] {
+        assert_eq!(
+            own_drag_slots(Owner::Tool(Tool::Box), key),
+            vec![RIGHT_SIDEWAYS],
+            "{key}"
+        );
+        let cell = ctx.data(|d| d.get_temp::<Rect>(cell_rect_id(key)));
+        assert!(cell.is_some(), "{key} has a haul icon: {}", a.status);
+    }
+    // Size and the rounding keep no own drag (Radius waits for research).
+    for key in ["size0", "cube_radius", "radius_segments"] {
+        assert!(
+            own_drag_slots(Owner::Tool(Tool::Box), key).is_empty(),
+            "{key}"
+        );
+    }
+}
+
 /// Where `want` was drawn this frame (its centre), to click it.
 fn find_text(out: &egui::FullOutput, want: &str) -> Option<Pos2> {
     fn walk(shape: &egui::Shape, want: &str, found: &mut Option<Pos2>) {

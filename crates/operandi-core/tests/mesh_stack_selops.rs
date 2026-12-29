@@ -1,5 +1,6 @@
 //! Mesh Stack suite batch 3: selection operations (MO-50..53) and Select by
 //! Previous Operation groups (PG-xx).
+use crate::mesh_stack_tools::picks_nothing;
 use operandi_core::mesh_stack::{OpStatus, Runtime};
 use operandi_core::mesh_stack_editor::{OpRef, SelOpEdit};
 use operandi_core::mesh_stack_items::BOOLEAN_OP;
@@ -81,7 +82,8 @@ fn pg_03_a_cube_s_groups_pick_by_short_id_case_sensitive() {
         );
         selop(&mut e, bevel, previous(cube, name)).unwrap();
         let r = result(&e, id);
-        assert_eq!(r.statuses, [OpStatus::Ok, OpStatus::Ok], "{name}");
+        assert_eq!(r.statuses[0], OpStatus::Ok, "{name}");
+        assert_eq!(picks_nothing(&r.statuses[1]), expect == 6, "{name}");
         assert_eq!(r.mesh.faces.len(), expect, "{name}");
     }
 }
@@ -234,7 +236,7 @@ fn range_pattern_invert_and_blend_modes() {
     mul.invert = true;
     mul.blend = Blend::Multiply;
     selop(&mut e, tri, mul).unwrap();
-    assert_eq!(result(&e, id).statuses[1], OpStatus::Ok);
+    assert!(picks_nothing(&result(&e, id).statuses[1]));
     assert_eq!(faces(&e, id), 6);
     // Turning that one off brings polygon 1 back.
     e.dispatch(Command::MeshOpSelOp {

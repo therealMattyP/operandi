@@ -11,8 +11,12 @@ use crate::path_tool_panel::{PathMode, lens};
 use crate::*;
 use operandi_core::curve_fit;
 use operandi_core::curves::{bezier_anchors, bezier_points};
-use operandi_core::path_tools::{PathKind, PathTool};
+use operandi_core::path_tools::{PathCurve, PathKind, PathTool};
 use slice_view::GRAB;
+
+/// Width in points of the curve the next click will use: wider than the
+/// path's own line, so it stands out over the curve it covers.
+pub(crate) const LIT_CURVE_WIDTH: f32 = 3.;
 
 /// The path's points, for the overlay and hit tests.
 fn tool_path(p: &Parameters, tool: Tool) -> &PathTool {
@@ -73,6 +77,7 @@ fn remove_point(t: &mut PathTool, index: usize) -> bool {
     if c.kind != PathKind::Bezier || c.points.len() < 4 {
         if index < c.points.len() {
             c.points.remove(index);
+            c.forget_point(index);
             return true;
         }
         return false;
@@ -85,6 +90,7 @@ fn remove_point(t: &mut PathTool, index: usize) -> bool {
         return false;
     }
     anchors.remove(index / 3);
+    c.forget_point(index / 3);
     c.points = if anchors.len() == 1 {
         vec![anchors[0][1]]
     } else {
@@ -136,10 +142,7 @@ impl Operandi {
             });
         let at = match on_surface {
             Some(at) => at,
-            None => {
-                let plane = self.actual_plane();
-                self.work_point(pos, r, plane, self.workplane_center())?
-            }
+            None => self.placed_point(pos, r, self.workplane_center())?,
         };
         Some(self.snap_point(at, None, r).unwrap_or(at))
     }
@@ -167,13 +170,39 @@ impl Operandi {
     /// Pen paths are clicked out point by point). Reads the tool's base
     /// scene, so the preview never feeds back. Whether one was taken.
     fn take_existing_curve(&self, t: &mut PathTool) -> bool {
-        if !t.curve.points.is_empty() || !t.curve.kind.uses_steps() {
-            return false;
-        }
-        let scene = self.path_curve_scene();
-        operandi_core::path_tools::from_curve::click_curve(&scene).is_some_and(|c| {
+        self.next_click_curve(t).is_some_and(|c| {
             operandi_core::path_tools::from_curve::copy_shape(&mut t.curve, &c).is_ok()
         })
+    }
+
+    /// The curve the next click takes as the path (EC-33), if it takes one.
+    /// The click and its highlight both ask here, so they can't disagree.
+    fn next_click_curve(&self, t: &PathTool) -> Option<PathCurve> {
+        if !t.curve.points.is_empty() || !t.curve.kind.uses_steps() {
+            return None;
+        }
+        operandi_core::path_tools::from_curve::click_curve(&self.path_curve_scene())
+    }
+
+    /// The curve to light up in the view `r`: the one the next click takes,
+    /// while the pointer is over the view, clicks add to the path and no
+    /// drag is held. Our own addition (asked for in #2095): with several
+    /// background curves nothing else tells which one the click will use.
+    fn lit_curve(&self, t: &PathTool, pointer: Option<Pos2>, r: Rect) -> Option<PathCurve> {
+        let waiting = self.point_modes.path == PathMode::Add && self.navigation.is_none();
+        if !waiting || !pointer.is_some_and(|at| r.contains(at)) {
+            return None;
+        }
+        self.next_click_curve(t)
+    }
+
+    /// Makes path point `point` the one the panel edits (`None`: the last),
+    /// dropping whatever was half typed for the one before.
+    fn set_path_current(&mut self, point: Option<usize>) {
+        if self.point_modes.path_current != point {
+            self.point_modes.path_current = point;
+            self.clear_fields();
+        }
     }
 
     /// The path point under `pos`, if any.
@@ -206,7 +235,11 @@ impl Operandi {
         let hit = self.path_hit(get_mut(&mut p), pos, r);
         let drag = match (mode, hit) {
             (PathMode::Delete, Some(i)) => {
-                if remove_point(get_mut(&mut p), i) {
+                let t = get_mut(&mut p);
+                let point = t.curve.point_of(i);
+                if remove_point(t, i) {
+                    // The point before the gap is current, as on the Tube.
+                    self.set_path_current(Some(point.saturating_sub(1)));
                     self.slice_publish(p);
                 } else {
                     self.status =
@@ -220,10 +253,14 @@ impl Operandi {
                 let at = self.path_point(pos, r)?;
                 Some(DupDrag::PathStroke { points: vec![at] })
             }
-            (_, Some(index)) => Some(DupDrag::PathPoint { index }),
+            (_, Some(index)) => {
+                self.set_path_current(Some(get_mut(&mut p).curve.point_of(index)));
+                Some(DupDrag::PathPoint { index })
+            }
             (PathMode::Edit, None) => None,
             (PathMode::Add, None) if self.take_existing_curve(get_mut(&mut p)) => {
                 // EC-33: the click loaded a curve and adds no point.
+                self.set_path_current(None);
                 self.slice_publish(p);
                 None
             }
@@ -233,7 +270,10 @@ impl Operandi {
                         format!("{}: the view is edge-on to the work plane", tool.label());
                     return Some(input::GestureKind::Blocked);
                 };
-                let index = push_point(get_mut(&mut p), at);
+                let t = get_mut(&mut p);
+                let index = push_point(t, at);
+                let point = t.curve.point_of(index);
+                self.set_path_current(Some(point));
                 self.slice_publish(p);
                 Some(DupDrag::PathPoint { index })
             }
@@ -307,7 +347,9 @@ impl Operandi {
             self.status = "Sketch: drag a longer stroke".into();
             return;
         }
+        t.curve.clear_points();
         t.curve.points = path;
+        self.set_path_current(None);
         self.slice_publish(p);
     }
 
@@ -329,8 +371,12 @@ impl Operandi {
                 }
             }
         };
+        let hover = painter.ctx().pointer_hover_pos();
         if t.curve.points.len() >= 2 {
             line(&t.curve.drawn(), bar);
+        } else if let Some(next) = self.lit_curve(t, hover, r) {
+            let lit = Stroke::new(LIT_CURVE_WIDTH, theme::viewport::rollover());
+            line(&next.drawn(), lit);
         }
         // A stroke being sketched.
         if let Some(g) = &self.navigation
@@ -340,17 +386,18 @@ impl Operandi {
         }
         let handle = theme::viewport::handles()[1];
         let active = theme::viewport::handle_active();
-        let hover = painter.ctx().pointer_hover_pos();
         let bezier = t.curve.kind == PathKind::Bezier && t.curve.points.len() >= 4;
         if bezier {
             for a in bezier_anchors(&t.curve.points, false) {
                 line(&[a[0], a[1], a[2]], Stroke::new(1_f32, handle));
             }
         }
+        let current = self.path_current(t);
         for (i, &w) in t.curve.points.iter().enumerate() {
             if let Some(q) = project(w) {
-                let lit = hover.is_some_and(|h| h.distance(q) <= GRAB);
                 let anchor = !bezier || i.is_multiple_of(3);
+                let lit = hover.is_some_and(|h| h.distance(q) <= GRAB)
+                    || (anchor && current == Some(t.curve.point_of(i)));
                 let s = if lit { 6. } else { 4.5 };
                 let color = if lit { active } else { handle };
                 if anchor {
@@ -385,6 +432,8 @@ mod tests {
         assert!(remove_point(&mut t, 3));
         assert_eq!(t.curve.points.len(), 4);
         assert!(!remove_point(&mut t, 1), "a handle alone stays");
+        // A handle belongs to its anchor; the removed anchor's bank went.
+        assert_eq!([0, 1, 2, 3].map(|i| t.curve.point_of(i)), [0, 0, 1, 1]);
     }
 
     #[test]

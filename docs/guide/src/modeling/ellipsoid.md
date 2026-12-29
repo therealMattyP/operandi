@@ -23,9 +23,9 @@ Use **(none)** or **Automatic** in the **Action Center** menu.
 6. Press **Q** (or **Esc**), or click **Ellipsoid** again, to drop the tool
    and keep the ellipsoid.
 
-To draw it the same size in every direction instead, hold **Control** before
-you start the drag: the press is the centre and the pointer sets the
-size.
+To draw it the same size in every direction instead, hold **Control**
+(or **Control+Shift**) before you start the drag. The press is the centre,
+and dragging left or right sets the size. Up and down do nothing.
 
 ## Handles
 
@@ -38,10 +38,12 @@ A handle that points straight at you is hidden; orbit the view to reach it.
 
 ## Without a drag
 
-- **Shift**-click **Ellipsoid** adds a 1 m ellipsoid as a new mesh item at
-  the scene's origin.
+- Hold **Shift** and the button turns into **Teapot Item**: a click adds a
+  1 m teapot as a new mesh item at the scene's origin. For an ellipsoid as
+  a new item, choose **Item > Primitive > Unit Ellipsoid in New Mesh**.
 - **Control**-click **Ellipsoid** adds a 1 m ellipsoid to the selected mesh, at
-  its origin.
+  its origin. With no mesh selected, it goes into the
+  mesh you selected last, or into a new **Mesh** item if there is none.
 
 ## Properties
 

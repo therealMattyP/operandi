@@ -131,7 +131,7 @@ fn pick_to_add_takes_a_toolbox_button_instead_of_running_it() {
     );
     a.execute("operandi.workbench.edit");
     assert_eq!(a.workbench.editing.as_deref(), Some(TOOLBOX_WORKBENCH));
-    assert_eq!(a.category, toolbox::Category::Workbench);
+    assert_ne!(a.category, toolbox::Category::Workbench, "tools stay");
     a.execute("operandi.workbench.pick");
     assert!(a.workbench.picking, "{}", a.status);
     assert!(a.line_state("operandi.workbench.pick").unwrap().on);
@@ -801,7 +801,7 @@ fn paint_dump_model_tabs() {
 }
 
 /// Where `text` was drawn in `out` (the first text shape that is exactly it).
-fn text_rect(out: &egui::FullOutput, text: &str) -> Option<Rect> {
+pub(crate) fn text_rect(out: &egui::FullOutput, text: &str) -> Option<Rect> {
     out.shapes.iter().find_map(|s| match &s.shape {
         egui::epaint::Shape::Text(t) if t.galley.text() == text => {
             Some(t.galley.rect.translate(t.pos.to_vec2()))

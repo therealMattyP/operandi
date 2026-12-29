@@ -26,7 +26,7 @@ fn row(n: u32, x0: f64) -> Mesh {
         mesh.faces.push(Face {
             vertices: vec![i, i + 1, i + n + 2, i + n + 1],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

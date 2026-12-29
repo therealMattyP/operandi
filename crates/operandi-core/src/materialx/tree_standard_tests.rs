@@ -22,6 +22,7 @@ fn plain(inputs: Vec<(Input, Expr)>) -> Principled {
         thin_walled: false,
         glass_principled: false,
         node: None,
+        stack: None,
         values: Vec::new(),
     }
 }
@@ -142,19 +143,21 @@ fn textured_surfaces_carry_their_nodes_and_definitions() {
 }
 
 #[test]
-fn a_node_with_no_standard_version_refuses_naming_it() {
+fn a_procedural_pattern_is_written_with_its_settings() {
     let pattern = Expr::Pattern(Box::new(PatternLookup {
         pattern: Procedural::new(ProceduralKind::Noise).pattern,
         axis: 2,
         vector: Expr::DistanceTo([0.; 3]),
     }));
-    let e = document(
+    let (text, notes) = document(
         &plain(vec![(Input::BaseColor, pattern)]),
         &Scene::default(),
         "N",
     )
-    .unwrap_err();
-    assert!(e.contains("operandi_pattern"), "{e}");
+    .unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(text.contains("<operandi_pattern_1 "), "{text}");
+    assert!(text.contains("<noise3d "), "{text}");
 }
 
 #[test]
@@ -181,4 +184,42 @@ fn see_through_glass_and_normal_maps_reach_openpbr() {
         assert!(text.contains(want), "{want}\n{text}");
     }
     doc::parse(&text).unwrap();
+}
+
+/// RP-02: a picture's own Colorspace wins over what reads it.
+#[test]
+fn a_pictures_own_colorspace_is_written() {
+    use crate::backdrop::ImageColorspace as C;
+    let mut scene = Scene::default();
+    scene.images.push(crate::backdrop::SceneImage {
+        id: 7,
+        name: "wood".into(),
+        path: "project:textures/wood.png".into(),
+        width: 4,
+        height: 4,
+        colorspace: Default::default(),
+        sequence: None,
+    });
+    let picture = Expr::ImageColor(Box::new(ImageLookup {
+        image: scene.images[0].id,
+        filtering: Filtering::Bilinear,
+        vector: Expr::Const([0.; 3]),
+        extension: Tiling::Repeat,
+    }));
+    let colour = plain(vec![(Input::BaseColor, picture.clone())]);
+    let number = plain(vec![(Input::Roughness, Expr::Luma(Box::new(picture)))]);
+    for (space, on_colour, on_number) in [
+        (C::Default, Some("srgb_texture"), None),
+        (C::Srgb, Some("srgb_texture"), Some("srgb_texture")),
+        (C::Linear, Some("lin_rec709"), Some("lin_rec709")),
+        (C::Raw, Some("lin_rec709"), Some("lin_rec709")),
+    ] {
+        scene.images[0].colorspace = space;
+        for (p, expected) in [(&colour, on_colour), (&number, on_number)] {
+            let (text, _) = document(p, &scene, "Wood").unwrap();
+            let d = doc::parse(&text).unwrap();
+            let file = d.all("operandi_image").next().unwrap().input("file");
+            assert_eq!(file.unwrap().colorspace.as_deref(), expected, "{space:?}");
+        }
+    }
 }

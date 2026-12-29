@@ -19,10 +19,10 @@ pub fn editor_from(f: &Value) -> Editor {
                     .collect(),
             ),
             vertices,
-            material: format!("material_{i}"),
+            material: format!("material_{i}").into(),
             smooth: i % 2 == 0,
-            part: Some(format!("part_{i}")),
-            material_label: Some(format!("label_{i}")),
+            part: Some(format!("part_{i}").into()),
+            material_label: Some(format!("label_{i}").into()),
         })
         .collect();
     let mut uv_maps = BTreeMap::new();

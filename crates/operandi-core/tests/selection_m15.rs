@@ -16,7 +16,7 @@ fn fixture() -> Editor {
             mesh.faces.push(Face {
                 vertices: vec![start + x, start + x + 1, start + x + 4, start + x + 3],
                 uv: Some(vec![DVec2::new(island as f64 + x as f64 * 0.25, 0.); 4]),
-                material: format!("island{island}"),
+                material: format!("island{island}").into(),
                 smooth: false,
                 part: None,
                 material_label: None,

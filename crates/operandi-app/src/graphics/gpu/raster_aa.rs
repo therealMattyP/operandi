@@ -51,12 +51,14 @@ impl Raster {
     }
 }
 
-/// The two kinds' pipelines have different depth bindings at each sample
-/// count. The scene's volumes and splats are uploaded once, then travel
+/// The kinds' pipelines have different depth bindings at each sample
+/// count. The scene's volumes, splats and points are uploaded once, then travel
 /// with the active raster when a different viewport is drawn.
 pub(super) struct KindRenderers {
     volume: crate::volume_gpu::Renderer,
     splat: crate::splat_gpu::Renderer,
+    points: crate::particle_gpu::Renderer,
+    onion: crate::onion_gpu::Renderer,
 }
 
 impl KindRenderers {
@@ -69,30 +71,50 @@ impl KindRenderers {
         Self {
             volume: crate::volume_gpu::Renderer::new(&state.device, &state.queue, targets),
             splat: crate::splat_gpu::Renderer::new(&state.device, targets),
+            points: crate::particle_gpu::Renderer::new(&state.device, targets),
+            onion: crate::onion_gpu::Renderer::new(targets),
         }
     }
 
     fn take_scene_assets(&mut self, previous: &mut Self) {
         self.volume.take_scene_assets(&mut previous.volume);
         self.splat.take_scene_assets(&mut previous.splat);
+        self.points.take_scene_assets(&mut previous.points);
+        self.onion.take_scene_assets(&mut previous.onion);
     }
 
-    pub(super) fn iter(&self) -> std::array::IntoIter<&dyn crate::item_kinds_gpu::KindRenderer, 2> {
-        let renderers: [&dyn crate::item_kinds_gpu::KindRenderer; 2] = [&self.volume, &self.splat];
+    pub(super) fn iter(&self) -> std::array::IntoIter<&dyn crate::item_kinds_gpu::KindRenderer, 4> {
+        let renderers: [&dyn crate::item_kinds_gpu::KindRenderer; 4] =
+            [&self.volume, &self.splat, &self.points, &self.onion];
         renderers.into_iter()
     }
 
-    pub(super) fn iter_mut(&mut self) -> [&mut dyn crate::item_kinds_gpu::KindRenderer; 2] {
-        [&mut self.volume, &mut self.splat]
+    pub(super) fn iter_mut(&mut self) -> [&mut dyn crate::item_kinds_gpu::KindRenderer; 4] {
+        [
+            &mut self.volume,
+            &mut self.splat,
+            &mut self.points,
+            &mut self.onion,
+        ]
     }
 
     pub(super) fn forget_view(&mut self, view: u32) {
         self.volume.forget_view(view);
         self.splat.forget_view(view);
+        self.points.forget_view(view);
+        self.onion.forget_view(view);
     }
 }
 
 impl ViewportGpu {
+    /// The smoothing samples a view gets when it asks for none of its own,
+    /// and the most any view gets; set to time a scene at others
+    /// (tools/perf_big_scenes_tests.rs). Returns what it was.
+    #[cfg(test)]
+    pub(crate) fn set_system_samples(&mut self, samples: u32) -> u32 {
+        std::mem::replace(&mut self.system_samples, samples)
+    }
+
     pub(super) fn select_raster(&mut self, requested: Option<u32>) {
         let samples = requested
             .unwrap_or(self.system_samples)

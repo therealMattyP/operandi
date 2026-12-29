@@ -1,0 +1,440 @@
+{
+  "version": 1,
+  "id": "toolbox.items",
+  "label": "Items",
+  "exported": true,
+  "controls": [
+    {
+      "divider": "Add Item",
+      "id": "items-add"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "icon",
+        "controls": [
+          {
+            "command": "item.create mesh",
+            "label": "New Mesh",
+            "icon": "setup-item-mesh",
+            "tooltip": "New Mesh{binding} · add an empty mesh item"
+          },
+          {
+            "command": "Add Locator",
+            "label": "Locator",
+            "icon": "item-list-locator",
+            "tooltip": "Locator{binding} · add a Locator after the selected item"
+          },
+          {
+            "command": "item.create camera",
+            "label": "Camera",
+            "icon": "setup-camera",
+            "tooltip": "Camera{binding} · add a camera"
+          },
+          {
+            "form": {
+              "style": "hold",
+              "controls": [
+                {
+                  "command": "item.create light.point",
+                  "label": "Point Light",
+                  "icon": "setup-light-point"
+                },
+                {
+                  "command": "item.create light.spot",
+                  "label": "Spot Light",
+                  "icon": "setup-light-spot"
+                },
+                {
+                  "command": "item.create light.area",
+                  "label": "Area Light",
+                  "icon": "setup-light-area"
+                },
+                {
+                  "command": "item.create light.directional",
+                  "label": "Directional Light",
+                  "icon": "setup-light-directional"
+                },
+                {
+                  "command": "item.create light.cylinder",
+                  "label": "Cylinder Light",
+                  "icon": "setup-light-cylinder"
+                },
+                {
+                  "command": "item.create light.dome",
+                  "label": "Dome Light",
+                  "icon": "setup-light-dome"
+                },
+                {
+                  "command": "item.create light.photometric",
+                  "label": "Photometric Light",
+                  "icon": "setup-light-photometric"
+                },
+                {
+                  "command": "item.create light.portal",
+                  "label": "Portal Light",
+                  "icon": "setup-light-portal"
+                }
+              ]
+            },
+            "tooltip": "Light · add a point light{binding}\nRight-click or hold: pick the kind of light"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Primitives",
+      "id": "items-primitives"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "icon",
+        "controls": [
+          {
+            "command": "operandi.primitive.newItem shape:cube",
+            "label": "Cube",
+            "icon": "cube",
+            "tooltip": "Cube · draw it in the viewport as a new item; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Cube New Unit",
+                "label": "Cube Item",
+                "tag": "Item",
+                "tooltip": "Cube Item · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
+              },
+              "ctrl": {
+                "line": "Cube Unit",
+                "label": "Unit Cube",
+                "tag": "Unit",
+                "tooltip": "Unit Cube · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "operandi.primitive.newItem shape:sphere",
+            "label": "Sphere",
+            "icon": "sphere",
+            "tooltip": "Sphere · draw it in the viewport as a new item; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Sphere New Unit",
+                "label": "Sphere Item",
+                "tag": "Item",
+                "tooltip": "Sphere Item · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
+              },
+              "ctrl": {
+                "line": "Sphere Unit",
+                "label": "Unit Sphere",
+                "tag": "Unit",
+                "tooltip": "Unit Sphere · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "operandi.primitive.newItem shape:cylinder",
+            "label": "Cylinder",
+            "icon": "cylinder",
+            "tooltip": "Cylinder · draw it in the viewport as a new item; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Cylinder New Unit",
+                "label": "Cylinder Item",
+                "tag": "Item",
+                "tooltip": "Cylinder Item · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
+              },
+              "ctrl": {
+                "line": "Cylinder Unit",
+                "label": "Unit Cylinder",
+                "tag": "Unit",
+                "tooltip": "Unit Cylinder · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "operandi.primitive.newItem shape:cone",
+            "label": "Cone",
+            "icon": "cone",
+            "tooltip": "Cone · draw it in the viewport as a new item; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Cone New Unit",
+                "label": "Cone Item",
+                "tag": "Item",
+                "tooltip": "Cone Item · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
+              },
+              "ctrl": {
+                "line": "Cone Unit",
+                "label": "Unit Cone",
+                "tag": "Unit",
+                "tooltip": "Unit Cone · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "icon",
+        "controls": [
+          {
+            "command": "operandi.primitive.newItem shape:torus",
+            "label": "Torus",
+            "icon": "torus",
+            "tooltip": "Torus · draw it in the viewport as a new item; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Torus New Unit",
+                "label": "Torus Item",
+                "tag": "Item",
+                "tooltip": "Torus Item · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
+              },
+              "ctrl": {
+                "line": "Torus Unit",
+                "label": "Unit Torus",
+                "tag": "Unit",
+                "tooltip": "Unit Torus · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "operandi.primitive.newItem shape:capsule",
+            "label": "Capsule",
+            "icon": "capsule",
+            "tooltip": "Capsule · draw it in the viewport as a new item; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Capsule New Unit",
+                "label": "Capsule Item",
+                "tag": "Item",
+                "tooltip": "Capsule Item · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
+              },
+              "ctrl": {
+                "line": "Capsule Unit",
+                "label": "Unit Capsule",
+                "tag": "Unit",
+                "tooltip": "Unit Capsule · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "operandi.primitive.newItem shape:ellipsoid",
+            "label": "Ellipsoid",
+            "icon": "ellipsoid",
+            "tooltip": "Ellipsoid · draw it in the viewport as a new item; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Teapot Item",
+                "label": "Teapot Item",
+                "icon": "prim-teapot",
+                "tag": "Item",
+                "tooltip": "Teapot Item · add a 1 m teapot as a new mesh item at the work plane's center, no drag\n{variants}"
+              },
+              "ctrl": {
+                "line": "Ellipsoid Unit",
+                "label": "Unit Ellipsoid",
+                "tag": "Unit",
+                "tooltip": "Unit Ellipsoid · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "operandi.primitive.newItem shape:text",
+            "label": "Text",
+            "icon": "text",
+            "tooltip": "Text · type it in Tool Properties as a new item; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Plane Item",
+                "label": "Plane Item",
+                "icon": "prim-plane",
+                "tag": "Item",
+                "tooltip": "Plane Item · add a 1 m square plane facing up as a new mesh item at the work plane's center, no drag\n{variants}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Duplicate",
+      "id": "items-duplicate"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Duplicate Item",
+            "label": "Duplicate",
+            "tooltip": "Duplicate · a copy of each selected item in place{andBinding}"
+          },
+          {
+            "command": "Instance",
+            "label": "Instance",
+            "tooltip": "Instance · a copy that shares the selected mesh{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Mirror",
+            "label": "Mirror",
+            "tooltip": "Mirror · a mirror copy across a plane{andBinding}"
+          },
+          {
+            "command": "Array",
+            "label": "Array",
+            "tooltip": "Array · copies in a 3D grid{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Center and Pivot",
+      "id": "items-center-pivot"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "operandi.center.toBounds side:center",
+            "label": "Center to Middle",
+            "tooltip": "Center to Middle · move the center to the middle of the mesh's bounding box"
+          },
+          {
+            "command": "operandi.center.toBounds side:bottom",
+            "label": "Center to Bottom",
+            "tooltip": "Center to Bottom · move the center to the bottom of the mesh's bounding box"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "operandi.pivot.toBounds side:bottom",
+            "label": "Pivot to Bottom",
+            "tooltip": "Pivot to Bottom · move the pivot to the bottom of the mesh's bounding box"
+          },
+          {
+            "command": "operandi.center.toPivot",
+            "label": "Center to Pivot",
+            "tooltip": "Center to Pivot · move the item center onto its pivot"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Match and Parent",
+      "id": "items-match-parent"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "item.drop action:match_position",
+            "label": "Match Position",
+            "tooltip": "Match Position · select the items to change, then the item to match last: they take its world position · item.drop"
+          },
+          {
+            "command": "item.drop action:match_rotation",
+            "label": "Match Rotation",
+            "tooltip": "Match Rotation · select the items to change, then the item to match last: they take its world rotation · item.drop"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "item.drop action:match_scale",
+            "label": "Match Scale",
+            "tooltip": "Match Scale · select the items to change, then the item to match last: they take its world scale · item.drop"
+          },
+          {
+            "command": "item.drop action:match",
+            "label": "Match All",
+            "tooltip": "Match All · select the items to change, then the item to match last: they take its world position, rotation and scale · item.drop"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "operandi.rig.parent",
+            "label": "Parent",
+            "tooltip": "Parent · the last picked item becomes the parent of the others{andBinding}"
+          },
+          {
+            "command": "operandi.rig.unparent",
+            "label": "Unparent",
+            "tooltip": "Unparent · moves the selected items to the top level{andBinding}"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Clean Up",
+      "id": "items-clean-up"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "transform.freeze all",
+            "label": "Freeze",
+            "tooltip": "Freeze · bake the item's position, rotation and scale into its mesh; nothing moves on screen"
+          },
+          {
+            "command": "transform.reset all",
+            "label": "Reset",
+            "tooltip": "Reset · put the item's position, rotation and scale back to their starting values; the item moves, its mesh doesn't change"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "command": "Item Merge",
+            "label": "Merge",
+            "tooltip": "Merge · join the selected meshes into the first one selected"
+          },
+          {
+            "command": "Item Unmerge",
+            "label": "Unmerge",
+            "tooltip": "Unmerge · split the selected mesh into one mesh per connected piece"
+          }
+        ]
+      }
+    }
+  ]
+}

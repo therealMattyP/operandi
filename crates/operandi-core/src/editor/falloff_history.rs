@@ -110,6 +110,17 @@ impl Editor {
         self.history.falloff_edit = None;
     }
 
+    /// The painted weight of point `v` before the stroke under way.
+    pub fn weight_before_stroke(&self, layer: usize, item: u64, v: usize) -> f64 {
+        self.history
+            .falloff_edit
+            .as_ref()
+            .and_then(|edit| edit.before.stamps.get(&(layer, item)))
+            .and_then(|weights| weights.get(v))
+            .copied()
+            .unwrap_or(0.)
+    }
+
     pub fn falloff_edit_pending(&self) -> bool {
         self.history.falloff_edit.is_some()
     }
@@ -135,9 +146,9 @@ impl Editor {
         if tracked {
             // The nested Preview belongs to the falloff edit, including
             // when it changes the mesh without changing the tool fields.
-            self.without_preview_tweak(|editor| editor.dispatch_bevel(cmd))?;
+            self.without_preview_tweak(|editor| editor.dispatch_falloff(cmd))?;
         } else {
-            self.dispatch_bevel(cmd)?;
+            self.dispatch_falloff(cmd)?;
         }
         if reweight {
             self.reapply_transform_falloff()?;

@@ -183,7 +183,7 @@ Input Map…
 Preferences…	Ctrl+,
 Reset Preferences…
 ## item: Edit
-Undo New Mesh	Ctrl+Z
+Undo Selection Mode: Items	Ctrl+Z
 Redo	Shift+Ctrl+Z (greyed: Nothing to undo or redo)
 Reset Tool Attributes	Ctrl+D (greyed: No tool is active, so there is nothing to reset)
 ---

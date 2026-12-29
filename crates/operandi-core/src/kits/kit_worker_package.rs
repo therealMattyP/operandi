@@ -4,7 +4,11 @@ mod wheel;
 use super::kit_contract::KitContract;
 use super::kit_driver_package::{self, DriverContribution};
 use super::kit_get::sha256_hex;
-use super::kit_manifest::{KitManifest, MANIFEST_FILE, Permissions, check_inside, this_platform};
+use super::kit_manifest::{
+    ItemKindDecl, KitInfo, KitManifest, MANIFEST_FILE, check_inside, check_item_decls,
+    this_platform,
+};
+use super::kit_partial::{self, Partial};
 use crate::Result;
 use crate::interchange::zip::Entry;
 use operandi_kit_api::MANIFEST_API;
@@ -20,13 +24,26 @@ const MAX_FILES: usize = 4096;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 
 pub const ECHO_CAPABILITY: &str = "fixture.echo@1";
+/// What a kit whose `[[item]]`s draw themselves must require.
+pub const ITEM_DRAW_CAPABILITY: &str = "item.draw@1";
+/// Whole meshes, for a kit's program. A `[[meshop]]` that returns one says
+/// so itself, so a kit needn't require it.
+pub const MESH_CAPABILITY: &str = "mesh.packet@1";
 pub const LOCK_FILE: &str = "runtime.lock";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EntryPoint {
+    /// No `[runtime]`, and nothing in the manifest that needs one: every
+    /// part is data or a helper program, so no worker starts.
+    None,
     Echo,
-    Python { path: String, tag: String },
-    Native { path: String },
+    Python {
+        path: String,
+        tag: String,
+    },
+    Native {
+        path: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -65,6 +82,10 @@ pub struct Interaction {
 }
 
 impl Interaction {
+    fn is_empty(&self) -> bool {
+        self.tool.is_none() && self.widget.is_none() && !self.events
+    }
+
     fn check(&self) -> Result<()> {
         for label in [&self.tool, &self.widget].into_iter().flatten() {
             if label.trim().is_empty() || label.len() > 128 || label.chars().any(char::is_control) {
@@ -84,13 +105,25 @@ pub struct WorkerPackage {
     pub interaction: Interaction,
     contract: KitContract,
     drivers: Vec<DriverContribution>,
+    items: Vec<ItemKindDecl>,
     files: Vec<Entry>,
     wheels: Vec<wheel::Wheel>,
+    /// What [`Self::read_installed`] left out, a sentence each.
+    pub problems: Vec<String>,
 }
 
 impl WorkerPackage {
+    /// Read and check the kit in `dir`: any mistake is an error.
     pub fn read(dir: &Path) -> Result<Self> {
         Self::from_files(read_worker_folder(dir)?)
+    }
+
+    /// Read an installed kit, leaving out the commands, panels and other
+    /// interface parts with a mistake (`kit_partial.rs`).
+    pub fn read_installed(dir: &Path) -> Result<Self> {
+        Self::from_files_with(read_worker_folder(dir)?, |kit, parts| {
+            kit_partial::read(parts, |parts| KitManifest::with_parts(kit, parts))
+        })
     }
 
     pub fn bytes(&self, entry: &str) -> Option<&[u8]> {
@@ -121,6 +154,11 @@ impl WorkerPackage {
         &self.drivers
     }
 
+    /// The kit's `[[item]]` kinds, registered while its worker is enabled.
+    pub fn items(&self) -> &[ItemKindDecl] {
+        &self.items
+    }
+
     pub fn negotiate(&self, offered: &Catalog) -> Result<Catalog> {
         self.contract.negotiate(offered)
     }
@@ -129,7 +167,20 @@ impl WorkerPackage {
         (self.manifest, self.files)
     }
 
-    pub(super) fn from_files(mut files: Vec<Entry>) -> Result<Self> {
+    pub(super) fn from_files(files: Vec<Entry>) -> Result<Self> {
+        Self::from_files_with(files, |kit, parts| {
+            Ok(Partial {
+                manifest: KitManifest::with_parts(kit, parts)?,
+                problems: Vec::new(),
+            })
+        })
+    }
+
+    /// `read_parts` reads the tables shared with API 1-3.
+    fn from_files_with(
+        mut files: Vec<Entry>,
+        read_parts: impl FnOnce(&KitInfo, toml::Table) -> Result<Partial>,
+    ) -> Result<Self> {
         files.sort_by(|a, b| a.0.cmp(&b.0));
         validate_entries(&files)?;
         let manifest_text = text(&files, MANIFEST_FILE)?;
@@ -142,11 +193,43 @@ impl WorkerPackage {
         interaction.check()?;
         let drivers: Vec<DriverContribution> =
             take(&mut table, "channel_driver")?.unwrap_or_default();
-        let permissions: Permissions = take(&mut table, "permissions")?.unwrap_or_default();
+        let items: Vec<ItemKindDecl> = take(&mut table, "item")?.unwrap_or_default();
+        let parts = take_parts(&mut table)?;
         let contract = KitContract::parse(&toml::to_string(&table).map_err(|e| e.to_string())?)?;
-        let (entry, wheels) = entry_point(runtime, &files)?;
+        let needs_worker = !interaction.is_empty()
+            || !drivers.is_empty()
+            || !contract.meshops.is_empty()
+            || !contract.tools.is_empty()
+            || !contract.falloffs.is_empty()
+            || !contract.selection_ops.is_empty()
+            || contract.asks_capabilities()
+            || items.iter().any(|item| item.draw.is_some())
+            || has_callback_command(&parts);
+        let (entry, wheels) = entry_point(runtime, needs_worker, &files)?;
         kit_driver_package::check(&contract.kit.id, &entry, &drivers)?;
-        let manifest = summary_manifest(&contract, permissions)?;
+        check_items(&entry, &items)?;
+        let Partial { manifest, problems } = read_parts(&contract.kit, parts)?;
+        if !matches!(entry, EntryPoint::Python { .. })
+            && manifest.commands.iter().any(|c| c.callback.is_some())
+        {
+            return Err("[[command]] callback needs a Python [runtime]".into());
+        }
+        // A compiled kit's tools are functions of the mesh (`evaluate`,
+        // operandi_kit_v4.h); hearing clicks has no C interface yet.
+        if !matches!(entry, EntryPoint::Python { .. })
+            && contract.tools.iter().any(|tool| tool.events.is_some())
+        {
+            return Err("[[tool]] events needs a Python [runtime] for now".into());
+        }
+        if !matches!(entry, EntryPoint::Python { .. }) && !contract.falloffs.is_empty() {
+            return Err("[[falloff]] weights needs a Python [runtime] for now".into());
+        }
+        if !matches!(entry, EntryPoint::Python { .. }) && !contract.selection_ops.is_empty() {
+            return Err("[[selection_op]] callback needs a Python [runtime] for now".into());
+        }
+        if interaction.widget.is_some() {
+            check_widget_id(&manifest)?;
+        }
         let digest = package_digest(&files);
         Ok(Self {
             manifest,
@@ -155,10 +238,101 @@ impl WorkerPackage {
             interaction,
             contract,
             drivers,
+            items,
             files,
             wheels,
+            problems,
         })
     }
+}
+
+/// The tables an API 4 manifest shares with API 1-3: the same fields, checks
+/// and loaders ([`KitManifest::with_parts`]). They need no worker. The other
+/// tables (`[runtime]`, `[interaction]`, `[[meshop]]`, `[[tool]]`, `[[falloff]]`,
+/// `[[selection_op]]`, `[[item]]`, `[[channel_driver]]`) are API 4's own.
+const SHARED_TABLES: [&str; 13] = [
+    "importer",
+    "command",
+    "permissions",
+    "menu",
+    "panel",
+    "view",
+    "renderer",
+    "hydra",
+    "material",
+    "form",
+    "keymap",
+    "properties",
+    "setting",
+];
+
+/// Whether a `[[command]]` names a function of the kit's program.
+fn has_callback_command(parts: &toml::Table) -> bool {
+    let commands = parts.get("command").and_then(toml::Value::as_array);
+    commands.is_some_and(|all| all.iter().any(|c| c.get("callback").is_some()))
+}
+
+/// Moves the shared tables out of `table`.
+fn take_parts(table: &mut toml::Table) -> Result<toml::Table> {
+    if table.contains_key("python") {
+        return Err(
+            "API 4 kits have no [python] part: their Python runs in a worker, named by [runtime]"
+                .into(),
+        );
+    }
+    Ok(SHARED_TABLES
+        .into_iter()
+        .filter_map(|name| Some((name.to_owned(), table.remove(name)?)))
+        .collect())
+}
+
+/// The panel and view an `[interaction]` widget shows in.
+pub const WIDGET_ID: &str = "profile";
+
+fn check_widget_id(manifest: &KitManifest) -> Result<()> {
+    let taken = manifest.panels.iter().any(|p| p.id == WIDGET_ID)
+        || manifest.views.iter().any(|v| v.id == WIDGET_ID);
+    if taken {
+        return Err(format!(
+            "\"{WIDGET_ID}\" is the [interaction] widget's own panel and view; give this one another id"
+        ));
+    }
+    Ok(())
+}
+
+/// API 4 `[[item]]`s: the API 3 checks, and a drawing callback only with a
+/// Python worker (native item drawings need table slots not published yet).
+fn check_items(entry: &EntryPoint, items: &[ItemKindDecl]) -> Result<()> {
+    check_item_decls(items)?;
+    for item in items {
+        match &item.draw {
+            Some(callback) if !is_identifier(callback) => {
+                return Err(format!(
+                    "Item kind {}: draw must name a worker callback",
+                    item.name
+                ));
+            }
+            Some(_) if !matches!(entry, EntryPoint::Python { .. }) => {
+                return Err(format!(
+                    "Item kind {}: item drawings need a Python worker for now",
+                    item.name
+                ));
+            }
+            None if item.draw_time => {
+                return Err(format!(
+                    "Item kind {}: draw_time needs a draw callback",
+                    item.name
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_identifier(name: &str) -> bool {
+    name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
+        && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
 }
 
 /// Inspect only the manifest to select the API 4 path. The legacy parser
@@ -185,18 +359,6 @@ fn read_text_limited(path: &Path) -> Result<String> {
     Ok(text)
 }
 
-fn summary_manifest(contract: &KitContract, permissions: Permissions) -> Result<KitManifest> {
-    // The old loaders see metadata and empty contribution tables, never API 4 code.
-    let source = format!(
-        "[kit]\nid = {:?}\nname = \"API 4\"\nversion = \"0\"\nlicence = \"See kit.toml\"\napi_version = 1\n",
-        contract.kit.id,
-    );
-    let mut manifest = KitManifest::parse(&source)?;
-    manifest.kit = contract.kit.clone();
-    manifest.permissions = permissions;
-    Ok(manifest)
-}
-
 fn take<T: serde::de::DeserializeOwned>(table: &mut toml::Table, key: &str) -> Result<Option<T>> {
     table
         .remove(key)
@@ -217,9 +379,13 @@ fn text<'a>(files: &'a [Entry], name: &str) -> Result<&'a str> {
 
 fn entry_point(
     runtime: Option<Runtime>,
+    needs_worker: bool,
     files: &[Entry],
 ) -> Result<(EntryPoint, Vec<wheel::Wheel>)> {
     let Some(runtime) = runtime else {
+        if !needs_worker {
+            return Ok((EntryPoint::None, Vec::new()));
+        }
         if files.len() != 1 {
             return Err("The built-in echo fixture must contain only kit.toml".into());
         }
@@ -300,7 +466,7 @@ fn verify_lock(
         return Err(format!("{LOCK_FILE}: missing file {path}"));
     }
     let path = match entry {
-        EntryPoint::Echo => return Ok(Vec::new()),
+        EntryPoint::None | EntryPoint::Echo => return Ok(Vec::new()),
         EntryPoint::Native { path } | EntryPoint::Python { path, .. } => path,
     };
     if !files.iter().any(|(file, ..)| file == path)

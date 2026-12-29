@@ -1,5 +1,4 @@
 //! Live API 4 viewport input. Built-in navigation keeps its existing priority.
-use super::callbacks::CallbackPort;
 use super::surfaces;
 use crate::viewport::kit_tool::{InputClock, KitTool, ToolError, ToolScope, ViewSample};
 use crate::{Operandi, Rect};
@@ -9,6 +8,7 @@ use operandi_core::kit_tool::{Start, ToolDescription, source_is_current};
 use operandi_kit_api::fixture::{Reply, Response, Target};
 use operandi_kit_api::identity::{RequestStamp, SurfaceId, ToolSession, ViewInstance};
 use operandi_kit_api::interaction::{Button, Input, Modifiers, Pick};
+use operandi_kit_host::CallbackPort;
 use std::time::Instant;
 
 pub(super) struct LiveTool {
@@ -234,7 +234,7 @@ fn problem(error: ToolError) -> String {
 
 impl Operandi {
     pub(crate) fn cancel_kit_view_tool(&mut self) {
-        if let Some(mut tool) = self.kit_pythons.workers.tool.take() {
+        if let Some(mut tool) = self.kit_pythons.adapters.tool.take() {
             tool.cancel();
         }
     }
@@ -242,7 +242,7 @@ impl Operandi {
     pub(crate) fn cancel_kit_view_capture(&mut self) {
         if self
             .kit_pythons
-            .workers
+            .adapters
             .tool
             .as_ref()
             .is_some_and(|tool| tool.captured)
@@ -252,7 +252,7 @@ impl Operandi {
     }
 
     pub(crate) fn kit_view_tool_input(&mut self, ui: &Ui, rect: Rect, events: &mut Vec<Event>) {
-        let Some(mut tool) = self.kit_pythons.workers.tool.take() else {
+        let Some(mut tool) = self.kit_pythons.adapters.tool.take() else {
             return;
         };
         if !tool.port.is_active()
@@ -264,7 +264,7 @@ impl Operandi {
             return;
         }
         if tool.view != ViewInstance(u64::from(self.drawing_view)) {
-            self.kit_pythons.workers.tool = Some(tool);
+            self.kit_pythons.adapters.tool = Some(tool);
             return;
         }
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape)) {
@@ -285,7 +285,7 @@ impl Operandi {
         });
         let result = error.map_or_else(|| tool.tick(self, ui, rect), Err);
         match result {
-            Ok(true) => self.kit_pythons.workers.tool = Some(tool),
+            Ok(true) => self.kit_pythons.adapters.tool = Some(tool),
             Ok(false) => tool.cancel(),
             Err(error) => {
                 tool.cancel();

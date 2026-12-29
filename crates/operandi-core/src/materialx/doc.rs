@@ -6,6 +6,10 @@
 use crate::Result;
 use std::collections::BTreeMap;
 
+/// Where a wired input keeps its own value: MaterialX allows an input a
+/// value or a wire, not both. Not MaterialX's, so other applications skip it.
+pub const HELD_VALUE: &str = "operandi_value";
+
 /// One input or output of an element.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Port {
@@ -13,6 +17,8 @@ pub struct Port {
     pub ty: String,
     /// The `value` attribute, as written.
     pub value: Option<String>,
+    /// The value a wired input goes back to ([`HELD_VALUE`]).
+    pub held: Option<String>,
     pub nodename: Option<String>,
     pub nodegraph: Option<String>,
     /// The output of a multi-output node or of a nodegraph.
@@ -122,6 +128,7 @@ fn port(n: roxmltree::Node, colorspace: &Option<String>, prefix: &str) -> Port {
         name: a("name").unwrap_or_default(),
         ty: a("type").unwrap_or_default(),
         value: a("value"),
+        held: a(HELD_VALUE),
         nodename: a("nodename"),
         nodegraph: a("nodegraph"),
         output: a("output"),

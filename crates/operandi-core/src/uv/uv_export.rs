@@ -208,7 +208,7 @@ impl crate::Editor {
         let source_id = source.id;
         let targets: Vec<u64> = self
             .scene
-            .active_meshes()
+            .active_meshes_not_hidden()
             .into_iter()
             .filter(|&id| id != source_id)
             .collect();

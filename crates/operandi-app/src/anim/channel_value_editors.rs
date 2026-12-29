@@ -313,7 +313,7 @@ fn dropdown_cell(
             let mut filter: String = ui.data_mut(|d| d.get_temp(filter_id).unwrap_or_default());
             if options.len() > FILTER_FROM {
                 let edit = ui.add(
-                    TextEdit::singleline(&mut filter)
+                    crate::controls::field_edit::singleline(&mut filter)
                         .hint_text("Filter")
                         .desired_width(f32::INFINITY),
                 );

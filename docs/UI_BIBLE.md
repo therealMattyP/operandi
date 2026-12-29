@@ -37,8 +37,9 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
 ## 1. General look and feedback
 
 - **UIC-01** One accent colour means "on / active / selected" everywhere:
-  active tab label, active tool or mode button, selected list row's label,
-  ticked checkbox. Nothing else uses it for emphasis. [ref]
+  active tab label, active tool or mode button (thinned and rimmed,
+  UIC-23), selected list row's label, ticked checkbox. Nothing else uses it
+  for emphasis. [ref]
 - **UIC-02** Inactive tabs: the front tab of a group uses a light neutral
   label; tabs behind it use a darker neutral. [ref]
 - **UIC-03** A menu entry or button that opens a dialog (asks something
@@ -92,13 +93,19 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   layout to its shipped default. Never reset without asking. [ref]
 - **UIC-16** A collapse control at the bar's left end hides the bar,
   leaving a thin strip; clicking the strip brings it back. [ref]
+  Update (the maintainer, 2026-12-17, "centred modes" mock-up): retired
+  for the old top row: that row (logo and tool set buttons) is gone, and
+  its logo collapse with it. The tool sets moved into the mode bar
+  (UIC-197).
 - **UIC-17** A selector on the bar chooses between layout sets (e.g. the
   current set and an older one). [ref]
 - **UIC-18** Quick layout switcher: a popup lists layouts in
   most-recently-used order with the next one outlined. It opens from a
   Layouts button in the bottom toolbar and from the Layout menu ("Recent
   Layouts…"); a Layout > Layouts sub-menu lists them all; a pie version
-  opens on Ctrl+` (the backtick/tilde key), the real Ctrl key on a Mac.
+  opens on Ctrl+Alt+` (the backtick/tilde key), the real Ctrl key on a Mac
+  [Owner-approved, 2026-12-22; Ctrl+` itself has had no default since
+  2026-12-27].
   [ref] The switcher has **no default key**: Ctrl+Shift+Tab pages the tool
   tabs instead (Ctrl+Tab next, Ctrl+Shift+Tab previous). A user who binds a
   held chord to it in the Input Map gets the held behaviour: each further
@@ -142,7 +149,15 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   changes which tab is visible. [ref]
 - **UIC-22** A button is an icon, an icon with a label, or a label only.
   Its shortcut, if any, is shown at its right end where it fits. [ref]
-- **UIC-23** An active button is drawn in the accent colour (UIC-01). [ref]
+- **UIC-23** An active button is drawn in the accent colour (UIC-01) [ref],
+  thinned over the normal button colour so its icon stands out, with a
+  1-point rim inside its edge in the solid accent [OP, Jason 2026-12-22].
+  A preference sets how see-through the fill is, as a percentage for every
+  colour scheme (0 to 90, default 25); the rim stays solid at any setting.
+  Text on the button stays readable: it takes the scheme's Text on Accent,
+  or black or white where that contrasts under 4.5:1. The current row of
+  a list or menu takes the fill without the rim. Accent text, lines, tab
+  markers and ticked boxes are never thinned.
 - **UIC-24** Two kinds of button:
   - **Tool / action toggles**: click again to turn the tool off. Q or Esc
     also drops the active tool. [ref]
@@ -151,8 +166,17 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
 - **UIC-25** Pop-up buttons (a button with a list or panel behind it) carry
   a small triangle in their lower-right corner. Right-click, or press and
   hold, opens the list. A quick plain click runs the button itself [OP][Q].
+  The press that opened the list by holding can keep going: slide onto an
+  option and let go to pick it; letting go anywhere else picks nothing. A
+  press that moves before the list opens is a drag (e.g. scrolling the
+  tool list), never a hold [OP, Jason 2026-12-19].
   Viewport-header buttons for view type and shading open their choices on
   right-click. [ref]
+  A list whose entries can be on together (the view header's **Analysis**
+  button) stays open while you tick them; a press elsewhere, Esc or another
+  right-click on the button closes it. Its button's quick click turns every
+  ticked entry off, and the next one brings the same set back; with no set
+  yet it opens the list. [OP, Jason 2026-12-28]
 - **UIC-26** A preference sets pop-up transparency as a percentage, applied
   to all pop-ups. [ref] Default: opaque [OP].
 - **UIC-27** Alternate buttons: holding Shift, Ctrl or Alt swaps buttons to
@@ -186,6 +210,8 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   time are a double-click (UIC-38), never a rename. [OP]
   Also (the maintainer, 2026-12-12, #1167): with the list focused, Enter opens
   the selected row's rename (the primary row when several are selected).
+  In the Items list, hovering over the list also enables Enter for rename
+  when no text field, menu or dialog owns input (#1581).
   Exception (the maintainer, 2026-12-09): Mesh Stack and selection operation rows also open rename on double-click.
 - **UIC-40** List search: a small "F" toggle at the list's top right shows
   a filter field. Typing filters the list live. Toggling F off restores the
@@ -280,7 +306,9 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   it. [ref] Popover vs floating window: section 13.
 - **UIC-62** An unpinned panel popover stays open until a click outside
   (the maintainer, 2026-12-10). **Force Roll-Off** in Preferences > Defaults > UI
-  also closes it when the pointer leaves by more than 8 px. Field menus and
+  also closes it when the pointer leaves by more than 8 px. Exception: the
+  Dynamic Toolbox while Space is held (UIC-66) stays until the key comes up.
+  Field menus and
   colour pickers have their own dismissal rules.
 - **UIC-63** Alt+Space (Option+Space on macOS) opens the **Windows pie**
   (fold-away Left/Right/Lower viewport zones and layout switching, PR #129).
@@ -294,26 +322,51 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   popovers come back on the next launch. [ref]
 - **UIC-65** A popover whose content becomes empty hides itself, and shows
   again by itself when content returns. [ref]
-- **UIC-66** A tap or hold of **Space** toggles a pinned, draggable
-  **Mini Properties** popover at the pointer: the active tool's short list
-  of properties, or the selected item's when no tool is on. Only Space or
-  its x closes it (not Esc, clicks or the pointer leaving; it overrides
-  UIC-62). **Q** and **Esc** drop the active tool. **Alt+Shift+Space**
-  cycles selection modes. [ref] (the maintainer, 2026-11-10, curve tool thread.)
-  Its bottom-right corner drags to resize it; it keeps its top-left corner
-  while you drag, and opens at that size until you quit. (the maintainer,
-  2026-11-24, issue #8.)
+- **UIC-66** A tap of **Space** shows and hides **Mini Properties**, which
+  is the floating **Tool Properties** panel (TMB-29): one panel, with
+  every row, the active tool's name at the top. In Compact and Collapsed
+  it hides or brings back the panel that opened with the tool; hidden, it
+  stays hidden for that tool and returns with the next. In Open it opens
+  the panel as well as the docked Tool Properties, and it stays until
+  Space or its circle closes it (not Esc, clicks or the pointer leaving;
+  it overrides UIC-62). With no tool on it shows the active item's Name
+  and Item Transform under the item's name, also with nothing picked. It
+  opens where it was last left, not at the pointer. **Q** and **Esc** drop
+  the active tool. **Ctrl+Shift+Space** cycles selection modes. [OP]
+  (the maintainer, 2026-12-27; was Alt+Shift+Space, which opens the window
+  menu on Windows.)
+  **Holding Space** (0.2 s) opens the **Dynamic Toolbox** beside the
+  pointer, tool on or not, and letting go closes it; the tap acts when the
+  key comes up. While held, clicks outside don't close it (it overrides
+  UIC-62) and dragging its strip moves it without pinning it (UIC-185);
+  its circle or its pencil keeps it open. The toolbox has no default key of
+  its own (the maintainer, 2026-12-27; it was Ctrl+`). Clicking a tool starts
+  the tool; a Tool Properties panel that opens by itself for it waits for
+  the release. A toolbox that was open already is left alone. Key Toggles
+  off turns the hold off. (the maintainer, 2026-12-25.)
+  **Preferences > Input > Keys > Space Bar** can make the tap **Drop Tool
+  and Change Mode** instead: it drops the tool that is on, or with none on
+  goes to the next component mode. Shift+Space then drops a tool first
+  too. Off by default; the hold stays the same.
+  (the maintainer, 2026-12-24; replaces the separate short-list popover at the
+  pointer of 2026-11-10 and 2026-11-24, whose code is kept, switched off.)
+  Its background is slightly see-through (95% solid, on top of Popup
+  Transparency); its text and fields stay solid. (the maintainer, 2026-12-24.)
   Its key is the Input Map's **Mini Properties** action: **Space** by
   default, but remappable like any other key, and plain Space can be bound
   to any action (for example Space for Select Next Mode and Shift+Space
   for Items). Whatever key opens it closes it. (the maintainer, 2026-11-30.)
-  **C** (Channel Haul) opens the same popover as the **Channel Haul
+  **C** (Channel Haul) opens a popover of its own, the **Channel Haul
   panel**: one row per channel being hauled (name, value you can drag or
   type, a yellow dot on a value changed since the panel opened that puts
   it back when clicked). It opens centred just above the bottom of the 3D
   view, or where it was last left until you quit, and closes when Channel
   Haul is dropped; a Space-opened popover stays open. The status line
   reads "Channel Haul [Snap: ON/OFF]". [OP] (the maintainer, 2026-12-16.)
+  The Channel Haul panel is about 30% narrower than Mini Properties and
+  see-through (60% opaque by default, set in Preferences > Display > Tool
+  Handles > Channel Haul > Panel Opacity); in each row the mark and name
+  sit left and the value right. [OP] (the maintainer, 2026-12-16, later.)
 
 ## 7. Viewports, windows, drag and drop
 
@@ -352,6 +405,18 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   widening the window puts them back. Nothing in the bar is ever clipped
   out of reach (#445; same idea as the tab row's ▾, UIC-155).
   [The maintainer's OK, 2026-12-03]
+  Update (2026-12-17): the zone buttons at the bar's right end reserve
+  their room first and never move into the **»** menu; the tool set
+  segment at the left end has its own ▾ (UIC-197).
+- **UIC-330** A mode bar button whose text changes with its state is
+  always as wide as its longest text, so it and the parts after it never
+  move or resize. The icon stays at the left; the text is centred in the
+  rest. Action Center and Falloff show one word: "Action Center" or
+  "Falloff" when off, otherwise the centre's or type's name (Selection
+  Border reads "Border"; Selection Center Auto Axis "Selection"; the
+  Pivot and Item modes "Pivot"; Vertex Map "Map"; Soft Selection "Soft").
+  Their menus keep the full names. Symmetry is left as it is.
+  [The maintainer's OK, 2026-12-20]
 - **UIC-73** Floating windows (where they are, what's in them) survive
   restarts. [ref]
 - **UIC-74** Dropping files onto the app [ref]:
@@ -393,7 +458,7 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   row's left edge; there it gives the row's channels to Channel Haul, as
   the Channels panel's Haul column does. [OP] (Jason 2026-12-13.)
   The cell shows only on picked rows (click a row's name; Shift for a
-  range, Ctrl to toggle) or on rows that already drive a value, so picking
+  range, Ctrl to toggle; Cmd toggles too on a Mac) or on rows that already drive a value, so picking
   a row is what offers it to Channel Haul. Mesh Stack op rows are channels
   too and get the same light and cell. [OP] (the maintainer, 2026-12-16.)
 - **UIC-77** Tools start live or wait for a click. **A tool that only
@@ -435,6 +500,33 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   or panel button acts on release, so press-and-drag on a button still
   works. (Built first for Bridge and Spike's applying click, UIC-78.)
   [OP] (Jason 2026-12-15.)
+- **UIC-331** Kit item drawings act like locators. Lines, rings, points
+  and labels a kit draws for its items show and hide wherever locators do
+  (locator display, playblasts, screenshots) and never in renders or
+  exports. A kit may give each primitive its own colour; without one it
+  uses the theme role's colour. A selected item always draws in the
+  selection colour. [OP] (Jason 2026-12-22.)
+- **UIC-332** Value strip: a drag in a view shows the values it changes in
+  a row at that view's bottom centre, for every tool with number fields
+  and for a Mesh Stack step's handles and its falloff's: at most three, by name, with any
+  mouse button, whether a handle, a haul or the tool's own drag changes
+  them; Move, Rotate and Scale show X, Y and Z together. It fades in,
+  stays 1 s after the last change or the release, then fades out; while
+  the pointer is on it or a value is open it stays. [ref] The boxes are the
+  tool's own number fields (UIC-51..57) without arrows, each value centred
+  over its name in small text, see-through; dragging a value still changes
+  it. They read short: at most three decimals, one for angles and
+  percentages, metres under one as millimetres (another Default Unit is
+  kept), and never 0 for a value that isn't; an open field shows the whole
+  number. The readout beside the handle writes distances the same way.
+  A group's link still counts, its button stays in the panel. The hint
+  line under it fades out and the handle's readout moves clear. While it
+  shows, **Tab** or **Enter** opens the value just dragged (the first of
+  several), Tab moves on, and Enter gives the keyboard back to the view;
+  once it is gone both keys do their usual job. Channel Haul has its own
+  panel (UIC-66) and shows no strip. (Approved deviations, Jason
+  2026-12-24: every tool and drag shows it, also where the reference shows
+  none; Tab opens the dragged value, where the reference opens the first.)
 - **UIC-306** Grow and Shrink keep a transform tool live. While Move,
   Rotate, Scale or Transform is on, Grow (Shift+Up) and Shrink
   (Shift+Down) change the component selection without dropping the tool:
@@ -457,8 +549,10 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   (UIC-78) and drags still drive the tool (UIC-76). A command that can't
   run with the tool on drops the tool first, and the status line says so.
   Builders don't add a "drop the tool first" guard to a panel or command;
-  if one seems needed, log a spec question. [OP] (Jason 2026-11-27, from
-  issue #36.)
+  if one seems needed, log a spec question. One exception: Convert
+  (Alt+1, 2, 3 or the buttons) closes Bevel and Edge Bevel, keeps the
+  bevel, and shows the converted selection. [ref] (#2472, Jason
+  2026-12-26.) [OP] (Jason 2026-11-27, from issue #36.)
 - **UIC-316** Item mode: a selected item shows only its outer silhouette
   outline in accent (UIC-01); no fill tint, interior edges keep their
   normal colour; rollover outlines in the rollover colour. Preferences >
@@ -548,8 +642,9 @@ showing its key. Nothing else.
   stays the same width and no label runs past its edge (e.g. "Skip This
   Build") [OP, the maintainer 2026-11-27].
 - **UIC-85** Keys: Enter = OK and Esc = Cancel, wherever focus is in the
-  dialog. [ref] While a field is being typed in, the first Enter only
-  commits that field; the next Enter is OK [OP][Q].
+  dialog, also while a field is being typed in: one Enter takes the typed
+  value and is OK. [ref; the maintainer, 2026-12-26] Text the field can't
+  read keeps the dialog open.
 
 ### Form
 - **UIC-86** One control per row, in two columns: **labels right-aligned**
@@ -565,7 +660,10 @@ showing its key. Nothing else.
   UIC-50 (dark square off; accent square with dark tick on). [ref]
 - **UIC-88** **Choice from a list:** a full-width dark field showing the
   current choice on the left and a small down-triangle on the right; click
-  opens the list (long lists get the filter of UIC-42). [ref]
+  opens the list (long lists get the filter of UIC-42). [ref] A press
+  opens it at once, so one gesture can pick: press, slide onto an entry,
+  let go. Letting go off the list closes it, picking nothing (as UIC-25's
+  press-drag pick) [OP, Jason 2026-12-19].
 - **UIC-89** **Choice from a few short options** (2–4, like X / Y / Z):
   a full-width row of equal joined segments; the chosen one is filled in
   accent (UIC-01), the rest are plain field colour. [ref]
@@ -645,6 +743,9 @@ small header row at the top holds the preset pop-ups.
   active tab's name is in accent (UIC-01); the others are plain grey.
   Click a tab to show it. [ref]
   The active tab also shows the same thin accent line that other selected tabs use (the maintainer, 2026-12-08); its background is not filled.
+  Ctrl+click adds or removes a tab, so several show at once, stacked in
+  strip order under a foldable heading each. A plain click goes back to
+  one tab. [ref] (Properties only; the maintainer, 2026-12-29.)
 - **UIC-101** Which tabs appear depends on what's selected: item
   properties show one tab per aspect of the selected item(s) (e.g. the
   item itself, its surface, display, tags). Tabs never switch by
@@ -656,6 +757,11 @@ small header row at the top holds the preset pop-ups.
   Viewport Properties uses the toolbox's wheel and drag scrolling without
   scrollbars. In a short window, the tab strip scrolls independently of
   the settings. [Owner-approved, 2026-12-10]
+  The tool bar's tool list (and the Collapsed pop-out) has no scroll bar
+  either, unless Preferences > Defaults > UI > **Tool Bar Scroll Bars**
+  is on (off by default): then a thin bar shows beside the tools when they
+  overflow, with room of its own so nothing sits under it; Compact and the
+  pop-out widen by that room. [the maintainer, 2026-12-19]
 - **UIC-103** Header row at the top of the content, right-aligned: three
   small text pop-ups, each a word plus ▾: **Presets**, **One Tab**,
   **All Tabs**. [ref] They hold **presets** for the panel's values
@@ -675,6 +781,11 @@ small header row at the top holds the preset pop-ups.
   How the tabs
   are shown (one at a time or merged into one scrolling page) is a view
   option on the O key (ui-architecture 03), not this header. [ref]
+  Exception to "same font size" (UIC-120; the maintainer, 2026-12-22):
+  these three words, and only these, are **one size smaller** than the rest
+  of the UI (9 on the Mac, 10 elsewhere), with a gap of 12 between them so
+  they don't run together. The same row in Viewport Properties matches. The
+  menus they open use the normal size.
 - **UIC-104** Item properties start with a **Name** row (text field)
   above all sections. It is shared by every tab, and is shown once
   when tabs are merged. [ref]
@@ -754,7 +865,10 @@ small header row at the top holds the preset pop-ups.
   and stacked one per row. A button that opens a list shows ▾ at its
   right end (pop-up button, UIC-25). A button that belongs to a field sits
   on the row right under that field (e.g. a file path field, then
-  "Browse…"). [ref]
+  "Browse…"). [ref] In a popover made mostly of buttons (Work Plane
+  Settings), buttons and checkboxes span the whole popover instead, and
+  the rows with a label keep it beside their field (the maintainer,
+  2026-12-26).
 - **UIC-117** **Greyed, never hidden:** a setting that doesn't apply
   (because of another setting, or because it is read-only) keeps its row.
   Its label, circle and field dim and stop responding, and this updates
@@ -842,7 +956,7 @@ type icons and names; the selected rows darker with names in accent.
   shown as a small label and a dropdown on the same row ("View [Shader
   Tree ▾]", "Filter [(none) ▾]"). [ref]
 - **UIC-134** Icon toggles in the tool row are lit in accent when on
-  (UIC-01) and have tooltips (UIC-04). [ref]
+  (UIC-01; a filled one as UIC-23) and have tooltips (UIC-04). [ref]
 
 ### Columns
 - **UIC-135** The header row names each column. **State columns** come
@@ -859,7 +973,13 @@ type icons and names; the selected rows darker with names in accent.
   with "…" [OP].
 - **UIC-138** **Eye column:** one click toggles that row. Dragging down
   the column toggles every eye it passes over to the same new state.
-  Alt+click shows only this one (click again to bring the rest back). [ref]
+  Alt+click isolates: the 3D views show only the selected items when the
+  clicked one is among them, else only the clicked one, each with its
+  subtree. The isolate is a layer over the eyes: no eye changes, it is no
+  undo step and it isn't saved; eyes of the items it hides draw faded.
+  Shift+click on an eye adds that item to the isolate or takes it out; a
+  plain click still shows or hides the item itself. Alt+click on any eye
+  ends it, and every item shows as its eye says again. [ref]
   Other state-column icons work the same way: click to toggle, and the
   icon is in accent when on. [ref]
   A visible mesh unloaded from viewport graphics memory (UIC-325) shows a
@@ -889,7 +1009,15 @@ type icons and names; the selected rows darker with names in accent.
   - top-level scene/root row: **bold**, with "*" after the name when it
     has unsaved changes;
   - instances: *italic* (with a tinted icon);
-  - disabled/hidden rows: dimmed name [OP].
+  - disabled/hidden rows: dimmed name [OP];
+  - a short note after the name in dimmed text, e.g. "(Full Mesh)" on a
+    deformer operator that moves the whole mesh (MOL-03, 2026-12-16).
+  - the render camera, when the scene has two or more cameras: its name
+    in the theme's Render Camera colour (a light yellow-green), selected
+    or not, and still **bold** (CL-21). In the viewport the unselected
+    render camera draws in that colour, and a small filled marker of that
+    colour above it stays while it is selected (selection orange wins on
+    the body). One camera: no highlight [OP, Jason 2026-12-22].
 - **UIC-142** A row can carry a user-chosen **editor colour**, drawn as a
   tint behind the row (12 colours to choose from). [ref]
 - **UIC-143** Drag rows to reorder or reparent them. Dropping **on** a row
@@ -1077,6 +1205,34 @@ Added 2026-11-14, the maintainer's OK.
   another unpinned popover closes the first. [OP] Viewport Properties
   opened with O is centred on the pointer, not hung by its corner near it
   (the maintainer 2026-12-02, #427 for GitHub #212).
+- **UIC-333** **Find** (Cmd+F, Ctrl+F on Windows and Linux) is one search at
+  the pointer for commands, items and Shader Tree rows. Its sections keep one
+  order: Commands (the mode's own first), Convert To (the other component
+  modes' commands), Scene, Sets, Parts and Maps, Shader Tree,
+  Panels, Layouts and Files, Commands in other modes. Kits' commands are in
+  Commands, each with its kit's name, while the kit is on. It stays open until
+  a pick, Esc, its key or a click outside; Force Roll-Off (UIC-62) doesn't
+  apply. A Convert To header says what the selection gives before
+  the click (polygons give their outline). The user's selection and mode
+  come back afterwards, except going up to polygons, which takes only whole
+  polygons and ends in Polygons mode. A row that can't run is greyed with
+  the reason. A pick is shown in its list: closed groups open and the panel
+  comes to the front; a closed Shader Tree panel opens. (the maintainer, 2026-12-25.)
+- **UIC-334** **Tips** is a floating window of its own kind: one picture,
+  a title and one or two sentences, with the arrows and "1 of 4" at the
+  bottom center, **Don't show this again** at the bottom right, and **Try
+  It** at the bottom left when there is something to open. A small **Star Us
+  on GitHub** link sits at the right of the title on every tip, never as a
+  pop-up or a badge (2026-12-26). It opens by
+  itself at launch, last: after the first frame, the recovery question, the
+  crash prompt and the update question, and never on top of another. Each
+  launch shows the next tip. The checkbox stops that, but a tip marked as
+  news still shows once, after the update that brings it. Help > Tips opens
+  it any time. Esc closes it (exception to UIC-183: nobody asked for it to
+  open), and Left and Right change the tip. Try It opens the panel beside
+  it, pinned where it can be, and the window stays. Keys in a tip are the
+  user's own, and a tip never names another app. (the maintainer,
+  2026-12-25.)
 - **UIC-182** **Changes in a popover apply live**, as you make them. No OK,
   Cancel or Apply. Each change is one undo step (a whole drag counts as one).
   Closing it, any way, keeps the changes. Esc during a drag cancels only that
@@ -1096,6 +1252,18 @@ Added 2026-11-14, the maintainer's OK.
   dragged by its header strip anywhere inside the main window, but never
   outside it. It stays a popover: no title bar, no own OS window. Mini
   Properties (UIC-66) is a pinned popover with its own close rules. [OP]
+  A Dynamic Toolbox, or any toolbox form opened as a popover, pinned or
+  not, resizes by dragging its bottom-right corner; its top-left corner
+  stays put, and each one opens at its own last size, also after a restart.
+  Dragged wider it fits more buttons side by side, all one width; buttons
+  don't stretch across it. Edit rows stay one per line. Dragged by its title
+  strip, it opens that far from the pointer next time, also after a restart;
+  moving one pinned with its circle, or being edited, isn't remembered. The
+  strip's circle and pencil take only a click let go without a drag; a drag
+  from them moves the popover
+  (the maintainer, 2026-12-24). Exception: dragging the Dynamic Toolbox
+  while Space is held (UIC-66) moves it without pinning it
+  (the maintainer, 2026-12-25).
 - **UIC-187** **Popovers never tear off.** No grip, no dragging out into a
   floating window, no leaving the main window (this overrides UIC-71 for
   popovers). Only floating panels tear off or move outside the main window.
@@ -1171,6 +1339,31 @@ until then the current behaviour stays. 1: UIC-190, 191, 195, 196, 198,
   set with no tools shows an empty toolbox with a short note (UIC-209).
   Update (2026-11-28, TMB-02): the tabs are a vertical strip beside the
   toolbox, never a row along the top.
+  Update (the maintainer, 2026-12-17, "centred modes" mock-up): the set
+  buttons sit at the mode bar's left end, in a segment as wide as the
+  toolbox column right under it, so the selection modes start at the 3D
+  view's left edge. Sets that don't fit the column go into a ▾ menu at
+  the segment's end (as UIC-155). The zone buttons end the mode bar,
+  always shown.
+  Update (the maintainer, 2026-12-18): each set button shows a small flat
+  single-tone picture instead of its name (the name is in its tooltip,
+  UIC-04); the picture takes the button's text colour, so the current
+  set is highlighted like a selected label. The ▾ menu lists picture and
+  name. These glyphs are the one exception to studio-rendered icons.
+  Update (the maintainer, 2026-12-20, "make room for more buttons"):
+  docked at the top, the mode bar takes two rows. The selection switches
+  through the zone buttons sit on their own top row, centred in the
+  window; the set buttons stay on the row under it, over the toolbox
+  column, and the rest of that row is free for buttons to come. When the
+  top row doesn't fit, it starts at the left and overflows as UIC-323
+  says. Docked at the bottom the bar keeps its single row.
+  Update (the maintainer, 2026-12-21): back to one row; the two-row bar
+  spent a strip of the views on the set buttons. The set buttons keep the
+  row's left end; the timeline button and the zone buttons keep the
+  window's right edge and never go into the » menu. The selection
+  switches through Render/Preview are centred in the window between them,
+  coming no further left than the toolbox column's edge (nor onto the
+  set buttons), then overflow as UIC-323 says.
 - **UIC-198** Every way of switching runs one command, `layout.restore`.
   Switching back shows a layout exactly as it was left. [ref]
 - **UIC-199** Changes are remembered automatically. Save Layout, Save
@@ -1202,9 +1395,27 @@ until then the current behaviour stays. 1: UIC-190, 191, 195, 196, 198,
   to set label, tooltip, icon, width, style, proficiency; dividers with
   labels make collapsible sections; add the current tool chain as a preset.
   Any form can be made a workbench. [ref]
-- **UIC-213** Form Editor (System > Form Editor): tree of groups, forms and
-  controls; search; Find Form by clicking the UI; properties; preview; save
-  a form to its own file. [ref]
+  Update (the maintainer, 2026-12-24): Edit Workbench opens it in its own
+  pinned popover beside the tool bar, which goes back to its tools; Done
+  closes it. While Pick to Add is on, a tab, tool set or panel button opens
+  as usual instead of being added; right-click > Add This Button adds the
+  button itself. In a popover the edit button is a small flat pencil at the
+  left of the title strip, opposite the pin circle, filled accent while
+  editing. A Dynamic Toolbox has it too, for the group its selection mode
+  shows; its edits stay in it and never change the toolbox tabs it was made
+  from. Any toolbox form can be made a Dynamic Toolbox (and back) in the
+  Form Editor.
+- **UIC-213** Form Editor (System > Form Editor): a top bar (search, Find
+  on Screen by clicking the UI, one + New for a menu, tool bar, toolbox
+  form, pie or group) over three columns. Left, the Library: groups of
+  forms by name with the id in grey, sub-forms indented under their
+  parent. Middle, the canvas: the selected form drawn the way it shows,
+  edited on the drawing (click selects, drag moves, double-click opens a
+  sub-form, an Add row inserts after the selection), with its path, Undo
+  Edit, Revert to Shipped and Try It above. Right, the Inspector: the
+  selection's settings in folding sections; save a form to its own file.
+  Controls are not listed in the Library. (Redesigned 2026-12-20 with the
+  maintainer's OK; was a tree of groups, forms and controls.) [ref]
 - **UIC-214** Head and tail slots: a form can add itself to the start or
   end of any other form, in sort order, without editing it. [ref]
 - **UIC-215** A form or section can be shown only while a named command is
@@ -1285,7 +1496,9 @@ TMB-32, TMB-43..45.
   and hides under two cells, and under 150 pt (grip-set) Tool
   Properties is Compact's popover. Dragging outward stops at the width
   where every button of the set's tabs shows whole (full name and key,
-  each row on one line; the maintainer's OK 2026-12-02). Resizing the window never changes the bar's
+  each row on one line; the maintainer's OK 2026-12-02), measured over
+  the widest tool set, so every set stops at the same width (UV's short
+  names had capped it far narrower; the maintainer, 2026-12-17). Resizing the window never changes the bar's
   width. No side tab, arrows, pin dot or double-click toggle
   (removed 2026-11-29, the maintainer). Mode commands stay for scripts
   and keys. One drag passes every mode and can turn back without a
@@ -1318,6 +1531,10 @@ TMB-32, TMB-43..45.
   title strip drags it, its corner grip resizes it, and it comes back
   where and how big it was left; its circle drops the tool (revised
   2026-11-28/29, the maintainer).
+  **Auto-Show Tool Properties** (Preferences > Defaults > UI, on by
+  default) off: picking a tool in Compact or Collapsed doesn't open it,
+  only Space does (UIC-66), and its circle then just closes it. (the maintainer,
+  2026-12-24.)
 - **TMB-43..45** (added 2026-11-29) Tool Properties is also a panel
   kind: a tab in any panel group (beside Items), torn off, docked or
   floated; one at a time. While it is anywhere in the layout it is the
@@ -1524,3 +1741,7 @@ UIC-325 · 7 Viewports · Items Over Card Memory.
 UIC-326 · 7 Viewports · Haul icon on number fields (FreeHaul).
 UIC-328 · 7 Viewports · Move cross on the transform handle's centre.
 UIC-329 · 7 Viewports · Viewport clicks act on mouse down; buttons on release.
+UIC-331 · 7 Viewports · Kit item drawings act like locators; kit colours, selection wins.
+UIC-332 · 7 Viewports · Value strip: dragged values at the view's bottom, Tab to type.
+UIC-333 · 13 Popovers · Find: one search for commands, items and Shader Tree rows.
+UIC-334 · 13 Popovers · Tips: a tip at launch and from Help > Tips.

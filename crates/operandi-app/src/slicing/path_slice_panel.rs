@@ -5,10 +5,9 @@
 //! Their rows are field lists for the shared Tool Properties form
 //! (`live_fields.rs`).
 use crate::*;
+use operandi_core::path_slice::CutPath;
+use operandi_core::slice_solid::{NO_THICKNESS, NOTHING_LEFT, outline_problem};
 use operandi_core::{AxisSliceMode, PathCutter, PrimitiveShape, SliceAxis, SliceOperation};
-
-/// Why the boolean options are greyed.
-const BOOLEAN_LATER: &str = "Boolean operation types come with the Booleans work (wave 4)";
 
 impl Operandi {
     /// Tool Properties of the wave 2 and 3 tools.
@@ -36,6 +35,7 @@ impl Operandi {
                 } else {
                     "Click to add points, drag one to move it. Drop (Q) keeps the cut."
                 });
+                self.solid_note(f, &o.cutter, o.paths(), o.plane_normal);
                 remove_last(f, tool, !o.points.is_empty());
             }
             Tool::CurveSlice => {
@@ -100,11 +100,43 @@ impl Operandi {
                 } else {
                     "Click to add points, drag one to move it. Drop (Q) keeps the cut."
                 });
+                self.solid_note(f, &o.cutter, o.paths(), o.plane_normal);
                 remove_last(f, tool, !o.points.is_empty());
             }
-            Tool::PrimitiveSlice => primitive_slice_form(p, f),
+            Tool::PrimitiveSlice => {
+                primitive_slice_form(p, f);
+                let o = &p.slice.primitive_slice;
+                let action = o.place.map_or(DVec3::Y, |place| place.normal);
+                self.solid_note(f, &o.cutter, o.paths(), action);
+            }
             Tool::AxisSlice => axis_slice_form(p, f),
             _ => {}
+        }
+    }
+
+    /// Why Union, Intersect, Subtract or Add shows no change or an empty
+    /// mesh.
+    fn solid_note(
+        &self,
+        f: &mut ToolForm<Parameters>,
+        cutter: &PathCutter,
+        paths: Vec<CutPath>,
+        action: DVec3,
+    ) {
+        if !cutter.operation.is_boolean() || paths.iter().all(|p| p.points.len() < 2) {
+            return;
+        }
+        let emptied = self
+            .editor
+            .scene
+            .active()
+            .is_some_and(|i| i.mesh.faces.is_empty());
+        if let Some(why) = outline_problem(cutter, paths, action) {
+            f.note(why);
+        } else if cutter.operation == SliceOperation::Intersect && emptied {
+            f.note(NOTHING_LEFT);
+        } else if cutter.negative_depth + cutter.positive_depth == 0. {
+            f.note(NO_THICKNESS);
         }
     }
 }
@@ -118,6 +150,9 @@ type Cutter = (
     fn(&Parameters) -> &PathCutter,
     fn(&mut Parameters) -> &mut PathCutter,
 );
+
+/// Why the depths are greyed.
+const SOLID_ONLY: &str = "Set Operation to Union, Intersect, Subtract or Add first";
 
 /// Remove Last Point under a path tool.
 fn remove_last(f: &mut ToolForm<Parameters>, tool: Tool, any: bool) {
@@ -143,21 +178,14 @@ fn cutter_fields(
         .iter()
         .map(|&op| (op, op.label()))
         .collect();
-    let mut operation = pick(
+    let solid = o.operation.is_boolean();
+    let operation = pick(
         &format!("{key}-operation"),
         "Operation",
         &operations,
         move |p| c.0(p).operation,
         move |p, op| c.1(p).operation = op,
     );
-    for (i, op) in SliceOperation::ALL.iter().enumerate() {
-        if !op.is_built() {
-            operation = operation.unbuilt_option(
-                i,
-                "Not built yet: Union, Intersect, Subtract and Add come with the Booleans work (wave 4)",
-            );
-        }
-    }
     let axes: Vec<(SliceAxis, &str)> = SliceAxis::ALL.iter().map(|&a| (a, a.label())).collect();
     f.field(operation).field(pick(
         &format!("{key}-axis"),
@@ -190,7 +218,8 @@ fn cutter_fields(
             move |p| c.0(p).front_face_only,
             move |p, on| c.1(p).front_face_only = on,
         )
-        .tip("Cut only polygons facing the axis's positive side; off cuts every surface the path passes through"),
+        .tip("Cut only polygons facing the axis's positive side; off cuts every surface the path passes through")
+        .enabled_if(!solid, "Union, Intersect, Subtract and Add always use both sides"),
     )
     .field(
         tf::text(
@@ -199,19 +228,39 @@ fn cutter_fields(
             move |p: &Parameters| c.0(p).material.clone(),
             move |p, t| c.1(p).material = t,
         )
-        .tip("Stencil: polygons inside the outline get this material")
-        .enabled_if(o.operation == SliceOperation::Stencil, "Set Operation to Stencil first"),
+        .tip("Stencil: polygons inside the outline get this material. Union, Intersect, Subtract and Add: new polygons get it")
+        .enabled_if(
+            solid || o.operation == SliceOperation::Stencil,
+            "Set Operation to Stencil, Union, Intersect, Subtract or Add first",
+        ),
     )
-    // Preview Geometry and the depths wait for Boolean (UIC-117).
-    .unbuilt(
-        "Negative Depth",
-        workspace::number_text(o.negative_depth, " m"),
-        BOOLEAN_LATER,
+    .field(
+        slice_num(
+            &format!("{key}_negative_depth"),
+            "Negative Depth",
+            Unit::Distance,
+            move |p| c.0(p).negative_depth,
+            move |p, v| {
+                c.1(p).negative_depth = v;
+                Ok(())
+            },
+        )
+        .tip("How far the solid reaches from the outline along the Axis")
+        .enabled_if(solid, SOLID_ONLY),
     )
-    .unbuilt(
-        "Positive Depth",
-        workspace::number_text(o.positive_depth, " m"),
-        BOOLEAN_LATER,
+    .field(
+        slice_num(
+            &format!("{key}_positive_depth"),
+            "Positive Depth",
+            Unit::Distance,
+            move |p| c.0(p).positive_depth,
+            move |p, v| {
+                c.1(p).positive_depth = v;
+                Ok(())
+            },
+        )
+        .tip("How far the solid reaches from the outline against the Axis, into the clicked face")
+        .enabled_if(solid, SOLID_ONLY),
     )
     .field(
         check(
@@ -220,7 +269,8 @@ fn cutter_fields(
             move |p| c.0(p).select_sliced_edges,
             move |p, on| c.1(p).select_sliced_edges = on,
         )
-        .tip("Add the new cut edges to the edge selection set named below"),
+        .tip("Add the new cut edges to the edge selection set named below")
+        .enabled_if(!solid, "Not used by Union, Intersect, Subtract and Add"),
     )
     .field(
         tf::text(
@@ -229,11 +279,37 @@ fn cutter_fields(
             move |p: &Parameters| c.0(p).edge_set.clone(),
             move |p, t| c.1(p).edge_set = t,
         )
-        .enabled_if(o.select_sliced_edges, "Turn on Select Sliced Edges first"),
+        .enabled_if(
+            o.select_sliced_edges && !solid,
+            "Turn on Select Sliced Edges first",
+        ),
     );
 }
 
+/// Primitive Slice's rows, top to bottom: the shape, its size, how it is
+/// turned, its clones, then the shared cutter.
 fn primitive_slice_form(p: &Parameters, f: &mut ToolForm<Parameters>) {
+    primitive_shape_fields(p, f);
+    primitive_size_fields(p, f);
+    primitive_turn_fields(p, f);
+    primitive_clone_fields(f);
+    let o = &p.slice.primitive_slice;
+    cutter_fields(
+        f,
+        "primitive_slice",
+        &o.cutter,
+        |p| &p.slice.primitive_slice.cutter,
+        |p| &mut p.slice.primitive_slice.cutter,
+    );
+    f.note(if o.place.is_none() {
+        "Click a face and drag to size the shape (Ctrl or Edit From Center: from its centre)."
+    } else {
+        "Drag on a face to place and size the shape again; click another face to move it there. Drop (Q) keeps the cut."
+    });
+}
+
+/// Type and, once placed, Center.
+fn primitive_shape_fields(p: &Parameters, f: &mut ToolForm<Parameters>) {
     let o = &p.slice.primitive_slice;
     f.field(
         pick(
@@ -274,6 +350,11 @@ fn primitive_slice_form(p: &Parameters, f: &mut ToolForm<Parameters>) {
             },
         ));
     }
+}
+
+/// The rows that size the shape, by Type.
+fn primitive_size_fields(p: &Parameters, f: &mut ToolForm<Parameters>) {
+    let o = &p.slice.primitive_slice;
     let size =
         |key: &str, label: &str, get: fn(&Parameters) -> f64, set: fn(&mut Parameters, f64)| {
             slice_num(key, label, Unit::Distance, get, move |p, v| {
@@ -349,14 +430,31 @@ fn primitive_slice_form(p: &Parameters, f: &mut ToolForm<Parameters>) {
                     )
                     .enabled_if(o.corner_radius > 0., "Set a Corner Radius above 0 first"),
                 )
-                .unbuilt(
-                    "Exponent",
-                    workspace::number_text(o.exponent, ""),
-                    "Not built yet: how Exponent shapes the rectangle isn't specified",
+                .field(
+                    slice_num(
+                        "primitive_slice_exponent",
+                        "Exponent",
+                        Unit::Scalar,
+                        |p| p.slice.primitive_slice.exponent,
+                        |p, v| {
+                            if v < 0. {
+                                return Err("Exponent must be zero or more".into());
+                            }
+                            p.slice.primitive_slice.exponent = v;
+                            Ok(())
+                        },
+                    )
+                    .tip("0 makes round corners; higher makes them squarer")
+                    .enabled_if(o.corner_radius > 0., "Set a Corner Radius above 0 first"),
                 );
             }
         }
     }
+}
+
+/// Edit From Center, the rotation, Keep Aspect and the flips.
+fn primitive_turn_fields(p: &Parameters, f: &mut ToolForm<Parameters>) {
+    let o = &p.slice.primitive_slice;
     f.field(
         check(
             "primitive_slice_from_center",
@@ -418,8 +516,12 @@ fn primitive_slice_form(p: &Parameters, f: &mut ToolForm<Parameters>) {
         |p| p.slice.primitive_slice.flip_y,
         |p, on| p.slice.primitive_slice.flip_y = on,
     ))
-    .separator()
-    .field(slice_num(
+    .separator();
+}
+
+/// The clone grid, Lazy Apply and Extend Open Edge.
+fn primitive_clone_fields(f: &mut ToolForm<Parameters>) {
+    f.field(slice_num(
         "primitive_slice_clone_x",
         "Clone X",
         Unit::Count,
@@ -489,18 +591,6 @@ fn primitive_slice_form(p: &Parameters, f: &mut ToolForm<Parameters>) {
         "Used by open preset profiles, which aren't built yet",
     )
     .separator();
-    cutter_fields(
-        f,
-        "primitive_slice",
-        &o.cutter,
-        |p| &p.slice.primitive_slice.cutter,
-        |p| &mut p.slice.primitive_slice.cutter,
-    );
-    f.note(if o.place.is_none() {
-        "Click a face and drag to size the shape (Ctrl or Edit From Center: from its centre)."
-    } else {
-        "Drag on a face to place and size the shape again; click another face to move it there. Drop (Q) keeps the cut."
-    });
 }
 
 fn axis_slice_form(p: &Parameters, f: &mut ToolForm<Parameters>) {

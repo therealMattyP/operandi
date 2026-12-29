@@ -1297,6 +1297,22 @@ pub fn fit_to_mesh(scene: &mut Scene, root: u64, mesh: u64, embed: bool) -> Resu
 
 // ------------------------------------------------------------ build
 
+/// An error if a skin uses any of `joints`, which are about to be removed.
+pub(crate) fn refuse_bound(scene: &Scene, joints: &[u64]) -> Result<()> {
+    for item in &scene.items {
+        if let Ok((_, v)) = crate::skin_commands::skin_op(scene, item.id)
+            && let Some(j) = v.joints.iter().find(|j| joints.contains(j))
+        {
+            let joint = scene.item(*j).map_or(String::new(), |i| i.name.clone());
+            return Err(format!(
+                "{} is bound to {joint}; unbind it before lowering the joint count",
+                item.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// ACS-32 Apply guides: builds the bind skeleton from the guides, or
 /// moves the existing one onto them. Joints keep their ids (so bound
 /// meshes keep their weights); joints a smaller option count no longer
@@ -1334,17 +1350,7 @@ pub fn build_skeleton(scene: &mut Scene, root: u64) -> Result<(usize, usize, usi
         .filter(|p| !plan.iter().any(|j| j.role == p.role))
         .map(|p| p.item)
         .collect();
-    for item in &scene.items {
-        if let Ok((_, v)) = crate::skin_commands::skin_op(scene, item.id)
-            && let Some(j) = v.joints.iter().find(|j| stale.contains(j))
-        {
-            let joint = scene.item(*j).map_or(String::new(), |i| i.name.clone());
-            return Err(format!(
-                "{} is bound to {joint}; unbind it before lowering the joint count",
-                item.name
-            ));
-        }
-    }
+    refuse_bound(scene, &stale)?;
     let group = match rig.skeleton_group.filter(|g| scene.item(*g).is_some()) {
         Some(g) => g,
         None => {

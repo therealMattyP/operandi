@@ -40,6 +40,10 @@ pub struct LayerExtras {
     /// none, so every layer stays small (`ShaderTreeEdit` holds a node).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Box<Vec<crate::item_extras::ItemTag>>>,
+    /// On a texture bake's own copy of the scene, the layer baked into:
+    /// what it is baked for (shader_eval/baked_value.rs). Never saved.
+    #[serde(skip)]
+    pub baked: Option<crate::shader_eval::BakedLayer>,
 }
 impl LayerExtras {
     /// The layer's tags (RS-T10).

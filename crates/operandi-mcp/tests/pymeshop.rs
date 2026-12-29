@@ -310,7 +310,12 @@ fn help_lists_notes_reads_one_and_searches() {
             .contains("run(mesh, channels)")
     );
     assert!(all["help"].as_str().unwrap().contains("Sandbox"));
-    assert_eq!(all["notes"], json!(["api", "channels", "lessons"]));
+    assert_eq!(
+        all["notes"],
+        json!(["api", "channels", "lessons", "motion"])
+    );
+    let motion = call(&mut b, "pymeshop_help", json!({"note": "motion"})).unwrap();
+    assert!(motion["text"].as_str().unwrap().contains("state_reset"));
     let note = call(&mut b, "pymeshop_help", json!({"note": "Channels"})).unwrap();
     assert!(note["text"].as_str().unwrap().contains("# channels:"));
     let hits = call(&mut b, "pymeshop_help", json!({"query": "winding closed"})).unwrap();

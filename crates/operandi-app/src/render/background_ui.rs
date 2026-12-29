@@ -241,7 +241,7 @@ impl Operandi {
     /// Option held it reads Options (UIC-27) and a click opens the popover
     /// at the pointer; right-click opens it too.
     pub(crate) fn mesh_constraint_button(&mut self, ui: &mut egui::Ui) {
-        let options = ui.input(|i| i.modifiers.alt);
+        let options = self.option_shown();
         let on = self.editor.background_constraint.is_some();
         let label = button_label(on, options);
         // UIC-04: name and shortcut, the usage hint and the Option
@@ -253,9 +253,18 @@ impl Operandi {
             if on { "Background" } else { "off" }
         );
         let response = ui
-            .add(icons::button(ui, icons::Icon::Cube, label).selected(on && !options))
+            .add(crate::theme::lit::button(
+                // UIC-330: a fixed width whichever of its texts it shows.
+                icons::steady_mode_bar_button(
+                    ui,
+                    icons::Icon::MeshConstraint,
+                    label,
+                    &[BUTTON, "Background", "Options"],
+                ),
+                on && !options,
+            ))
             .on_hover_text(tip);
-        if response.clicked() {
+        if let Some(options) = self.option_click(ui, BUTTON, &response) {
             if options {
                 self.open_mesh_constraint_popover();
             } else {
@@ -361,6 +370,7 @@ impl Operandi {
         if self.corner.properties.view.is_some() && !self.corner.properties.pinned {
             self.close_view_properties();
         }
+        self.close_unpinned_option_popovers();
         self.panel_popovers.mesh_constraint = Some(Pos2::new(f32::NAN, f32::NAN));
         self.panel_popovers.mesh_constraint_entered = false;
     }

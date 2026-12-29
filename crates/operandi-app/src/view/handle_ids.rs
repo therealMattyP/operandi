@@ -20,3 +20,7 @@ pub(crate) const TB_INSET: usize = 1;
 pub(crate) const TB_TWIST: usize = 20;
 pub(crate) const TB_BEND: usize = 21;
 pub(crate) const TB_BEND_DIRECTION: usize = 22;
+
+// A kit tool's handles (kit_tool_handles.rs).
+/// The manifest's first handle; the others follow in its order.
+pub(crate) const KIT_HANDLES: usize = 200;

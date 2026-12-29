@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "kit.block_shop.tab",
+  "label": "Blocks",
+  "controls": [
+    { "divider": "Start", "id": "block-shop-start" },
+    {
+      "command": "block_shop.blockout",
+      "label": "New Blockout",
+      "iconFile": "icons/block.svg",
+      "tooltip": "Adds an empty mesh to block out in{binding}"
+    },
+    { "divider": "Shape", "id": "block-shop-shape" },
+    { "command": "Cube", "label": "Cube", "icon": "cube" },
+    { "command": "Bevel", "label": "Bevel", "icon": "bevel" }
+  ]
+}

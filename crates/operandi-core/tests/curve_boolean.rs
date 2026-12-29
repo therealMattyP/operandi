@@ -44,6 +44,7 @@ fn run(op: CurveBooleanOp, clip: bool, merge: bool) -> Mesh {
             axis: 0,
             clip,
             merge,
+            ..Default::default()
         },
     )
     .unwrap()

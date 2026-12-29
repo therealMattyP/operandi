@@ -16,6 +16,8 @@ Teapot and Plane, with their numeric sessions, unit versions
 - `teapot.rs` (+ `utah_teapot.patches`), `plane_item.rs`.
 - `unit_insert.rs`: the unit Cone, Torus and Capsule.
 - `shape_falloff.rs`: falloffs applied to primitives.
+- `signed_radius.rs`: negative Sphere/Cylinder radii (mirror, and which
+  way the polygons face, from the measured table).
 
 ## How it fits
 

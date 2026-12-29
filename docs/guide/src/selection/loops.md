@@ -19,7 +19,7 @@ A loop is a line of edges or polygons that runs straight on across the mesh; a r
 | **Conditional Loop** |  | Grows the last selected edge into a loop until a stop rule ends it. |
 | **Conditional Loop Tool** |  | Opens the stop rules, then runs **Conditional Loop**. |
 
-In Edge mode a double-click selects a loop too.
+In Edge mode a double-click selects a loop too. On a globe sphere with an even number of sides, a vertical edge loop continues through both poles and closes around the sphere.
 
 ## Growing a band of loops
 

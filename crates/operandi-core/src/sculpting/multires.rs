@@ -323,10 +323,10 @@ impl Multires {
                 faces.push(Face {
                     vertices: vertices.clone(),
                     uv: None,
-                    material: source.material.clone(),
+                    material: source.material,
                     smooth: source.smooth,
-                    part: source.part.clone(),
-                    material_label: source.material_label.clone(),
+                    part: source.part,
+                    material_label: source.material_label,
                 });
             }
         }

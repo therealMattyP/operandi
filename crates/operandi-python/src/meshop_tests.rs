@@ -8,7 +8,7 @@ use operandi_core::mesh_stack_editor::OpRef;
 use operandi_core::meshop_python::{self as py, PYTHON_MESHOP, PyOpValues};
 
 /// An editor with a unit cube, active, and a Python Mesh Op on it.
-fn cube_with_op() -> (Editor, OpRef) {
+pub(crate) fn cube_with_op() -> (Editor, OpRef) {
     install_meshop_engine();
     let mut e = Editor::default();
     operandi_core::command_line::run_line(&mut e, "mesh.new")
@@ -45,7 +45,7 @@ fn cube_with_op() -> (Editor, OpRef) {
 
 /// Sets the op's code (approved unless `approve` is false) with the
 /// channels its header declares.
-fn set(e: &mut Editor, r: OpRef, code: &str, approve: bool) {
+pub(crate) fn set(e: &mut Editor, r: OpRef, code: &str, approve: bool) {
     let mut v = PyOpValues::default();
     py::add_declared(&mut v, code);
     v.code = code.into();
@@ -58,8 +58,22 @@ fn set(e: &mut Editor, r: OpRef, code: &str, approve: bool) {
     e.dispatch(Command::MeshOpSet { op: r, values }).unwrap();
 }
 
+/// Held for reading while a test runs a script, and for writing by the
+/// one test that shortens the time limit for every script: a script queued
+/// behind its looping one gave up after three times the short limit on a
+/// busy machine ("an earlier mesh op script is still running").
+static SHORT_LIMIT: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 /// The stack's result and the op's status.
-fn evaluate(e: &Editor, r: OpRef) -> (operandi_core::Mesh, OpStatus) {
+pub(crate) fn evaluate(e: &Editor, r: OpRef) -> (operandi_core::Mesh, OpStatus) {
+    let _turn = SHORT_LIMIT
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    evaluate_now(e, r)
+}
+
+/// [`evaluate`] for the test already holding [`SHORT_LIMIT`].
+fn evaluate_now(e: &Editor, r: OpRef) -> (operandi_core::Mesh, OpStatus) {
     let item = e.scene.item(r.item).unwrap();
     let ev = e.mesh_stack.current(&e.scene, item).unwrap();
     (ev.mesh.to_owned_value(), ev.statuses[0].clone())
@@ -172,6 +186,62 @@ fn a_python_error_fails_the_op_with_its_traceback() {
 }
 
 #[test]
+fn each_run_is_logged_with_what_it_printed_and_the_line_it_failed_on() {
+    use operandi_core::meshop_python_log::LogKind;
+    let (mut e, r) = cube_with_op();
+    let code = "def run(mesh, channels):\n    print('before')\n    return mesh.points[99]\n";
+    set(&mut e, r, code, true);
+    let (_, status) = evaluate(&e, r);
+    let why = failed(&status);
+    assert!(
+        why.contains("IndexError") && why.ends_with("before"),
+        "{why}"
+    );
+    let log = e.mesh_stack.script_log(r.item, r.op).unwrap();
+    let entries: Vec<_> = log.entries().cloned().collect();
+    // Applying the script may evaluate the stack too; a run that prints
+    // and fails the same way again only counts up its entries.
+    let runs = log.runs;
+    assert!(runs >= 1);
+    assert_eq!(
+        entries.iter().map(|x| (x.kind, x.line)).collect::<Vec<_>>(),
+        [(LogKind::Printed, None), (LogKind::Error, Some(3))]
+    );
+    assert_eq!(entries[0].text, "before");
+    assert!(!entries[1].text.contains("before"));
+    assert_eq!(log.last_error_line(), Some(3));
+    // A cached result is no new run.
+    evaluate(&e, r);
+    assert_eq!(e.mesh_stack.script_log(r.item, r.op).unwrap().runs, runs);
+    // A refused script names its line too.
+    set(
+        &mut e,
+        r,
+        "import os\ndef run(mesh, channels):\n    return mesh\n",
+        true,
+    );
+    evaluate(&e, r);
+    let log = e.mesh_stack.script_log(r.item, r.op).unwrap();
+    assert_eq!(log.last_error_line(), Some(1));
+    // A good run ends the error; Clear empties the log, not the count.
+    set(
+        &mut e,
+        r,
+        "def run(mesh, channels):\n    print('fine')\n",
+        true,
+    );
+    evaluate(&e, r);
+    let log = e.mesh_stack.script_log(r.item, r.op).unwrap();
+    assert!(log.runs > runs);
+    assert_eq!(log.last_error_line(), None);
+    let runs = log.runs;
+    assert_eq!(log.entries().last().unwrap().text, "fine");
+    e.mesh_stack.clear_script_log(r.item, r.op);
+    let log = e.mesh_stack.script_log(r.item, r.op).unwrap();
+    assert!(log.is_empty() && log.runs == runs);
+}
+
+#[test]
 fn the_sandbox_refuses_files_processes_and_dunders() {
     let (mut e, r) = cube_with_op();
     for (code, says) in [
@@ -260,6 +330,9 @@ fn a_script_without_run_or_with_bad_syntax_is_refused_by_the_check() {
 #[test]
 fn a_script_that_loops_for_ever_is_stopped() {
     let (mut e, r) = cube_with_op();
+    let _alone = SHORT_LIMIT
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     meshop::set_time_limit(std::time::Duration::from_millis(500));
     set(
         &mut e,
@@ -267,13 +340,17 @@ fn a_script_that_loops_for_ever_is_stopped() {
         "def run(mesh, channels):\n    while True:\n        pass\n",
         true,
     );
-    let (mesh, status) = evaluate(&e, r);
+    let (mesh, status) = evaluate_now(&e, r);
     meshop::set_time_limit(std::time::Duration::from_secs(10));
     assert!(failed(&status).contains("ran too long"), "{status:?}");
     assert_eq!(mesh.vertices.len(), 8);
+    // Asking again doesn't run it again: the failure is kept.
+    let runs = e.mesh_stack.op_runs();
+    assert!(failed(&evaluate_now(&e, r).1).contains("ran too long"));
+    assert_eq!(e.mesh_stack.op_runs(), runs);
     // The thread is free again for the next script.
     set(&mut e, r, py::preset("Pyramid").unwrap().code, true);
-    assert!(matches!(evaluate(&e, r).1, OpStatus::Ok));
+    assert!(matches!(evaluate_now(&e, r).1, OpStatus::Ok));
 }
 
 #[test]
@@ -296,6 +373,9 @@ fn a_deformer_keeps_the_polygons_and_their_materials() {
 
 #[test]
 fn every_preset_passes_the_check_and_runs_on_a_cube() {
+    // Presets such as Jiggle Follow keep state in the shared store that
+    // meshop_history_tests use; take their turn so neither wipes the other's.
+    let _turn = crate::meshop_history_tests::lock();
     let (mut e, r) = cube_with_op();
     for p in py::presets() {
         let report = py::check(p.code).unwrap();
@@ -340,7 +420,7 @@ fn the_wave_preset_follows_the_scene_time() {
 // ---- what a script sees besides points and polygons (meshop_python_data.rs) ----
 
 /// Sets the op's values from `v`.
-fn put(e: &mut Editor, r: OpRef, v: &PyOpValues) {
+pub(crate) fn put(e: &mut Editor, r: OpRef, v: &PyOpValues) {
     let serde_json::Value::Object(values) = v.to_value() else {
         unreachable!()
     };
@@ -348,7 +428,7 @@ fn put(e: &mut Editor, r: OpRef, v: &PyOpValues) {
 }
 
 /// The op's values.
-fn values_of(e: &Editor, r: OpRef) -> PyOpValues {
+pub(crate) fn values_of(e: &Editor, r: OpRef) -> PyOpValues {
     let item = e.scene.item(r.item).unwrap();
     let op = item
         .mesh_stack
@@ -628,7 +708,7 @@ fn replicator_merge_puts_the_input_on_every_point() {
 }
 
 /// `set`, keeping the op's input items.
-fn set_keep_sources(e: &mut Editor, r: OpRef, code: &str) {
+pub(crate) fn set_keep_sources(e: &mut Editor, r: OpRef, code: &str) {
     let mut v = values_of(e, r);
     py::add_declared(&mut v, code);
     v.code = code.into();

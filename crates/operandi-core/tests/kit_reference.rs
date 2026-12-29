@@ -312,16 +312,43 @@ fn imports_read_files_and_folders_once_and_stay_inside() {
 }
 
 #[test]
-fn broken_xml_names_the_file_and_line() {
+fn a_file_that_cant_be_read_is_a_note_and_the_rest_is_checked() {
+    let body = "<import>c/comment.cfg</import><import>c/open.cfg</import>\
+                <import>c/good.cfg</import><import>c/comment.cfg</import>";
     let files = kit(&[
-        ("index.cfg", &index("", "<import>c/bad.cfg</import>")),
+        ("index.cfg", &index("", body)),
+        // Strict XML refuses "--" inside a comment.
         (
-            "c/bad.cfg",
+            "c/comment.cfg",
+            "<configuration>\n<!-- one -- two -->\n</configuration>\n",
+        ),
+        (
+            "c/open.cfg",
             "<configuration>\n  <atom type=\"A\">\n  <atom type=\"B\"></atom>\n</configuration>\n",
         ),
+        (
+            "c/good.cfg",
+            "<configuration><atom type=\"Good\"><x/></atom></configuration>",
+        ),
     ]);
-    let e = read_on(&files, "macos").unwrap_err();
-    assert!(e.starts_with("c/bad.cfg:4: "), "{e}");
+    let report = read_on(&files, "macos").unwrap();
+    assert_eq!(report.notes.len(), 2, "{:?}", report.notes);
+    assert!(
+        report.notes[0].starts_with("c/comment.cfg:2: ") && report.notes[0].contains("--"),
+        "{:?}",
+        report.notes
+    );
+    assert!(
+        report.notes[1].starts_with("c/open.cfg:4: "),
+        "{:?}",
+        report.notes
+    );
+    assert_eq!(report.parts[0].files, ["c/good.cfg", "index.cfg"]);
+    assert!(report.parts.iter().any(|p| p.kind == "Good"));
+}
+
+#[test]
+fn broken_xml_names_the_file_and_line() {
     let files = kit(&[(
         "index.cfg",
         "<configuration kit=\"Tiny\">\n<atom type=\"A\">\n",

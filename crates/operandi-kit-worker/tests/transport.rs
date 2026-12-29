@@ -1,4 +1,4 @@
-use operandi_kit_api::fixture::{Exchange, Recording, Reply, Request};
+use operandi_kit_api::fixture::{EvaluationKind, Exchange, Recording, Reply, Request, Target};
 use operandi_kit_api::identity::{Document, Sequence, SnapshotBasis};
 use operandi_kit_worker::{Event, Worker, WorkerError};
 use std::process::Command;
@@ -6,6 +6,10 @@ use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(5);
 const STALL: Duration = Duration::from_millis(100);
+/// Starting a worker: the first launch of a freshly built binary can take
+/// several seconds on macOS (the system scans it) or on a loaded machine.
+/// The 5 s limit timed out in merge checks; a request's limit stays WAIT.
+const START_WAIT: Duration = Duration::from_secs(60);
 
 fn exchange() -> Exchange {
     let mut recording: Recording =
@@ -14,7 +18,15 @@ fn exchange() -> Exchange {
 }
 
 fn wait(worker: &mut Worker, basis: Option<SnapshotBasis>) -> Result<Event, WorkerError> {
-    let end = Instant::now() + WAIT;
+    wait_up_to(worker, basis, WAIT)
+}
+
+fn wait_up_to(
+    worker: &mut Worker,
+    basis: Option<SnapshotBasis>,
+    limit: Duration,
+) -> Result<Event, WorkerError> {
+    let end = Instant::now() + limit;
     loop {
         if let Some(event) = worker.poll(basis)? {
             return Ok(event);
@@ -27,10 +39,13 @@ fn wait(worker: &mut Worker, basis: Option<SnapshotBasis>) -> Result<Event, Work
 fn start(mode: &str) -> Worker {
     let mut worker = Worker::spawn(
         Command::new(env!("CARGO_BIN_EXE_operandi-kit-worker")).arg(mode),
-        WAIT,
+        START_WAIT,
     )
     .unwrap();
-    assert!(matches!(wait(&mut worker, None).unwrap(), Event::Ready));
+    assert!(matches!(
+        wait_up_to(&mut worker, None, START_WAIT).unwrap(),
+        Event::Ready
+    ));
     worker
 }
 
@@ -194,4 +209,42 @@ fn kit_worker_transfers_bulk_bytes_and_revokes_the_lease_after_stop() {
     worker.stop();
     assert!(worker.pages().read(result).is_none());
     assert_eq!(retained.as_ref(), b"packed");
+}
+
+/// A whole mesh is as big as it is; nothing else gets past the limit, and the
+/// mesh leaves the others their room.
+#[test]
+fn kit_worker_carries_a_mesh_bigger_than_a_callbacks_packet() {
+    use operandi_kit_worker::{MAX_PACKET_BYTES, publish};
+
+    let mut worker = start("mesh");
+    let mut request = request(&worker, 1);
+    let target = |kind| Target::Evaluate {
+        kind,
+        callback: "build".into(),
+    };
+    request.input = operandi_kit_api::interaction::Input::Evaluate {
+        arguments: serde_json::json!({}),
+    };
+    let packet: std::sync::Arc<[u8]> = vec![7; MAX_PACKET_BYTES + 1].into();
+    request.target = target(EvaluationKind::MeshPositions);
+    let page = publish(worker.pages(), &request.target, packet.clone()).unwrap();
+    assert!(matches!(
+        worker.submit_bulk(request.clone(), Some(page), WAIT),
+        Err(WorkerError::BulkQuota)
+    ));
+    worker.pages().release(page);
+    request.target = target(EvaluationKind::Mesh);
+    let page = publish(worker.pages(), &request.target, packet.clone()).unwrap();
+    // All the room there is, counting the packet refused above.
+    assert!(worker.pages().publish(&packet[2..]).is_some());
+    worker
+        .submit_bulk(request.clone(), Some(page), START_WAIT)
+        .unwrap();
+    worker.pages().release(page);
+    let reply = wait_up_to(&mut worker, Some(request.basis), START_WAIT).unwrap();
+    let Event::BulkReply(_, page) = reply else {
+        panic!("expected the mesh back");
+    };
+    assert!(worker.pages().read(page).unwrap().as_ref() == &packet[..]);
 }

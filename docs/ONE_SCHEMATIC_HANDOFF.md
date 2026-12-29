@@ -156,8 +156,8 @@ core `tests/rig_schematic.rs`, `nodes/node_view_tests.rs`,
 `specifications/schematic-2026-11-24/BEHAVIOR-SCHEMATIC.md` (SC-xx),
 `specifications/node-editing-2026-11-20/BEHAVIOR-NODE-EDITING.md` (NE-xx),
 `specifications/nodes-n1-2026-11-11/BEHAVIOR-NODES-N1.md`. Public:
-`docs/NODE_EDITING_PLAN.md`, `docs/NODE_EDITING_GUI_QA.md`,
-`docs/NODE_VIEW_PANEL_GUI_QA.md`, `docs/NODES_N1_GUI_QA.md`.
+`docs/NODE_EDITING_PLAN.md`, `docs/qa/NODE_EDITING_GUI_QA.md`,
+`docs/qa/NODE_VIEW_PANEL_GUI_QA.md`, `docs/qa/NODES_N1_GUI_QA.md`.
 
 ## 4. Behaviour that must not change
 

@@ -19,6 +19,8 @@ pub(crate) mod creation_repeat_tests;
 #[cfg(test)]
 pub(crate) mod ctrl_constrain_tests;
 #[cfg(test)]
+pub(crate) mod deform_drags_stay_tests;
+#[cfg(test)]
 pub(crate) mod drag_anywhere_tests;
 #[cfg(test)]
 pub(crate) mod drag_parity_tests;
@@ -30,6 +32,7 @@ pub(crate) mod drop_action_tests;
 pub(crate) mod drop_action_ui;
 pub(crate) mod edge_relax_panel;
 pub(crate) mod edge_slide_panel;
+pub(crate) mod element_states_ui;
 pub(crate) mod empty_expand;
 #[cfg(test)]
 pub(crate) mod empty_expand_tests;
@@ -49,6 +52,9 @@ pub(crate) mod help_mode_tests;
 pub(crate) mod huge_scene_shapes;
 #[cfg(test)]
 pub(crate) mod huge_scene_tests;
+pub(crate) mod kit_tool_form;
+#[cfg(test)]
+pub(crate) mod kit_tool_tests;
 #[cfg(test)]
 pub(crate) mod link_button_tests;
 pub(crate) mod link_mode;
@@ -73,6 +79,8 @@ pub(crate) mod poly_haul_drag;
 #[cfg(test)]
 pub(crate) mod reset_tool_tests;
 #[cfg(test)]
+pub(crate) mod shift_click_new_step_tests;
+#[cfg(test)]
 pub(crate) mod stack_drag_frames_tests;
 pub(crate) mod tag_mode_ui;
 #[cfg(test)]
@@ -92,4 +100,9 @@ pub(crate) mod tool_speed_guard_tests;
 pub(crate) mod transform_options_ui;
 #[cfg(test)]
 pub(crate) mod transform_options_ui_tests;
+pub(crate) mod value_strip;
+#[cfg(test)]
+pub(crate) mod value_strip_tests;
+#[cfg(test)]
+mod vertex_color_ui_tests;
 pub(crate) mod weld_drag;

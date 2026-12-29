@@ -97,7 +97,7 @@ pub(crate) fn detach(
         .ok_or("Select a visible Instancer")?;
     let settings = item.replicator.as_deref().ok_or("Select an Instancer")?;
     let requested: BTreeSet<_> = ids.iter().copied().collect();
-    let visible = super::replicator::copies(evaluated, rep, true);
+    let (visible, poses, times) = super::replicator::timed_copies(evaluated, rep, true);
     let made: Vec<_> = visible
         .iter()
         .enumerate()
@@ -117,7 +117,6 @@ pub(crate) fn detach(
     };
     let mut roots = Vec::with_capacity(made.len());
     let mut items = Vec::with_capacity(made.len());
-    let (poses, times) = super::replicator::copy_poses(evaluated, &visible, Some(settings));
     for &(index, copy) in &made {
         let posed = times.get(index).map_or(evaluated, |time| poses.at(*time));
         let source = posed.item(copy.source).ok_or("The prototype is gone")?;
@@ -127,7 +126,10 @@ pub(crate) fn detach(
         let root = new_ids.take()?;
         let mut detached = super::replicator::virtual_copy(posed, source, root);
         detached.parent = parent;
-        detached.transform = crate::duplicate_items::local_transform(parent_world, copy.world)?;
+        detached.place_whole(crate::duplicate_items::local_transform(
+            parent_world,
+            copy.world,
+        )?);
         items.push(detached);
         roots.push(root);
         if settings.hierarchy {

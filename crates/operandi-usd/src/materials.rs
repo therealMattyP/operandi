@@ -9,6 +9,7 @@
 //! repeat and rotation). Anything UsdPreviewSurface can't express
 //! (procedural patterns, gradients, layered mixes of images) is written as
 //! its average value and noted.
+use operandi_core::materialx::baked;
 use operandi_core::shader_eval::{Expr, ImageLookup, Input, Mix, Principled};
 use operandi_core::texture_locator::Tiling;
 use std::collections::BTreeSet;
@@ -57,8 +58,7 @@ pub struct TextureUse {
     pub wrap: Wrap,
     /// Data (not colour): read without the sRGB curve.
     pub raw: bool,
-    /// UsdTransform2d scale and rotation (degrees) on the UVs, when not
-    /// the identity.
+    /// The UsdTransform2d on the UVs, when not the identity.
     pub transform: Option<UvTransform>,
 }
 
@@ -249,27 +249,27 @@ fn component_of(inner: &Expr, k: u8) -> Option<Value> {
     }
 }
 
-/// A UsdTransform2d's scale and rotation (degrees).
-pub type UvTransform = ([f32; 2], f32);
+/// A UsdTransform2d.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UvTransform {
+    pub scale: [f32; 2],
+    /// Degrees.
+    pub rotation: f32,
+    pub translation: [f32; 2],
+}
 
 /// The UVs an image lookup reads, when they are a mesh UV map (with
 /// repeat and rotation) that USD can name.
 fn uv_of(vector: &Expr) -> Option<(String, Option<UvTransform>)> {
-    let inner = match vector {
-        Expr::Tile(inner, _) => inner,
-        other => other,
-    };
-    let Expr::MeshUv {
-        map,
-        repeat,
-        rotation,
-    } = inner
-    else {
-        return None;
-    };
-    let transform = (*repeat != [1.0, 1.0] || *rotation != 0.0)
-        .then(|| (repeat.map(|r| r as f32), *rotation as f32));
-    Some((uv_primvar(map.as_deref()), transform))
+    // UsdTransform2d has no second repeat after the turn.
+    let read = vector.uv_read().filter(|r| r.stretch == [1.0, 1.0])?;
+    let moved = read.repeat != [1.0, 1.0] || read.rotation != 0.0 || read.offset != [0.0, 0.0];
+    let transform = moved.then(|| UvTransform {
+        scale: read.repeat.map(|r| r as f32),
+        rotation: read.rotation as f32,
+        translation: read.offset.map(|o| o as f32),
+    });
+    Some((uv_primvar(read.map.as_deref()), transform))
 }
 
 fn wrap_of(t: Tiling) -> Wrap {
@@ -507,6 +507,9 @@ pub struct Collector<'s> {
     tree: std::borrow::Cow<'s, operandi_core::shader_tree::ShaderTree>,
     /// Each prim's surface, in `prims` order.
     pub surfaces: Vec<Principled>,
+    /// Per prim, the item whose own pictures its surface needs, if any: such
+    /// a surface is another material on another item.
+    pub items: Vec<Option<u64>>,
     pub prims: Vec<MaterialPrim>,
     names: BTreeSet<String>,
     pub notes: MaterialNotes,
@@ -516,6 +519,7 @@ impl<'s> Collector<'s> {
         Self {
             tree: scene.shading_tree(),
             surfaces: Vec::new(),
+            items: Vec::new(),
             prims: Vec::new(),
             names: BTreeSet::new(),
             notes: MaterialNotes::default(),
@@ -563,13 +567,10 @@ impl<'s> Collector<'s> {
                 sets: key.2,
                 locators: &locators,
             };
-            // The saved graph where one is pinned (materials stage 4).
-            let surface = operandi_core::materialx::saved::surface(
-                scene,
-                &ctx,
-                self.tree.evaluate(&ctx).principled(),
-            );
-            let m = match self.surfaces.iter().position(|s| *s == surface) {
+            let surface = self.tree.evaluate(&ctx).principled();
+            let m = match (0..self.surfaces.len()).find(|&i| {
+                self.surfaces[i] == surface && self.items[i].is_none_or(|own| own == item.id)
+            }) {
                 Some(m) => m,
                 None => {
                     let tag = if key.0.is_empty() {
@@ -586,6 +587,8 @@ impl<'s> Collector<'s> {
                     self.names.insert(name.clone());
                     let mut prim = preview_surface(&surface, &name, &mut self.notes);
                     prim.tag = key.0.to_string();
+                    let own = baked::needs(&surface) == baked::Needs::PicturePerItem;
+                    self.items.push(own.then_some(item.id));
                     self.surfaces.push(surface);
                     self.prims.push(prim);
                     self.prims.len() - 1

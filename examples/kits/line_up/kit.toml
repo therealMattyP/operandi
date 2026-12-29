@@ -1,0 +1,46 @@
+# The kit from the tutorial "A panel with Python behind it"
+# (docs/guide/src/kits/python-panel.md).
+#   operandi.kit.install path:{examples/kits/line_up}
+#   operandi.kit.enable id:line_up
+
+[kit]
+id = "line_up"
+name = "Line Up"
+version = "1.0.0"
+api_version = 2
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Tutorial kit: puts the selected items in an evenly spaced row."
+
+[python]
+
+[[python.command]]
+name = "arrange"
+label = "Arrange"
+description = "Puts the selected items in a row."
+args = ["axis", "gap"]
+
+[[menu]]
+path = "Line Up/Open Panel"
+command = "layout.window hash:kit.line_up.row"
+
+[[panel]]
+id = "row"
+label = "Line Up"
+status = "Select two or more items"
+
+[[panel.field]]
+key = "axis"
+label = "Axis"
+kind = "choice"
+choices = ["X", "Y", "Z"]
+
+[[panel.field]]
+key = "gap"
+label = "Gap"
+kind = "distance"
+default = 1.0
+
+[[panel.button]]
+label = "Arrange"
+command = "line_up.arrange"

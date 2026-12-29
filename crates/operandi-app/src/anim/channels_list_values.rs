@@ -179,7 +179,7 @@ impl Operandi {
     fn flat_field(&mut self, ui: &mut Ui, id: Id, shown: &str) -> Flat {
         let mut text: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_else(|| shown.to_string()));
         let r = ui.add(
-            TextEdit::singleline(&mut text)
+            crate::controls::field_edit::singleline(&mut text)
                 .id(id.with("field"))
                 .desired_width(f32::INFINITY),
         );

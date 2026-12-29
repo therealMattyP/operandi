@@ -23,6 +23,8 @@ tool) and `Checkpoint` (undo step) structs.
 - `tool.rs`: `enum Tool`, the tool list, with ids, names and families.
 - `activate.rs`: starting a tool (`handle_activate`) and continuing one.
 - `live_tool.rs`: the session between activate and drop.
+- `tweak_states.rs`: Element Move's named Tool States, kept in the tools'
+  memory (`tool_memory.rs`).
 - `point_copy_drag.rs`: loose-point copies start a live transform tweak so
   copying and dragging share Undo and Cancel.
 - `preview.rs`: `preview` and `preview_one`, which recompute the result
@@ -31,8 +33,12 @@ tool) and `Checkpoint` (undo step) structs.
   `preview_primitives.rs`, `preview_edges.rs`, `preview_vertices.rs`,
   `preview_polygons.rs`, `preview_extrude.rs`, `preview_deform.rs` or
   `preview_transform.rs`.
+- `falloff_commands.rs`: the tool falloff's commands; `preview_falloff.rs`:
+  a preview that doesn't wait for a kit's falloff.
 - `finish.rs`: Apply, Drop and Cancel.
 - `history.rs`: undo, redo, marks and the memory budget.
+- `graph_drag.rs`: a drag in a material graph as one undo step, and
+  Escape taking it back with Undo and Redo as they were.
 - `parameters.rs`: every tool's live settings and their Reset values.
 - `context.rs`: action centre, symmetry, pivot frame and falloff the live
   tool works in.

@@ -44,6 +44,9 @@ pub(crate) struct Gesture {
     /// shown in the editor (#265). Rays hit this, not the shown copies, so
     /// a stroke never paints onto its own copies.
     pub base: Option<operandi_core::Scene>,
+    /// The target's evaluated surface from before the press. Keep it while
+    /// dragging even if the viewport's cache now holds the shown copies.
+    surface: std::cell::OnceCell<Option<operandi_core::Mesh>>,
 }
 
 /// A fresh seed per stroke; it is stored in the command, so undo, redo and
@@ -71,9 +74,16 @@ impl Operandi {
     /// The target's surface under `pos` (MP-02): point and normal.
     fn mesh_paint_hit(&self, pos: Pos2, r: Rect) -> Option<(DVec3, DVec3)> {
         let scene = self.mesh_paint_scene();
-        let target = scene.active()?.id;
+        let target = scene.active()?;
+        let surface = self.mesh_paint.surface.get_or_init(|| {
+            self.subdivision_cache
+                .smooth(target)
+                .map(|surface| surface.mesh.clone())
+        });
+        let mesh = surface.as_ref().unwrap_or(&target.mesh);
+        let world = scene.world_matrix(target.id).ok()?;
         let (origin, dir) = self.camera.ray(pos, r);
-        scene.surface_hit(target, origin, dir)
+        operandi_core::mesh_paint::surface_hit_on_mesh(mesh, world, origin, dir)
     }
 
     /// #265: show what the release would place now. The editor's scene
@@ -101,6 +111,7 @@ impl Operandi {
     /// showing. Every command does this first (`run_ok`), so nothing ever
     /// runs on or records the preview; the next drag shows it again.
     pub(crate) fn mesh_paint_set_aside(&mut self) {
+        self.mesh_paint.surface.take();
         if let Some(base) = self.mesh_paint.base.take() {
             self.editor.scene = base;
         }
@@ -146,6 +157,7 @@ impl Operandi {
             last_dab: None,
             seed: seed(),
             base: None,
+            surface: Default::default(),
         };
         if s.mode == PaintMode::Strokes {
             self.mesh_paint_dab(pos, r);

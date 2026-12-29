@@ -44,6 +44,7 @@ pub(crate) fn all_kinds() -> Vec<TipKind> {
         (K::Pair, 2),
         (K::Normal, 1),
         (K::Single, 1),
+        (K::Kit, 1),
     ] {
         out.extend((0..count).map(|a| TipKind::Live(kind, a)));
     }
@@ -127,6 +128,8 @@ fn live(kind: HandleKind, axis: usize) -> String {
         K::Normal => "Arrow along the normal: drag to change the amount".into(),
         K::Single => "Arrow: drag along the tool's direction to change its amount".into(),
         K::Spine => spine(axis).into(),
+        // The manifest's own values name it (kit_tool_handles.rs).
+        K::Kit => "Kit handle: drag to change the value it sets".into(),
     }
 }
 

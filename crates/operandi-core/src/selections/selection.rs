@@ -19,6 +19,11 @@ pub enum SelectionOperation {
     /// MB-Q9: Boundary that adds the border edges to the edge selection
     /// already stored instead of replacing it.
     BoundaryAdd,
+    /// Boundary from any component mode (measured 2026-12-22): the outline
+    /// of the selected polygons in Polygons mode, else every open border.
+    /// It replaces the stored edges and adds the border's points to the
+    /// stored points.
+    BoundaryEdges,
     More,
     Less,
     Between,
@@ -49,6 +54,7 @@ impl SelectionOperation {
             Self::Convert(Mode::Item | Mode::Center | Mode::Pivot) => "Convert to Items",
             Self::Boundary => "Boundary",
             Self::BoundaryAdd => "Add Boundary",
+            Self::BoundaryEdges => "Boundary Edges",
             Self::More => "Select More",
             Self::Less => "Select Less",
             Self::Between => "Select Between",
@@ -74,6 +80,46 @@ fn curve_spans_through(mesh: &crate::Mesh, edge: (u32, u32)) -> Option<Vec<(u32,
             .map(|(a, b)| (a.min(b), a.max(b)))
             .collect(),
     )
+}
+
+/// The polygon walks can run on pieces disconnected from curves. Keep
+/// refusing picks on or connected to curves until mixed walks are supported.
+fn selection_supported_with_polylines(
+    mesh: &crate::Mesh,
+    selection: &crate::Selection,
+    operation: SelectionOperation,
+) -> bool {
+    use SelectionOperation::*;
+    if matches!(operation, All | Invert) {
+        return true;
+    }
+    if !matches!(operation, Connected | Loop | Grow | More) {
+        return false;
+    }
+    let picked = selection.points(mesh);
+    if picked.is_empty() {
+        return false;
+    }
+    let point_faces = mesh.point_faces();
+    let mut pending: Vec<usize> = (0..mesh.faces.len())
+        .filter(|&f| mesh.is_polyline(f))
+        .collect();
+    let mut visited_faces = vec![false; mesh.faces.len()];
+    let mut visited_points = vec![false; mesh.vertices.len()];
+    while let Some(f) = pending.pop() {
+        if std::mem::replace(&mut visited_faces[f], true) {
+            continue;
+        }
+        for &v in &mesh.faces[f].vertices {
+            if picked.contains(&v) {
+                return false;
+            }
+            if !std::mem::replace(&mut visited_points[v as usize], true) {
+                pending.extend(point_faces.of(v).iter().map(|&f| f as usize));
+            }
+        }
+    }
+    true
 }
 
 impl Scene {
@@ -166,15 +212,12 @@ impl Scene {
     pub fn selection_operation(&mut self, operation: SelectionOperation) -> Result<()> {
         self.validate()?;
         let item = self.active().ok_or("Select a visible mesh")?;
-        if !self.shows(item) {
+        if !self.shows_to_edit(item) {
             return Err("Show the selected mesh before selecting components".into());
         }
         let mesh = &item.mesh;
         if mesh.has_polylines()
-            && !matches!(
-                operation,
-                SelectionOperation::All | SelectionOperation::Invert
-            )
+            && !selection_supported_with_polylines(mesh, &self.selection, operation)
         {
             return Err("This selection command doesn't work on polylines yet; click components or use Select All or Invert".into());
         }
@@ -285,9 +328,20 @@ impl Scene {
             }
             SelectionOperation::Convert(target) => self.convert(&p, target)?,
             SelectionOperation::Boundary | SelectionOperation::BoundaryAdd => boundary(&p)?,
+            SelectionOperation::BoundaryEdges => border_edges(&p, mode != Mode::Polygon),
         };
         let edges = p.edges;
         self.selection.mode = target;
+        if operation == SelectionOperation::BoundaryEdges {
+            let mut kept: BTreeSet<u32> = self.selection.vertices.iter().copied().collect();
+            for &i in &result {
+                for v in [edges[i].0, edges[i].1] {
+                    if kept.insert(v) {
+                        self.selection.vertices.push(v);
+                    }
+                }
+            }
+        }
         if operation == SelectionOperation::BoundaryAdd {
             // Keep the stored edges in their order; append new border edges.
             let mut kept: BTreeSet<(u32, u32)> = self.selection.edges.iter().copied().collect();
@@ -765,9 +819,8 @@ impl LoopWalk<'_> {
     // borders one n-gon (more than four sides, such as a
     // cylinder cap), the loop follows that n-gon's perimeter
     // through the point, and from then on only goes on
-    // around the same n-gon. Triangles are left out for now
-    // so triangle fans keep their pole behaviour (the
-    // existing fan test, SEL-058).
+    // around the same n-gon. Triangle fans use the opposite
+    // spoke rule instead of following a triangle perimeter.
     fn perimeter_step(
         &self,
         edge: usize,
@@ -810,6 +863,34 @@ impl LoopWalk<'_> {
         }
     }
 
+    /// #1772: in a closed triangle fan with an even number of spokes,
+    /// the opposite spoke continues a meridian through the pole. Follow
+    /// the fan's incidence, since vertex indices need not be in fan order.
+    fn opposite_triangle_spoke(&self, edge: usize, vertex: u32) -> Option<usize> {
+        let incidence = self.incidence;
+        let spokes = &incidence.vertex_edges[vertex as usize];
+        if spokes.len() <= 4 || !spokes.len().is_multiple_of(2) {
+            return None;
+        }
+        if !spokes.iter().all(|&e| {
+            let faces = &incidence.edge_faces[e];
+            faces.len() == 2
+                && faces[0] != faces[1]
+                && faces.iter().all(|&f| incidence.faces[f].len() == 3)
+        }) {
+            return None;
+        }
+        let mut current = edge;
+        let mut face = incidence.edge_faces[edge][0];
+        for _ in 0..spokes.len() / 2 {
+            current = incidence.faces[face].iter().copied().find(|&e| {
+                e != current && (self.edges[e].0 == vertex || self.edges[e].1 == vertex)
+            })?;
+            face = incidence.across(current, face)?;
+        }
+        Some(current)
+    }
+
     /// Walk one seed's loop. `None` means the walk met a point where the
     /// direction is ambiguous.
     fn walk(&self, seed: usize) -> Option<BTreeSet<usize>> {
@@ -843,12 +924,14 @@ impl LoopWalk<'_> {
                     continue;
                 }
                 if at_vertex.len() != 4 && !at_vertex.iter().any(|&e| incident(e).len() == 1) {
-                    // A pole or other non-four-edge point ends
-                    // the loop on this side (SEL-058: stop at
-                    // nonstandard junctions), unless the edge
-                    // runs around a non-quad polygon
-                    // (LOOP-NGON-01).
-                    if let Some((next, polygon)) = perimeter_step(edge, vertex, around)
+                    // Continue through a closed, even triangle fan
+                    // (#1772). Other poles keep the stopping rule
+                    // unless the loop follows an n-gon perimeter.
+                    if let Some(next) = self.opposite_triangle_spoke(edge, vertex) {
+                        if reached.insert(next) {
+                            pending.push((next, None));
+                        }
+                    } else if let Some((next, polygon)) = perimeter_step(edge, vertex, around)
                         && reached.insert(next)
                     {
                         pending.push((next, Some(polygon)));
@@ -953,7 +1036,7 @@ fn connected(p: &Picked, operation: SelectionOperation) -> Picks {
 
 /// Boundary: the border edges of the selected polygons.
 fn boundary(p: &Picked) -> Result<Picks> {
-    let (mesh, mode, edges, selected) = (p.mesh, p.mode, &p.edges, &p.selected);
+    let (mode, selected) = (p.mode, &p.selected);
     // PF-04: in Edge mode with nothing selected, every open
     // border edge of the mesh (as with no polygons selected).
     let whole_mesh = mode == Mode::Edge && selected.is_empty();
@@ -962,9 +1045,17 @@ fn boundary(p: &Picked) -> Result<Picks> {
             "Boundary requires Polygon context; it is separate from Convert to Edges".into(),
         );
     }
+    Ok(border_edges(p, whole_mesh))
+}
+
+/// The border edges of the selected polygons; of the whole mesh when none
+/// are selected or `whole_mesh`.
+fn border_edges(p: &Picked, whole_mesh: bool) -> Picks {
+    let (mesh, edges, selected) = (p.mesh, &p.edges, &p.selected);
+    let whole_mesh = whole_mesh || selected.is_empty();
     let mut incidence = vec![0usize; edges.len()];
     for (i, face) in mesh.faces.iter().enumerate() {
-        if selected.is_empty() || selected.contains(&i) {
+        if whole_mesh || selected.contains(&i) {
             for edge in face_edges(&face.vertices) {
                 if let Ok(index) = edges.binary_search(&edge) {
                     incidence[index] += 1;
@@ -972,14 +1063,14 @@ fn boundary(p: &Picked) -> Result<Picks> {
             }
         }
     }
-    Ok((
+    (
         Mode::Edge,
         incidence
             .iter()
             .enumerate()
             .filter_map(|(i, n)| (n % 2 == 1).then_some(i))
             .collect(),
-    ))
+    )
 }
 
 impl Scene {
@@ -1112,7 +1203,7 @@ impl Scene {
             return Err("Selection Fill works in Polygons mode".into());
         }
         let active = self.active().ok_or("Select a visible mesh")?;
-        if active.id != item || !self.shows(active) {
+        if active.id != item || !self.shows_to_edit(active) {
             return Err("Selection Fill works on the active visible mesh".into());
         }
         let ordered: Vec<usize> = self.selection.faces.iter().map(|&f| f as usize).collect();
@@ -1203,6 +1294,9 @@ impl LoopIncidence {
             .iter()
             .enumerate()
             .map(|(f, face)| {
+                if mesh.is_polyline(f) {
+                    return Vec::new();
+                }
                 face_edges(&face.vertices)
                     .iter()
                     .map(|edge| {

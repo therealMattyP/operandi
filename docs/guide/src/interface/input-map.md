@@ -1,4 +1,4 @@
-<!-- help-ids: operandi.key.bind, operandi.key.unbind, operandi.key.query, operandi.key.exportMap, operandi.key.importMap, operandi.key.conditional ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: operandi.key.bind, operandi.key.unbind, operandi.key.query, operandi.key.exportMap, operandi.key.importMap, operandi.key.conditional, operandi.view3d.toggle ; template: concept ; since: 0.1.0 -->
 # The Input Map
 
 The **Input Map** is where you change Operandi's keys. Open it from
@@ -77,12 +77,33 @@ Map: a command with its arguments filled in, say.
 3. Press the key, pick where it works, then click **Add Key** and **Save
    Input Map**.
 
-Lines with keys of their own show at the end of the Input Map's list.
+To reuse a command in a script, click its History row, then right-click
+the Command field at the bottom and choose **Copy Command**. This copies
+the whole line, including any edits you made in the field.
+
+Lines with keys of their own show at the end of the Input Map's list. The
+key an **Assign Key…** button gives a line shows there too.
 
 Scripts can do the same with **operandi.key.bind** (add
 `activeTool:Bevel` for a key that works only in that tool), take a key away with
 **operandi.key.unbind**, and ask what a key does with
 **operandi.key.query**. These save the Input Map straight away.
+
+## One key to flip a view setting
+
+Some actions have no key at first, so you can pick your own.
+**Toggle Orbit Selected** is one: it turns **Orbit Selected** on or off
+in the active view (the same check box as in **Viewport Properties >
+Drawing and Control**), and the status line says which. Find it in the
+Input Map and give it a key.
+
+Any other on/off row of **Viewport Properties** can have a key the same
+way: give a key the line **operandi.view3d.toggle setting:showLights** (the
+name after `view3d.` in the row's command). A row that isn't on/off,
+such as **Point Size**, can't be flipped and nothing changes. **Show
+Grid** is the one exception: `setting:showGrid` switches it between
+**Always** and **Never** (from **Inactive Work Plane** it goes to
+**Never**).
 
 ## One key, a command by selection
 
@@ -140,6 +161,31 @@ or **Undo** to put your action's key back.
 
 Only a key Operandi can't use blocks **Save Input Map**: one it can't
 read, or one the **File** menu keeps. Those show in red.
+
+## Give a kit's command a key
+
+The commands of the [kits](../scripting/kits.md) that are on have rows too,
+after Operandi's own actions. Each shows its name with the kit in brackets:
+**Nailgun (keKit)**. A button with set values also shows the line it runs.
+Search for the name, the kit or the command itself (**kekit.nailgun**),
+then set the key as for any action. It can be a layout's own key as well.
+
+Turn a kit off and the keys you gave its commands stay in the list, marked
+as not there now. They work again when the kit is back; **Clear** takes one
+away.
+
+## Keys from kits
+
+A kit(../scripting/kits.md) can bring keys for its commands. They come
+last: a kit's key works only while nothing else uses that key in the same
+place. The Input Map lists them at the end, under each kit's name. A key
+in grey isn't used; next to it is why, such as the action that has it.
+
+- **Assign…** lets you press a key of your own for that command.
+- **Turn Off** stops the kit's key. **Turn On** brings it back.
+
+These two buttons work at once, without **Save Input Map**. Give a kit's
+key to something else and the kit's steps aside by itself.
 
 ## What gets saved
 

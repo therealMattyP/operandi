@@ -2,17 +2,34 @@
 //! from the crate root with `#[path]`; the root re-exports them, so
 //! `crate::<module>` paths still work.
 
+pub(crate) mod button_badge;
 pub(crate) mod button_variants;
 #[cfg(test)]
 pub(crate) mod button_variants_tests;
 pub(crate) mod diagnostics_window;
 pub(crate) mod dialog_place;
 pub(crate) mod falloff_curve_ui;
+pub(crate) mod find_window;
 pub(crate) mod floating;
 pub(crate) mod floating_level;
+pub(crate) mod floating_props;
+#[cfg(test)]
+pub(crate) mod floating_props_tests;
 pub(crate) mod form;
 pub(crate) mod form_app;
 pub(crate) mod form_editor;
+#[cfg(test)]
+pub(crate) mod form_editor_add_tests;
+#[cfg(test)]
+pub(crate) mod form_editor_backup_tests;
+#[cfg(test)]
+pub(crate) mod form_editor_copy_tests;
+#[cfg(test)]
+pub(crate) mod form_editor_dynamic_tests;
+#[cfg(test)]
+pub(crate) mod form_editor_inline_tests;
+#[cfg(test)]
+pub(crate) mod form_editor_long_name_tests;
 #[cfg(test)]
 pub(crate) mod form_editor_pie_tests;
 #[cfg(test)]
@@ -21,6 +38,9 @@ pub(crate) mod form_icons;
 #[cfg(test)]
 pub(crate) mod form_icons_tests;
 pub(crate) mod haul_panels;
+pub(crate) mod kit_panel_tab;
+#[cfg(test)]
+pub(crate) mod kit_panel_tab_tests;
 pub(crate) mod layout;
 pub(crate) mod layout_keys;
 #[cfg(test)]
@@ -32,9 +52,18 @@ pub(crate) mod layouts_edit;
 pub(crate) mod layouts_edit_tests;
 #[cfg(test)]
 pub(crate) mod layouts_tests;
+pub(crate) mod mode_bar_kits;
+#[cfg(test)]
+pub(crate) mod mode_bar_on_text_tests;
 pub(crate) mod mode_bar_overflow;
 #[cfg(test)]
 pub(crate) mod narrow_window_tests;
+pub(crate) mod nested_buttons;
+#[cfg(test)]
+pub(crate) mod nested_buttons_tests;
+pub(crate) mod option_popovers;
+#[cfg(test)]
+pub(crate) mod option_popovers_tests;
 pub(crate) mod option_row;
 pub(crate) mod palettes;
 #[cfg(test)]
@@ -55,17 +84,38 @@ pub(crate) mod panel_presets;
 #[cfg(test)]
 pub(crate) mod panel_presets_tests;
 pub(crate) mod panel_registry;
+pub(crate) mod panel_tab_keys;
+#[cfg(test)]
+pub(crate) mod panel_tab_keys_tests;
 pub(crate) mod panels;
 pub(crate) mod part_center_menu;
+pub(crate) mod popover_offset;
+#[cfg(test)]
+mod popover_offset_tests;
+pub(crate) mod popover_size;
+#[cfg(test)]
+pub(crate) mod popover_size_tests;
+pub(crate) mod property_pages;
+#[cfg(test)]
+pub(crate) mod property_pages_tests;
 #[cfg(test)]
 pub(crate) mod reset_layout_dock_tests;
+pub(crate) mod selection_toggles;
+#[cfg(test)]
+pub(crate) mod selection_toggles_tests;
 pub(crate) mod side_copies;
 pub(crate) mod side_tabs;
+pub(crate) mod symmetry_popover;
+pub(crate) mod tips_window;
 pub(crate) mod tool_form;
 pub(crate) mod tool_form_haul;
 pub(crate) mod tool_set_cycle;
 #[cfg(test)]
 pub(crate) mod tool_set_cycle_tests;
+pub(crate) mod tool_set_popover;
+#[cfg(test)]
+pub(crate) mod tool_set_popover_tests;
+pub(crate) mod tool_set_segment;
 pub(crate) mod tool_split;
 pub(crate) mod tool_tab_cycle;
 #[cfg(test)]
@@ -81,9 +131,16 @@ pub(crate) mod toolbar_collapsed_tests;
 pub(crate) mod toolbar_mode;
 #[cfg(test)]
 pub(crate) mod toolbar_mode_tests;
+pub(crate) mod toolbar_scroll_bars;
+#[cfg(test)]
+pub(crate) mod toolbar_scroll_bars_tests;
 #[cfg(test)]
 pub(crate) mod toolbar_width_tests;
 pub(crate) mod toolbox;
+pub(crate) mod toolbox_columns;
+pub(crate) mod toolbox_edit;
+#[cfg(test)]
+pub(crate) mod toolbox_edit_tests;
 pub(crate) mod toolbox_flick;
 #[cfg(test)]
 pub(crate) mod toolbox_flick_tests;
@@ -91,7 +148,15 @@ pub(crate) mod toolbox_form;
 #[cfg(test)]
 pub(crate) mod toolbox_form_tests;
 #[cfg(test)]
+pub(crate) mod toolbox_press_drag_tests;
+pub(crate) mod toolbox_rhythm;
+#[cfg(test)]
+pub(crate) mod toolbox_rhythm_tests;
+#[cfg(test)]
 pub(crate) mod toolbox_sets_tests;
+pub(crate) mod toolbox_user_tabs;
+#[cfg(test)]
+pub(crate) mod toolbox_user_tabs_tests;
 #[cfg(test)]
 pub(crate) mod tooltip_names_tests;
 pub(crate) mod view_tab_presets;
@@ -100,6 +165,7 @@ pub(crate) mod window_pie;
 #[cfg(test)]
 pub(crate) mod window_pie_tests;
 pub(crate) mod window_state;
+pub(crate) mod work_plane_popover;
 pub(crate) mod workbench;
 #[cfg(test)]
 pub(crate) mod workbench_tests;

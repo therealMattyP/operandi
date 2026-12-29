@@ -69,6 +69,7 @@ impl Rig {
 
     fn step(&mut self, f: PointerFrame) -> Vec<CanvasEvent> {
         let cx = StepInput {
+            pinned: None,
             fan: &super::gesture::NO_FAN,
             model: &self.model,
             style: &self.style,
@@ -226,6 +227,21 @@ fn a_box_that_is_not_movable_pans_instead() {
     assert_eq!(rig.view.pan, vec2(40., 30.));
 }
 
+/// NG-298: on a read-only level a drag on a node says why, and the view
+/// stays; empty canvas still pans.
+#[test]
+fn a_drag_on_a_locked_levels_node_is_refused_and_the_view_stays() {
+    let mut model = editable();
+    model.boxes[0].movable = false;
+    let mut rig = Rig::new(model);
+    rig.style.locked_drag = Some("read only");
+    let events = rig.drag(pos2(50., 40.), pos2(90., 70.));
+    assert_eq!(events, [CanvasEvent::Refused("read only".into())]);
+    assert_eq!(rig.view.pan, vec2(0., 0.));
+    rig.drag(EMPTY, EMPTY + vec2(10., 0.));
+    assert_eq!(rig.view.pan, vec2(10., 0.));
+}
+
 #[test]
 fn a_wire_dropped_on_each_kind_of_target_reports_its_outcome() {
     let a_out = || PortRef::new("a", "out", Side::Output);
@@ -309,11 +325,11 @@ fn a_lifted_wire_keeps_its_far_end_and_disconnects_on_empty_space() {
 }
 
 #[test]
-fn a_locked_port_refuses_and_the_drag_pans() {
+fn a_locked_port_refuses_and_the_drag_moves_nothing() {
     let mut rig = Rig::new(editable());
     let events = rig.drag(C_IN, C_IN + vec2(-40., 0.));
     assert_eq!(events, [CanvasEvent::Refused("locked".into())]);
-    assert_eq!(rig.view.pan, vec2(-40., 0.));
+    assert_eq!(rig.view.pan, vec2(0., 0.));
 }
 
 #[test]
@@ -593,9 +609,10 @@ fn a_read_only_canvas_navigates_and_clicks_but_edits_nothing() {
 }
 
 #[test]
-fn a_double_click_on_the_go_in_mark_opens_the_level() {
-    // One Schematic 5A (NG-153): only a box that opens a level has the
-    // mark; a double-click anywhere else stays a double-click.
+fn ng153_one_click_on_the_go_in_mark_opens_the_level() {
+    // Only a box that opens a level has the mark. A double-click never
+    // opens one (NG-76a): on the mark its first click already did, and
+    // anywhere else it stays a double-click.
     let mut model = pair();
     model.boxes[0].opens = true;
     model.boxes[0].header_h = 20.;
@@ -610,10 +627,20 @@ fn a_double_click_on_the_go_in_mark_opens_the_level() {
         double_clicked: true,
         ..over(p)
     };
-    let events = rig.step(double(a));
+    let click = |p| PointerFrame {
+        clicked: true,
+        ..over(p)
+    };
+    let events = rig.step(click(a));
     assert!(
         matches!(events.as_slice(), [CanvasEvent::OpenLevel(id)] if *id == BoxId::new("a")),
         "{events:?}"
+    );
+    assert!(rig.step(double(a)).is_empty(), "it opens once");
+    let events = rig.step(click(b));
+    assert!(
+        matches!(events.as_slice(), [CanvasEvent::Clicked(_)]),
+        "b opens nothing: {events:?}"
     );
     let events = rig.step(double(pos2(20., 45.)));
     assert!(

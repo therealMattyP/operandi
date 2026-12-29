@@ -95,6 +95,13 @@ impl Operandi {
             .unwrap_or_default()
     }
 
+    /// Where a splat bake is saved: the project's cache folder, else
+    /// beside the source file.
+    fn splat_bake_folder(&self, item: u64) -> PathBuf {
+        self.project_folder(crate::project_files::CACHE)
+            .unwrap_or_else(|| self.splat_folder(item))
+    }
+
     /// Splat File > Browse…: the native panel, or the status line when
     /// there is none.
     pub(crate) fn request_splat_file(&mut self, item: u64) {
@@ -120,7 +127,8 @@ impl Operandi {
         });
     }
 
-    /// Bake Cleanup to PLY…: asks where, next to the source file.
+    /// Bake Cleanup to PLY…: asks where, in the project's cache folder or
+    /// next to the source file.
     pub(crate) fn request_bake_splats(&mut self, item: u64) {
         let Some(splats) = self.splats_of(item) else {
             return;
@@ -128,7 +136,7 @@ impl Operandi {
         let stem = std::path::Path::new(splats.file.trim())
             .file_stem()
             .map_or_else(|| "splats".into(), |s| s.to_string_lossy().into_owned());
-        let folder = self.splat_folder(item);
+        let folder = self.splat_bake_folder(item);
         if !self.choose(
             crate::file_chooser::Choose::SaveSplats {
                 folder,
@@ -200,7 +208,8 @@ impl Operandi {
         (t.rate.frame_at(t.start), t.rate.frame_at(t.end))
     }
 
-    /// Bake Deform Sequence…: asks for the base name, next to the source.
+    /// Bake Deform Sequence…: asks for the base name, in the project's
+    /// cache folder or next to the source.
     pub(crate) fn request_bake_splat_sequence(&mut self, item: u64) {
         let Some(splats) = self.splats_of(item) else {
             return;
@@ -208,7 +217,7 @@ impl Operandi {
         let stem = std::path::Path::new(splats.file.trim())
             .file_stem()
             .map_or_else(|| "splats".into(), |s| s.to_string_lossy().into_owned());
-        let folder = self.splat_folder(item);
+        let folder = self.splat_bake_folder(item);
         if !self.choose(
             crate::file_chooser::Choose::SaveSplats {
                 folder,
@@ -258,7 +267,6 @@ impl Operandi {
         let state = self.splat_clouds.get(&source);
         let mut browse = false;
         let mut reload = false;
-        let mut bake = false;
         crate::form::rows::section(ui, "File", true, |ui| {
             crate::option_row::field_row(ui, "Splat File", |ui| {
                 // A typed path is a draft until the field is left, so the
@@ -267,7 +275,10 @@ impl Operandi {
                 let mut draft: String = ui
                     .data(|d| d.get_temp(draft_id))
                     .unwrap_or_else(|| current.file.clone());
-                let r = ui.add(TextEdit::singleline(&mut draft).hint_text("a 3DGS .ply file"));
+                let r = ui.add(
+                    crate::controls::field_edit::singleline(&mut draft)
+                        .hint_text("a 3DGS .ply file"),
+                );
                 crate::numeric_tab::register(ui, &r, Some(draft.as_str()));
                 self.text_editors.insert(r.id);
                 if r.has_focus() {
@@ -314,167 +325,8 @@ impl Operandi {
                 "Turn the capture's COLMAP axes (Y down) into Y up, as most trainers need",
             );
         });
-        crate::form::rows::section(ui, "Look", true, |ui| {
-            number(
-                ui,
-                "Size",
-                &mut next.size,
-                0.01..=100.0,
-                0.01,
-                "",
-                2,
-                "Multiplies every splat's size",
-            );
-            number(
-                ui,
-                "Softness",
-                &mut next.softness,
-                0.0..=100.0,
-                0.05,
-                "",
-                2,
-                "How fast a splat fades toward its edge: higher is crisper and smaller",
-            );
-            percent(
-                ui,
-                "Opacity",
-                &mut next.opacity,
-                "Multiplies every splat's opacity",
-            );
-            crate::option_row::check(ui, "View-Dependent Color", &mut next.use_sh)
-                .on_hover_text("Shade with the file's first spherical-harmonic band, so highlights move with the view");
-            number(
-                ui,
-                "Smooth Pixels",
-                &mut next.smooth_pixels,
-                0.0..=16.0,
-                0.05,
-                " px",
-                2,
-                "Widen splats smaller than this on screen, fading them to match: smooth surfaces instead of grainy dots",
-            );
-        });
-        crate::form::rows::section(ui, "Grading", false, |ui| {
-            number(
-                ui,
-                "Exposure",
-                &mut next.exposure,
-                0.0..=100.0,
-                0.01,
-                "",
-                2,
-                "Brightens or darkens the splats",
-            );
-            number(
-                ui,
-                "Gamma",
-                &mut next.gamma,
-                0.01..=10.0,
-                0.01,
-                "",
-                2,
-                "Above 1 darkens the mid tones, below 1 lifts them",
-            );
-            number(
-                ui,
-                "Saturation",
-                &mut next.saturation,
-                0.0..=10.0,
-                0.01,
-                "",
-                2,
-                "0 is grey, 1 the capture's colour",
-            );
-            colour(ui, "Tint", &mut next.tint);
-        });
-        crate::form::rows::section(ui, "Cleanup", true, |ui| {
-            crate::form::rows::note(
-                ui,
-                "Hides splats in the viewport only; Bake writes what is shown to a new file.",
-            );
-            percent(
-                ui,
-                "Hide Below Opacity",
-                &mut next.alpha_min,
-                "Hide faint splats (most floaters are)",
-            );
-            number(
-                ui,
-                "Hide Above Size",
-                &mut next.scale_max,
-                0.0..=1e4,
-                0.001,
-                " m",
-                3,
-                "Hide splats larger than this (blurry background blobs); 0 is off",
-            );
-            number(
-                ui,
-                "Hide Floaters",
-                &mut next.outlier_max,
-                0.0..=1e4,
-                0.001,
-                " m",
-                3,
-                "Hide splats whose nearest neighbours are farther than this on average; 0 is off",
-            );
-            range(
-                ui,
-                "Luma",
-                &mut next.luma_min,
-                &mut next.luma_max,
-                "Show only splats with brightness in this range",
-            );
-            range(
-                ui,
-                "Saturation Range",
-                &mut next.sat_min,
-                &mut next.sat_max,
-                "Show only splats with saturation in this range",
-            );
-            crate::option_row::check(ui, "Color Key", &mut next.key)
-                .on_hover_text("Hide splats near a colour (a green screen, a sky)");
-            if next.key {
-                colour(ui, "Key Color", &mut next.key_color);
-                number(
-                    ui,
-                    "Key Tolerance",
-                    &mut next.key_tolerance,
-                    0.0..=2.0,
-                    0.005,
-                    "",
-                    3,
-                    "How near the key colour a splat must be",
-                );
-                crate::option_row::check(ui, "Keep Only Key", &mut next.key_keep_only)
-                    .on_hover_text("Keep only splats near the key colour instead of hiding them");
-            }
-            crate::option_row::check(ui, "Crop Volume", &mut next.crop).on_hover_text(
-                "Show only the splats inside a box or sphere, in the item's own space",
-            );
-            if next.crop {
-                crate::option_row::check(ui, "Sphere", &mut next.crop_sphere)
-                    .on_hover_text("The largest sphere inside the box instead of the box");
-                vector(ui, "Crop Min", &mut next.crop_min);
-                vector(ui, "Crop Max", &mut next.crop_max);
-                crate::option_row::check(ui, "Invert Crop", &mut next.crop_invert)
-                    .on_hover_text("Show what is outside instead");
-                if let Some([lo, hi]) = current.bounds
-                    && crate::option_row::button(ui, "Fit to Splats")
-                        .on_hover_text("Set the crop box to the splats' box")
-                        .clicked()
-                {
-                    next.crop_min = lo.to_array();
-                    next.crop_max = hi.to_array();
-                }
-            }
-            if crate::option_row::button(ui, "Bake Cleanup to PLY...")
-                .on_hover_text("Write every splat the cleanup shows, with all its data, to a new file, and show that file")
-                .clicked()
-            {
-                bake = true;
-            }
-        });
+        splat_look_sections(ui, &mut next);
+        let bake = splat_cleanup_section(ui, &mut next, &current);
         let mut make_proxy = false;
         let mut bake_sequence = false;
         crate::form::rows::section(ui, "Deform", true, |ui| {
@@ -525,20 +377,7 @@ impl Operandi {
                 crate::form::rows::note(ui, "Deforming the splats...");
             }
         });
-        crate::form::rows::section(ui, "Speed", false, |ui| {
-            crate::option_row::check(ui, "Frustum Cull", &mut next.frustum_cull)
-                .on_hover_text("Skip splats outside the view while sorting");
-            number(
-                ui,
-                "Min Pixels",
-                &mut next.min_pixels,
-                0.0..=64.0,
-                0.05,
-                " px",
-                2,
-                "Skip splats smaller than this on screen (a level of detail); 0 is off",
-            );
-        });
+        splat_speed_section(ui, &mut next);
         if browse {
             self.request_splat_file(item.id);
         }
@@ -571,6 +410,196 @@ impl Operandi {
             });
         }
     }
+}
+
+/// The Look and Grading sections.
+fn splat_look_sections(ui: &mut Ui, next: &mut SplatItem) {
+    crate::form::rows::section(ui, "Look", true, |ui| {
+        number(
+            ui,
+            "Size",
+            &mut next.size,
+            0.01..=100.0,
+            0.01,
+            "",
+            2,
+            "Multiplies every splat's size",
+        );
+        number(
+            ui,
+            "Softness",
+            &mut next.softness,
+            0.0..=100.0,
+            0.05,
+            "",
+            2,
+            "How fast a splat fades toward its edge: higher is crisper and smaller",
+        );
+        percent(
+            ui,
+            "Opacity",
+            &mut next.opacity,
+            "Multiplies every splat's opacity",
+        );
+        crate::option_row::check(ui, "View-Dependent Color", &mut next.use_sh).on_hover_text(
+            "Shade with the file's first spherical-harmonic band, so highlights move with the view",
+        );
+        number(
+            ui,
+            "Smooth Pixels",
+            &mut next.smooth_pixels,
+            0.0..=16.0,
+            0.05,
+            " px",
+            2,
+            "Widen splats smaller than this on screen, fading them to match: smooth surfaces instead of grainy dots",
+        );
+    });
+    crate::form::rows::section(ui, "Grading", false, |ui| {
+        number(
+            ui,
+            "Exposure",
+            &mut next.exposure,
+            0.0..=100.0,
+            0.01,
+            "",
+            2,
+            "Brightens or darkens the splats",
+        );
+        number(
+            ui,
+            "Gamma",
+            &mut next.gamma,
+            0.01..=10.0,
+            0.01,
+            "",
+            2,
+            "Above 1 darkens the mid tones, below 1 lifts them",
+        );
+        number(
+            ui,
+            "Saturation",
+            &mut next.saturation,
+            0.0..=10.0,
+            0.01,
+            "",
+            2,
+            "0 is grey, 1 the capture's colour",
+        );
+        colour(ui, "Tint", &mut next.tint);
+    });
+}
+
+/// The Cleanup section (viewport-only hiding); true when Bake was
+/// clicked.
+fn splat_cleanup_section(ui: &mut Ui, next: &mut SplatItem, current: &SplatItem) -> bool {
+    let mut bake = false;
+    crate::form::rows::section(ui, "Cleanup", true, |ui| {
+        crate::form::rows::note(
+            ui,
+            "Hides splats in the viewport only; Bake writes what is shown to a new file.",
+        );
+        percent(
+            ui,
+            "Hide Below Opacity",
+            &mut next.alpha_min,
+            "Hide faint splats (most floaters are)",
+        );
+        number(
+            ui,
+            "Hide Above Size",
+            &mut next.scale_max,
+            0.0..=1e4,
+            0.001,
+            " m",
+            3,
+            "Hide splats larger than this (blurry background blobs); 0 is off",
+        );
+        number(
+            ui,
+            "Hide Floaters",
+            &mut next.outlier_max,
+            0.0..=1e4,
+            0.001,
+            " m",
+            3,
+            "Hide splats whose nearest neighbours are farther than this on average; 0 is off",
+        );
+        range(
+            ui,
+            "Luma",
+            &mut next.luma_min,
+            &mut next.luma_max,
+            "Show only splats with brightness in this range",
+        );
+        range(
+            ui,
+            "Saturation Range",
+            &mut next.sat_min,
+            &mut next.sat_max,
+            "Show only splats with saturation in this range",
+        );
+        crate::option_row::check(ui, "Color Key", &mut next.key)
+            .on_hover_text("Hide splats near a colour (a green screen, a sky)");
+        if next.key {
+            colour(ui, "Key Color", &mut next.key_color);
+            number(
+                ui,
+                "Key Tolerance",
+                &mut next.key_tolerance,
+                0.0..=2.0,
+                0.005,
+                "",
+                3,
+                "How near the key colour a splat must be",
+            );
+            crate::option_row::check(ui, "Keep Only Key", &mut next.key_keep_only)
+                .on_hover_text("Keep only splats near the key colour instead of hiding them");
+        }
+        crate::option_row::check(ui, "Crop Volume", &mut next.crop)
+            .on_hover_text("Show only the splats inside a box or sphere, in the item's own space");
+        if next.crop {
+            crate::option_row::check(ui, "Sphere", &mut next.crop_sphere)
+                .on_hover_text("The largest sphere inside the box instead of the box");
+            vector(ui, "Crop Min", &mut next.crop_min);
+            vector(ui, "Crop Max", &mut next.crop_max);
+            crate::option_row::check(ui, "Invert Crop", &mut next.crop_invert)
+                .on_hover_text("Show what is outside instead");
+            if let Some([lo, hi]) = current.bounds
+                && crate::option_row::button(ui, "Fit to Splats")
+                    .on_hover_text("Set the crop box to the splats' box")
+                    .clicked()
+            {
+                next.crop_min = lo.to_array();
+                next.crop_max = hi.to_array();
+            }
+        }
+        if crate::option_row::button(ui, "Bake Cleanup to PLY...")
+            .on_hover_text("Write every splat the cleanup shows, with all its data, to a new file, and show that file")
+            .clicked()
+        {
+            bake = true;
+        }
+    });
+    bake
+}
+
+/// The Speed section.
+fn splat_speed_section(ui: &mut Ui, next: &mut SplatItem) {
+    crate::form::rows::section(ui, "Speed", false, |ui| {
+        crate::option_row::check(ui, "Frustum Cull", &mut next.frustum_cull)
+            .on_hover_text("Skip splats outside the view while sorting");
+        number(
+            ui,
+            "Min Pixels",
+            &mut next.min_pixels,
+            0.0..=64.0,
+            0.05,
+            " px",
+            2,
+            "Skip splats smaller than this on screen (a level of detail); 0 is off",
+        );
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -174,6 +174,8 @@ impl crate::Editor {
             FalloffEdit::Set { .. }
             | FalloffEdit::AddWeightMap { .. }
             | FalloffEdit::SetWeightMap { .. }
+            | FalloffEdit::AddKit { .. }
+            | FalloffEdit::SetKit { .. }
             | FalloffEdit::InGroup { .. }
             | FalloffEdit::Group { .. }
             | FalloffEdit::Ungroup { .. }

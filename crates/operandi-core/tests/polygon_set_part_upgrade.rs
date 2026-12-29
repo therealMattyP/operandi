@@ -56,7 +56,7 @@ fn parts(e: &Editor) -> Vec<Option<String>> {
         .mesh
         .faces
         .iter()
-        .map(|f| f.part.clone())
+        .map(|f| f.part.map(String::from))
         .collect()
 }
 

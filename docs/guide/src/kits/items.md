@@ -1,11 +1,11 @@
-<!-- help-ids: item.create ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: item.create, operandi.kit.itemDraw ; template: concept ; since: 0.1.0 -->
 # Item kinds
 
 A kit (API 3) can add its own kinds of item: a renderer's light, a
 proxy that stands for a big file, a settings object. Once the kit is on:
 
-- `item.create <kit id>.<name>` adds one, placed after the selected
-  item like the Items list's Add Item, alone selected. A kit usually
+- `item.create <kit id>.<name>` adds one at the top level, alone
+  selected (`parent:<item id>` puts it under an item). A kit usually
   offers it as a Kits menu entry (`[[menu]]` with that command).
 - It is an ordinary item: it has a transform, a parent, tags and user
   channels, and moves, saves and undoes like any other. It holds no
@@ -50,7 +50,7 @@ size = [1.0, 0.6, 0.2]
   choices = ["Rectangle", "Disc"]
 
 [[menu]]
-label = "Add Softbox"
+path = "Studio/Add Softbox"
 command = "item.create studio.softbox"
 ```
 
@@ -82,4 +82,133 @@ mesh operations.
 
 `values` has every value the kind declares: one the item doesn't have
 yet (the kit added a field after the scene was saved) comes with its
-default. `world` is the item's world matrix by rows, as for meshes.
+default. `world` is the item's world matrix by rows, as for
+meshes: the last row starts with its position.
+
+## Items that draw themselves (API 4)
+
+An API 4 kit with a Python worker can give an item kind its own
+drawing in the 3D view instead of the box: a ring, a cage, a dashed
+outline, its name. Name a worker function with `draw`, and require the
+`item.draw@1` capability:
+
+```toml
+[kit]
+id = "sample_item_draw"
+name = "Sample Item Drawing"
+version = "0.1.0"
+api_version = 4
+licence = "GPL-3.0-or-later"
+required_capabilities = ["item.draw@1"]
+
+[runtime]
+python = "marker.py"
+
+[[item]]
+name = "marker"
+label = "Ring Marker"
+size = [1, 1, 1]
+draw = "draw_marker"
+
+  [[item.field]]
+  key = "radius"
+  label = "Radius"
+  kind = "distance"
+  default = 0.5
+```
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `draw` | text | no | The worker function that returns the item's drawing. Needs an API 4 kit with a Python `[runtime]`; an API 3 kit with `draw` is refused when it loads. |
+| `draw_time` | `true`/`false` | no | `true` when the drawing changes with the scene time, so Operandi asks again while you scrub. Default `false`. Needs `draw`. |
+
+The function takes one argument, a dictionary, and returns a list of
+draw entries:
+
+```python
+def draw_marker(arguments):
+    radius = arguments["values"]["radius"]
+    return [
+        {"space": "item_metres", "depth": "tested", "role": "guide",
+         "primitive": {"kind": "ring", "center": [0, 0, 0],
+                       "normal": [0, 1, 0], "radius": radius}},
+        {"space": "item_metres", "depth": "overlay", "role": "text",
+         "primitive": {"kind": "label", "position": [radius, 0, 0],
+                       "text": arguments["name"]}},
+    ]
+```
+
+`arguments` holds `item` (its id), `name`, `kind`, `version`, `values`
+(every field, with defaults filled in), `size`, `selected`, `active`
+and the kit's `generation`; with `draw_time`, also `time_ticks` and
+`time_seconds`. The sample in `fixtures/kit-api/item-draw` draws a ring
+with spokes, a dashed square, the item's name and a shaded pyramid.
+
+**What an entry can be.** `primitive.kind` is `line` (`start`, `end`),
+`ring` (`center`, `normal`, `radius`), `point` (`position`), `label`
+(`position`, `text`) or `polyline` (`points`, and optionally
+`closed` and `dashed`). A polyline is one entry however many points it
+has, so a curve or a dashed outline doesn't need hundreds of lines;
+tools and widgets can use it too.
+
+`mesh` (`points`, `triangles`, and optionally `colors`) is a shaded
+preview surface, for item drawings only. `triangles` lists corner
+numbers into `points`, three at a time, counter-clockwise seen from the
+front; `colors` gives every point an sRGB colour from 0 to 1, or is left
+out for the role's colour. It draws shaded and hidden behind geometry
+like a mesh, and a selected item's preview lights up like a selected
+mesh. It isn't a mesh, though: you can't edit it, and renders and
+exports don't see it. A kit that wants it rendered makes a real mesh or
+uses a Mesh Stack step. A mesh entry must be `tested`, and every corner
+number must name a point.
+
+```python
+{"space": "item_metres", "depth": "tested", "role": "guide",
+ "primitive": {"kind": "mesh",
+               "points": [[0, 0, 0], [1, 0, 0], [0, 0, 1]],
+               "triangles": [[0, 2, 1]],
+               "colors": [[0.2, 0.4, 0.9]] * 3}}
+```
+
+- `space`: `item_metres` puts points in the item's own space, so the
+  drawing moves, turns and scales with the item and its parents without
+  asking the kit again. `world_metres` fixes them in the world. Screen
+  points (`logical_points`) aren't allowed here.
+- `depth`: `tested` hides lines, rings, points and polylines behind
+  geometry; labels are always `overlay`.
+- `role`: `guide`, `handle`, `active` or `text`, coloured by the theme.
+  A selected item draws its guide lines in the selection colour.
+- `color` (optional): the entry's own sRGB colour, three numbers from 0
+  to 1, such as `[1.0, 0.5, 0.0]` for orange. It replaces the role's
+  colour, and for a preview mesh it colours the points without a colour
+  of their own. A selected item still draws in the selection colour.
+  Only item drawings take a colour; a tool's or widget's list with one
+  is refused.
+- Handles that can be dragged aren't allowed in item drawings; editing
+  stays with the kit's tool.
+
+**When Operandi asks.** Once when the item first shows, then only when
+its values, kind version or the kit's generation change (and the time,
+with `draw_time`). Moving or selecting the item, orbiting the view or
+undoing back to an earlier value never calls the kit again: the last
+two answers are kept. Hidden items aren't asked until they show. The
+call runs in the worker, never while the view paints; until the first
+answer arrives, the item shows its box.
+
+**When something is wrong**, the item draws its dashed box, as it does
+without the kit, and the status line says why once:
+`Kit sample_item_draw: Ring Marker (item 7) draws its box: …`. That
+happens when the list has a number that isn't finite, a label over 256
+bytes, a screen point, a handle, a mesh corner number with no point
+or a colour outside 0 to 1, when one item's list is over 1 MiB, or
+when all of a kit's drawings together are over 192 MiB. A kit that
+is off, failed or doesn't answer also leaves its items as boxes.
+
+Clicking a drawn line, ring, point, polyline or preview mesh in Items
+mode selects the item. Drawings belong to the 3D view only: they aren't saved, and
+renders, exports and the snapshot don't see them.
+
+`operandi.kit.itemDraw item:<id>` asks the kit once, without the 3D
+view, and answers with the checked list as JSON
+(`{"item", "kind", "valid", "bytes", "draw"}`), or `valid: false` and
+the reason. Scripts and tests use it to see what an item would draw.

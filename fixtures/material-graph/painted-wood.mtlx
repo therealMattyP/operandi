@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <noise3d name="Noise" type="color3" xpos="0" ypos="0">
+    <input name="amplitude" type="vector3" value="0.5, 0.5, 0.5" />
+  </noise3d>
+  <extract name="Noise_green" type="float" xpos="1" ypos="1">
+    <input name="in" type="color3" nodename="Noise" />
+    <input name="index" type="integer" value="1" />
+  </extract>
+  <mix name="Mix" type="color3" xpos="2" ypos="0">
+    <input name="fg" type="color3" nodename="Noise" />
+    <input name="bg" type="color3" value="0.8, 0.3, 0.1" />
+    <input name="mix" type="float" nodename="Noise_green" />
+  </mix>
+  <nodegraph name="Wear" xpos="2" ypos="2">
+    <input name="amount" type="float" value="0.6" />
+    <multiply name="Half" type="float">
+      <input name="in1" type="float" interfacename="amount" />
+      <input name="in2" type="float" value="0.5" />
+    </multiply>
+    <output name="rough" type="float" nodename="Half" />
+  </nodegraph>
+  <constant name="Spare" type="float" xpos="0" ypos="3">
+    <input name="value" type="float" value="0.25" />
+  </constant>
+  <open_pbr_surface name="Surface" type="surfaceshader" xpos="3" ypos="0">
+    <input name="base_color" type="color3" nodename="Mix" />
+    <input name="specular_roughness" type="float" nodegraph="Wear" output="rough" />
+  </open_pbr_surface>
+  <surfacematerial name="Painted_Wood" type="material" xpos="4" ypos="0">
+    <input name="surfaceshader" type="surfaceshader" nodename="Surface" />
+  </surfacematerial>
+</materialx>

@@ -27,10 +27,16 @@ pub(crate) fn add_forces_and_goals(
         .filter(|b| b.kind == op::BodyKind::Dynamic)
         .map(|b| b.id.0)
         .collect();
-    // What forces may push: dynamic bodies, particle systems and cloth.
+    // What forces may push: dynamic bodies, particle systems, cloth,
+    // Material Bodies, liquid, whitewater and smoke (each solver applies
+    // them).
     let mut pushed = dynamic.clone();
     pushed.extend(out.setup.particles.iter().map(|p| p.id.0));
     pushed.extend(out.setup.cloths.iter().map(|c| c.id.0));
+    pushed.extend(out.setup.mpms.iter().map(|m| m.id.0));
+    pushed.extend(out.setup.flips.iter().map(|f| f.id.0));
+    pushed.extend(out.setup.whitewaters.iter().map(|w| w.id.0));
+    pushed.extend(out.setup.smokes.iter().map(|s| s.id.0));
     if pushed.is_empty() {
         return Ok(());
     }
@@ -44,10 +50,17 @@ pub(crate) fn add_forces_and_goals(
         let Some(f) = item.physics_force() else {
             continue;
         };
-        if !f.enabled {
+        // Water forces float bodies (physics_water_adapter.rs).
+        if !f.enabled || f.kind == ForceType::Water {
             continue;
         }
-        match force_desc(start, item, f, &pushed, &replicas) {
+        match force_desc(
+            start,
+            item,
+            f,
+            (&pushed, &replicas),
+            (&out.setup.smokes, &out.setup.flips),
+        ) {
             Ok(Some(desc)) => {
                 out.setup.forces.push(desc);
                 animated.push(item.id);
@@ -100,13 +113,14 @@ pub(crate) fn add_forces_and_goals(
 }
 
 /// The crate's force for one item; `None` when it reaches none of this
-/// solver's dynamic bodies and particle systems (`pushed`).
+/// solver's dynamic bodies and particle systems (`pushed`). A Smoke Flow
+/// force reads one of the solver's smoke domains or liquids.
 fn force_desc(
     scene: &Scene,
     item: &Item,
     f: &PhysicsForce,
-    pushed: &BTreeSet<u64>,
-    replicas: &BTreeMap<u64, Vec<u64>>,
+    (pushed, replicas): (&BTreeSet<u64>, &BTreeMap<u64, Vec<u64>>),
+    smokes: Simulated,
 ) -> Result<Option<op::ForceDesc>> {
     let bodies = if f.bodies.is_empty() {
         None
@@ -128,17 +142,79 @@ fn force_desc(
         Some(mine)
     };
     let (scale, rotation, position) = frame_parts(scene, item.id)?;
+    let surface = match f.kind {
+        ForceType::Surface => Some(surface(scene, f, rotation, position)?),
+        _ => None,
+    };
     Ok(Some(op::ForceDesc {
         id: op::ForceId(item.id),
-        kind: kind(f),
+        kind: kind(scene, f, smokes)?,
         frame: pose(position, rotation),
         strength: f.strength as f32,
         per_mass: f.per_mass,
         falloff: falloff(f, scale),
         bodies,
         track: None,
+        surface,
+        by_value: f.by_value.clone(),
     }))
 }
+
+/// A Surface force's mesh at the start frame, in the force item's space
+/// (its place and turn; the mesh rides the force item if that moves).
+fn surface(
+    scene: &Scene,
+    f: &PhysicsForce,
+    rotation: DQuat,
+    position: DVec3,
+) -> Result<op::ForceSurface> {
+    let mesh = f
+        .surface
+        .and_then(|id| scene.item(id))
+        .filter(|i| i.is_mesh())
+        .ok_or("a Surface force needs a mesh in Surface")?;
+    let shape = crate::physics_continua_adapter::world_triangles(scene, mesh)
+        .map_err(|_| format!("{} has no polygons to pull to", mesh.name))?;
+    let unturn = rotation.inverse();
+    let points = (shape.points.iter())
+        .map(|p| {
+            let local = unturn * (DVec3::from_array(p.map(f64::from)) - position);
+            local.as_vec3().to_array()
+        })
+        .collect();
+    Ok(op::ForceSurface {
+        points,
+        triangles: shape.triangles,
+    })
+}
+
+/// A Smoke Flow force's kind: the Smoke Domain whose air it reads, or the
+/// liquid whose flow it reads (liquid_field.rs), which must be one this
+/// solver simulates.
+fn flow(scene: &Scene, f: &PhysicsForce, (smokes, flips): Simulated) -> Result<op::ForceKind> {
+    let id = f
+        .domain
+        .ok_or("a Flow force needs a Smoke Domain or a liquid in Flow Source")?;
+    let name = scene
+        .item(id)
+        .map_or("its Smoke Domain", |i| i.name.as_str());
+    if smokes.iter().any(|s| s.id.0 == id) {
+        return Ok(op::ForceKind::Flow {
+            domain: op::SmokeId(id),
+        });
+    }
+    if flips.iter().any(|l| l.id.0 == id) {
+        return Ok(op::ForceKind::LiquidFlow {
+            liquid: op::FlipId(id),
+        });
+    }
+    Err(format!(
+        "{name} isn't a Smoke Domain this solver simulates, nor a liquid"
+    ))
+}
+
+/// The smoke domains and liquids of the solver a force reads.
+type Simulated<'a> = (&'a [op::SmokeDesc], &'a [op::FlipDesc]);
 
 /// An item's world scale, turn and place; a force item may be flat.
 pub(crate) fn frame_parts(scene: &Scene, id: u64) -> Result<(DVec3, DQuat, DVec3)> {
@@ -154,8 +230,8 @@ pub(crate) fn frame_parts(scene: &Scene, id: u64) -> Result<(DVec3, DQuat, DVec3
     Ok((scale.abs(), rotation, position))
 }
 
-fn kind(f: &PhysicsForce) -> op::ForceKind {
-    match f.kind {
+fn kind(scene: &Scene, f: &PhysicsForce, smokes: Simulated) -> Result<op::ForceKind> {
+    Ok(match f.kind {
         ForceType::Directional => op::ForceKind::Directional,
         ForceType::Wind => op::ForceKind::Wind {
             speed: f.speed as f32,
@@ -176,7 +252,12 @@ fn kind(f: &PhysicsForce) -> op::ForceKind {
             seed: u64::from(f.seed),
             speed: f.speed as f32,
         },
-    }
+        ForceType::Surface => op::ForceKind::Surface {
+            softening: f.softening as f32,
+        },
+        ForceType::Flow => flow(scene, f, smokes)?,
+        ForceType::Water => return Err("a Water force floats bodies; it isn't a push".into()),
+    })
 }
 
 /// The falloff in world size: the item's scale stretches it.
@@ -212,7 +293,8 @@ fn falloff(f: &PhysicsForce, scale: DVec3) -> Option<op::ForceFalloff> {
 }
 
 /// Samples animated force and goal items once per frame and gives the
-/// ones that move a track. Nothing to do when the scene has no animation.
+/// ones that move, or whose keyed strength changes, a track. Nothing to
+/// do when the scene has no animation.
 fn add_tracks(
     scene: &Scene,
     out: &mut SolverSetup,
@@ -225,20 +307,31 @@ fn add_tracks(
     let settings = &out.setup.settings;
     let rate = scene.time.rate;
     let mut poses: BTreeMap<u64, Vec<op::Pose>> = BTreeMap::new();
+    let mut strengths: BTreeMap<u64, Vec<f32>> = BTreeMap::new();
     for frame in settings.frame_start..=settings.frame_end {
         let posed = crate::animation::evaluate_at(scene, rate.tick_of(frame.into()));
         for &id in items {
             let (_, rotation, position) = frame_parts(&posed, id)?;
             poses.entry(id).or_default().push(pose(position, rotation));
         }
+        // A keyed Strength channel (physics_channels.rs) is read per frame.
+        for force in &out.setup.forces {
+            let strength = posed
+                .item(force.id.0)
+                .and_then(|i| i.physics_force())
+                .map_or(force.strength, |f| f.strength as f32);
+            strengths.entry(force.id.0).or_default().push(strength);
+        }
     }
     let first = settings.frame_start;
     for force in &mut out.setup.forces {
-        if let Some(track) = poses.get(&force.id.0).filter(|t| moves(t)) {
+        let frames = poses.get(&force.id.0).filter(|t| moves(t));
+        let strengths = strengths.remove(&force.id.0).filter(|s| varies(s));
+        if frames.is_some() || strengths.is_some() {
             force.track = Some(op::ForceTrack {
                 first_frame: first,
-                frames: track.clone(),
-                strengths: Vec::new(),
+                frames: frames.cloned().unwrap_or_default(),
+                strengths: strengths.unwrap_or_default(),
             });
         }
     }
@@ -256,4 +349,8 @@ fn add_tracks(
 
 fn moves(track: &[op::Pose]) -> bool {
     track.windows(2).any(|w| w[0] != w[1])
+}
+
+fn varies(strengths: &[f32]) -> bool {
+    strengths.windows(2).any(|w| w[0] != w[1])
 }

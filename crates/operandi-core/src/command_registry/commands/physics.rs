@@ -4,6 +4,7 @@
 use super::*;
 
 const ITEM: JsonArg = jopt("item", "integer", "The item; default the selected items.");
+const ONE_ITEM: JsonArg = jopt("item", "integer", "The item; default the selected one.");
 const SHATTER_ARGS: &[JsonArg] = &[
     jopt("item", "integer", "The mesh; default the selected one."),
     jopt(
@@ -70,20 +71,21 @@ const CLOTH_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, solver, mass, stretch, bend, strainLimit, tethers, pressure, drag, dragAlong, damping, gravityScale, collide, thickness, friction, selfCollide, substeps, shape or massPerLength.",
+        "enable, solver, mass, stretch, bend, strainLimit, tethers, pressure, drag, dragAlong, damping, gravityScale, collide, pushBodies, thickness, friction, selfCollide, substeps, shape, massPerLength or value.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a number, on/off, or an item id (solver; none for the first). SI units: mass kg/m², stretch and bend m/N, thickness m; strainLimit and pressure 0 for off; shape (Keep Shape) 0 to 1, massPerLength kg/m for lines.",
+        "The new value: a number, on/off, or an item id (solver; none for the first). SI units: mass kg/m², stretch and bend m/N, thickness m; strainLimit and pressure 0 for off; shape (Keep Shape) 0 to 1, massPerLength kg/m for lines; value a number or none (with name).",
     ),
+    VALUE_NAME,
     ITEM,
 ];
 const CONTINUUM_MAKE_ARGS: &[JsonArg] = &[
     jopt(
         "type",
         "string",
-        "sand (default), snow, soil, slurry (a thick liquid on the material-point solver) or liquid (the FLIP solver).",
+        "sand (default), snow, soil, slurry (a thick liquid on the material-point solver), liquid (the FLIP solver) or jelly (an elastic solid: jelly, rubber, foam).",
     ),
     ITEM,
 ];
@@ -91,25 +93,45 @@ const CONTINUUM_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, solver, type, preset, resolution, domainMargin, domain, velocity, gravityScale, collide, friction, frictionAngle, cohesion, stiffness, density, poissonRatio, criticalCompression, criticalStretch, hardening, bulkModulus, viscosity, splash, noSlip, openTop, apic, reseed, surfaceTension or narrowBand.",
+        "enable, solver, type, preset, resolution, domainMargin, domain, grow, velocity, gravityScale, collide, pushBodies, friction, frictionAngle, cohesion, stiffness, density, poissonRatio, criticalCompression, criticalStretch, hardening, bulkModulus, viscosity, splash, noSlip, openTop, apic, reseed, surfaceTension, liquidViscosity, liquidDensity, keepFull, keepFullStart, keepFullEnd, narrowBand, cfl, maxSubsteps, method, iterations, value, fillMesh, takeFrom, takeBy, colorBy, colorLow, colorHigh, colorFrom or colorTo.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a number, on/off, a type word, [x, y, z] (velocity), auto or [minX, minY, minZ, maxX, maxY, maxZ] (domain), or an item id (solver; none for the first). SI units: resolution and domainMargin m, frictionAngle degrees, cohesion and stiffness Pa (0 the material's own), density kg/m³ (0 the material's own), poissonRatio 0 to 0.49, criticalCompression and criticalStretch shares of 1 (snow), hardening (snow), bulkModulus Pa (slurry) (these five: own for the type's own value), viscosity Pa·s, surfaceTension N/m; splash 0 calm to 1 lively; narrowBand 0 (off) or 2 to 16 voxels. preset fills the type and every material value: drySand, gravel, fineSand, packedSnow, powderSnow, wetSnow, crustySnow, dampSoil, wetSand, clay, slurry, mud, honey or water.",
+        "The new value: a number, on/off, a type word, [x, y, z] (velocity), auto or [minX, minY, minZ, maxX, maxY, maxZ] (domain), or an item id (solver; none for the first). SI units: resolution and domainMargin m, frictionAngle degrees, cohesion and stiffness Pa (0 the material's own), density kg/m³ (0 the material's own), poissonRatio 0 to 0.49, criticalCompression and criticalStretch shares of 1 (snow), hardening (snow), bulkModulus Pa (slurry) (these five: own for the type's own value), viscosity Pa·s (slurry), surfaceTension N/m, liquidViscosity Pa·s (0 to 10000) and liquidDensity kg/m³ (1 to 25000, water 1000), keepFull on/off, keepFullStart and keepFullEnd a frame or auto (liquid); splash 0 calm to 1 lively; narrowBand 0 (off) or 2 to 16 voxels; cfl 0.5 to 16 voxels a step and maxSubsteps 1 to 64 steps a frame (liquid); method mls or positionBased (sand, snow, soil, slurry); iterations 1 to 64 (positionBased); value a number or none (with name); fillMesh on/off, takeFrom the Particles item, Material Body or cloth a liquid takes in (none for nothing) and takeBy the value that turns them into liquid (none for none). colorBy (a value's name, or none), colorLow and colorHigh [r, g, b] 0 to 1, colorFrom and colorTo numbers: the viewport shows the points from colorLow at colorFrom to colorHigh at colorTo by that value (only the drawing). preset fills the type and every material value: drySand, gravel, fineSand, packedSnow, powderSnow, wetSnow, crustySnow, dampSoil, wetSand, clay, slurry, mud, honey or water.",
     ),
+    VALUE_NAME,
     ITEM,
 ];
+/// `name` of `attr:value` on the emitter and Material Body set commands.
+const VALUE_NAME: JsonArg = jopt(
+    "name",
+    "string",
+    "With attr:value: the simulation value's name, letters, digits and _ (stick, sleep, remove or one of your own); value none takes it away.",
+);
 const SURFACE_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, source, radius, voxelSize, reach, smoothing, useSizes or material.",
+        "enable, source, radius, voxelSize, reach, smoothing, useSizes, material, pointSmoothing, blobShape or stretch.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a number, on/off, an item id (source) or a material name. SI units: radius and voxelSize m; reach is a multiple of the radius (1 to 8); smoothing is a pass count (0 to 50).",
+        "The new value: a number, on/off, an item id (source), a material name or round/stretched (blobShape). SI units: radius and voxelSize m; reach is a multiple of the radius (1 to 8); smoothing is a pass count (0 to 50); pointSmoothing 0 to 1 (how far each particle moves to its neighbours' mean); stretch 1 to 8 (how much longer than wide a stretched blob may get).",
+    ),
+    ITEM,
+];
+const WHITEWATER_SET_ARGS: &[JsonArg] = &[
+    jreq(
+        "attr",
+        "string",
+        "enable, source, waveCrestRate, trappedAirRate, waveCrestFrom, waveCrestTo, trappedAirFrom, trappedAirTo, speedFrom, speedTo, foamLifetimeFrom, foamLifetimeTo, buoyancy, bubbleDrag, sprayDrag, maxParticles, seed, colorBy, colorLow, colorHigh, colorFrom or colorTo.",
+    ),
+    jreq(
+        "value",
+        "any",
+        "The new value: a number, on/off or an item id (source: a liquid). SI units: the rates are particles a voxel makes a second (0 to 100000); the From and To of trappedAir and speed are m/s; waveCrest From and To are a crest's sharpness (0 flat, about 3 a thin sheet's edge); foamLifetime seconds; buoyancy times gravity (-100 to 100); the drags 1/s; maxParticles at most 16000000. A From above its To moves the To with it, and the other way round.",
     ),
     ITEM,
 ];
@@ -130,12 +152,12 @@ const SMOKE_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, solver, voxelSize, size, buoyancy, weight, fade, cooling, swirl, collide, closedFloor, ignition, burnRate, flameHeat, flameSmoke or substeps.",
+        "enable, solver, voxelSize, size, buoyancy, weight, fade, cooling, swirl, collide, closedFloor, grow, ignition, burnMode, burnRate, flameHeat, flameSmoke, expansion, richLimit, flameLife, flameSpeed, substeps, cfl or maxSubsteps.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a number, on/off, [x, y, z] (size, m), or an item id (solver; none for the first). voxelSize m; buoyancy m/s² per kelvin; weight m/s² per density; fade and cooling share lost per second; ignition and flameHeat kelvin.",
+        "The new value: a number, on/off, [x, y, z] (size, m), or an item id (solver; none for the first). voxelSize m; buoyancy m/s² per kelvin; weight m/s² per density; fade and cooling share lost per second; ignition and flameHeat kelvin; burnMode proportional (burnRate is the share of the fuel burnt a second) or fixed (burnRate units a second); expansion 0 to 50 (gas made per unit of fuel burnt); richLimit the fuel too thick to burn, 0 (none) to 10000; flameLife seconds the flame lasts, 0 (only where fuel burns) to 10; flameSpeed metres a second the flame moves on through fuel beside it, 0 (it catches only from the hot air) to 20; substeps the fewest and maxSubsteps the most steps a frame (1 to 64); cfl 0.5 to 16 voxels a step.",
     ),
     ITEM,
 ];
@@ -143,12 +165,12 @@ const SMOKE_SOURCE_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, domain, density, temperature, fuel, velocity, radius, thickness, start or end.",
+        "enable, domain, density, temperature, fuel, velocity, radius, thickness, start, end, emitFrom, inherit or byValue.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a number, on/off, [x, y, z] (velocity, m/s in the item's space), an item id (domain; none for every domain), or a frame or auto (start, end). density and fuel per second, temperature kelvin above ambient, radius and thickness m.",
+        "The new value: a number, on/off, [x, y, z] (velocity, m/s in the item's space), an item id (domain; none for every domain; emitFrom: a simulated Particles item, Material Body, cloth or rigid body, none for the source itself), or a frame or auto (start, end). density and fuel per second, temperature kelvin above ambient, radius and thickness m, inherit 0 to 1; byValue a simulation value's name (each element of what it emits from emits as much as that value, 0 to 1) or none.",
     ),
     ITEM,
 ];
@@ -173,11 +195,39 @@ const CLOTH_PIN_ARGS: &[JsonArg] = &[
     ),
     jopt("pinned", "boolean", "false unpins them; default true."),
 ];
+
+const CLOTH_ATTACH_ARGS: &[JsonArg] = &[
+    jopt(
+        "item",
+        "integer",
+        "The cloth mesh; default the one whose points are selected.",
+    ),
+    jreq("body", "integer", "The rigid body item the points hang on."),
+    jopt(
+        "points",
+        "array",
+        "Point indices; default the selected points. With attached:false and no points, all of them come off.",
+    ),
+    jopt(
+        "map",
+        "string",
+        "The weight map that holds them; default the body's map so far, or \"Attach <body>\".",
+    ),
+    jopt("attached", "boolean", "false takes them off; default true."),
+];
+const CLOTH_FREEZE_ARGS: &[JsonArg] = &[
+    ITEM,
+    jopt(
+        "duplicate",
+        "boolean",
+        "Duplicate and Freeze: new mesh items take the shape, the cloths stay; default false.",
+    ),
+];
 const SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "type, shape, massMode, density, mass, friction, bounce, margin, velocity, spin, sleep, asleep (start asleep until hit), group, filter, size or solver.",
+        "type, shape, massMode, density, mass, friction, bounce, margin, velocity, spin, sleep, asleep (start asleep until hit), reshape (the Mesh Stack runs on its shape after every frame), group, filter, size or solver.",
     ),
     jreq(
         "value",
@@ -186,16 +236,71 @@ const SET_ARGS: &[JsonArg] = &[
     ),
     ITEM,
 ];
-const SOLVER_SET_ARGS: &[JsonArg] = &[
+/// The solver of the rule commands.
+const RULE_SOLVER: JsonArg = jopt(
+    "item",
+    "integer",
+    "The Dynamics Solver; default the selected one, else the scene's first.",
+);
+/// The rule's number, from 1.
+const RULE_INDEX: JsonArg = jreq(
+    "index",
+    "integer",
+    "The rule's number, from 1 (as the Solver tab and the query list them).",
+);
+const RULE_ADD_ARGS: &[JsonArg] = &[
+    jopt(
+        "target",
+        "integer",
+        "The Particles item, Material Body (liquids too), cloth, dynamic body or constraint (not a bond) it changes, or the Dynamics Solver for all its dynamic bodies.",
+    ),
+    jopt(
+        "when",
+        "string",
+        "The condition, an expression; empty applies everywhere. Reads @name values, @x @y @z @vx @vy @vz @speed @age @id, frame, time, dt, pi, rand(), near(Item), around(@name, radius) (the largest @name among the other elements within radius m); compares with < <= > >= == !=, joins with && || !.",
+    ),
+    jopt(
+        "set",
+        "string",
+        "The value it sets (letters, digits and _), or vx, vy, vz for the velocity; default heat.",
+    ),
+    jopt(
+        "to",
+        "string",
+        "The new value, an expression like the condition (abs, min, max, clamp, sqrt, sin, cos, floor, smoothstep, if(condition, then, else)); default 1.",
+    ),
+    jopt(
+        "everySubstep",
+        "any",
+        "on runs the rule after every substep instead of once a frame (rules on particles only); default off.",
+    ),
+    RULE_SOLVER,
+];
+const RULE_SET_ARGS: &[JsonArg] = &[
+    RULE_INDEX,
     jreq(
         "attr",
         "string",
-        "enable, start, end, substeps, iterations, gravity, seed, checkpoint, method or compute.",
+        "enable, target, when, set, to or everySubstep.",
     ),
     jreq(
         "value",
         "any",
-        "The new value; start and end take a frame or auto (the scene's time range), gravity [x, y, z] in m/s², method rapier or avbd, compute cpu or gpu (particles on the graphics card).",
+        "The new value: on/off (enable, everySubstep), an item id or none (target), or the text (when, set, to).",
+    ),
+    RULE_SOLVER,
+];
+const RULE_REMOVE_ARGS: &[JsonArg] = &[RULE_INDEX, RULE_SOLVER];
+const SOLVER_SET_ARGS: &[JsonArg] = &[
+    jreq(
+        "attr",
+        "string",
+        "enable, start, end, substeps, iterations, gravity, seed, checkpoint, timeScale, method or compute.",
+    ),
+    jreq(
+        "value",
+        "any",
+        "The new value; start and end take a frame or auto (the scene's time range), gravity [x, y, z] in m/s², timeScale the simulated time per frame (1 real time, 0.1 ten times slower; 0.001 to 100), method rapier or avbd, compute cpu or gpu (particles on the graphics card).",
     ),
     jopt(
         "item",
@@ -208,7 +313,7 @@ const CONSTRAINT_ADD_ARGS: &[JsonArg] = &[
     jopt(
         "type",
         "string",
-        "fixed (glue), ball, hinge, slider or spring; default fixed.",
+        "fixed (glue), ball, hinge, slider, spring, bond or custom (each of the six axes set on its own); default fixed.",
     ),
     jopt(
         "bodyA",
@@ -225,7 +330,7 @@ const CONSTRAINT_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "type, bodyA, bodyB, limits, lower, upper, motor, motorSpeed, motorStrength, springEnd, restLength, stiffness, damping, breakForce, breakTorque or collide.",
+        "type, bodyA, bodyB, limits, lower, upper, motor, motorSpeed, motorStrength, springEnd, restLength, stiffness, damping, breakForce, breakTorque, collide, enabled, follow (a constraint item to follow, or none) or followRatio; for a custom constraint also <axis>.<field>, axis moveX, moveY, moveZ, turnX, turnY or turnZ and field mode (free, locked, limited), lower, upper, drive (none, motor, spring), velocity, maxForce, target, stiffness or damping.",
     ),
     jreq(
         "value",
@@ -243,7 +348,7 @@ const FORCE_ADD_ARGS: &[JsonArg] = &[
     jopt(
         "type",
         "string",
-        "directional, wind, radial, newton, drag, vortex or turbulence; default directional.",
+        "directional, wind, radial, newton, drag, vortex, turbulence, surface, flow (a Smoke Domain's air) or water (floats bodies on flat water at the force, or on the picked Ocean item's sea); default directional.",
     ),
     jopt(
         "position",
@@ -255,19 +360,19 @@ const FORCE_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "type, strength, ignoreMass, speed, softening, spinDrag, inward, frequency, octaves, seed, falloff, falloffSize, curve, invert, bodies or enable.",
+        "type, strength, ignoreMass, speed, softening, spinDrag, inward, frequency, octaves, seed, falloff, falloffSize, curve, invert, bodies, enable, surface, domain, byValue, water, waterDensity, waterDrag, wake, wakeSize, wakeCell or wakeDamping.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a word, a number, on/off, [x, y, z] for falloffSize, a list of body item ids (or all) for bodies. SI units: strength in N (m/s² with ignoreMass; wind 1/s), speed m/s, sizes m.",
+        "The new value: a word, a number, on/off, [x, y, z] for falloffSize, a list of body item ids (or all) for bodies, a mesh item id (or none) for surface, a Smoke Domain item id (or none) for domain, a simulation value's name (or none) for byValue (the push on each particle, cloth point or grain is scaled by that value, 0 to 1), an item with an Ocean op (or none for flat water at the force) for water. SI units: strength in N (m/s² with ignoreMass; wind and flow 1/s; water × Archimedes' lift), speed m/s (water: the current along the force's Z axis), sizes m, waterDensity kg/m³, waterDrag 1/s; wake on/off makes the floating bodies' waves over a square wakeSize m wide around the force, wakeCell m cells, wakeDamping 1/s; softening is where a Surface force fades out near the surface.",
     ),
     jopt("item", "integer", "The force; default the selected ones."),
 ];
 const SHAPE_ARG: JsonArg = jopt(
     "type",
     "string",
-    "point, sphere, box, disc, surface (a mesh's polygons), impacts (where bodies hit), hits or deaths (of particles), breaks (where constraints break); default point.",
+    "point, sphere, box, disc, surface (a mesh's polygons), impacts (where bodies hit), hits or deaths (of particles), breaks (where constraints break), elements (where elements have a value, by byValue); default point.",
 );
 const PARTICLES_ADD_ARGS: &[JsonArg] = &[
     SHAPE_ARG,
@@ -304,12 +409,12 @@ const PARTICLES_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, solver, radius, mass, drag, gravityScale, collide, bounce, friction, roll, dieOnHit, maxParticles, prototypes or seed.",
+        "enable, solver, radius, mass, drag, dragBySize, gravityScale, collide, bounce, friction, roll, dieOnHit, keepApart, pushBodies, displaySize, colorBy, colorLow, colorHigh, colorFrom, colorTo, maxParticles, prototypes or seed.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a number, on/off, or an item id (solver; none for the first). SI units: radius m, mass kg, drag 1/s.",
+        "The new value: a number, on/off, or an item id (solver; none for the first). SI units: radius m, mass kg, drag 1/s. colorBy a value's name (or none), colorLow and colorHigh [r, g, b] 0 to 1, colorFrom and colorTo numbers: the viewport shows the particles from colorLow at colorFrom to colorHigh at colorTo by that value (only the drawing).",
     ),
     jopt(
         "item",
@@ -321,13 +426,14 @@ const EMITTER_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, system, type, size, surface, eventSystem, minImpulse, rate, burst, start, end, speed, speedRandom, spread, inherit, lifetime, lifetimeRandom, particleSize, sizeRandom, spin or randomRotation.",
+        "enable, system, type, size, surface, eventSystem (also what an elements emitter emits from: Particles, cloth, Material Body, body or the solver), byValue, inheritValues, minImpulse, rate, burst, start, end, speed, speedRandom, spread, inherit, lifetime, lifetimeRandom, particleSize, sizeRandom, spin, randomRotation or value.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a word, a number, on/off, [x, y, z] for size, an item id (none to clear), a frame or auto for start and end. Rate per second (per event for impacts, hits, deaths, breaks), speed m/s, spread degrees, lifetime s, spin rad/s.",
+        "The new value: a word, a number, on/off, [x, y, z] for size, an item id (none to clear), a frame or auto for start and end, a value's name (none to clear) for byValue. Rate per second (per event for impacts, hits, deaths, breaks; per element and unit of the value for elements), speed m/s, spread degrees, lifetime s, spin rad/s; value a number or none (with name).",
     ),
+    VALUE_NAME,
     jopt("item", "integer", "The emitter; default the selected ones."),
 ];
 
@@ -395,9 +501,36 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.physics.solver.set attr:substeps value:8"),
+    script("operandi.physics.rule.add", Items, "Adds a simulation rule to a Dynamics Solver.")
+        .on_editor(
+            "Add a rule to a Dynamics Solver: once a frame, on every particle of a Particles item, point of a Material Body or point of a cloth where its condition holds, it sets a value or a velocity component. One undo step.",
+            RULE_ADD_ARGS,
+            crate::physics_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.physics.rule.add when:\"near(Ember) < 0.05\" set:sleep to:0"),
+    script("operandi.physics.rule.set", Items, "Sets one part of a simulation rule.")
+        .on_editor(
+            "Set one part of a Dynamics Solver's rule: enable, target, when, set, to or everySubstep. One undo step.",
+            RULE_SET_ARGS,
+            crate::physics_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.physics.rule.set index:1 attr:to value:\"@heat + dt\""),
+    script("operandi.physics.rule.remove", Items, "Deletes a simulation rule.")
+        .on_editor(
+            "Delete a Dynamics Solver's rule; the ones after it move up. One undo step.",
+            RULE_REMOVE_ARGS,
+            crate::physics_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.physics.rule.remove index:1"),
     script("operandi.physics.constraint.add", Items, "Adds a Dynamics Constraint between the two selected bodies, or one body and the world.")
         .on_editor(
-            "Add a Dynamics Constraint (fixed, ball, hinge, slider or spring) joining body A to body B, or to the world when only one body is selected; it is placed between their centres with the world's axes (a hinge turns about its X axis) and selected. One undo step.",
+            "Add a Dynamics Constraint (fixed, ball, hinge, slider, spring, bond or custom) joining body A to body B, or to the world when only one body is selected; it is placed between their centres with the world's axes (a hinge turns about its X axis) and selected. One undo step.",
             CONSTRAINT_ADD_ARGS,
             crate::physics_commands::run,
         )
@@ -431,7 +564,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.physics.glue"),
-    script("operandi.physics.force.add", Items, "Adds a Dynamics Force (directional, wind, radial, newton, drag, vortex or turbulence) and selects it.")
+    script("operandi.physics.force.add", Items, "Adds a Dynamics Force (directional, wind, radial, newton, drag, vortex, turbulence, surface, flow or water) and selects it.")
         .on_editor(
             "Add a Dynamics Force of the given type at the middle of the selection (or position), its axis along world Y; it pushes every dynamic body of every solver until its falloff or body list says otherwise. One undo step.",
             FORCE_ADD_ARGS,
@@ -449,7 +582,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.physics.force.set attr:falloff value:sphere"),
-    script("operandi.physics.particles.add", Items, "Adds a Particles item with an emitter (point, sphere, box, disc, surface, impacts, hits, deaths or breaks) and selects it.")
+    script("operandi.physics.particles.add", Items, "Adds a Particles item with an emitter (point, sphere, box, disc, surface, impacts, hits, deaths, breaks or elements) and selects it.")
         .on_editor(
             "Add a Particles item (its points are the simulated particles) and a Particle Emitter of the given type at the middle of the selection (or position), shooting along world Y; a surface emitter emits from the selected mesh. Adds a Dynamics Solver when the scene has none. One undo step.",
             PARTICLES_ADD_ARGS,
@@ -539,18 +672,27 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.physics.cloth.pin"),
-    script("operandi.physics.cloth.freeze", Items, "Writes the simulated cloth at the current frame into its meshes and ends their cloth.")
+    script("operandi.physics.cloth.attach", Items, "Attaches the selected points of a cloth to a rigid body: they move with it, and a dynamic body feels their pull.")
         .on_editor(
-            "Freeze Simulation on the selected (or given) cloth meshes: their points take the simulated shape at the current frame and the meshes stop being cloth. One undo step.",
-            &[ITEM],
+            "Attach (or with attached:false take off) the selected (or given) points of a cloth, rope or soft body to a rigid body item: weight 1 in a weight map the cloth names for that body. The points move with the body; a dynamic body is pulled by them in turn. Attached points stop being pinned, and a point hangs on one body only. One undo step.",
+            CLOTH_ATTACH_ARGS,
+            crate::physics_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.physics.cloth.attach body:12"),
+    script("operandi.physics.cloth.freeze", Items, "Writes the simulated cloth at the current frame into its meshes and ends their cloth; duplicate:true makes new mesh items instead.")
+        .on_editor(
+            "Freeze Simulation on the selected (or given) cloth meshes: their points take the simulated shape at the current frame and the meshes stop being cloth. With duplicate (Duplicate and Freeze), each cloth gets a new mesh item with that shape and no cloth, the cloths stay as they are, and the new items are selected. One undo step.",
+            CLOTH_FREEZE_ARGS,
             crate::physics_commands::run,
         )
         .undo()
         .operandi()
         .example("operandi.physics.cloth.freeze"),
-    script("operandi.physics.continuum.make", Items, "Makes the selected closed meshes sand, snow, soil or liquid that the solver fills them with; adds a Dynamics Solver when the scene has none.")
+    script("operandi.physics.continuum.make", Items, "Makes the selected closed meshes sand, snow, soil, liquid or jelly that the solver fills them with; adds a Dynamics Solver when the scene has none.")
         .on_editor(
-            "Make the selected (or given) closed meshes sand, snow, soil, slurry or liquid: at the solver's start frame their inside fills with material points (liquid: FLIP particles) that fall, pile, splash and collide with the physics bodies inside a box around the mesh. The simulated frames show the mesh as one point per grain, which a Replicator can instance. A mesh that already is one changes type. Adds a Dynamics Solver when the scene has none. One undo step.",
+            "Make the selected (or given) closed meshes sand, snow, soil, slurry, liquid or jelly: at the solver's start frame their inside fills with material points (liquid: FLIP particles) that fall, pile, splash and collide with the physics bodies inside a box around the mesh. The simulated frames show the mesh as one point per grain, which a Replicator can instance. A mesh that already is one changes type. Adds a Dynamics Solver when the scene has none. One undo step.",
             CONTINUUM_MAKE_ARGS,
             crate::physics_commands::run,
         )
@@ -665,6 +807,24 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.physics.surface.set attr:voxelSize value:0.02"),
+    script("operandi.physics.whitewater.add", Items, "Adds a Whitewater to the selected liquids: spray, foam and bubbles made where the liquid traps air, breaks at a crest or runs fast.")
+        .on_editor(
+            "Add a Whitewater for each selected (or given) liquid (a material body of type Liquid): a new mesh item that shows spray, foam and bubbles as points at every simulated frame. They are made from the liquid's own frames where it traps air, breaks at a wave crest or runs fast, and never act back on the liquid, so changing a Whitewater leaves the liquid's frames as they are and only the whitewater is made again. Each point's member says which kind it is (0 spray, 1 foam, 2 bubble), so a Replicator on the item can show each kind as another mesh. Selects the last one added. One undo step.",
+            &[ITEM],
+            crate::physics_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.physics.whitewater.add"),
+    script("operandi.physics.whitewater.set", Items, "Sets one setting of the selected Whitewater items.")
+        .on_editor(
+            "Set one setting of the selected (or given) Whitewater items. One undo step.",
+            WHITEWATER_SET_ARGS,
+            crate::physics_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.physics.whitewater.set attr:waveCrestRate value:400"),
     script("operandi.physics.simulate", Items, "Simulates every Dynamics Solver to the end of its range (or to frame:). Not undoable; the scene isn't changed.")
         .on_editor(
             "Simulate every Dynamics Solver from its start to its last frame (or to frame), filling the simulation cache. The scene itself doesn't change and nothing is undone; the cache is saved beside the scene as <scene>.opsim.",
@@ -674,6 +834,15 @@ pub(super) const COMMANDS: &[Entry] = &[
         .side_effect()
         .operandi()
         .example("operandi.physics.simulate"),
+    script("operandi.physics.cancel", Items, "Stops the simulation that is running; the frames done are kept. Not undoable.")
+        .on_editor(
+            "Stop the Simulate that is running in the window (playback too, when that started it): the frames done are kept, and simulating again goes on from there.",
+            &[],
+            crate::physics_commands::run,
+        )
+        .side_effect()
+        .operandi()
+        .example("operandi.physics.cancel"),
     script("operandi.physics.clearCache", Items, "Clears every simulation cache: every frame is missing again. Not undoable.")
         .on_editor(
             "Forget every simulated frame of every Dynamics Solver; bodies show their setup poses until simulated again.",
@@ -702,6 +871,31 @@ pub(super) const COMMANDS: &[Entry] = &[
         .quiet()
         .operandi()
         .example("operandi.physics.query"),
+    script("operandi.physics.points", Items, "Reads a simulated item's points at a frame, with their values, as JSON.")
+        .on_editor(
+            "Read the simulated points of a Particles item, Material Body or liquid at a frame (default the current one), from the cache: how many, their box, average place and speed, each value's range and average, and every point (position, velocity, values; world space), as JSON.",
+            &[
+                ONE_ITEM,
+                jopt("frame", "integer", "The frame; default the current one."),
+                jopt("every", "integer", "List every nth point; default 1."),
+                jopt("limit", "integer", "List at most this many points; default 1000, 0 for the summary only."),
+            ],
+            crate::physics_commands::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.physics.points item:12 frame:48 every:10 limit:200"),
+    script("operandi.physics.rules", Items, "Reads the simulation rules that change one item, as JSON.")
+        .on_editor(
+            "Read every rule of every Dynamics Solver whose Target is the item: its solver, index (as rule.set and rule.remove take it), enable, when, set, to and everySubstep, as JSON.",
+            &[ONE_ITEM],
+            crate::physics_commands::run,
+        )
+        .query()
+        .quiet()
+        .operandi()
+        .example("operandi.physics.rules item:12"),
     script("operandi.physics.events", Items, "Reads what happened in the simulated frames: impacts and broken constraints, as JSON.")
         .on_editor(
             "Read every event of the simulated frames of every Dynamics Solver: impacts (two bodies that start touching at least minImpulse hard, with the place) and constraints that broke, by solver and frame, as JSON.",

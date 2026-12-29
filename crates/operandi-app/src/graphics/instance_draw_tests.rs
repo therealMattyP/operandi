@@ -53,7 +53,11 @@ fn instancer(a: &mut Operandi, side: u32) -> u64 {
 
 /// The first view's picture after a few frames, with instancing on or
 /// off; and how many items the resident cache built.
-fn picture(side: u32, instancing: bool, setup: &dyn Fn(&mut Operandi)) -> Option<(Vec<u8>, usize)> {
+pub(crate) fn picture(
+    side: u32,
+    instancing: bool,
+    setup: &dyn Fn(&mut Operandi),
+) -> Option<(Vec<u8>, usize)> {
     let state = crate::performance_tests::headless_gpu()?;
     let ctx = Context::default();
     theme::install(&ctx);
@@ -67,6 +71,8 @@ fn picture(side: u32, instancing: bool, setup: &dyn Fn(&mut Operandi)) -> Option
     a.camera.pitch = 0.7;
     a.camera.yaw = 0.5;
     setup(&mut a);
+    // (A batch's whole wire fades, an item's keeps its sharp edges.)
+    a.viewport_preferences.fade_small_wire = false;
     crate::viewport::instance_batches::OFF.with(|off| off.set(!instancing));
     for _ in 0..3 {
         crate::tests::draw(&mut a, &ctx, vec2(600., 400.), vec![]);

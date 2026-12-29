@@ -523,8 +523,9 @@ fn keys_round_trip_in_menu_order() {
 fn match_button_matches_the_last_selected_item() {
     use operandi_core::command_line::run_line;
     let mut r = rig();
-    r.e.scene.selection.item = Some(r.s);
-    r.e.scene.selection.also = vec![r.d].into();
+    r.e.dispatch(Command::SelectItem(Some(r.s))).unwrap();
+    r.e.dispatch(Command::ToggleItemSelection(r.d)).unwrap();
+    let kept = r.e.scene.world_matrix(r.d).unwrap();
     run_line(&mut r.e, "item.drop action:match_position")
         .expect("headless")
         .unwrap();
@@ -532,6 +533,7 @@ fn match_button_matches_the_last_selected_item() {
         r.e.scene.world_point(r.s, DVec3::ZERO),
         r.e.scene.world_point(r.d, DVec3::ZERO),
     );
+    assert_eq!(r.e.scene.world_matrix(r.d).unwrap(), kept, "it stays put");
     assert_eq!(undo_label(&r.e).as_deref(), Some("Match Position"));
 
     let mut r = rig();

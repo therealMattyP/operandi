@@ -110,7 +110,7 @@ fn chamfer_offsets_in_parallel_where_bevel_slides_along_sides() {
         .map(|vertices| Face {
             vertices,
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -127,7 +127,9 @@ fn chamfer_offsets_in_parallel_where_bevel_slides_along_sides() {
     bevel.validate().unwrap();
     chamfer.validate().unwrap();
     assert_ne!(bevel.vertices, chamfer.vertices);
-    assert!(edge_bevel_geometry(&wedge, &[edge], 2., 1, 100., true).is_err());
+    // Past its room the chamfer stops (CSE-01); it used to be refused.
+    let (held, _) = edge_bevel_geometry(&wedge, &[edge], 2., 1, 100., true).unwrap();
+    held.validate().unwrap();
 }
 
 #[test]

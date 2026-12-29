@@ -210,6 +210,14 @@ impl<T> WeakShared<T> {
     pub fn is(&self, shared: &Shared<T>) -> bool {
         std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(&shared.0))
     }
+    /// True when both remember the same allocation.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.0, &other.0)
+    }
+    /// True while some `Shared` handle still keeps the value alive.
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
+    }
 }
 impl<T> Clone for WeakShared<T> {
     fn clone(&self) -> Self {

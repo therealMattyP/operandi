@@ -2,8 +2,28 @@
 use super::*;
 
 impl Editor {
+    /// Records the live tool's work so far as an undo step; the tool stays
+    /// open and its next edit starts from that result.
+    pub(crate) fn keep_live_stage(&mut self) {
+        let Some(l) = self.session.live.as_ref() else {
+            return;
+        };
+        let mut next = l.clone();
+        if l.base != self.scene {
+            self.identities.record_before = l.identity_base.clone();
+            let before = l.base.clone();
+            self.record(l.tool.label().into(), before);
+        }
+        next.base = self.scene.clone();
+        next.identity_base = Some(self.identities.current.clone());
+        next.identity_preview = None;
+        next.applied = false;
+        self.session.live = Some(next);
+    }
+
     /// Apply the live tool or numeric session.
     pub(super) fn handle_apply(&mut self) -> Result<AfterCommand> {
+        self.settle_kit_falloff()?;
         // PF-12: Apply on an Edge Extend still at its Reset values adds the
         // new zero-width row, as a click start does (`extend_from_click`);
         // a live preview at those values leaves the mesh alone.
@@ -18,6 +38,16 @@ impl Editor {
                 self.session.extend_from_click = false;
                 return Err(e);
             }
+        }
+        // #1694: Apply on an Axis Slice that waits for its first click
+        // cuts at the panel's values, as that click would (AXR-07).
+        if let Some(l) = self.session.live.as_ref()
+            && l.tool == Tool::AxisSlice
+            && !l.params.slice.axis_slice.started
+        {
+            let mut p = l.params.clone();
+            p.slice.axis_slice.started = true;
+            self.dispatch(Command::Preview(p))?;
         }
         if let Some(l) = self
             .session
@@ -93,18 +123,7 @@ impl Editor {
             // Panel edits make Bevel live at once (TA-01), so Apply finds a
             // live stage: it keeps that bevel as it is and the next edit or
             // Apply bevels the result again (bevel-activation rule 6).
-            let l = self.session.live.as_ref().unwrap();
-            let mut next = l.clone();
-            if l.base != self.scene {
-                self.identities.record_before = l.identity_base.clone();
-                let before = l.base.clone();
-                self.record(l.tool.label().into(), before);
-            }
-            next.base = self.scene.clone();
-            next.identity_base = Some(self.identities.current.clone());
-            next.identity_preview = None;
-            next.applied = false;
-            self.session.live = Some(next);
+            self.keep_live_stage();
         } else if self.session.live.as_ref().is_some_and(|l| {
             matches!(l.tool, Tool::Bevel | Tool::TwistBevel | Tool::Extrude)
                 || l.tool.is_smooth_shift()
@@ -113,6 +132,8 @@ impl Editor {
                 "Apply is unavailable during a live polygon preview; Drop or Continue this stage"
                     .into(),
             );
+        } else if let Some(tool) = self.live_event_tool() {
+            self.apply_event_tool(tool)?;
         } else if self.primitive_not_started() {
             self.apply_unstarted_primitive()?;
         } else if self.duplicate_not_placed() {
@@ -226,6 +247,8 @@ impl Editor {
     }
 
     pub(super) fn handle_drop(&mut self) -> Result<AfterCommand> {
+        self.settle_kit_tool()?;
+        self.settle_kit_falloff()?;
         // Sessions whose Drop only closes them (their work is recorded).
         if self.session.channel_haul.take().is_some()
             || self.session.bridge.take().is_some()

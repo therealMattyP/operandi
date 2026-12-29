@@ -427,11 +427,7 @@ impl Operandi {
 
     /// The work plane normal of this view, world.
     fn sketch_plane_normal(&self) -> DVec3 {
-        match self.actual_plane() {
-            1 => DVec3::X,
-            2 => DVec3::Z,
-            _ => DVec3::Y,
-        }
+        self.camera.plane_normal(self.actual_plane())
     }
 
     /// A press in the viewport while Solid Sketch is on. `None` leaves the

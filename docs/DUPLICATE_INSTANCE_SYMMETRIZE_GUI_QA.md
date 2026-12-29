@@ -31,6 +31,9 @@ flyouts are part A's checklist; this one checks what they start.
    they are still instances (edit the source, they follow).
 10. Item mode, select two meshes, Shift+D (Item ▸ Instance) → one instance
     of each, in place, now selected; one undo step.
+10b. Parent a mesh under another, select the parent. Shift+D → both are
+    instanced, the new child under the new parent, only the new parent
+    selected. Undo, Shift+Alt+D → only the parent is instanced.
 
 ## Symmetrize (DX-40..45)
 

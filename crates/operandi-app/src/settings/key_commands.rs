@@ -44,6 +44,16 @@ fn parse_key(text: &str) -> Result<String, String> {
 
 /// The key `operandi.key.bind` makes from its arguments.
 fn bind_args(args: &[Option<String>]) -> Result<Binding, String> {
+    let key = scoped_key(args)?;
+    if input::reserved_file_chord(&key.command, &key.chord) {
+        return Err(format!("{} is reserved for the File menu", key.chord));
+    }
+    Ok(key)
+}
+
+/// The key for `operandi.key.bind`'s arguments (key, command, panel,
+/// modes, tool, activeTool), whatever else its chord does.
+pub(crate) fn scoped_key(args: &[Option<String>]) -> Result<Binding, String> {
     let chord = parse_key(args[0].as_deref().unwrap_or_default())?;
     let command = args[1].as_deref().unwrap_or_default().trim().to_owned();
     if command.is_empty() {
@@ -80,9 +90,6 @@ fn bind_args(args: &[Option<String>]) -> Result<Binding, String> {
     let key = form.binding();
     if key.scope.when.0 == 0 {
         return Err(format!("{command} doesn't work in those modes"));
-    }
-    if input::reserved_file_chord(&command, &key.chord) {
-        return Err(format!("{} is reserved for the File menu", key.chord));
     }
     Ok(key)
 }
@@ -195,6 +202,7 @@ impl Operandi {
             .into_iter()
             .filter(|b| input_map_editor::same_chord(&b.chord, chord))
             .map(|b| format!("{} ({})", b.command, scope_words(&b.scope)))
+            .chain(self.kit_key_words(chord))
             .collect();
         if lines.is_empty() {
             format!("{} runs nothing", input::display_chord(chord))

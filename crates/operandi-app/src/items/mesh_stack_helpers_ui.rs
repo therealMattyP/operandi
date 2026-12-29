@@ -196,7 +196,7 @@ impl Operandi {
             };
             let key = ItemKey::HelperFalloff(scene, mesh, id);
             let mut row = TreeRow::new(key, depth, falloff.name.clone(), 3);
-            row.icon = tree_list::RowIcon::Icon(crate::items_tree::item_type_icon(falloff));
+            row.icon = crate::render::item_icons::row_icon(falloff);
             row.selected = if scene_data.selection.item == Some(id) {
                 Selected::Primary
             } else {

@@ -8,6 +8,7 @@ pub mod driver_projection;
 
 use crate::Scene;
 use crate::eval_state::driver_records::Catalog;
+use crate::nodes::value_nodes::MoreInputs;
 use crate::rig::{self, Piece};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -35,6 +36,14 @@ pub struct Node {
     pub broken: bool,
     /// The column it lays out in: 0 drivers, 1 pieces, 2 driven.
     pub column: u8,
+    /// The width its widest value needs in an expanded node's middle
+    /// column (NG-91); 0 with no value to show.
+    #[serde(skip)]
+    pub value_w: f32,
+    /// Its composed ports (`pos`, a colour), which open into a row per part
+    /// (NG-120; composed_ports.rs).
+    #[serde(skip)]
+    pub composed: Vec<String>,
 }
 
 /// A wire from an output port to an input port.
@@ -110,6 +119,32 @@ fn piece_output(p: &Piece) -> Option<(u64, String)> {
     Some((p.item, WORLD.to_owned()))
 }
 
+/// A direct link with both ends: (driver item, driver channel, driven
+/// channel). The Schematic draws it as a plain wire, not a node. A
+/// relationship link keeps its node (it holds a curve), and so does a
+/// link missing an end or broken by a loop, so it can be found and fixed.
+fn plain_link(p: &Piece) -> Option<(u64, String, String)> {
+    plain_link_ends(p)
+}
+
+/// Whether the Schematic draws piece `p` as a wire, with no node of its
+/// own (a plain link not broken by a loop). `broken` is
+/// [`crate::rig_eval::broken_pieces`].
+pub fn drawn_as_wire(p: &Piece, broken: &std::collections::BTreeSet<u64>) -> bool {
+    plain_link_ends(p).is_some() && !broken.contains(&p.id)
+}
+
+fn plain_link_ends(p: &Piece) -> Option<(u64, String, String)> {
+    if p.kind != "link" || p.names.get("mode").is_some_and(|m| m != "direct") || p.is_missing() {
+        return None;
+    }
+    Some((
+        *p.targets.first()?,
+        p.names.get("driver")?.clone(),
+        p.names.get("driven")?.clone(),
+    ))
+}
+
 /// The rig as nodes and wires (RG-70): every piece, every item a piece
 /// reads or writes, and on items the ports in use plus the channels
 /// mapped on their nodes (rig_node_maps.rs, NG-17).
@@ -126,8 +161,26 @@ pub fn build_with_drivers(scene: &Scene, catalog: &Catalog) -> Schematic {
     {
         driver_projection::extend(&mut out, scene, catalog);
     }
+    crate::rigging::composed_ports::gather(scene, &mut out);
     crate::rigging::rig_node_maps::extend(&mut out, scene);
+    for n in &mut out.nodes {
+        n.value_w = value_w(scene, n);
+        n.composed = crate::rigging::composed_ports::composed(scene, n);
+    }
     out
+}
+
+/// The width an item node's widest value needs (NG-91, NG-95). A rig
+/// piece's node has no value column: its ports aren't channels.
+pub fn value_w(scene: &Scene, n: &Node) -> f32 {
+    if n.piece || driver_projection::parse(&n.key).is_some() {
+        return 0.;
+    }
+    let ports = n.inputs.iter().chain(&n.outputs);
+    ports
+        .map(|p| crate::rigging::rig_port_types::item_channel_type(scene, n.id, p))
+        .map(|ty| crate::rigging::node_rows::value_width(&ty))
+        .fold(0., f32::max)
 }
 
 /// A piece node's second header line (`Node::detail`).
@@ -154,6 +207,26 @@ fn build_rig(scene: &Scene) -> Schematic {
         }
     };
     for p in &scene.animation.rig.pieces {
+        if let Some((driver, port, driven)) = plain_link(p).filter(|_| !broken.contains(&p.id)) {
+            // A plain link is just a wire between the two items (Sylvain
+            // 2026-12-16): no node of its own. Deleting the wire removes
+            // the link, as before (RG-72).
+            let d = item_ports.entry(driver).or_default();
+            add_port(&mut d.1, &port);
+            d.2 = true;
+            let e = item_ports.entry(p.item).or_default();
+            add_port(&mut e.0, &driven);
+            e.3 = true;
+            out.wires.push(Wire {
+                from: item_key(driver),
+                from_port: port,
+                to: item_key(p.item),
+                to_port: driven,
+                piece: p.id,
+                locked: false,
+            });
+            continue;
+        }
         let inputs = piece_inputs(p);
         let mut node = Node {
             key: piece_key(p.id),
@@ -166,17 +239,17 @@ fn build_rig(scene: &Scene) -> Schematic {
             outputs: vec!["out".into()],
             broken: broken.contains(&p.id) || p.is_missing(),
             column: 1,
+            value_w: 0.,
+            composed: Vec::new(),
         };
         if p.kind.starts_with("mod.") {
             // Unwired inputs a modifier names (A, B...) as ports too; an
             // expression's are its formula's variables (#1194).
-            let named: Vec<String> = match p.kind.as_str() {
-                "mod.blend" => vec!["A".into(), "B".into(), "Blend".into()],
-                "mod.math" => vec!["A".into(), "B".into()],
-                "mod.clamp" => vec!["A".into(), "Min".into(), "Max".into()],
-                "mod.switch" => vec!["Index".into(), "A".into(), "B".into()],
-                "mod.expression" => rig::expression_inputs(p),
-                _ => Vec::new(),
+            // The shared value node's own inputs (NG-253).
+            let named: Vec<String> = match rig::modifier(&p.kind) {
+                Some(node) if node.more == MoreInputs::Formula => rig::expression_inputs(p),
+                Some(node) => node.inputs.iter().map(|i| i.name.to_owned()).collect(),
+                None => Vec::new(),
             };
             for n in &named {
                 add_port(&mut node.inputs, n);
@@ -208,7 +281,7 @@ fn build_rig(scene: &Scene) -> Schematic {
                 piece: p.id,
                 locked: !crate::rig_eval::channel_piece(p),
             });
-        } else {
+        } else if p.item != rig::UNBOUND_MODIFIER_ITEM {
             item_ports.entry(p.item).or_default();
         }
         out.nodes.push(node);
@@ -231,6 +304,8 @@ fn build_rig(scene: &Scene) -> Schematic {
                 (true, false) => 0,
                 _ => 2,
             },
+            value_w: 0.,
+            composed: Vec::new(),
         });
     }
     out

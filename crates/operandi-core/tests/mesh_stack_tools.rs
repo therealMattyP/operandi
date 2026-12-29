@@ -79,13 +79,25 @@ pub(crate) fn add_falloff(e: &mut Editor, op: OpRef, first: operandi_core::Fallo
     .unwrap();
     f
 }
+/// Whether a step's status is only the note that its Selection picks
+/// nothing: not a failure, and the mesh passes through (PG-04).
+pub(crate) fn picks_nothing(status: &OpStatus) -> bool {
+    matches!(status, OpStatus::Noted(notes)
+        if notes.len() == 1 && !notes[0].problem && notes[0].text.contains("picks no "))
+}
+/// Whether a step's status is only the hint that an unwrap had no seam to
+/// open a closed shape at: the UVs are written all the same.
+fn cuts_nothing(status: &OpStatus) -> bool {
+    matches!(status, OpStatus::Noted(notes)
+        if notes.len() == 1 && !notes[0].problem && notes[0].text.contains("no seam to open it"))
+}
 pub(crate) fn ok(e: &Editor, item: u64) -> Mesh {
     let r = e
         .mesh_stack
         .current(&e.scene, e.scene.item(item).unwrap())
         .unwrap();
     assert!(
-        r.statuses.iter().all(|s| *s == OpStatus::Ok),
+        (r.statuses.iter()).all(|s| *s == OpStatus::Ok || cuts_nothing(s)),
         "{:?}",
         r.statuses
     );
@@ -173,6 +185,32 @@ fn symmetrize_copies_one_side_onto_the_other() {
     let m = ok(&e, id);
     let lo = m.vertices.iter().map(|p| p.x).fold(f64::MAX, f64::min);
     assert!((lo + 1.5).abs() < 1e-9, "{lo}");
+}
+
+#[test]
+fn symmetrize_meshop_cuts_crossing_polygons() {
+    // #2233: cubes with odd segment counts have no edge loop on X = 0.
+    for (segments, expected_faces) in [(1, 10), (2, 10), (3, 18)] {
+        for direction in [0, 1] {
+            let base =
+                operandi_core::segmented_cube(DVec3::ZERO, DVec3::ONE, [segments, 1, 1]).unwrap();
+            let (mut e, id) = with_base(base.clone());
+            add(
+                &mut e,
+                id,
+                "symmetrize.meshop.item",
+                json!({ "direction": direction }),
+            );
+            let m = ok(&e, id);
+            assert_eq!(
+                m.faces.len(),
+                expected_faces,
+                "segments={segments}, direction={direction}"
+            );
+            assert!(m.edge_counts().values().all(|&n| n == 2));
+            assert_eq!(*e.scene.item(id).unwrap().mesh, base);
+        }
+    }
 }
 
 #[test]
@@ -267,6 +305,41 @@ fn edge_chamfer_segments_add_rows() {
     assert!(ok(&e, id).faces.len() > one);
 }
 
+/// Edge Chamfer's Mitering (ECO-03) works in the stack as in the tool.
+#[test]
+fn edge_chamfer_mitering_adds_lines() {
+    let (mut e, id) = with_base(cube());
+    let op = add(&mut e, id, "edge.chamfer.item", json!({ "offset": 0.1 }));
+    only(&mut e, op, "0");
+    let plain = ok(&e, id).faces.len();
+    let set = |e: &mut Editor, name: &str, value: f64| {
+        let mut v = serde_json::Map::new();
+        v.insert(name.into(), value.into());
+        e.dispatch(Command::MeshOpSet { op, values: v }).unwrap();
+    };
+    set(&mut e, "mitering", 0.05);
+    // One line on each side of the chosen edge.
+    assert_eq!(ok(&e, id).faces.len(), plain + 2);
+    // Offset 0 keeps the edge and adds only the lines.
+    set(&mut e, "offset", 0.);
+    assert_eq!(ok(&e, id).faces.len(), 6 + 2);
+}
+
+/// Edge Chamfer's Boundary Extend (ECO-06) in the stack: the step runs on
+/// an open mesh, and the tick box adds or drops the flaps.
+#[test]
+fn edge_chamfer_boundary_extend_grows_flaps() {
+    let quad =
+        operandi_core::polygon_remove::delete_geometry(&cube(), &[1, 2, 3, 4, 5], &[]).unwrap();
+    let (mut e, id) = with_base(quad);
+    let op = add(&mut e, id, "edge.chamfer.item", json!({ "offset": 0.1 }));
+    assert_eq!(ok(&e, id).faces.len(), 1 + 4);
+    let mut off = serde_json::Map::new();
+    off.insert("boundExtend".into(), false.into());
+    e.dispatch(Command::MeshOpSet { op, values: off }).unwrap();
+    assert_eq!(ok(&e, id).faces.len(), 1);
+}
+
 #[test]
 fn edge_extrude_and_relax_and_subdivide_and_split_run() {
     // Extrude the open edges of a single quad.
@@ -291,6 +364,25 @@ fn edge_extrude_and_relax_and_subdivide_and_split_run() {
     only(&mut e, op, "0");
     let m = ok(&e, id);
     assert!(edges_of(&m) >= 12, "{}", edges_of(&m));
+
+    // MTS-03: the step's Cap Sections and Gap, on the top's four edges.
+    let c = cube();
+    let high = |v: u32| c.vertices[v as usize].y > 0.4;
+    let edges = c.edges().into_iter().enumerate();
+    let top: Vec<String> = edges
+        .filter(|(_, (a, b))| high(*a) && high(*b))
+        .map(|(i, _)| i.to_string())
+        .collect();
+    let (mut e, id) = with_base(c.clone());
+    let op = add(
+        &mut e,
+        id,
+        "pmodel.splitEdges.item",
+        json!({ "caps": true, "gap": 0.1 }),
+    );
+    only(&mut e, op, &top.join(","));
+    let m = ok(&e, id);
+    assert_eq!((m.vertices.len(), m.faces.len()), (12, 8));
 
     let (mut e, id) = with_base(cube());
     add(&mut e, id, "edge.relax.item", json!({}));
@@ -499,7 +591,94 @@ fn mesh_cleanup_merges_coincident_points() {
 // ---- Deform ----
 
 #[test]
-fn jitter_is_seeded_and_push_and_smooth_move_points() {
+fn radial_align_reports_unsupported_selection_sets() {
+    let mut base = operandi_core::segmented_cube(DVec3::ZERO, DVec3::ONE, [4, 1, 4]).unwrap();
+    let rim: std::collections::BTreeSet<u32> = base
+        .vertices
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.y == 0.5 && (p.x.abs() == 0.5 || p.z.abs() == 0.5))
+        .map(|(i, _)| i as u32)
+        .collect();
+    let edges: std::collections::BTreeSet<_> = base
+        .edges()
+        .into_iter()
+        .filter(|(a, b)| rim.contains(a) && rim.contains(b))
+        .collect();
+    assert_eq!(rim.len(), 16);
+    assert_eq!(edges.len(), 16);
+    base.attributes.vertex_sets.insert("Point Rim".into(), rim);
+    base.attributes.edge_sets.insert("Edge Rim".into(), edges);
+    let top: std::collections::BTreeSet<u32> = base
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            f.vertices
+                .iter()
+                .all(|&v| base.vertices[v as usize].y == 0.5)
+        })
+        .map(|(i, _)| i as u32)
+        .collect();
+    assert_eq!(top.len(), 16);
+    base.attributes.polygon_sets.insert("Top".into(), top);
+
+    let (mut e, id) = with_base(base.clone());
+    let op = add(
+        &mut e,
+        id,
+        "xfrm.radialAlign.item",
+        json!({ "radius": 0.3 }),
+    );
+    let selection = |name: &str| SelOp::new(SelKind::SelectionSet { name: name.into() });
+    e.dispatch(Command::MeshOpSelOp {
+        op,
+        edit: SelOpEdit::Add(selection("Top")),
+    })
+    .unwrap();
+    assert_ne!(ok(&e, id).vertices, base.vertices);
+
+    for name in ["Edge Rim", "Point Rim"] {
+        e.dispatch(Command::MeshOpSelOp {
+            op,
+            edit: SelOpEdit::Set(0, selection(name)),
+        })
+        .unwrap();
+        let result = e
+            .mesh_stack
+            .current(&e.scene, e.scene.item(id).unwrap())
+            .unwrap();
+        let OpStatus::Failed(reason) = &result.statuses[0] else {
+            panic!("{name}: {:?}", result.statuses);
+        };
+        assert!(
+            reason.contains(name) && reason.contains("polygons"),
+            "{reason}"
+        );
+        assert_eq!(*result.mesh, base);
+    }
+
+    // A missing set and an explicitly converted rim that covers no whole
+    // polygon are still empty picks, as with other selection rules.
+    let mut converted = selection("Edge Rim");
+    converted.convert = Some(operandi_core::meshop_types::SelElement::Edge);
+    for row in [selection("Missing"), converted] {
+        e.dispatch(Command::MeshOpSelOp {
+            op,
+            edit: SelOpEdit::Set(0, row),
+        })
+        .unwrap();
+        let result = e
+            .mesh_stack
+            .current(&e.scene, e.scene.item(id).unwrap())
+            .unwrap();
+        assert!(picks_nothing(&result.statuses[0]), "{:?}", result.statuses);
+        assert_eq!(*result.mesh, base);
+    }
+}
+
+#[test]
+fn jitter_is_seeded_and_push_moves_points() {
     let (mut e, id) = with_base(cube());
     let op = add(
         &mut e,
@@ -533,21 +712,28 @@ fn jitter_is_seeded_and_push_and_smooth_move_points() {
         .map(|p| p.y)
         .fold(f64::MIN, f64::max);
     assert!(top > 0.5);
+}
 
-    let (mut e, id) = with_base(cube());
-    add(
-        &mut e,
-        id,
-        "smooth.meshop.item",
-        json!({ "lockCorner": false }),
-    );
-    let m = ok(&e, id);
-    let r = m
-        .vertices
-        .iter()
-        .map(|p| p.length())
-        .fold(f64::MIN, f64::max);
-    assert!(r < cube().vertices[0].length(), "corners pulled in");
+/// SMO-01, SMO-06: the Smooth step gives the tool's result, and a Strength
+/// past 100 % counts as 100 %.
+#[test]
+fn smooth_step_matches_the_tool_and_stops_at_full_strength() {
+    let mut base = cube();
+    base.vertices[0] *= 1.5;
+    let all = (0..base.vertices.len() as u32).collect();
+    for (strength, counts_as) in [(0.5, 0.5), (1., 1.), (2., 1.)] {
+        let options = operandi_core::SmoothOptions {
+            strength: counts_as,
+            iterations: 3,
+            ..Default::default()
+        };
+        let tool = operandi_core::deform::smooth_geometry(&base, &all, &options, None).unwrap();
+        assert_ne!(tool.vertices, base.vertices);
+        let (mut e, id) = with_base(base.clone());
+        let values = json!({ "strn": strength, "iter": 3 });
+        add(&mut e, id, "smooth.meshop.item", values);
+        assert_eq!(ok(&e, id).vertices, tool.vertices, "Strength {strength}");
+    }
 }
 
 // ---- UV ----
@@ -557,6 +743,8 @@ fn uv_unwrap_writes_a_map_pack_and_transform_move_it() {
     let (mut e, id) = with_base(cube());
     add(&mut e, id, "uv.unwrap.item", json!({}));
     let m = ok(&e, id);
+    let steps = e.mesh_stack.current(&e.scene, e.scene.item(id).unwrap());
+    assert!(cuts_nothing(&steps.unwrap().statuses[0]), "the row says so");
     let rows = m.uv_maps.get("Texture").expect("Unwrap writes Texture");
     assert!(
         rows.iter().flatten().all(|uv| uv.is_some()),

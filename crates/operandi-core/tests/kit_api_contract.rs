@@ -62,7 +62,7 @@ fn kit_api_contract_keeps_manifest_validation_strict() {
             .contains("needs Operandi 999.0.0")
     );
     assert!(
-        KitContract::parse(&format!("{FIXTURE}\n[[tool]]"))
+        KitContract::parse(&format!("{FIXTURE}\n[[gadget]]"))
             .unwrap_err()
             .contains("unknown field")
     );

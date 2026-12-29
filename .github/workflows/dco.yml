@@ -6,6 +6,10 @@ name: DCO
 
 on:
   pull_request:
+  # Merge trains (scripts/merge-train.sh) go to main without a pull request,
+  # so the email check also runs when a train branch is pushed.
+  push:
+    branches: ["merge-train/**"]
 
 permissions:
   contents: read
@@ -13,6 +17,7 @@ permissions:
 jobs:
   sign-off:
     name: Signed-off-by check
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -42,3 +47,23 @@ jobs:
             exit 1
           fi
           echo "All new commits are signed off."
+
+  emails:
+    # GitHub credits a commit to whichever account has its email on file, so
+    # a placeholder like "x@x" credits a stranger (12-19: 32 merge-train
+    # commits went to an unrelated account that way). Unlike the sign-off
+    # check, merge commits are checked too.
+    name: Commit email check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Every new commit has a real author and committer email
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          scripts/check-commit-emails.sh "$HEAD" "^origin/$BASE_REF"

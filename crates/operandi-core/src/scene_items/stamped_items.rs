@@ -65,6 +65,10 @@ pub struct StampedItems {
     /// The indexes borrowed mutably since the base; `None` when any item
     /// may have changed, or the list's length.
     trail: Option<Vec<u32>>,
+    /// Which sweep last swapped items here for equal ones without their
+    /// open meshes (`share_equal`); 0 for none. The stamp doesn't
+    /// tell, since the contents are the same.
+    sweep: u64,
 }
 
 /// A trail longer than this stops naming items: a command that touches
@@ -142,6 +146,61 @@ impl StampedItems {
         }
     }
 
+    /// `changed_since`, for code that counts allocations: every item the
+    /// trail doesn't name is the very same one (`Item::same`), not just an
+    /// equal one. `None` too when a sweep has been through one of the
+    /// lists and not the other.
+    pub(crate) fn replaced_since(&self, base: &Self) -> Option<&[u32]> {
+        (self.sweep == base.sweep)
+            .then(|| self.changed_since(base))
+            .flatten()
+    }
+
+    /// The indexes at which this list may differ from `old`, from the two
+    /// lists' trails: also when both started from the same base (two
+    /// frames of one drag).
+    pub(crate) fn may_differ(&self, old: &Self) -> Option<Vec<u32>> {
+        let one = self
+            .changed_since(old)
+            .or_else(|| old.changed_since(self))
+            .map(<[u32]>::to_vec);
+        one.or_else(|| {
+            let (a, b) = (self.trail.as_deref()?, old.trail.as_deref()?);
+            (self.base == old.base).then(|| [a, b].concat())
+        })
+    }
+
+    /// The indexes of the items placed elsewhere than in `old`, when their
+    /// own transforms are all the two lists differ by; `None` when
+    /// anything else does. Looks only at the items on the trails when it
+    /// can, else at every item.
+    pub fn moved_since(&self, old: &Self) -> Option<Vec<u32>> {
+        if self.len() != old.len() {
+            return None;
+        }
+        let trail = self.may_differ(old);
+        let mut indexes = match trail {
+            Some(trail) => trail,
+            None => (0..u32::try_from(self.len()).ok()?).collect(),
+        };
+        indexes.sort_unstable();
+        indexes.dedup();
+        let mut moved = Vec::new();
+        for k in indexes {
+            let (now, then) = (&self.items[k as usize], &old.items[k as usize]);
+            if now == then {
+                continue;
+            }
+            let mut placed = then.clone();
+            placed.transform = now.transform.clone();
+            if placed != *now {
+                return None;
+            }
+            moved.push(k);
+        }
+        Some(moved)
+    }
+
     /// A fresh stamp and a list of this handle's own, for a mutable
     /// borrow of the items.
     fn own(&mut self) -> &mut Vec<Item> {
@@ -190,10 +249,28 @@ impl StampedItems {
 
     /// Swaps in `items`, which the caller knows to equal the current ones
     /// (the same items without their lazily opened mesh copies,
-    /// `static_mesh::shed_open_copies`), so the stamp is kept.
+    /// `static_mesh::OpenCopySweep`), so the stamp is kept.
     pub(crate) fn replace_with_equal(&mut self, items: Vec<Item>) {
         debug_assert_eq!(self.items.len(), items.len());
         self.items = Arc::new(items);
+    }
+
+    /// Shares the list `swapped`, which sweep `sweep` made of this one
+    /// (`replace_with_equal`), keeping this handle's own stamp and trail.
+    pub(crate) fn share_equal(&mut self, swapped: &Self, sweep: u64) {
+        debug_assert_eq!(self.items.len(), swapped.items.len());
+        self.items = swapped.items.clone();
+        self.sweep = sweep;
+    }
+
+    /// The sweep that last went through this list (`replaced_since`).
+    pub(crate) fn sweep(&self) -> u64 {
+        self.sweep
+    }
+
+    /// A number for a new sweep, never used before.
+    pub(crate) fn next_sweep() -> u64 {
+        next_stamp()
     }
 
     /// The plain list, giving up the stamp: the list itself when nothing
@@ -217,6 +294,7 @@ impl Clone for StampedItems {
             stamp: self.stamp,
             base: self.base,
             trail: self.trail.clone(),
+            sweep: self.sweep,
         }
     }
 }
@@ -263,6 +341,7 @@ impl From<Vec<Item>> for StampedItems {
             stamp,
             base: stamp,
             trail: Some(Vec::new()),
+            sweep: 0,
         }
     }
 }

@@ -18,6 +18,19 @@ pub struct AlternateNames {
     standard: BTreeMap<u64, String>,
 }
 
+impl AlternateNames {
+    /// The same names for items that got new ids.
+    pub(crate) fn renumbered(self, ids: &crate::scene_items::new_ids::NewIds) -> Self {
+        Self {
+            standard: self
+                .standard
+                .into_iter()
+                .filter_map(|(id, name)| Some((ids.get(id)?, name)))
+                .collect(),
+        }
+    }
+}
+
 pub fn run(editor: &mut Editor, _: &str, args: &Args) -> Result<Option<Command>> {
     let root = target_rig(&editor.scene, args)?;
     let rig = editor.scene.character_rig(root).ok_or(NO_RIG)?;

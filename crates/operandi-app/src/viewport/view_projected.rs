@@ -15,9 +15,9 @@ pub(super) struct ProjectedItems<'a> {
     /// The picking surface, built on first use.
     pub surface_cell: &'a std::cell::OnceCell<std::sync::Arc<picking::Surface>>,
     /// Items the graphics card draws; they are left out here.
-    pub resident: &'a std::collections::BTreeSet<u64>,
+    pub resident: &'a operandi_core::fxhash::FxHashSet<u64>,
     /// Items whose Display Visible hides them (CP-D01).
-    pub display_hidden: &'a std::collections::BTreeSet<u64>,
+    pub shown_items: &'a operandi_core::scene_items::hidden_selected::ShownItems,
     /// Items that draw with the active look.
     pub active_now: &'a operandi_core::fxhash::FxHashSet<u64>,
     /// The item a primitive tool is drawing.
@@ -31,6 +31,8 @@ pub(super) struct Highlights<'a> {
     pub hover: Option<(u64, u32, f64)>,
     /// The polygons a dragged material would land on (PB-110).
     pub drop_flags: &'a Option<(u64, Vec<bool>)>,
+    /// The hovered polygon draws pre-highlighted: no tool is live, or it
+    /// is Element's pick (AS-09).
     pub polygon_rollovers: bool,
     /// The symmetry half of the selected polygons, drawn dimmer.
     pub mirror_faces: &'a std::collections::BTreeSet<u32>,
@@ -57,6 +59,7 @@ pub(super) struct ProjectedFace<'a> {
     style: view_display::Style,
     center: DVec3,
     plain: bool,
+    wire_color: Color32,
     /// Its unselected colour: its material's, as the graphics card
     /// draws it (#1125).
     base: Color32,
@@ -129,20 +132,19 @@ fn picked_polygons(selection: &operandi_core::Selection, item: &operandi_core::I
 
 /// MSS-103: the Mesh Stack ghost draws at most this many edges.
 const GHOST_EDGE_BUDGET: usize = 200_000;
-/// The sides of a flat Ellipsoid's or Cylinder's preview disc.
-const FLAT_RADIAL_SIDES: usize = 64;
 /// Sampled curves' outline keys start here, so they never merge with real
 /// edges (point numbers).
 const FIRST_SYNTHETIC_KEY: u32 = 0x8000_0000;
 
 impl Operandi {
     /// The polygon under the pointer, when this frame pre-highlights one:
-    /// item, polygon, depth.
+    /// item, polygon, depth. And the Instancer whose copy is under it
+    /// instead.
     pub(super) fn view_hover(
         &self,
         hover_pos: Option<Pos2>,
         items: &ProjectedItems,
-    ) -> Option<(u64, u32, f64)> {
+    ) -> (Option<(u64, u32, f64)>, Option<u64>) {
         let ProjectedItems {
             display_scene,
             r,
@@ -157,7 +159,8 @@ impl Operandi {
                 .get_or_init(|| surface_cache.get(display_scene, subdivision_cache))
                 .clone()
         };
-        hover_pos
+        let mut instancer = None;
+        let hit = hover_pos
             .filter(|_| {
                 self.navigation.is_none()
                     && self.preset_browser.drag.is_none()
@@ -193,6 +196,10 @@ impl Operandi {
                             _ => false,
                         },
                     );
+                // A copy nearer than the mesh takes the click
+                // (`click_at`), so the mesh behind it doesn't light up.
+                instancer = self.pick_replica_copy(p, r).map(|(rep, _)| rep);
+                let hit = hit.filter(|_| instancer.is_none());
                 // Closest rollovers: the polygon pre-highlights only
                 // when no point or edge is nearer.
                 if self.closest_rollovers() {
@@ -207,7 +214,23 @@ impl Operandi {
             })
             // DA-6: a drop drag pre-highlights the target, never the
             // source.
-            .filter(|(id, _, _)| self.drop_drag.is_none_or(|d| d.source != *id))
+            .filter(|(id, _, _)| self.drop_drag.is_none_or(|d| d.source != *id));
+        (hit, instancer)
+    }
+
+    /// The shown items the graphics card doesn't draw (orbit_items.rs
+    /// `projected`), but for those unloaded to save its memory.
+    fn projected_items<'a>(
+        &self,
+        items: &ProjectedItems<'a>,
+    ) -> impl Iterator<Item = &'a operandi_core::Item> {
+        let all = &items.display_scene.items;
+        items
+            .orbit_items
+            .projected
+            .iter()
+            .map(move |&i| &all[i])
+            .filter(|i| !self.gpu_memory.unloaded(i.id))
     }
 
     /// The front-facing polygons of the items the graphics card doesn't
@@ -217,24 +240,15 @@ impl Operandi {
             display_scene,
             r,
             surface_cell,
-            resident,
-            display_hidden,
             live_item,
             ..
         } = *items;
         let surface_cache = &self.surface_cache;
         let subdivision_cache = &self.subdivision_cache;
-        let shown = |i: &operandi_core::Item| {
-            i.visible && !display_hidden.contains(&i.id) && !self.show_meshes_hides(i)
-        };
         let (eye, _, _, forward) = self.camera.basis();
         let mut faces = Vec::new();
         let mut looks = self.resident_cache.face_looks();
-        for item in display_scene
-            .items
-            .iter()
-            .filter(|i| shown(i) && !resident.contains(&i.id) && !self.gpu_memory.unloaded(i.id))
-        {
+        for item in self.projected_items(items) {
             // This view's look for the item (view_display.rs); the
             // projected path colours each face the way the shader would
             // (display_shading.rs).
@@ -245,6 +259,8 @@ impl Operandi {
             // The plain wire follows the overlay as on the GPU path
             // (Show Wireframe in Item Mode off: none, VS-6).
             let plain = look.draws_wire();
+            let wire_color = crate::item_extras_ui::draw_options_color(item)
+                .unwrap_or_else(|| self.plain_wire_as(items.active_now.contains(&item.id)));
             // Scene and transforms are immutable during this preparation pass.
             // Preserve world_point's NaN fallback for invalid hierarchies.
             let world_matrix = items.orbit_items.matrix(display_scene, item.id);
@@ -327,6 +343,7 @@ impl Operandi {
                         style: look.style,
                         center,
                         plain,
+                        wire_color,
                         base: looks.base(item, fi),
                     });
                 }
@@ -351,7 +368,6 @@ impl Operandi {
         self.smooth_faces(items, marks, &mut triangles, &mut outlines);
         self.line_elements(items, marks, &mut outlines);
         self.projected_memory_boxes(items, &mut outlines);
-        self.flat_radial_preview(items.r, &mut triangles);
         self.base_mesh_ghost(items.display_scene, items.r, &mut outlines);
         if crate::view::advanced_view::display_override(&self.display.settings)
             != crate::view::advanced_view::DisplayOverride::None
@@ -376,8 +392,7 @@ impl Operandi {
                 continue;
             };
             if items.resident.contains(&id)
-                || items.display_hidden.contains(&id)
-                || !item.visible
+                || !items.shown_items.has(item)
                 || self.show_meshes_hides(item)
                 || crate::gpu_scene::hidden_whole(item)
             {
@@ -389,7 +404,8 @@ impl Operandi {
             ) else {
                 continue;
             };
-            let color = box_colour(self.plain_wire_as(items.active_now.contains(&id)));
+            let color = crate::item_extras_ui::draw_options_color(item)
+                .unwrap_or_else(|| box_colour(self.plain_wire_as(items.active_now.contains(&id))));
             let projector = self.camera.projector(items.r);
             for (i, [a, b]) in super::dense_box::box_edges(bounds, matrix)
                 .into_iter()
@@ -444,7 +460,6 @@ impl Operandi {
         let ProjectedItems {
             display_scene,
             r,
-            active_now,
             live_item,
             ..
         } = *items;
@@ -473,6 +488,7 @@ impl Operandi {
             style,
             center,
             plain,
+            wire_color,
             base: unselected,
         } in faces
         {
@@ -485,7 +501,6 @@ impl Operandi {
                     && s.tag.is_none()
                     && s.faces_of(*id).contains(&(*fi as u32)));
             let pre = (hover.is_some_and(|(i, f, _)| i == *id && f == *fi as u32)
-                && self.editor.session.live.is_none()
                 && polygon_rollovers)
                 || (item_style && whole_rollover == Some(*id))
                 || drop_flags
@@ -540,7 +555,7 @@ impl Operandi {
             } else if pre {
                 pre_color
             } else {
-                self.plain_wire_as(active_now.contains(id))
+                *wire_color
             };
             let vertex =
                 |point: &(Pos2, f64), color| outline::vertex(&self.camera, r, *point, color);
@@ -596,8 +611,6 @@ impl Operandi {
             display_scene,
             r,
             surface_cell,
-            resident,
-            display_hidden,
             active_now,
             ..
         } = *items;
@@ -611,24 +624,21 @@ impl Operandi {
         } = *marks;
         let surface_cache = &self.surface_cache;
         let subdivision_cache = &self.subdivision_cache;
-        let shown = |i: &operandi_core::Item| {
-            i.visible && !display_hidden.contains(&i.id) && !self.show_meshes_hides(i)
-        };
         let shading = self.face_shading();
         let mut looks = self.resident_cache.face_looks();
         // N09: every selected item shows selected in Item mode, not
         // only the primary (a set: one lookup per face).
-        for item in display_scene.items.iter().filter(|i| {
-            shown(i)
-                && !resident.contains(&i.id)
-                && !self.gpu_memory.unloaded(i.id)
-                && operandi_core::subdivision::slot_has_smooth(&i.mesh)
-        }) {
+        for item in self
+            .projected_items(items)
+            .filter(|i| operandi_core::subdivision::slot_has_smooth(&i.mesh))
+        {
             let Some(look) = items.orbit_items.look(item.id) else {
                 continue;
             };
             let wireframe = look.style == view_display::Style::Wireframe;
             let plain = look.draws_wire();
+            let plain_wire = crate::item_extras_ui::draw_options_color(item)
+                .unwrap_or_else(|| self.plain_wire_as(active_now.contains(&item.id)));
             let Some(surface) = self.subdivision_cache.get(item) else {
                 continue;
             };
@@ -678,7 +688,6 @@ impl Operandi {
                 }
                 let selected = whole || picked[source];
                 let pre = (hover.is_some_and(|(i, f, _)| i == item.id && f == source as u32)
-                    && self.editor.session.live.is_none()
                     && polygon_rollovers)
                     || (item_style && whole_rollover == Some(item.id));
                 if !wireframe {
@@ -719,7 +728,7 @@ impl Operandi {
                 } else if pre {
                     palette::polygon_rollover(&item.mesh, source)
                 } else {
-                    self.plain_wire_as(active_now.contains(&item.id))
+                    plain_wire
                 };
                 let gradient = depth_gradient(&self.camera, r, &points);
                 for i in (0..n).filter(|&i| surface.traced[sf][i]) {
@@ -750,14 +759,12 @@ impl Operandi {
         let ProjectedItems {
             display_scene,
             r,
-            display_hidden,
+            shown_items,
             active_now,
             ..
         } = *items;
         let hover = marks.hover;
-        let shown = |i: &operandi_core::Item| {
-            i.visible && !display_hidden.contains(&i.id) && !self.show_meshes_hides(i)
-        };
+        let shown = |i: &operandi_core::Item| shown_items.has(i) && !self.show_meshes_hides(i);
         // Straight line elements never enter the filled-face tessellator.
         let mut synthetic: u32 = FIRST_SYNTHETIC_KEY;
         let projector = self.camera.projector(r);
@@ -784,9 +791,10 @@ impl Operandi {
                     palette::rollover()
                 } else {
                     // Set Curves Color (CC-30) wins, then the theme's
-                    // Curves colour once set, then the plain wire (CTC-03).
+                    // Curves colour once set, then the item's plain wire (CTC-03).
                     self.curve_override()
                         .or_else(palette::curve)
+                        .or_else(|| crate::item_extras_ui::draw_options_color(item))
                         .unwrap_or_else(|| self.plain_wire_as(active_now.contains(&item.id)))
                 };
                 // Smooth curves draw their sampled shape; the keys are
@@ -843,41 +851,6 @@ impl Operandi {
                                 priority: outline_priority(selected, pre),
                             },
                         );
-                    }
-                }
-            }
-        }
-    }
-
-    /// A flat Ellipsoid or Cylinder being drawn shows as a filled disc.
-    fn flat_radial_preview(&self, r: Rect, triangles: &mut Vec<crate::gpu::Vertex>) {
-        // Approved temporary flat drawing display, separate from scene
-        // topology/history/persistence. Exact reference flat mesh is open.
-        if let Some(live) = &self.editor.session.live
-            && let Some(radial) = live.params.radial
-            && let Some(normal) = (0..3).find(|&axis| radial.radius[axis] == 0.)
-        {
-            let u = (normal + 1) % 3;
-            let v = (normal + 2) % 3;
-            let ring: Option<Vec<_>> = (0..FLAT_RADIAL_SIDES)
-                .map(|i| {
-                    let angle = std::f64::consts::TAU * i as f64 / FLAT_RADIAL_SIDES as f64;
-                    let mut point = live.params.position;
-                    point[u] += radial.radius[u] * angle.cos();
-                    point[v] += radial.radius[v] * angle.sin();
-                    self.camera.project(point, r)
-                })
-                .collect();
-            if let (Some(ring), Some(center)) = (ring, self.camera.project(live.params.position, r))
-            {
-                for i in 0..ring.len() {
-                    for point in [center, ring[i], ring[(i + 1) % ring.len()]] {
-                        triangles.push(outline::vertex(
-                            &self.camera,
-                            r,
-                            point,
-                            palette::selection(),
-                        ));
                     }
                 }
             }

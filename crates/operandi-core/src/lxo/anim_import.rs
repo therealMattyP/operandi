@@ -75,7 +75,8 @@ fn piece_channel(kind: &str, modo: &str) -> Option<String> {
 /// The Operandi channel a Modo item's channel maps to (LXA-30/32): a core
 /// transform item's `pos.X` onto the item it moves, a camera's, light's or
 /// light material's own channels, or a rig piece's settings. `None` when
-/// there is no equivalent (pivot-type transforms included, Q-LXA-03).
+/// there is no equivalent (added and zeroed transforms included). A pivot's
+/// `pos.X` is its item's `pivot.pos.X`.
 pub fn target(
     items: &BTreeMap<u32, RawItem>,
     pieces: Option<&Pieces>,
@@ -88,7 +89,8 @@ pub fn target(
     let item = items.get(&modo)?;
     match item.kind.as_str() {
         "translation" | "rotation" | "scale" => {
-            if text(item, "type").is_some_and(|t| t != "core") {
+            let pivot = super::transform_stack_import::pivot_row(item);
+            if pivot.is_none() && text(item, "type").is_some_and(|t| t != "core") {
                 return None;
             }
             let owner = item.link("xfrmCore")?;
@@ -96,7 +98,13 @@ pub fn target(
                 return None;
             }
             animation::transform_part(channel)?;
-            Some(ChannelKey::new(oid(owner), channel))
+            Some(match pivot {
+                Some(row) => {
+                    let (_, axis) = channel.rsplit_once('.')?;
+                    ChannelKey::new(oid(owner), &format!("{}.{axis}", row.channel_group()?))
+                }
+                None => ChannelKey::new(oid(owner), channel),
+            })
         }
         "lightMaterial" => {
             let light = item.link("parent")?;
@@ -119,7 +127,7 @@ pub fn target(
     }
 }
 
-fn layer_number(layer: &Layer, item: u32, channel: &str) -> Option<f64> {
+pub(super) fn layer_number(layer: &Layer, item: u32, channel: &str) -> Option<f64> {
     match layer.records.get(&item)?.get(channel)?.value.as_ref()? {
         Value::Number(n) => Some(*n),
         Value::Text(_) => None,
@@ -185,6 +193,8 @@ pub fn apply(
     report: &mut Report,
 ) -> Result<()> {
     scene_time(scene, items, extras);
+    // Morph Influences first: their Strength and Enable take keys (MIF-31).
+    let morphs = &super::morph_influence_import::create(scene, items, report);
     let rate = scene.time.rate;
     let a = &extras.actions;
     // Keyed records: the scene layer's, then any keyed record of the edit
@@ -224,14 +234,16 @@ pub fn apply(
             continue;
         };
         let modo_kind = items.get(&item).map_or("", |i| i.kind.as_str());
-        let pivot = matches!(modo_kind, "translation" | "rotation" | "scale")
+        let extra = matches!(modo_kind, "translation" | "rotation" | "scale")
             && items
                 .get(&item)
                 .and_then(|i| text(i, "type"))
                 .is_some_and(|t| t != "core");
-        let Some(key) = target(items, Some(pieces), item, name) else {
-            let what = if pivot {
-                "keys on pivot transforms".to_owned()
+        // A Morph Influence's Strength and Enable (MIF-30).
+        let morph = super::morph_influence_import::channel(morphs, item, name);
+        let Some(key) = morph.or_else(|| target(items, Some(pieces), item, name)) else {
+            let what = if extra {
+                "keys on added or zeroed transforms".to_owned()
             } else {
                 format!("keyed {modo_kind} channels with no Operandi equivalent")
             };
@@ -272,6 +284,12 @@ pub fn apply(
         curves += 1;
     }
     super::channel_set_import::apply(scene, items, extras, pieces, report);
+    // Modo's dynamics setup as Operandi physics, then a simulation Modo
+    // cached with the scene as keys on its bodies.
+    let cached = extras.sim_cache.plays_back();
+    super::dynamics_import::apply(scene, items, cached, report);
+    super::sim_cache_import::apply(scene, items, &extras.sim_cache, report);
+    super::actor_import::apply(scene, items, extras, pieces, morphs, report);
     // The fields show the curves at the saved time.
     animation::pose(scene, scene.time.current);
     if curves > 0 {
@@ -302,7 +320,7 @@ pub fn apply(
 }
 
 /// Whether Operandi can key `key` (transforms, the item tables, pieces).
-fn keyable(scene: &Scene, key: &ChannelKey) -> bool {
+pub(super) fn keyable(scene: &Scene, key: &ChannelKey) -> bool {
     animation::transform_part(&key.channel).is_some()
         || animation::keyable(scene, key.item, &key.channel)
 }

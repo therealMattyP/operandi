@@ -67,6 +67,8 @@ const NONE: u32 = 0xffffffffu;
 const EPSILON: f32 = 1.1920929e-7;
 const HIT_SPEED: f32 = 0.5;
 const ROLL_SHARE: f32 = 0.2857142857;
+// Rolling resistance as a share of Friction (ROLL_RESIST in particle_world.rs).
+const ROLL_RESIST: f32 = 0.2;
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
@@ -200,6 +202,13 @@ fn collide(p: ptr<function, Particle>, k: u32) -> bool {
                 let dir = slip / slip_len;
                 (*p).spin = w + cross(touch, -dir * j) * (2.5 / (radius * radius));
                 tangent = tangent - dir * j;
+            }
+            // Rolling resistance slows the roll and the turn alike.
+            let t_len = length(tangent);
+            if (t_len > EPSILON) {
+                let keep = (t_len - min(ROLL_RESIST * most, t_len)) / t_len;
+                (*p).spin = (*p).spin * keep;
+                tangent = tangent * keep;
             }
         } else {
             let t_len = length(tangent);

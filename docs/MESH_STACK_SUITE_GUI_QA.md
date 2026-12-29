@@ -236,6 +236,8 @@ Bevel two Select by Index rows. Polygons mode, Mesh Stack tab in front.
    holds are outlined in green on the cube. Pick the upper row: the
    lower row's polygons plus its own (both Add). Clear the upper row:
    only the lower row's show. Pick the Bevel row alone: no green.
+   Switch to Item mode and pick a selection row again: the same input
+   polygons are outlined in green (#1920).
 8. Edges / points: on an Edge Bevel step, a Select by Index row's edges
    are drawn as thick green lines; on a vertex step, points as small
    green crosses. A Select by Border row on a closed cube: no green

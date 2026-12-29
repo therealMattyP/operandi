@@ -15,12 +15,12 @@ use crate::opsim_tests::scratch;
 use crate::test_scenes::*;
 use crate::*;
 
-const MPM: u64 = 400;
-const SECOND: i32 = 24;
+pub(crate) const MPM: u64 = 400;
+pub(crate) const SECOND: i32 = 24;
 const SPACING: f32 = 0.05;
-/// The slab's domain: 2 m wide, ground at y = 0, 50 cm deep (5 cells).
-const DOMAIN_MIN: Vec3 = [-1.0, -0.3, -0.25];
-const DOMAIN_MAX: Vec3 = [1.0, 1.5, 0.25];
+/// The slab's domain: 2 m wide, ground at y = 0, 30 cm deep (3 cells).
+const DOMAIN_MIN: Vec3 = [-1.0, -0.3, -0.15];
+const DOMAIN_MAX: Vec3 = [1.0, 1.5, 0.15];
 
 pub(crate) fn run(setup: SimSetup, to: i32) -> Simulation {
     let mut sim = Simulation::new(setup).unwrap();
@@ -32,7 +32,7 @@ pub(crate) fn points(sim: &Simulation, frame: i32) -> MpmFrame {
     sim.frame(frame).unwrap().state.mpms[0].clone()
 }
 
-fn all_points(sim: &Simulation, frame: i32) -> Vec<MpmFrame> {
+pub(crate) fn all_points(sim: &Simulation, frame: i32) -> Vec<MpmFrame> {
     sim.frame(frame).unwrap().state.mpms.clone()
 }
 
@@ -85,15 +85,20 @@ pub(crate) fn scene(desc: MpmDesc, frames: i32) -> SimSetup {
         bodies: vec![ground],
         colliders: vec![ground_collider],
         kinematic_tracks: Vec::new(),
+        constraint_tracks: Vec::new(),
         constraints: Vec::new(),
         flips: Vec::new(),
         forces: Vec::new(),
         goals: Vec::new(),
         hook_key: None,
+        shape_hook_key: None,
         particles: Vec::new(),
         cloths: Vec::new(),
         mpms: vec![desc],
         smokes: Vec::new(),
+        whitewaters: Vec::new(),
+        worlds: Vec::new(),
+        rules: Vec::new(),
     }
 }
 
@@ -102,13 +107,13 @@ pub(crate) fn column() -> Vec<Vec3> {
     block([-0.2, 0.0, -0.05], [0.2, 0.8, 0.05])
 }
 
-fn top(p: &MpmFrame) -> f32 {
+pub(crate) fn top(p: &MpmFrame) -> f32 {
     p.positions.iter().map(|x| x[1]).fold(f32::MIN, f32::max)
 }
 
 /// The X extent holding all but the outermost 2 % of the points on each
 /// side (a few strays don't count).
-fn spread(p: &MpmFrame) -> (f32, f32) {
+pub(crate) fn spread(p: &MpmFrame) -> (f32, f32) {
     let mut xs: Vec<f32> = p.positions.iter().map(|x| x[0]).collect();
     xs.sort_by(f32::total_cmp);
     let cut = xs.len() / 50;
@@ -116,7 +121,7 @@ fn spread(p: &MpmFrame) -> (f32, f32) {
 }
 
 /// The highest point within `half_width` of x = `at`.
-fn height_near(p: &MpmFrame, at: f32, half_width: f32) -> f32 {
+pub(crate) fn height_near(p: &MpmFrame, at: f32, half_width: f32) -> f32 {
     p.positions
         .iter()
         .filter(|x| (x[0] - at).abs() <= half_width)
@@ -124,7 +129,7 @@ fn height_near(p: &MpmFrame, at: f32, half_width: f32) -> f32 {
         .fold(0.0, f32::max)
 }
 
-fn assert_finite(p: &MpmFrame) {
+pub(crate) fn assert_finite(p: &MpmFrame) {
     assert!(
         p.positions
             .iter()
@@ -371,6 +376,7 @@ fn a_force_naming_the_material_pushes_it() {
     let mut setup = scene(slab(MpmMaterial::liquid(), column()), 6);
     let h = std::f32::consts::FRAC_1_SQRT_2;
     setup.forces.push(ForceDesc {
+        by_value: None,
         id: ForceId(9),
         kind: ForceKind::Directional,
         // Y turned to +x.
@@ -383,6 +389,7 @@ fn a_force_naming_the_material_pushes_it() {
         falloff: None,
         bodies: Some(vec![BodyId(MPM)]),
         track: None,
+        surface: None,
     });
     let pushed = run(setup.clone(), 6);
     let plain = run(scene(slab(MpmMaterial::liquid(), column()), 6), 6);
@@ -559,5 +566,36 @@ fn mpm_speed_probe() {
             .unwrap();
         let ms = t.elapsed().as_secs_f64() * 1000.0 / (SECOND - 1) as f64;
         eprintln!("{material:?}: {n} points, {ms:.1} ms a frame");
+    }
+}
+
+/// Two blocks of sand in far corners of a wide domain. Opt-in:
+/// `cargo test --release -p operandi-physics mpm_far_probe -- --ignored --nocapture`
+#[test]
+#[ignore = "timing probe; run with --release --ignored"]
+fn mpm_far_probe() {
+    for (name, shift) in [("one pile", 0.0f32), ("far corners", 3.4)] {
+        let points: Vec<Vec3> = (0..16 * 16 * 16)
+            .flat_map(|i| {
+                let p = [i % 16, i / 16 % 16, i / 256].map(|v| (v as f32 + 0.5) * 0.02);
+                [p, [p[0] + shift, p[1] + shift.max(0.4), p[2] + shift]]
+            })
+            .collect();
+        let mut desc = slab(MpmMaterial::sand(), points);
+        desc.spacing = 0.02;
+        desc.cell_size = 0.04;
+        desc.domain_min = [-0.2, -0.2, -0.2];
+        desc.domain_max = [4.0, 4.0, 4.0];
+        let mut sim = Simulation::new(scene(desc, 5)).unwrap();
+        let t = std::time::Instant::now();
+        sim.advance_to(5, &AtomicBool::new(false), |_| {}).unwrap();
+        let ms = t.elapsed().as_secs_f64() * 1000.0 / 4.0;
+        let sum: f64 = sim.frame(5).unwrap().state.mpms[0]
+            .positions
+            .iter()
+            .flatten()
+            .map(|&v| f64::from(v))
+            .sum();
+        println!("{name}: {ms:.1} ms a frame (position sum {sum:.12})");
     }
 }

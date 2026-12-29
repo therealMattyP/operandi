@@ -27,6 +27,7 @@ impl Operandi {
     pub(super) fn viewport_input(&mut self, ui: &Ui, response: &Response, r: Rect) {
         if self.viewport_pointer_blocked(ui) {
             self.cancel_kit_view_capture();
+            self.end_kit_event_press();
             self.end_gesture();
             self.drop_drag = None;
             return;
@@ -49,6 +50,7 @@ impl Operandi {
             &mut events,
         );
         self.kit_view_tool_input(ui, r, &mut events);
+        self.kit_event_tool_input(ui, r, &mut events);
         // Screen Axis searches along the view the tool is used in: note it
         // on each press here (Constrain to Background).
         if self.editor.background_constraint.is_some()
@@ -130,7 +132,7 @@ impl Operandi {
                     pressed: true,
                     modifiers,
                 } if r.contains(pos) => {
-                    if self.plane_widget && badge.contains(pos) {
+                    if self.display.settings.drawing.plane_badge && badge.contains(pos) {
                         continue;
                     }
                     self.primary_press(
@@ -169,14 +171,17 @@ impl Operandi {
                 _ => {}
             }
         }
-        if response.hovered()
+        // AS-02 (#1844): the vertex a click would snap the centre to.
+        self.update_center_hover(response.hover_pos(), r);
+        let on_strip = self.pointer_on_value_strip(ui.ctx());
+        if (response.hovered() || on_strip.is_some())
             && !self.editor_owned_input
             && !egui::Popup::is_any_open(ui.ctx())
             && !self.fov_wheel(ui)
         {
             let scroll = self.view_scroll(ui).y;
             if scroll != 0. {
-                self.wheel_zoom(response.hover_pos(), scroll, r);
+                self.wheel_zoom(response.hover_pos().or(on_strip), scroll, r);
             }
         }
     }
@@ -353,7 +358,7 @@ impl Operandi {
 // runs its tool update once per frame instead of once per event
 // (on a large mesh the per-event updates outran the frame and the
 // drag fell behind further every frame).
-fn superseded_moves(events: &[Event]) -> Vec<bool> {
+pub(super) fn superseded_moves(events: &[Event]) -> Vec<bool> {
     (0..events.len())
         .map(|i| {
             matches!(events[i], Event::PointerMoved(_))

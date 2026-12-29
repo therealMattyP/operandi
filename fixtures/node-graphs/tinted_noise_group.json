@@ -1,0 +1,46 @@
+{
+  "format": "operandi-node-graph",
+  "format_version": 1,
+  "source": {"app": "hand-written", "file": "tinted_noise_group.json"},
+  "licence": null,
+  "materials": [{
+    "name": "Tinted Noise Group",
+    "output": "Material Output",
+    "groups_used": ["Tint"],
+    "nodes": [
+      {"name": "Noise Texture", "type": "ShaderNodeTexNoise",
+       "inputs": {"Scale": {"type": "VALUE", "value": 5.0}},
+       "location": [-600, 0]},
+      {"name": "Tint Group", "type": "ShaderNodeGroup", "props": {"group": "Tint"},
+       "location": [-350, 0]},
+      {"name": "Principled BSDF", "type": "ShaderNodeBsdfPrincipled",
+       "location": [-100, 0]},
+      {"name": "Material Output", "type": "ShaderNodeOutputMaterial",
+       "location": [200, 0]}
+    ],
+    "links": [
+      {"from": ["Noise Texture", "Color"], "to": ["Tint Group", "Color"]},
+      {"from": ["Tint Group", "Color"], "to": ["Principled BSDF", "Base Color"]},
+      {"from": ["Principled BSDF", "BSDF"], "to": ["Material Output", "Surface"]}
+    ],
+    "exposed": []
+  }],
+  "groups": [{
+    "name": "Tint",
+    "inputs": [{"name": "Color", "type": "RGBA", "default": [1, 1, 1, 1]}],
+    "outputs": [{"name": "Color", "type": "RGBA", "default": [1, 1, 1, 1]}],
+    "nodes": [
+      {"name": "Group Input", "type": "NodeGroupInput", "location": [-300, 0]},
+      {"name": "Mix", "type": "ShaderNodeMix",
+       "props": {"data_type": "RGBA", "blend_type": "MULTIPLY"},
+       "inputs": {"Factor": {"type": "VALUE", "value": 1.0},
+                  "B": {"type": "RGBA", "value": [0.9, 0.5, 0.2, 1.0], "identifier": "B_Color"}},
+       "location": [0, 0]},
+      {"name": "Group Output", "type": "NodeGroupOutput", "location": [300, 0]}
+    ],
+    "links": [
+      {"from": ["Group Input", "Color"], "to": ["Mix", "A", "A_Color"]},
+      {"from": ["Mix", "Result", "Result_Color"], "to": ["Group Output", "Color"]}
+    ]
+  }]
+}

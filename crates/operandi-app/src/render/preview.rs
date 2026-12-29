@@ -346,9 +346,18 @@ pub struct Request {
 impl Request {
     /// Cycles settings for the full-size pass.
     pub fn settings(&self, scene: &operandi_core::Scene) -> operandi_cycles::Settings {
+        self.settings_lit(scene, &operandi_cycles::SceneLighting::of(scene))
+    }
+
+    /// `settings` with `scene`'s lighting worked out earlier.
+    pub fn settings_lit(
+        &self,
+        scene: &operandi_core::Scene,
+        lighting: &operandi_cycles::SceneLighting,
+    ) -> operandi_cycles::Settings {
         // ENV §6: the scene's environments replace the studio sky.
         let mut s = operandi_cycles::Settings::studio(self.width, self.height, self.view)
-            .with_only_scene_lights(scene)
+            .with_scene_lighting(lighting)
             .with_scene_world(scene);
         s.samples = self.samples.max(1);
         s.denoise = self.denoise;
@@ -356,10 +365,13 @@ impl Request {
         s.light_paths = self.light_paths;
         // The Render item's ray depths, clamp and caustics (RI-04); the
         // Preview keeps its own samples and noise threshold (RP spec).
-        s.rays = operandi_cycles::Rays::for_scene(scene);
+        s.rays = operandi_cycles::Rays::for_scene(scene).for_preview(&scene.render);
         s.time_limit = self.time_limit;
         s.threads = self.threads;
         s.transparent = self.transparent;
+        // CP-05..CP-08: displaced surfaces dice as in the final render.
+        s.dicing = operandi_cycles::dicing::Dicing::for_scene(scene, self.width, self.height);
+        s.mist = operandi_cycles::mist_of(scene.scene_mist());
         s
     }
 
@@ -404,14 +416,37 @@ pub fn filtered_scene(scene: &operandi_core::Scene, options: &Options) -> operan
     out
 }
 
+/// Lights (Light Linking) and Shaders (their Light Group) store a group's
+/// id. Editing its members leaves the light and the Shader themselves
+/// unchanged. Ignore renames and edits to groups neither uses.
+fn linked_members_differ(a: &operandi_core::Scene, b: &operandi_core::Scene) -> bool {
+    use operandi_core::shader_tree::NodeKind;
+    if a.groups == b.groups {
+        return false;
+    }
+    let light_groups = a.items.iter().filter_map(|item| {
+        let link = item.light.as_ref()?.linking.as_ref()?;
+        link.group.filter(|_| link.control)
+    });
+    let shader_groups = a.shader_tree.nodes.iter().filter_map(|n| match &n.kind {
+        NodeKind::Shader(s) => s.more.light_group,
+        _ => None,
+    });
+    light_groups
+        .chain(shader_groups)
+        .any(|id| a.group(id).map(|g| &g.members) != b.group(id).map(|g| &g.members))
+}
+
 /// Render-wide data shared by Preview and the live viewport.
 pub(super) fn render_settings_differ(a: &operandi_core::Scene, b: &operandi_core::Scene) -> bool {
     a.smoothing != b.smoothing
         || a.materials != b.materials
+        || linked_members_differ(a, b)
         || a.render_camera != b.render_camera
         || a.render != b.render
-        || a.shader_tree != b.shader_tree
+        || !a.shader_tree.same_picture(&b.shader_tree)
         || a.images != b.images
+        || !a.paint.same_pictures(&b.paint)
 }
 
 /// True when two scenes would render differently: everything but the
@@ -626,6 +661,63 @@ mod tests {
         };
         let f = filtered_scene(&scene, &selected);
         assert!(!f.items[0].visible && f.items[1].visible);
+    }
+
+    #[test]
+    fn a_light_group_edit_refreshes_the_picture_only_when_linked() {
+        use operandi_core::camera_light::{LightKind, LightLinking, LightSettings, LinkMode};
+        let mut a = operandi_core::Scene::default();
+        a.new_mesh().unwrap();
+        let card = a.selection.item.unwrap();
+        a.new_mesh().unwrap();
+        let lamp = a.selection.item.unwrap();
+        let group = a.new_group(Some("Receivers"), &[]).unwrap();
+        let mut light = LightSettings::new(LightKind::Area);
+        light.linking = Some(LightLinking {
+            control: true,
+            group: Some(group),
+            mode: LinkMode::Include,
+        });
+        a.item_mut(lamp).unwrap().light = Some(light);
+        let mut b = a.clone();
+        b.rename_group(group, "Cards").unwrap();
+        b.new_group(Some("Unrelated"), &[card]).unwrap();
+        assert!(!renders_differently(&a, &b));
+        b.add_to_group(group, &[card]).unwrap();
+        assert!(renders_differently(&a, &b));
+        assert!(renders_differently(&b, &a));
+        let mut removed = b.clone();
+        removed.delete_group(group).unwrap();
+        assert!(renders_differently(&b, &removed));
+        for scene in [&mut a, &mut b] {
+            let light = scene.item_mut(lamp).unwrap().light.as_mut().unwrap();
+            light.linking.as_mut().unwrap().control = false;
+        }
+        assert!(!renders_differently(&a, &b));
+    }
+
+    #[test]
+    fn a_shader_s_light_group_edit_refreshes_the_picture() {
+        use operandi_core::shader_tree::NodeKind;
+        let mut a = operandi_core::Scene::default();
+        a.new_mesh().unwrap();
+        let lamp = a.selection.item.unwrap();
+        let group = a.new_group(Some("Key"), &[]).unwrap();
+        let shader = a
+            .shader_tree
+            .nodes
+            .iter_mut()
+            .find_map(|n| match &mut n.kind {
+                NodeKind::Shader(s) => Some(s),
+                _ => None,
+            });
+        shader.unwrap().more.light_group = Some(group);
+        let mut b = a.clone();
+        b.rename_group(group, "Lamps").unwrap();
+        assert!(!renders_differently(&a, &b));
+        b.add_to_group(group, &[lamp]).unwrap();
+        assert!(renders_differently(&a, &b));
+        assert!(renders_differently(&b, &a));
     }
 
     #[test]

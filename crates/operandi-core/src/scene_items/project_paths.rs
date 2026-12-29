@@ -24,15 +24,31 @@ pub const PREFIX: &str = "project:";
 pub enum PathRole {
     Image(u64),
     Input,
+    /// A cache, capture or image sequence (VDB, Gaussian Splats, MDD): often gigabytes,
+    /// so never copied into the project, only saved relative to it.
+    Cache,
+    /// A scene file the item links (a Reference item, a USD origin), or the
+    /// timeline's WAV:
+    /// saved relative to the project, never copied into `sourceimages`.
+    Linked,
     Output,
     Directory,
+}
+
+/// A sequence's path is one of many files, so it is never copied into the
+/// project on its own.
+fn image_role(image: &crate::backdrop::SceneImage) -> PathRole {
+    match image.sequence {
+        Some(_) => PathRole::Cache,
+        None => PathRole::Image(image.id),
+    }
 }
 
 /// Every saved external path. Add new path fields here so they move with
 /// the project.
 pub fn for_each_path_mut(scene: &mut Scene, mut f: impl FnMut(PathRole, &mut String)) {
     for image in &mut scene.images {
-        f(PathRole::Image(image.id), &mut image.path);
+        f(image_role(image), &mut image.path);
     }
     for item in &mut scene.items {
         if let Some(light) = &mut item.light {
@@ -41,19 +57,38 @@ pub fn for_each_path_mut(scene: &mut Scene, mut f: impl FnMut(PathRole, &mut Str
         // The USD file an imported item came from (usd_origin.rs): the
         // Reference item and override export open it again.
         if let Some(origin) = &mut item.usd_origin {
-            f(PathRole::Input, &mut origin.file);
+            f(PathRole::Linked, &mut origin.file);
         }
         // The file a Reference item links (reference_item.rs).
         if let Some(reference) = &mut item.reference {
-            f(PathRole::Input, &mut reference.file);
+            f(PathRole::Linked, &mut reference.file);
         }
+        // A VDB Volume's .vdb and a Gaussian Splats item's .ply.
+        if let Some(volume) = &mut item.volume {
+            f(PathRole::Cache, &mut volume.file);
+        }
+        if let Some(splats) = &mut item.splats {
+            f(PathRole::Cache, &mut splats.file);
+        }
+        // An MDD Playback row's cache file (meshop_mdd.rs).
+        for op in item.mesh_stack.iter_mut().flat_map(|s| s.ops.iter_mut()) {
+            if let Some(file) = crate::meshop_mdd::cache_file_mut(op) {
+                f(PathRole::Cache, file);
+            }
+        }
+    }
+    // The timeline's WAV (timeline_audio.rs).
+    if let Some(clip) = &mut scene.animation.audio.clip {
+        f(PathRole::Linked, &mut clip.file);
     }
     for output in scene.shader_tree.outputs.values_mut() {
         f(PathRole::Output, &mut output.filename);
     }
     for graph in &mut scene.shader_tree.node_graphs.graphs {
         if let Some(graph) = &mut graph.materialx {
-            f(PathRole::Directory, &mut graph.folder);
+            let mut folder = graph.folder.clone();
+            f(PathRole::Directory, &mut folder);
+            graph.set_folder(folder);
         }
         let groups = graph.groups.iter_mut().flat_map(|g| g.nodes.iter_mut());
         for node in graph.material.nodes.iter_mut().chain(groups) {
@@ -67,18 +102,32 @@ pub fn for_each_path_mut(scene: &mut Scene, mut f: impl FnMut(PathRole, &mut Str
 /// Read-only twin of [`for_each_path_mut`]; keep the two in step.
 fn for_each_path(scene: &Scene, mut f: impl FnMut(PathRole, &str)) {
     for image in &scene.images {
-        f(PathRole::Image(image.id), &image.path);
+        f(image_role(image), &image.path);
     }
     for item in &scene.items {
         if let Some(light) = &item.light {
             f(PathRole::Input, &light.photometry_file);
         }
         if let Some(origin) = &item.usd_origin {
-            f(PathRole::Input, &origin.file);
+            f(PathRole::Linked, &origin.file);
         }
         if let Some(reference) = &item.reference {
-            f(PathRole::Input, &reference.file);
+            f(PathRole::Linked, &reference.file);
         }
+        if let Some(volume) = &item.volume {
+            f(PathRole::Cache, &volume.file);
+        }
+        if let Some(splats) = &item.splats {
+            f(PathRole::Cache, &splats.file);
+        }
+        for op in item.mesh_stack.iter().flat_map(|s| s.ops.iter()) {
+            if let Some(file) = crate::meshop_mdd::cache_file(op) {
+                f(PathRole::Cache, file);
+            }
+        }
+    }
+    if let Some(clip) = &scene.animation.audio.clip {
+        f(PathRole::Linked, &clip.file);
     }
     for output in scene.shader_tree.outputs.values() {
         f(PathRole::Output, &output.filename);
@@ -188,7 +237,15 @@ fn relative_part(text: &str) -> Option<PathBuf> {
 /// missing, so the missing-file message names where it belongs). With no
 /// project, the scene file's folder and its ancestors are tried for a file
 /// that exists. Otherwise the text is kept as it was saved.
+///
+/// The timeline's WAV is also looked for beside the scene
+/// (`timeline_audio::resolve`), so it is found outside projects too.
 pub fn resolve(scene: &mut Scene, scene_file: &Path) {
+    resolve_project_paths(scene, scene_file);
+    crate::anim::timeline_audio::resolve(scene, scene_file);
+}
+
+fn resolve_project_paths(scene: &mut Scene, scene_file: &Path) {
     if !has_project_paths(scene) {
         return;
     }

@@ -5,7 +5,28 @@ Start with `operandi.kit.list`: it names every kit in the Kits folder,
 whether it's on, what it adds, and why it can't load. Messages below are
 quoted as Operandi prints them; `<...>` stands for your kit's values.
 
+## Part of the kit is missing
+
+A mistake in one part of an installed kit leaves out that part, and the rest
+of the kit loads. This goes for a command, menu entry, panel, view,
+Properties section, form or key. **System > Kits…** lists each as a
+**Problem**, and `operandi.kit.reload` prints them:
+
+| Message | Cause | Fix |
+|---|---|---|
+| `Command "<name>" is left out: ...` | The rest of the line says what is wrong. The tables below explain it. | Fix it, then **Reload**. |
+| `Panel "<id>" is left out: unknown field ...` | A field panels don't have, or a typo. The whole panel is left out. | Check the spelling against the [manifest reference](manifest.md). |
+| `Menu entry "<path>" is left out: <command> is left out` | It runs a command that was left out. | Fix the command first. |
+| `Panel "<id>": button "<label>" is left out: <command> is left out` | The same, for one button. The rest of the panel shows. | Fix the command first. |
+
+Installing a kit and packing one check everything, and refuse a kit with any
+mistake.
+
 ## The kit doesn't load
+
+A mistake in `[kit]`, `[permissions]`, `[runtime]`, a program, an importer, a
+renderer, a setting, an item, a material or a mesh operation stops the whole
+kit.
 
 | Message | Cause | Fix |
 |---|---|---|
@@ -73,6 +94,23 @@ OPERANDI_KIT_PROTOCOL=1 OPERANDI_KIT_DIR="$PWD" ./bin/<platform>/<helper> import
 | `... needs the running app` | Over the MCP bridge or headless Python, a line has no headless form. | Run it in the app, or use lines with headless forms. |
 | A menu button for a kit command shows in red | The kit is off or no longer has that command. | Turn the kit on; check the name. |
 
+## Python problems
+
+Open **System > Script Console** first. It has the whole error, with the
+file and line.
+
+| What you see | Cause | Fix |
+|---|---|---|
+| `ModuleNotFoundError: No module named '<id>'` | The module isn't where Operandi looks. | It must be `python/<id>/__init__.py` or `python/<id>.py`, named like the kit's id. |
+| `Kit <id> has no function <name>` | A `[[python.command]]` without a function of that name. | Add `def <name>(...)`, or fix the spelling. |
+| `<command> takes <args>, not <arg>` | A value the command doesn't list. | Add it to `args`, or fix the spelling. |
+| `TypeError` about text and numbers | Arguments arrive as text. | Convert them: `int(count)`, `float(size)`. |
+| `TypeError: ... unexpected keyword argument` | `args` lists a name the function doesn't have. | Use the same names in both. |
+| Setting `status` fails | The panel has no status line. | Give the `[[panel]]` a `status` in `kit.toml`. |
+| A mesh operation passes the mesh through unchanged | The function failed or returned something else. | Read the reason on the operation. Return `{"points": ..., "polygons": ...}`. |
+| UVs or materials vanish after a mesh operation | A kit operation returns points and polygons only. | Put it before the UV and material steps ([what is lost](mesh-operations.md#what-is-kept-and-what-is-lost)). |
+| Operandi stutters while the kit is on | A timer or command does slow work on Operandi's turn. | Move it to a thread and bring the result back with [`operandi.post`](python.md#timers-and-threads). |
+
 ## Changes don't show up
 
 - You edited your own copy of the kit, not the installed one: install
@@ -82,13 +120,11 @@ OPERANDI_KIT_PROTOCOL=1 OPERANDI_KIT_DIR="$PWD" ./bin/<platform>/<helper> import
   installed the kit in another one.
 - The kit is installed but off: `operandi.kit.enable id:<id>`.
 
+- You changed a Python file that your main module imports. **Reload** reads
+  the main module again, but not the others: restart Operandi.
+
 ## Still stuck
 
 Open an issue with the output of `operandi.kit.list`, your `kit.toml`,
 and, for importers, the helper's stderr when run by hand. For a reference-style kit,
 add the `operandi.kit.check` report.
-
-## Kit timers
-
-If a queued timer tick is lost, Operandi retries that tick. Other posted
-callbacks keep their own jobs and labels.

@@ -24,6 +24,10 @@ events. `painting_drive_tests.rs` runs the GUI checklist gestures;
 
 ## Gotchas
 
+- Two images can be "the" image. `paint_target_image()` is the one a
+  stroke paints: use it for anything that shows the paint.
+  `current_image()` is what the image commands (Save Image, Invert…) work
+  on: the image picked in Texture > Images, else the painted one.
 - Painting is always built in (2026-12-11): no feature switch, no
   `#[cfg]` around it.
 - While a paint tool is on, element highlighting must not draw

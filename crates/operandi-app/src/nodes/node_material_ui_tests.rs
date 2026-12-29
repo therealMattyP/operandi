@@ -173,3 +173,92 @@ fn a_materialx_graph_layer_shows_its_nodes() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = &mut app;
 }
+
+/// One frame of the layer's Node Material rows: every text on screen.
+fn node_rows_frame(
+    ctx: &eframe::egui::Context,
+    app: &mut crate::Operandi,
+    layer: u64,
+    events: Vec<eframe::egui::Event>,
+) -> Vec<(String, eframe::egui::Rect)> {
+    let mut node = app.editor.scene.shader_tree.get(layer).unwrap().clone();
+    let raw = eframe::egui::RawInput {
+        screen_rect: Some(eframe::egui::Rect::from_min_size(
+            eframe::egui::Pos2::ZERO,
+            eframe::egui::vec2(400., 600.),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(raw, |ctx| {
+        eframe::egui::CentralPanel::default().show(ctx, |ui| {
+            app.node_material_rows(ui, &mut node);
+        });
+    });
+    out.shapes
+        .into_iter()
+        .filter_map(|s| match s.shape {
+            eframe::egui::Shape::Text(t) => {
+                Some((t.galley.text().to_owned(), t.visual_bounding_rect()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Properties' Show Graph on a MaterialX layer opens what a double-click
+/// opens: that layer's graph.
+#[test]
+fn properties_show_graph_opens_a_materialx_layers_graph() {
+    let mut app = box_app();
+    let dir = std::env::temp_dir().join(format!("nm-mx-button-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("grain.mtlx");
+    std::fs::write(
+        &file,
+        r#"<materialx version="1.39">
+  <noise3d name="grain" type="float" />
+  <open_pbr_surface name="s" type="surfaceshader">
+    <input name="specular_roughness" type="float" nodename="grain" />
+  </open_pbr_surface>
+  <surfacematerial name="Grain" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="s" />
+  </surfacematerial>
+</materialx>"#,
+    )
+    .unwrap();
+    app.execute(&format!(
+        "operandi.materialx.import filename:{}",
+        file.display()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let layer = *node_materials(&app).first().expect(&app.status);
+    let graph = app.editor.scene.shader_tree.node_graphs.graphs[0].id;
+    assert_eq!(app.graph_window.graph, None);
+
+    let ctx = eframe::egui::Context::default();
+    crate::theme::install(&ctx);
+    node_rows_frame(&ctx, &mut app, layer, vec![]);
+    let texts = node_rows_frame(&ctx, &mut app, layer, vec![]);
+    let at = texts
+        .iter()
+        .find(|(t, _)| t == "Show Graph")
+        .unwrap_or_else(|| panic!("Show Graph on screen: {texts:?}"))
+        .1
+        .center();
+    let button = |pressed| eframe::egui::Event::PointerButton {
+        pos: at,
+        button: eframe::egui::PointerButton::Primary,
+        pressed,
+        modifiers: eframe::egui::Modifiers::NONE,
+    };
+    for event in [
+        eframe::egui::Event::PointerMoved(at),
+        button(true),
+        button(false),
+    ] {
+        node_rows_frame(&ctx, &mut app, layer, vec![event]);
+    }
+    assert_eq!(app.graph_window.graph, Some(graph));
+    assert_eq!(app.graph_window.layer, Some(layer));
+}

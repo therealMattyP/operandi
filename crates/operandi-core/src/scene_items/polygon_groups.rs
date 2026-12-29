@@ -314,7 +314,7 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Out {
                 let mut mesh = item.mesh.to_owned_value();
                 let mut faces = mesh.faces.to_owned_value();
                 for (face, g) in faces.iter_mut().zip(&groups) {
-                    face.part = Some(format!("{prefix}{g}"));
+                    face.part = Some(format!("{prefix}{g}").into());
                 }
                 mesh.faces = crate::Shared::new(faces);
                 item.mesh = crate::MeshSlot::from(mesh);

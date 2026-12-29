@@ -1,5 +1,6 @@
 //! View-local API 4 face picks from the camera captured with the event.
 use crate::{Camera, Operandi, Pos2, Rect, Scene, camera, picking::Surface};
+use operandi_core::Item;
 use operandi_core::kit_tool::{FaceFilter, WorldRay};
 use operandi_kit_api::{
     identity::{SnapshotBasis, SurfaceId, ViewInstance},
@@ -14,6 +15,18 @@ impl Operandi {
     pub(crate) fn kit_pick_surface(&self) -> Option<Arc<Surface>> {
         (!self.surface_cache.hover_waits(&self.editor.scene)).then(|| self.pick_surface())
     }
+}
+
+/// The item whose polygon numbers a surface with `stamp` has: none for a
+/// surface that isn't an item's mesh as it is.
+pub(crate) fn source_of(document: &Scene, hit: u64, stamp: u64) -> Option<&Item> {
+    document
+        .item(document.instance_source(hit).unwrap_or(hit))
+        .filter(|item| {
+            item.mesh.stamp() == stamp
+                && !item.is_static_mesh()
+                && !operandi_core::subdivision::slot_has_smooth(&item.mesh)
+        })
 }
 
 pub(crate) struct ViewSample<'a> {
@@ -44,14 +57,7 @@ impl ViewSample<'_> {
         let Some((hit, stamp)) = surface.kit_face(self.document, ray, filter) else {
             return Pick::Miss;
         };
-        let source = self
-            .document
-            .item(self.document.instance_source(hit.item).unwrap_or(hit.item))
-            .filter(|item| {
-                item.mesh.stamp() == stamp
-                    && !item.is_static_mesh()
-                    && !operandi_core::subdivision::slot_has_smooth(&item.mesh)
-            });
+        let source = source_of(self.document, hit.item, stamp);
         hit.to_pick(
             ray,
             self.surface_id,
@@ -71,7 +77,7 @@ impl ViewSample<'_> {
         }
     }
 
-    fn ray(&self, point: Pos2) -> Option<WorldRay> {
+    pub(crate) fn ray(&self, point: Pos2) -> Option<WorldRay> {
         if !self.rect.contains(point) || !self.rect.is_positive() {
             return None;
         }

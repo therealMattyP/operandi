@@ -19,6 +19,10 @@ use crate::unavailable::Gate;
 use eframe::egui::{self, Id, Pos2, Rect, Sense, Ui, vec2};
 use std::collections::BTreeSet;
 
+/// Add Operator's top folders (AB-01).
+pub(crate) const MESH_OPERATIONS: &str = "Mesh Operations";
+pub(crate) const DEFORMERS: &str = "Deformers";
+
 /// One thing the browser can add.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Entry {
@@ -288,6 +292,11 @@ fn path_text(f: &[String]) -> String {
     f.join("/")
 }
 
+/// The egui area browser `id` draws in.
+pub(crate) fn area_id(id: &str) -> Id {
+    Id::new(("add-browser", id))
+}
+
 /// Draws the browser for `catalog` next to `anchor` while `state.open`.
 /// `title` is the window title (AB-01).
 pub(crate) fn show(
@@ -317,7 +326,7 @@ pub(crate) fn show(
     pos.y = pos.y.min(screen.bottom() - size.y).max(screen.top());
     let pos = state.place.unwrap_or(pos);
     let mut title_action = crate::popup_title::TitleAction::None;
-    let area = egui::Area::new(Id::new(("add-browser", id)))
+    let area = egui::Area::new(area_id(id))
         .order(egui::Order::Foreground)
         .constrain(true)
         .fixed_pos(pos)
@@ -431,9 +440,8 @@ fn navigation_bar(ui: &mut Ui, c: &Catalog, s: &mut State) {
             egui::Button::new("+"),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let f = ui
-                .selectable_label(s.filter, "⏷")
-                .on_hover_text("Show the search row");
+            let f =
+                crate::theme::lit::label(ui, s.filter, "⏷").on_hover_text("Show the search row");
             if f.clicked() {
                 s.filter ^= true;
                 s.focus_search = s.filter;
@@ -471,7 +479,7 @@ fn search_field(ui: &mut Ui, s: &mut State) {
     let mut margin = egui::Margin::symmetric(4, 2);
     margin.right += CLEAR_WIDTH;
     let field = ui.add(
-        egui::TextEdit::singleline(&mut s.search)
+        crate::controls::field_edit::singleline(&mut s.search)
             .hint_text("Search")
             .margin(margin)
             .desired_width(ui.available_width() - 28. - f32::from(CLEAR_WIDTH)),
@@ -584,8 +592,7 @@ fn bottom_bar(ui: &mut Ui, c: &Catalog, s: &mut State) {
     // AB-11.4 bottom bar.
     ui.horizontal(|ui| {
         if !c.plain
-            && ui
-                .selectable_label(s.dirs, "▥")
+            && crate::theme::lit::label(ui, s.dirs, "▥")
                 .on_hover_text("Show or hide Directories")
                 .clicked()
         {
@@ -595,8 +602,7 @@ fn bottom_bar(ui: &mut Ui, c: &Catalog, s: &mut State) {
             .on_hover_text("Icon and row size");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (mode, glyph, tip) in ViewMode::ALL.iter().rev() {
-                if ui
-                    .selectable_label(s.view == *mode, *glyph)
+                if crate::theme::lit::label(ui, s.view == *mode, *glyph)
                     .on_hover_text(*tip)
                     .clicked()
                 {
@@ -655,6 +661,7 @@ fn row(
     indent: f32,
     selected: bool,
     icon: crate::icons::Icon,
+    operation: bool,
     text: &str,
     strong: bool,
 ) -> egui::Response {
@@ -673,7 +680,7 @@ fn row(
         Pos2::new(rect.left() + indent, rect.center().y - icon_size / 2.),
         vec2(icon_size, icon_size),
     );
-    crate::icons::paint(ui, icon_rect, icon);
+    crate::icons::paint_role(ui, icon_rect, icon, operation);
     let color = if selected {
         v.selection.stroke.color
     } else {
@@ -727,6 +734,13 @@ fn entry_icon(e: &Entry) -> crate::icons::Icon {
     e.icon.unwrap_or(crate::icons::Icon::Cube)
 }
 
+/// Mesh operations and deformers wear the Mesh Stack's icon colours.
+fn is_operation(e: &Entry) -> bool {
+    e.folder
+        .first()
+        .is_some_and(|f| f == MESH_OPERATIONS || f == DEFORMERS)
+}
+
 fn directories(ui: &mut Ui, c: &Catalog, s: &mut State) {
     ui.spacing_mut().item_spacing.y = 0.;
     let current = s.current(c);
@@ -750,6 +764,7 @@ fn directories(ui: &mut Ui, c: &Catalog, s: &mut State) {
             indent,
             *f == current,
             crate::icons::Icon::TreeFolder,
+            false,
             &name,
             false,
         );
@@ -808,6 +823,7 @@ fn names(ui: &mut Ui, c: &Catalog, s: &mut State, folder: &[String], out: &mut O
             18.,
             false,
             crate::icons::Icon::TreeFolder,
+            false,
             &path_text(&f),
             true,
         );
@@ -841,6 +857,7 @@ fn names(ui: &mut Ui, c: &Catalog, s: &mut State, folder: &[String], out: &mut O
                         40. + 18.,
                         selected,
                         entry_icon(e),
+                        is_operation(e),
                         &e.label,
                         false,
                     );
@@ -892,7 +909,7 @@ fn names(ui: &mut Ui, c: &Catalog, s: &mut State, folder: &[String], out: &mut O
                                 egui::Align2::CENTER_CENTER,
                             )
                         };
-                        crate::icons::paint(ui, icon_rect, entry_icon(e));
+                        crate::icons::paint_role(ui, icon_rect, entry_icon(e), is_operation(e));
                         let room = if wide {
                             rect.right() - text_at.x - 4.
                         } else {

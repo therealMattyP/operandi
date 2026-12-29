@@ -10,8 +10,7 @@
 
 use super::{ParticleWorld, RPose, Vector, scale};
 use crate::particle_gpu::{GpuCollider, GpuFrame, GpuOutcome, GpuParticle};
-use crate::particle_world::Impact;
-use crate::particles::{ParticleFrame, ParticleSystemId};
+use crate::particles::ParticleFrame;
 use crate::setup::Vec3;
 
 impl ParticleWorld {
@@ -23,8 +22,7 @@ impl ParticleWorld {
         si: usize,
         p: &mut ParticleFrame,
         frame: i32,
-        impacts: &[Impact],
-        last_hits: &[(ParticleSystemId, Vec<Vec3>, Vec<Vec3>)],
+        events: super::Events,
         colliders: &[Vec<(usize, RPose, Vector, Vector)>],
         h: f32,
     ) -> bool {
@@ -49,7 +47,7 @@ impl ParticleWorld {
             let t0 = k as f32 / self.substeps as f32;
             let room = fresh.len().saturating_add(cap);
             if k == 0 {
-                self.emit_events(si, &mut fresh, frame, impacts, last_hits, room);
+                self.emit_events(si, &mut fresh, frame, events, room);
             }
             self.emit_timed(si, &mut fresh, frame, t0, h, k == 0, room);
             births.resize(fresh.len(), k);

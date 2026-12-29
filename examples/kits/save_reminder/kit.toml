@@ -1,0 +1,41 @@
+# The kit from the tutorial "Work in the background"
+# (docs/guide/src/kits/background-tutorial.md).
+#   operandi.kit.install path:{examples/kits/save_reminder}
+#   operandi.kit.enable id:save_reminder
+
+[kit]
+id = "save_reminder"
+name = "Save Reminder"
+version = "1.0.0"
+api_version = 2
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Tutorial kit: says how long the scene has had unsaved changes."
+
+[python]
+
+[[python.command]]
+name = "check"
+label = "Check Now"
+description = "Looks at the open scene right away."
+
+[[menu]]
+path = "Save Reminder/Open Panel"
+command = "layout.window hash:kit.save_reminder.reminder"
+
+[[panel]]
+id = "reminder"
+label = "Save Reminder"
+status = "Starting"
+
+[[panel.field]]
+key = "minutes"
+label = "Remind After (Minutes)"
+kind = "count"
+min = 1
+max = 120
+default = 10
+
+[[panel.button]]
+label = "Check Now"
+command = "save_reminder.check"

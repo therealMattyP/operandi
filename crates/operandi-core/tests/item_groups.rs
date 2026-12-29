@@ -125,6 +125,67 @@ fn deleting_items_and_groups() {
     assert!(e.dispatch(Command::DeleteGroup(g)).is_err());
 }
 
+/// KC-30: a duplicate and an instance join every group their source is in,
+/// and no other.
+#[test]
+fn copies_join_their_sources_groups() {
+    let mut e = new_scene();
+    let [mesh, camera, light, ..] = ids(&e)[..] else {
+        panic!()
+    };
+    let a = new_group(&mut e, Some("A"), vec![mesh, light]);
+    let b = new_group(&mut e, Some("B"), vec![camera, mesh]);
+    let c = new_group(&mut e, Some("C"), vec![camera]);
+    for command in [
+        Command::DuplicateItem,
+        Command::InstanceItems,
+        Command::InstanceItemsAlone,
+    ] {
+        e.dispatch(Command::SelectItem(Some(mesh))).unwrap();
+        let before = e.scene.groups.clone();
+        e.dispatch(command).unwrap();
+        let copy = e.scene.selection.item.unwrap();
+        assert_ne!(copy, mesh);
+        assert_eq!(e.scene.groups_of(copy), [a, b]);
+        assert_eq!(e.scene.group(a).unwrap().members, [mesh, light, copy]);
+        assert_eq!(e.scene.group(c).unwrap().members, [camera]);
+        let copied = e.scene.groups.clone();
+        e.dispatch(Command::Undo).unwrap();
+        assert_eq!(e.scene.groups, before);
+        e.dispatch(Command::Redo).unwrap();
+        assert_eq!(e.scene.groups, copied);
+        e.dispatch(Command::Undo).unwrap();
+    }
+}
+
+/// KC-32: with the children copied too, each copy joins its own source's
+/// groups.
+#[test]
+fn copied_children_join_their_own_sources_groups() {
+    for command in [Command::DuplicateHierarchy, Command::InstanceItems] {
+        let mut e = new_scene();
+        let mesh = ids(&e)[0];
+        e.dispatch(Command::NewMesh).unwrap();
+        let child = e.scene.selection.item.unwrap();
+        e.scene.item_mut(child).unwrap().parent = Some(mesh);
+        let a = new_group(&mut e, Some("A"), vec![mesh]);
+        let b = new_group(&mut e, Some("B"), vec![child]);
+        e.dispatch(Command::SelectItem(Some(mesh))).unwrap();
+        e.dispatch(command).unwrap();
+        let top = e.scene.selection.item.unwrap();
+        let below = e
+            .scene
+            .items
+            .iter()
+            .find(|i| i.parent == Some(top))
+            .unwrap()
+            .id;
+        assert_eq!(e.scene.group(a).unwrap().members, [mesh, top]);
+        assert_eq!(e.scene.group(b).unwrap().members, [child, below]);
+        assert_eq!(e.scene.groups.len(), 2, "no new groups");
+    }
+}
+
 #[test]
 fn select_group_selects_its_members() {
     let mut e = new_scene();

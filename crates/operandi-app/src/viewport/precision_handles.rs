@@ -58,7 +58,8 @@ impl Operandi {
         let Some(l) = &self.editor.session.live else {
             return false;
         };
-        l.tool == Tool::Rotate
+        l.params.uv.is_none()
+            && l.tool == Tool::Rotate
             && (matches!(
                 self.snap_preset.map(|(p, _)| p),
                 Some(SnapPreset::PlanarRotateSnap | SnapPreset::PlanarRotateSnapAxis)
@@ -72,7 +73,7 @@ impl Operandi {
     }
     fn absolute_on(&self) -> Option<AbsoluteHandles> {
         let l = self.editor.session.live.as_ref()?;
-        (l.tool == Tool::Scale)
+        (l.tool == Tool::Scale && l.params.uv.is_none())
             .then_some(l.params.absolute_handles)
             .flatten()
     }
@@ -333,7 +334,11 @@ impl Operandi {
                     self.planar.last_base = None;
                     // #24: down to 0% (items 0.1%); the base length is
                     // never 0.
-                    let factor = (along / abs.base[axis]).max(self.scale_floor());
+                    let factor = super::handle_drag::clamp_drag_scale(
+                        along / abs.base[axis],
+                        self.scale_floor(),
+                        params.negative_scale,
+                    );
                     if self.handle_constrain {
                         // Ctrl: every axis by the same factor (HM-30).
                         params.delta = DVec3::splat(factor);

@@ -8,9 +8,29 @@
 //! converted with the same D65 luminous efficacy Cycles uses (177.83 lm/W),
 //! so a freshly loaded light renders exactly the file's intensities.
 use crate::Result;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 
 /// Lumens per watt Cycles assumes for IES files (D65).
 pub const LUMINOUS_EFFICACY: f64 = 177.83;
+
+/// How many times lights have loaded each photometry file in this run.
+static LOADS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+/// A light loaded the file at `path`, which may have changed on disk since
+/// it was last read.
+pub(crate) fn note_load(path: &str) {
+    let mut loads = LOADS.lock().unwrap_or_else(PoisonError::into_inner);
+    *loads.entry(path.to_owned()).or_default() += 1;
+}
+
+/// Goes up each time a light loads `path`, whichever way it was asked for
+/// (the file panel, a script, a kit, the bridge). A parsed copy kept from
+/// before that is read again.
+pub fn loads(path: &str) -> u64 {
+    let loads = LOADS.lock().unwrap_or_else(PoisonError::into_inner);
+    loads.get(path).copied().unwrap_or(0)
+}
 
 /// The parts of an IES file Operandi uses.
 #[derive(Clone, Debug, PartialEq)]

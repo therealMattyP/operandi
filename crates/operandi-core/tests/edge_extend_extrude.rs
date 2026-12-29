@@ -181,7 +181,7 @@ fn extend_activates_on_an_edge_parallel_to_y() {
         faces: vec![Face {
             vertices: vec![0, 1, 2, 3],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

@@ -18,6 +18,7 @@ older design notes are in [Operandi_Architecture_v0_1.md](Operandi_Architecture_
 | `operandi-usd` | USD export through OpenUSD: the prims are planned in Rust, and a C++ bridge (`bridge/`, built by `scripts/build-usd.sh`, the `usd` feature) writes them. Part of the bridge is Blender-derived. | 1k lines + C++ |
 | `operandi-alembic` | Alembic read and write through a small C shim over the vendored Alembic library (BSD-3-Clause). | <1k lines + C++ |
 | `operandi-mcp` | Operandi's own Model Context Protocol bridge, so AI agents and scripts can drive Operandi (a headless sidecar or the running app over a local socket). | 4k lines |
+| `operandi-kit-host` | Kits that run in their own processes (kit API 4): which may start, starting and watching them, calling them. No interface: the app and `operandi-mcp` both use it. | 2k lines |
 | `operandi-preset-convert` | A small command-line converter for material presets. | <1k lines |
 
 Outside the crates: `vendor/egui-winit` (a patched egui-winit for keypad
@@ -169,6 +170,8 @@ contract.
 Behaviour comes from behaviour specs (one folder per tool or system,
 admitted under the [clean-room protocol](CLEAN_ROOM.md)), kept in a private
 repository next to this one. Unanswered
-questions go in [SPECIFICATION_QUESTIONS.md](SPECIFICATION_QUESTIONS.md);
-[PROGRESS.md](PROGRESS.md) is the running build log and [STATUS.md](STATUS.md)
+questions go in [questions](questions/README.md), older ones are in
+[SPECIFICATION_QUESTIONS.md](SPECIFICATION_QUESTIONS.md);
+[PROGRESS.md](PROGRESS.md) and the newer files in [notes](notes/README.md)
+are the running build log and [STATUS.md](STATUS.md)
 the summary of what's built.

@@ -29,7 +29,7 @@ pub(crate) fn set_representation(mesh: &mut Mesh, f: usize, r: PolygonRepresenta
 }
 
 /// A closed curve element: its points and kind, or `None`.
-fn closed_curve(mesh: &Mesh, f: usize) -> Option<CurveKind> {
+pub(crate) fn closed_curve(mesh: &Mesh, f: usize) -> Option<CurveKind> {
     match representation(mesh, f) {
         PolygonRepresentation::Polyline {
             closed: true,

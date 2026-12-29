@@ -370,3 +370,83 @@ fn item_mode_middle_drag_lasso_selects_through() {
     want.sort_unstable();
     assert_eq!(items_selected(&a), want, "through: {}", a.status);
 }
+
+/// Two quads with the same screen outline and opposite winding.
+fn overlapping_quads(a: &mut Operandi) {
+    use crate::tests::face;
+
+    a.editor.scene.active_mut().unwrap().mesh = operandi_core::Mesh {
+        vertices: [1., -1.]
+            .into_iter()
+            .flat_map(|z| {
+                [
+                    DVec3::new(-1., -1., z),
+                    DVec3::new(1., -1., z),
+                    DVec3::new(1., 1., z),
+                    DVec3::new(-1., 1., z),
+                ]
+            })
+            .collect(),
+        faces: vec![face(vec![0, 1, 2, 3]), face(vec![7, 6, 5, 4])].into(),
+        ..Default::default()
+    }
+    .into();
+}
+
+#[test]
+fn wireframe_selection_paint_reaches_both_sides() {
+    use crate::view_display::Style;
+
+    for (mode, target) in [
+        (Mode::Vertex, DVec3::new(-1., -1., 0.)),
+        (Mode::Edge, DVec3::new(-1., 0., 0.)),
+        (Mode::Polygon, DVec3::ZERO),
+    ] {
+        for (style, expected) in [(Style::Shaded, 1), (Style::Wireframe, 2)] {
+            let (mut a, ctx) = front_app();
+            overlapping_quads(&mut a);
+            a.run(Command::Mode(mode));
+            a.display.set_style(style, false);
+            draw(&mut a, &ctx, SIZE, vec![]);
+            let end = a.camera.project(target, a.viewport_rect).unwrap().0;
+            let start = end - vec2(180., 0.);
+            draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(start)]);
+            draw(
+                &mut a,
+                &ctx,
+                SIZE,
+                vec![pointer(start, true, Modifiers::NONE)],
+            );
+            draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(end)]);
+            draw(
+                &mut a,
+                &ctx,
+                SIZE,
+                vec![pointer(end, false, Modifiers::NONE)],
+            );
+            assert_eq!(
+                a.editor.scene.selection.component_count(),
+                expected,
+                "{mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wireframe_selection_lasso_reaches_both_sides_with_either_button() {
+    let (mut a, ctx) = front_app();
+    overlapping_quads(&mut a);
+    a.display
+        .set_style(crate::view_display::Style::Wireframe, false);
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let (lo, hi) = screen_bounds(&a);
+    let region = around(lo, hi, 20.);
+    for (mode, expected) in [(Mode::Vertex, 8), (Mode::Edge, 8), (Mode::Polygon, 2)] {
+        a.run(Command::Mode(mode));
+        for middle in [false, true] {
+            let hits = a.lasso_hits(&region, middle, a.viewport_rect).unwrap();
+            assert_eq!(hits[0].1.len(), expected, "{mode:?}, middle = {middle}");
+        }
+    }
+}

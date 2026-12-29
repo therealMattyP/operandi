@@ -83,7 +83,8 @@ fn assert_no_overlaps(s: &Schematic, m: &Metrics, l: &Layout) {
     for (i, a) in s.nodes.iter().enumerate() {
         for b in &s.nodes[i + 1..] {
             let (pa, pb) = (l.positions[&a.key], l.positions[&b.key]);
-            let apart_x = pa[0] + m.node_w <= pb[0] || pb[0] + m.node_w <= pa[0];
+            let wide = |n| operandi_core::schematic_layout::expanded_size(n, m)[0];
+            let apart_x = pa[0] + wide(a) <= pb[0] || pb[0] + wide(b) <= pa[0];
             let apart_y =
                 pa[1] + m.height(a) <= pb[1] + 0.01 || pb[1] + m.height(b) <= pa[1] + 0.01;
             assert!(apart_x || apart_y, "{} overlaps {}", a.label, b.label);
@@ -228,4 +229,84 @@ fn write_schematic_qa_scene() {
     let mut out = path.clone();
     out.push(".layouts.json");
     std::fs::write(out, json.to_string()).unwrap();
+}
+
+/// A compact node named `label` with `ports` inputs.
+fn compact_node(label: &str, ports: usize) -> Node {
+    Node {
+        key: "item:1".into(),
+        label: label.into(),
+        id: 1,
+        piece: false,
+        kind: None,
+        detail: None,
+        inputs: (0..ports).map(|i| format!("ch{i}")).collect(),
+        outputs: vec![],
+        broken: false,
+        column: 0,
+        value_w: 0.,
+        composed: Vec::new(),
+    }
+}
+
+#[test]
+fn compact_nodes_grow_across_the_flow_only() {
+    use operandi_core::schematic_layout::{COMPACT_H, compact_size};
+    let few = compact_node("Sphere", 1);
+    let many = compact_node("Sphere", 12);
+    // Left to right: same width (the name's), taller with more ports.
+    let (a, b) = (compact_size(&few, false), compact_size(&many, false));
+    assert_eq!(a[0], b[0]);
+    assert!(b[1] > a[1], "{a:?} {b:?}");
+    // Downward: every node the same height, wider with more ports.
+    let (a, b) = (compact_size(&few, true), compact_size(&many, true));
+    assert_eq!((a[1], b[1]), (COMPACT_H, COMPACT_H));
+    assert!(b[0] > a[0], "{a:?} {b:?}");
+    assert_eq!(compact_size(&compact_node("S", 0), false)[1], COMPACT_H);
+}
+
+#[test]
+fn ng75a_a_compact_node_fits_its_whole_name_in_both_flows() {
+    use operandi_core::schematic_layout::{
+        COMPACT_ICON_ROOM, COMPACT_TITLE_PAD, compact_name_width, compact_size,
+    };
+    use operandi_core::title_metrics::title_width;
+    let name = "A very long item name indeed, with no cap at all";
+    let long = compact_node(name, 1);
+    let room = 2. * COMPACT_TITLE_PAD + COMPACT_ICON_ROOM;
+    for vertical in [false, true] {
+        let w = compact_size(&long, vertical)[0];
+        assert!(w >= room + title_width(name), "{vertical}: {w}");
+        assert!(w > 170., "no 170 cap any more: {w}");
+    }
+    // A short name keeps the least width; a piece has no icon to make
+    // room for.
+    assert_eq!(compact_size(&compact_node("S", 0), false)[0], 80.);
+    let mut piece = compact_node("Expression of a long name", 0);
+    piece.piece = true;
+    assert_eq!(
+        compact_size(&piece, false)[0] + COMPACT_ICON_ROOM,
+        compact_name_width(&piece.label, true)
+    );
+}
+
+#[test]
+fn ng94_compact_nodes_leave_room_for_their_port_name_pills() {
+    use operandi_core::schematic_layout::{compact_size, pill_width};
+    // Flowing right: ports down a side edge at least 20 apart (a pill's
+    // 18 plus 2), spaced at (i+1)/(n+1) of the height.
+    for ports in [2, 3, 6, 12] {
+        let h = compact_size(&compact_node("Sphere", ports), false)[1];
+        assert!(h / (ports + 1) as f32 >= 20., "{ports} ports: {h}");
+    }
+    // Flowing down: ports along a top edge half the widest pill plus 6
+    // apart (Sylvain, 2026-12-21; the pills spread when they'd overlap),
+    // so long names still widen the node.
+    let mut long = compact_node("Sphere", 3);
+    long.inputs = vec!["position.X".into(), "rotation.Y".into(), "s".into()];
+    let w = compact_size(&long, true)[0];
+    let widest = pill_width("position.X");
+    assert!(w / 4. >= (widest + 6.) / 2., "{w} for pills {widest} wide");
+    assert!(w / 4. < widest + 6., "half as far apart as before: {w}");
+    assert!(w > compact_size(&compact_node("Sphere", 3), true)[0]);
 }

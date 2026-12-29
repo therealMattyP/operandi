@@ -192,7 +192,7 @@ impl TypedOp for MaterialTagOp {
         // The tag only, on the chosen polygons (or every polygon).
         let mut mesh = ctx.input.clone();
         for f in ctx.chosen_or_all()? {
-            mesh.faces[f as usize].material = self.material_name.clone();
+            mesh.faces[f as usize].material = self.material_name.as_str().into();
         }
         Ok(mesh)
     }
@@ -233,17 +233,25 @@ impl TypedOp for SymmetrizeOp {
             1 => crate::SymmetrizeSide::Negative,
             _ => return Err("Symmetrize Direction must be 0 or 1".into()),
         };
-        let mut e = Editor::default();
-        e.scene.new_mesh()?;
-        let id = e.scene.items.last().map(|i| i.id).ok_or("No mesh")?;
-        e.scene.item_mut(id).ok_or("No mesh")?.mesh = ctx.input.clone().into();
-        e.scene.select_item(Some(id));
         let symmetry = crate::Symmetry {
             axis: Some(self.axis as usize),
             offset: self.offset,
             topology: self.topology,
             ..Default::default()
         };
+        // Like the direct tool (DX-42), cut crossing polygons before
+        // replacing the target half. The selected-region path cuts its own
+        // polygons, and Topology only moves points.
+        let input = if self.topology || ctx.selection.is_some() {
+            ctx.input.clone()
+        } else {
+            crate::symmetrize_tool::cut_at_plane(ctx.input, symmetry)?
+        };
+        let mut e = Editor::default();
+        e.scene.new_mesh()?;
+        let id = e.scene.items.last().map(|i| i.id).ok_or("No mesh")?;
+        e.scene.item_mut(id).ok_or("No mesh")?.mesh = input.into();
+        e.scene.select_item(Some(id));
         // G5 (MFP-11): the Selection input's polygons are the region, as a
         // polygon selection is the tool's (DX-43a..h); Topology keeps to
         // the whole mesh (DX-43-Q3).
@@ -668,6 +676,7 @@ impl TypedOp for EdgeBevelOp {
                 shape: bevel_shape(self.shape)?,
                 use_material: self.use_mat,
                 material: self.mat_name.clone(),
+                stack_step: true,
                 ..Default::default()
             },
         };
@@ -730,8 +739,11 @@ impl Default for EdgeChamferOp {
 }
 impl TypedOp for EdgeChamferOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
-        finite(&[self.offset, self.depth], "Offset and Depth")?;
-        if self.offset == 0. {
+        finite(
+            &[self.offset, self.depth, self.mitering],
+            "Offset, Depth and Mitering",
+        )?;
+        if self.offset == 0. && self.mitering == 0. {
             return Ok(ctx.input.clone());
         }
         let settings = crate::EdgeBevelSettings {
@@ -752,10 +764,11 @@ impl TypedOp for EdgeChamferOp {
                 },
                 use_material: self.use_mat,
                 material: self.mat_name.clone(),
-                // Edge Chamfer has no Mitering (support edges).
-                support: 0.,
+                support: self.mitering,
+                boundary_extend: self.bound_extend,
                 corner: crate::edge_bevel::CornerPattern::Patch,
                 profile: Default::default(),
+                stack_step: true,
             },
         };
         let r = crate::edge_bevel::edge_bevel_with(ctx.input, &chosen_edges(ctx), &settings, None)?;
@@ -841,7 +854,7 @@ impl Default for EdgeRelaxOp {
 impl TypedOp for EdgeRelaxOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         finite(&[self.offset], "Offset")?;
-        if self.offset == 0. {
+        if self.offset == 0. && !self.convergence && !self.arc_approx {
             return Ok(ctx.input.clone());
         }
         let options = crate::edge_relax::EdgeRelaxOptions {
@@ -873,12 +886,15 @@ pub struct EdgeSplitOp {
 }
 impl TypedOp for EdgeSplitOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
-        Ok(crate::edge_commands::edge_command_geometry(
+        finite(&[self.gap], "Gap")?;
+        crate::edge_split_geometry(
             ctx.input,
             &chosen_edges(ctx),
-            crate::EdgeCommand::Split,
-        )?
-        .0)
+            crate::EdgeSplitOptions {
+                caps: self.caps,
+                gap: self.gap,
+            },
+        )
     }
 }
 
@@ -934,6 +950,7 @@ pub(crate) fn edge_entries() -> Vec<Arc<dyn OpDef>> {
     bevel.extend(["sharp", "mitering", "coplanar", "boundExtend"].map(hidden));
     let mut chamfer = vec![
         distance("offset", "Offset"),
+        distance("mitering", "Mitering"),
         choice("mode", "Mode", &["Inset", "Width"]),
         Field::new(
             "segments",
@@ -946,6 +963,7 @@ pub(crate) fn edge_entries() -> Vec<Arc<dyn OpDef>> {
         Field::new("depth", "Depth", FieldKind::Percent),
         check("parallel", "Offset in Parallel"),
         choice("edgeEnd", "Edge End", &["Profile", "Triangle Fan"]),
+        check("boundExtend", "Boundary Extend"),
     ];
     chamfer.extend(material());
     chamfer.extend(
@@ -954,8 +972,6 @@ pub(crate) fn edge_entries() -> Vec<Arc<dyn OpDef>> {
             "flatness",
             "reversex",
             "reversey",
-            "boundExtend",
-            "mitering",
             "sharpCorner",
             "bCoplanar",
         ]
@@ -995,7 +1011,7 @@ pub(crate) fn edge_entries() -> Vec<Arc<dyn OpDef>> {
             "Edge Split",
             "Edge",
             true,
-            vec![hidden("caps"), hidden("gap")],
+            vec![check("caps", "Cap Sections"), distance("gap", "Gap")],
         )),
         Arc::new(
             Typed::<EdgeExtrudeOp>::new("edge.extrude.item", "Edge Extrude", "Edge", true, extrude)
@@ -1575,6 +1591,31 @@ const CLONE_GROUPS: &[(&str, &str)] = &[
     ("clone4", "Clone 4"),
 ];
 
+/// The ops that turn round a typed direction (`vecX`, `vecY`, `vecZ`) and
+/// have an `axis` choice to point it along X, Y or Z.
+const TURNS_ROUND_DIRECTION: [&str; 2] = ["radial.array.item", "radial.sweep.item"];
+
+/// LT-32, as in the tools' panels: picking an Axis points the direction
+/// along it, unless the same change also gives a direction.
+pub(crate) fn direction_follows_axis(
+    type_id: &str,
+    changes: &serde_json::Map<String, serde_json::Value>,
+    values: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    const DIRECTION: [&str; 3] = ["vecX", "vecY", "vecZ"];
+    let Some(axis) = changes.get("axis").and_then(serde_json::Value::as_u64) else {
+        return;
+    };
+    if !TURNS_ROUND_DIRECTION.contains(&type_id)
+        || DIRECTION.iter().any(|k| changes.contains_key(*k))
+    {
+        return;
+    }
+    for (n, key) in (0..).zip(DIRECTION) {
+        values.insert(key.into(), f64::from(u8::from(n == axis)).into());
+    }
+}
+
 pub(crate) fn duplicate_entries() -> Vec<Arc<dyn OpDef>> {
     let effector = crate::mesh_stack_builtin::effector_fields;
     let mut radial = vec![
@@ -1780,6 +1821,7 @@ impl TypedOp for AxisSliceOp {
             size: DVec3::new(self.siz_x, self.siz_y, self.siz_z),
             offset: DVec3::new(self.off_x, self.off_y, self.off_z),
             hold: false,
+            started: true,
         };
         let (mesh, _, _) = crate::axis_slice::axis_slice_geometry(
             ctx.input,
@@ -2122,7 +2164,8 @@ impl TypedOp for SmoothOp {
         )?;
         let o = crate::deform::SmoothOptions {
             method: crate::deform::SmoothMethod::Average,
-            strength: self.strn,
+            // SMO-06: the step stops at 100 %, the tool doesn't.
+            strength: self.strn.min(1.),
             iterations: self.iter,
             lock_boundary: self.lock_bound,
             lock_corner: self.lock_corner,
@@ -2266,24 +2309,125 @@ impl Default for UvUnwrapOp {
 impl TypedOp for UvUnwrapOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         finite(&[self.gaps, self.angle], "Gaps and Offset Angle")?;
-        let o = crate::uv_tools::UnwrapOptions {
-            iterations: self.iter,
-            relative_gap: self.gaps,
-            segment_by_material: self.matr,
-            segment_by_part: self.part,
-            offset_angle: self.angle.to_degrees(),
-            seal_holes: self.seal,
-            update_layout: self.layout,
-            ..Default::default()
-        };
+        let o = self.options()?;
         let mut input = ctx.input.clone();
         let map = map_name(&input, &self.name);
         if !input.uv_maps.contains_key(&map) {
             let rows = crate::uv_maps::empty_rows(&input);
             input.uv_maps.insert(map.clone(), rows);
         }
-        crate::uv_tools::unwrap_mesh(&input, &map, &hidden_faces(ctx), &[], &o)
+        let (out, torn) =
+            crate::uv_tools::unwrap_mesh_counting(&input, &map, &hidden_faces(ctx), &[], &o)?;
+        let missing = crate::uv::uv_run::missing_seams(&input, &o.seams);
+        if let Some(text) = missing {
+            note(ctx, text, true);
+        } else if let Some(text) = crate::uv::uv_run::torn_note(torn) {
+            note(ctx, text, false);
+        }
+        Ok(out)
     }
+}
+impl UvUnwrapOp {
+    fn options(&self) -> Result<crate::uv_tools::UnwrapOptions> {
+        use crate::uv_tools::{Axis3, InitialProjection, SeamSource, UnwrapSolver, UvAxis};
+        let uv = [UvAxis::U, UvAxis::V];
+        Ok(crate::uv_tools::UnwrapOptions {
+            iterations: self.iter,
+            relative_gap: self.gaps,
+            segment_by_material: self.matr,
+            segment_by_part: self.part,
+            initial_projection: nth(
+                &[
+                    InitialProjection::Planar,
+                    InitialProjection::Cylindrical,
+                    InitialProjection::Spherical,
+                    InitialProjection::UseCurrentMap,
+                    InitialProjection::GroupNormal,
+                ],
+                self.project,
+                "Initial Projection",
+            )?,
+            pinning_axis: nth(&uv, self.pinning, "Pinning Axis")?,
+            projection_axis: nth(
+                &[Axis3::X, Axis3::Y, Axis3::Z],
+                self.axis,
+                "Projection Axis",
+            )?,
+            offset_angle: self.angle.to_degrees(),
+            seal_holes: self.seal,
+            update_layout: self.layout,
+            method: nth(
+                &[
+                    UnwrapSolver::Conformal,
+                    UnwrapSolver::AngleBased,
+                    UnwrapSolver::MinimumStretch,
+                ],
+                self.mode,
+                "Method",
+            )?,
+            seams: nth(
+                &[
+                    SeamSource::SelectedEdges,
+                    SeamSource::SeamMap(self.seam_name.trim().to_owned()),
+                    SeamSource::SelectionSet(self.pick_name.trim().to_owned()),
+                ],
+                self.seam,
+                "Seams",
+            )?,
+            ..Default::default()
+        })
+    }
+
+    /// The rows both Unwrap steps show for `options`, the tool's names.
+    pub(crate) fn seam_fields() -> Vec<Field> {
+        vec![
+            choice(
+                "seam",
+                "Seams",
+                &["Selected Edges", "Seam Map", "Selection Set"],
+            ),
+            Field::new("seamName", "UV Seam", FieldKind::Text),
+            Field::new("pickName", "Selection Set", FieldKind::Text),
+        ]
+    }
+
+    pub(crate) fn solver_fields() -> Vec<Field> {
+        vec![
+            choice(
+                "project",
+                "Initial Projection",
+                &[
+                    "Planar",
+                    "Cylindrical",
+                    "Spherical",
+                    "Use Current Map",
+                    "Group Normal",
+                ],
+            ),
+            choice("pinning", "Pinning Axis", &["U", "V"]),
+            choice("axis", "Projection Axis", &["X", "Y", "Z"]),
+            choice(
+                "mode",
+                "Method",
+                &["Conformal", "Angle Based", "Minimum Stretch"],
+            ),
+        ]
+    }
+}
+
+/// The value a saved choice number stands for.
+fn nth<T: Clone>(values: &[T], i: u32, what: &str) -> Result<T> {
+    let value = values.get(i as usize).cloned();
+    value.ok_or_else(|| format!("{what} has {} choices, from 0; not {i}", values.len()))
+}
+
+/// A line on the step's row: a problem, or a hint.
+fn note(ctx: &OpContext, text: String, problem: bool) {
+    ctx.note(crate::meshop_types::OpNote {
+        item: 0,
+        text,
+        problem,
+    });
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2347,24 +2491,70 @@ impl Default for PackUvsOp {
 impl TypedOp for PackUvsOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         finite(&[self.gaps], "Gaps")?;
-        let o = crate::uv_tools::PackOptions {
-            pack: self.pack,
-            stretch: self.stretch,
-            orient: self.orient,
-            keep_size: self.keep_size,
-            gaps: self.gaps,
-            bounding_box: self.bbox,
-            lock_stacked: self.stack,
-            udim: self.udim,
-            find_best_box_rotation: self.bestrot,
-            ..Default::default()
-        };
+        let o = self.options()?;
         let map = map_name(ctx.input, &self.name);
         if !ctx.input.uv_maps.contains_key(&map) {
             // No UVs to pack: nothing to do.
             return Ok(ctx.input.clone());
         }
-        crate::uv_tools::pack_mesh(ctx.input, &map, &hidden_faces(ctx), &ctx.chosen()?, &o)
+        let out =
+            crate::uv_tools::pack_mesh(ctx.input, &map, &hidden_faces(ctx), &ctx.chosen()?, &o)?;
+        let packed = match &out.attributes.current_uv_map {
+            Some(new) if o.write_new => new,
+            _ => &map,
+        };
+        if let Some(text) = crate::uv::uv_run::spill_note([&out].into_iter(), packed, &o) {
+            note(ctx, text, true);
+        }
+        Ok(out)
+    }
+}
+impl PackUvsOp {
+    fn options(&self) -> Result<crate::uv_tools::PackOptions> {
+        use crate::uv_tools::{PackRegion, PackTag};
+        Ok(crate::uv_tools::PackOptions {
+            pack: self.pack,
+            stretch: self.stretch,
+            orient: self.orient,
+            keep_size: self.keep_size,
+            gaps: self.gaps,
+            gaps_by_pixel: self.by_pixel,
+            pixel_size: self.gaps_by_pixel,
+            image_size: f64::from(self.image_size),
+            bounding_box: self.bbox,
+            lock_stacked: self.stack,
+            // By Item isn't a step's choice: it has one mesh.
+            region: nth(
+                &[
+                    PackRegion::Normalized,
+                    PackRegion::Nearest,
+                    PackRegion::Udim,
+                    PackRegion::Manual,
+                    PackRegion::Tiles,
+                    PackRegion::PolygonTag,
+                ],
+                self.region,
+                "Pack Region",
+            )?,
+            udim: self.udim,
+            region_uv: glam::DVec2::new(self.region_x, self.region_y),
+            region_size: glam::DVec2::new(self.region_w, self.region_h),
+            tiles: [self.tile_u, self.tile_v],
+            find_best_box_rotation: self.bestrot,
+            polygon_tag: nth(
+                &[
+                    PackTag::Material,
+                    PackTag::Part,
+                    PackTag::SmoothingGroup,
+                    PackTag::SelectionSet,
+                ],
+                self.polygon_tag,
+                "Polygon Tag",
+            )?,
+            write_new: self.write_new,
+            new_name: self.new_name.clone(),
+            ..Default::default()
+        })
     }
 }
 
@@ -2393,8 +2583,14 @@ pub struct TransformUvOp {
 impl TypedOp for TransformUvOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         finite(
-            &[self.offset_u, self.offset_v, self.angle],
-            "Offset and Rotation",
+            &[
+                self.offset_u,
+                self.offset_v,
+                self.tile_u,
+                self.tile_v,
+                self.angle,
+            ],
+            "Offset, Tile and Rotation",
         )?;
         let mut mesh = ctx.input.clone();
         let map = map_name(&mesh, &self.uv_name);
@@ -2402,23 +2598,12 @@ impl TypedOp for TransformUvOp {
             return Ok(mesh);
         };
         let keep = hidden_faces(ctx);
-        // Rotation about the map's origin, or the chosen UVs' centre.
-        let mut centre = glam::DVec2::ZERO;
-        if self.rot_centre {
-            let (mut lo, mut hi) = (glam::DVec2::splat(f64::MAX), glam::DVec2::splat(f64::MIN));
-            for (f, row) in rows.iter().enumerate() {
-                if keep.get(f).copied().unwrap_or(true) {
-                    continue;
-                }
-                for uv in row.iter().flatten() {
-                    lo = lo.min(*uv);
-                    hi = hi.max(*uv);
-                }
-            }
-            if lo.x <= hi.x {
-                centre = (lo + hi) / 2.;
-            }
-        }
+        // Measured order (UVF-Q07): offset, tile about (0, 0), then the turn
+        // about (0, 0) or the middle of the tile. Tile 0 counts as 1; W does
+        // nothing.
+        let centre = glam::DVec2::splat(if self.rot_centre { 0.5 } else { 0. });
+        let times = |tile: f64| if tile == 0. { 1. } else { tile };
+        let tile = glam::DVec2::new(times(self.tile_u), times(self.tile_v));
         let (s, c) = self.angle.sin_cos();
         let offset = glam::DVec2::new(self.offset_u, self.offset_v);
         let mut out = rows;
@@ -2427,8 +2612,8 @@ impl TypedOp for TransformUvOp {
                 continue;
             }
             for uv in row.iter_mut().flatten() {
-                let d = *uv - centre;
-                *uv = centre + glam::DVec2::new(d.x * c - d.y * s, d.x * s + d.y * c) + offset;
+                let d = (*uv + offset) * tile - centre;
+                *uv = centre + glam::DVec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
             }
         }
         mesh.uv_maps.insert(map, out);
@@ -2437,7 +2622,7 @@ impl TypedOp for TransformUvOp {
 }
 
 pub(crate) fn uv_entries() -> Vec<Arc<dyn OpDef>> {
-    let unwrap = vec![
+    let mut unwrap = vec![
         Field::new(
             "iter",
             "Iterations",
@@ -2453,18 +2638,11 @@ pub(crate) fn uv_entries() -> Vec<Arc<dyn OpDef>> {
         check("seal", "Seal Holes"),
         check("layout", "Update Layout"),
         Field::new("name", "UV Map", FieldKind::Text),
-        // Kept, not built in the op yet (MOQ-26).
-        hidden("project"),
-        hidden("pinning"),
-        hidden("axis"),
-        hidden("mode"),
-        hidden("symmetrize"),
-        hidden("symmAxis"),
-        hidden("symmComp"),
-        hidden("seam"),
-        hidden("seamName"),
-        hidden("pickName"),
     ];
+    unwrap.extend(UvUnwrapOp::solver_fields());
+    unwrap.extend(UvUnwrapOp::seam_fields());
+    // Kept, not built (MOQ-26).
+    unwrap.extend(["symmetrize", "symmAxis", "symmComp"].map(hidden));
     let pack = vec![
         Field::new("name", "UV Map", FieldKind::Text),
         check("pack", "Pack"),
@@ -2474,6 +2652,18 @@ pub(crate) fn uv_entries() -> Vec<Arc<dyn OpDef>> {
         Field::new("gaps", "Gaps", FieldKind::Percent),
         check("bbox", "Based on Bounding Box"),
         check("stack", "Lock Stacked"),
+        choice(
+            "region",
+            "Pack Region",
+            &[
+                "Normalized",
+                "Nearest",
+                "UDIM",
+                "Manual",
+                "Tiles",
+                "Polygon Tag",
+            ],
+        ),
         Field::new(
             "udim",
             "UDIM",
@@ -2482,30 +2672,34 @@ pub(crate) fn uv_entries() -> Vec<Arc<dyn OpDef>> {
                 max: 9999,
             },
         ),
+        Field::new("regionX", "Region U", FieldKind::Number),
+        Field::new("regionY", "Region V", FieldKind::Number),
+        Field::new("regionW", "Width", FieldKind::Number),
+        Field::new("regionH", "Height", FieldKind::Number),
+        Field::new("tileU", "Tile U", FieldKind::Count { min: 1, max: 100 }),
+        Field::new("tileV", "Tile V", FieldKind::Count { min: 1, max: 100 }),
+        choice(
+            "polygonTag",
+            "Polygon Tag",
+            &["Material", "Part", "Smoothing Group", "Selection Set"],
+        ),
+        check("byPixel", "Set Gaps by Pixel"),
+        Field::new("gapsByPixel", "Pixel Size", FieldKind::Number),
+        check("writeNew", "Pack UVs to New Map"),
+        Field::new("newName", "New Texture", FieldKind::Text),
         check("bestrot", "Find Best Box Rotation"),
-        hidden("writeNew"),
+        // Kept, not built (MOQ-26): with Orient on, Direction stays Auto.
         hidden("direction"),
-        hidden("region"),
-        hidden("regionX"),
-        hidden("regionY"),
-        hidden("regionW"),
-        hidden("regionH"),
-        hidden("tileU"),
-        hidden("tileV"),
-        hidden("polygonTag"),
-        hidden("newName"),
-        hidden("byPixel"),
-        hidden("gapsByPixel"),
         hidden("imageSize"),
     ];
     let transform = vec![
         Field::new("uvName", "UV Map", FieldKind::Text),
         Field::new("offset.U", "Offset U", FieldKind::Number),
         Field::new("offset.V", "Offset V", FieldKind::Number),
+        Field::new("tile.U", "Tile U", FieldKind::Number),
+        Field::new("tile.V", "Tile V", FieldKind::Number),
         Field::new("angle", "Rotation", FieldKind::Angle),
         check("rotCentre", "Rotate at Centre"),
-        hidden("tile.U"),
-        hidden("tile.V"),
         hidden("tile.W"),
         hidden("offset.W"),
     ];

@@ -2,7 +2,9 @@
 use glam::{DMat4, DQuat, DVec3};
 use operandi_core::animation::{self, AnimChannel, ChannelKey};
 use operandi_core::character_rig::{CharacterRig, Side};
+use operandi_core::rigging::{acs3_spaces, acs3_templates};
 use operandi_core::{Command, Editor, Scene, command_line, persistence, rig_eval};
+use std::collections::BTreeMap;
 
 const ROLE: &str = "base.C.rootMotion";
 const COUNTER: &str = "base.C.rootMotionCounter";
@@ -318,5 +320,211 @@ fn lxo_import_restores_the_base_piece_from_its_bind_locator() {
         );
         assert_eq!(enabled(&imported.scene), on);
         assert_eq!(rig(&imported.scene).joint(ROLE).is_some(), on);
+    }
+}
+
+/// Where every item of the scene is at `frame`, rig included.
+fn worlds_at(scene: &Scene, frame: i64) -> BTreeMap<u64, DMat4> {
+    let mut posed = scene.clone();
+    let time = posed.time.rate.tick_of(frame);
+    animation::pose(&mut posed, time);
+    let rigged = rig_eval::evaluate(&posed);
+    assert!(rigged.broken.is_empty(), "{:?}", rigged.broken);
+    posed
+        .items
+        .iter()
+        .map(|i| {
+            let world = rigged.world.get(&i.id).copied();
+            (i.id, world.unwrap_or(posed.world_matrix(i.id).unwrap()))
+        })
+        .collect()
+}
+
+/// Every item of `before` still there is where it was, at each frame.
+fn assert_nothing_moved(before: &Scene, after: &Scene, what: &str) {
+    for frame in POSED_FRAMES {
+        let now = worlds_at(after, frame);
+        for (id, world) in worlds_at(before, frame) {
+            if let Some(new) = now.get(&id) {
+                let name = &before.item(id).unwrap().name;
+                assert!(
+                    new.abs_diff_eq(world, TOLERANCE),
+                    "{what}: {name} moved at frame {frame}"
+                );
+            }
+        }
+    }
+}
+
+const POSED_FRAMES: [i64; 3] = [0, 6, 12];
+
+/// A biped with an unkeyed arm pose, a keyed Root, a moved Base and one
+/// heel planted in World space: what an animator has before Root Motion.
+fn posed_rig() -> Editor {
+    let mut e = new_rig(true);
+    run(&mut e, "operandi.acs.context context:animate").unwrap();
+    let id = |e: &Editor, role: &str| rig(&e.scene).controller(role).unwrap();
+    let arm = id(&e, "arm.L.arm");
+    e.scene.item_mut(arm).unwrap().transform.rotation = DVec3::new(0.4, -0.9, 1.1);
+    let base = id(&e, "base.C.main");
+    e.scene.item_mut(base).unwrap().transform.translation += DVec3::new(0.2, 0.0, -0.1);
+    e.scene.item_mut(base).unwrap().transform.rotation.y = 0.3;
+    run(
+        &mut e,
+        "operandi.acs.spaceSet controller:leg.L.ikHeel space:world",
+    )
+    .unwrap();
+    let main = id(&e, MAIN);
+    let key = ChannelKey::new(main, "pos.Z");
+    let rest = animation::read(&e.scene, &key).unwrap();
+    let mut channel = AnimChannel {
+        rest,
+        curve: Default::default(),
+    };
+    channel.curve.set(e.scene.time.rate.tick_of(0), rest - 0.05);
+    channel.curve.set(e.scene.time.rate.tick_of(12), rest + 0.1);
+    e.scene.animation.channels.insert(key, channel);
+    let now = e.scene.time.current;
+    animation::pose(&mut e.scene, now);
+    e
+}
+
+#[test]
+fn toggling_keeps_poses_curves_and_spaces() {
+    let mut e = posed_rig();
+    let before = e.scene.clone();
+    let heel = rig(&before).controller("leg.L.ikHeel").unwrap();
+    let space = |s: &Scene| acs3_spaces::switcher(s, heel).unwrap().clone();
+    assert_eq!(space(&before).num("parent"), acs3_spaces::WORLD as f64);
+
+    set_motion(&mut e, true);
+    assert_nothing_moved(&before, &e.scene, "on");
+    assert_eq!(space(&e.scene).num("parent"), acs3_spaces::WORLD as f64);
+    assert_eq!(
+        space(&e.scene).offset_matrix(),
+        space(&before).offset_matrix()
+    );
+    assert_eq!(e.scene.animation.channels, before.animation.channels);
+    for part in &rig(&before).controllers {
+        let transform = |s: &Scene| s.item(part.item).unwrap().transform.clone();
+        assert_eq!(transform(&e.scene), transform(&before), "{}", part.role);
+    }
+
+    let with_motion = e.scene.clone();
+    set_motion(&mut e, false);
+    assert_nothing_moved(&with_motion, &e.scene, "off");
+    assert_nothing_moved(&before, &e.scene, "on and off");
+    assert_eq!(space(&e.scene), space(&before));
+    assert_eq!(e.scene.animation.channels, before.animation.channels);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene, with_motion);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(e.scene, before);
+}
+
+/// Toggling a built rig skips Build Skeleton, so it must leave the same rig
+/// a build would, for every preset that takes Root Motion.
+#[test]
+fn toggling_makes_the_same_rig_as_a_build() {
+    let hierarchy = |s: &Scene| -> BTreeMap<u64, Option<u64>> {
+        s.items.iter().map(|i| (i.id, i.parent)).collect()
+    };
+    let parts = |s: &Scene| -> BTreeMap<String, u64> {
+        let r = rig(s);
+        r.joints
+            .iter()
+            .map(|p| (format!("joint {}", p.role), p.item))
+            .chain(r.controllers.iter().map(|p| (p.role.clone(), p.item)))
+            .collect()
+    };
+    for preset in acs3_templates::names() {
+        if preset == "car" {
+            continue;
+        }
+        let mut e = Editor::default();
+        run(
+            &mut e,
+            &format!("operandi.acs.rigAdd preset:{preset} height:2"),
+        )
+        .unwrap();
+        run(&mut e, "operandi.acs.build").unwrap();
+        for on in [true, false] {
+            set_motion(&mut e, on);
+            let toggled = e.scene.clone();
+            let mut built = Editor {
+                scene: toggled.clone(),
+                ..Default::default()
+            };
+            run(&mut built, "operandi.acs.build").unwrap();
+            assert_eq!(parts(&toggled), parts(&built.scene), "{preset} {on}");
+            assert_eq!(
+                hierarchy(&toggled),
+                hierarchy(&built.scene),
+                "{preset} {on}"
+            );
+            assert_nothing_moved(&toggled, &built.scene, &format!("{preset} {on}"));
+        }
+    }
+}
+
+/// Cycle Mode carries what follows the Base; a foot planted in World stays
+/// behind, as in ACS3. Following the counter instead (added with Cycle Mode
+/// off), the same keys give the same walk, and Cycle Mode carries the foot too.
+#[test]
+fn a_planted_heel_that_follows_the_counter_keeps_its_walk_and_cycles_with_the_body() {
+    const HEEL: &str = "leg.L.ikHeel";
+    const STEP: f64 = 0.3;
+    let mut e = posed_rig();
+    set_motion(&mut e, true);
+    let id = |e: &Editor, role: &str| rig(&e.scene).controller(role).unwrap();
+    for (role, channel) in [(ROLE, "pos.Z"), (HEEL, "pos.X")] {
+        let key = ChannelKey::new(id(&e, role), channel);
+        let rest = animation::read(&e.scene, &key).unwrap();
+        let mut keyed = AnimChannel {
+            rest,
+            curve: Default::default(),
+        };
+        keyed.curve.set(e.scene.time.rate.tick_of(0), rest);
+        keyed.curve.set(e.scene.time.rate.tick_of(12), rest + STEP);
+        e.scene.animation.channels.insert(key, keyed);
+    }
+    let (heel, counter) = (id(&e, HEEL), id(&e, COUNTER));
+    let panel = id(&e, "base.C.panel");
+    let cycle = format!("operandi.acs.panelSet panel:{panel} channel:CycleMode value:1");
+    let world = e.scene.clone();
+
+    // Left on World: the body is countered, the heel isn't.
+    let mut planted = Editor {
+        scene: world.clone(),
+        ..Default::default()
+    };
+    run(&mut planted, &cycle).unwrap();
+    let (off, on) = (worlds_at(&world, 12), worlds_at(&planted.scene, 12));
+    assert!(on[&heel].abs_diff_eq(off[&heel], TOLERANCE));
+    assert!(!on[&counter].abs_diff_eq(off[&counter], TOLERANCE));
+
+    run(
+        &mut e,
+        &format!("operandi.acs.spaceAdd controller:{HEEL} parent:{COUNTER}"),
+    )
+    .unwrap();
+    assert_nothing_moved(&world, &e.scene, "World to the counter");
+    run(&mut e, &cycle).unwrap();
+    for frame in POSED_FRAMES {
+        let (off, on) = (worlds_at(&world, frame), worlds_at(&e.scene, frame));
+        let from_base = |w: &BTreeMap<u64, DMat4>| w[&counter].inverse() * w[&heel];
+        assert!(from_base(&on).abs_diff_eq(from_base(&off), TOLERANCE));
+    }
+
+    // Root Motion off removes the counter; the heel follows the Base instead.
+    set_motion(&mut e, false);
+    let space = acs3_spaces::switcher(&e.scene, heel).unwrap();
+    assert_eq!(
+        space.targets.last(),
+        rig(&e.scene).controller("base.C.main").as_ref()
+    );
+    for frame in POSED_FRAMES {
+        let (was, now) = (worlds_at(&world, frame), worlds_at(&e.scene, frame));
+        assert!(now[&heel].abs_diff_eq(was[&heel], TOLERANCE));
     }
 }

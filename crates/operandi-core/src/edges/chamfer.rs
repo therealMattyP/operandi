@@ -7,17 +7,19 @@
 //! corners (such as the ring a Polygon Bevel leaves). Each strip has two
 //! rails (edges on the outer polygons) and two cross edges (to the next strip
 //! or an end polygon). Offset widens the chamfer by moving every rail point
-//! into its outer polygons so the rails stay parallel:
-//! * a point with one outside edge (a side edge of the outer polygons) slides
-//!   along it;
-//! * a point at an inside corner of one outer polygon (two rails in that
-//!   polygon) moves along the corner bisector in its plane.
+//! straight away from its virtual sharp corner ([`sharp_corner`]), a whole
+//! selection by one factor ([`growth`]; CEO-01, CEO-05..07), so the
+//! rails stay parallel. A ring round leaning walls isn't settled and keeps
+//! Operandi's own rule ([`unmeasured_offsets`]).
 //!
 //! Segments split every strip into rows; each cross edge gets one rounded
 //! profile (the decided arc, rule 5 and Q-CE-01, blended with the straight
 //! chord by Depth), shared by the strips that meet there.
 //! Profiles are not built.
 //! No external profile asset.
+//!
+//! A falloff weighs Offset only (SSF-06): each border point goes its own
+//! weight's share of the way to its full-strength place ([`Weights`]).
 //!
 //! UV maps (provisional, SQ-UV-01): existing corners keep their UVs; a new
 //! profile point takes, in each polygon using it, the blend of its cross
@@ -26,8 +28,52 @@ use crate::corner_uv::{corner_uv, lerp, records_from_uvs};
 use crate::topology::edge_key;
 use crate::{Face, Mesh, MeshAttributes, PolygonRepresentation, Result};
 
-/// A corner's UV: `t` of the way from point `a` to point `b` in its polygon.
-type UvSource = (u32, u32, f64);
+/// A corner's UV: in source polygon `.0`, `.3` of the way from point `.1` to
+/// point `.2`.
+type UvSource = (usize, u32, u32, f64);
+/// Per output polygon: the source polygon it takes its data from, and each
+/// corner's UV source.
+type FaceSources = Vec<(usize, Vec<UvSource>)>;
+
+/// An unchanged polygon's sources: itself, corner by corner.
+fn same_corners(index: usize, face: &Face) -> (usize, Vec<UvSource>) {
+    let corners = face.vertices.iter().map(|&v| (index, v, v, 0.)).collect();
+    (index, corners)
+}
+
+/// Gives `out`'s polygons their sources' UVs and per-polygon data.
+fn carry_face_data(source: &Mesh, out: &mut Mesh, sources: &FaceSources) {
+    for (name, map) in out.uv_maps.iter_mut() {
+        let rows = &source.uv_maps[name];
+        *map = sources
+            .iter()
+            .map(|(_, corners)| {
+                corners
+                    .iter()
+                    .map(|&(face, a, b, t)| {
+                        lerp(
+                            corner_uv(source, rows, face, a),
+                            corner_uv(source, rows, face, b),
+                            t,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+    }
+    for (name, records) in out.attributes.uv_records.iter_mut() {
+        *records = records_from_uvs(&out.faces, &out.uv_maps[name]);
+    }
+    if !source.attributes.representations.is_empty() {
+        out.attributes.representations = vec![PolygonRepresentation::Face; sources.len()];
+    }
+    if !source.attributes.smoothing_labels.is_empty() {
+        out.attributes.smoothing_labels = sources
+            .iter()
+            .map(|&(face, _)| source.attributes.smoothing_labels[face].clone())
+            .collect();
+    }
+}
 use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,13 +84,14 @@ pub struct ChamferParameters {
     pub segments: u32,
     pub source_segments: u32,
     pub depth: f64,
-    /// Mode Width (rule 3): Offset changes the chamfer's width, not its
-    /// inset.
+    /// Mode Width (CEO-01): the change is scaled by the sine of half the
+    /// corner's angle.
     pub width_mode: bool,
-    /// Absolute Size (rule 4): Offset is the inset (or width) itself.
+    /// Absolute Size (rule 4, CEO-01): Offset is measured from nothing: the
+    /// average of the two insets is taken off it.
     pub absolute: bool,
-    /// Swap Side (rule 7): the strip runs the other way; Offset moves its
-    /// other two edges.
+    /// Swap Side (rule 7, CEO-02): the strip runs the other way; Offset moves
+    /// its other two edges. Ignored with Source Segments above 1.
     pub swap_side: bool,
     /// Reverse Direction / Reverse Depth: flip the profile. Without
     /// profiles they change nothing (rule 8, CE19).
@@ -65,6 +112,22 @@ impl Default for ChamferParameters {
             reverse_y: false,
         }
     }
+}
+
+impl ChamferParameters {
+    /// Offset 0 leaves the borders alone unless it is an absolute size.
+    fn changes_nothing(&self) -> bool {
+        self.offset == 0. && self.segments == 1 && !self.absolute
+    }
+}
+
+/// Each point's share of Offset, from the falloff; `None` is the whole of
+/// it everywhere.
+type Weights<'a> = Option<&'a [f64]>;
+
+/// Point `v`'s share of Offset.
+fn share(weights: Weights, v: u32) -> f64 {
+    weights.map_or(1., |w| w.get(v as usize).copied().unwrap_or(1.))
 }
 
 fn edge(face: &Face, a: u32, b: u32) -> bool {
@@ -130,9 +193,15 @@ fn resolve(source: &Mesh, selected: &[u32]) -> (Vec<u32>, Option<BTreeSet<usize>
 /// Each polygon's two open ends (opposite edges no other polygon of the run
 /// shares) are the borders: Offset pushes them outward along the run, and
 /// Segments cuts the run into that many equal, straight slices across it;
-/// Depth has no effect. A closed run (no open ends anywhere, a cube with
+/// Depth has no effect. Absolute Size 0 or less closes the run to its middle
+/// (CEO-08). A closed run (no open ends anywhere, a cube with
 /// nothing selected) changes nothing.
-fn run_geometry(source: &Mesh, faces: &[usize], p: ChamferParameters) -> Result<Mesh> {
+fn run_geometry(
+    source: &Mesh,
+    faces: &[usize],
+    p: ChamferParameters,
+    weights: Weights,
+) -> Result<Mesh> {
     let set: BTreeSet<usize> = faces.iter().copied().collect();
     if set.is_empty() || set.iter().any(|&f| f >= source.faces.len()) {
         return Err("Chamfer Edit: select a run of polygons".into());
@@ -172,7 +241,7 @@ fn run_geometry(source: &Mesh, faces: &[usize], p: ChamferParameters) -> Result<
     if rotated.len() != set.len() {
         return Err("Chamfer Edit: the selection isn't one run of polygons".into());
     }
-    if p.offset == 0. && p.segments == 1 {
+    if p.changes_nothing() {
         return Ok(source.clone());
     }
     let pos = &source.vertices;
@@ -185,9 +254,25 @@ fn run_geometry(source: &Mesh, faces: &[usize], p: ChamferParameters) -> Result<
         }
     }
     let mut out = source.clone();
+    let grow = run_growth(source, rotated.values(), p);
     for (&x, &y) in &partner {
-        let along = unit(pos[x as usize] - pos[y as usize], "run")?;
-        out.vertices[x as usize] = pos[x as usize] + along * p.offset;
+        let middle = (pos[x as usize] + pos[y as usize]) / 2.;
+        unit(pos[x as usize] - middle, "run")?;
+        let full = middle + (pos[x as usize] - middle) * grow;
+        out.vertices[x as usize] = pos[x as usize].lerp(full, share(weights, x));
+    }
+    // A falloff can hold some ends back, so look at each side's length left.
+    let left = |(&x, &y): (&u32, &u32)| {
+        let before = pos[y as usize] - pos[x as usize];
+        (out.vertices[y as usize] - out.vertices[x as usize]).dot(before) / before.length()
+    };
+    if partner.iter().any(|side| left(side) <= CLOSED) {
+        let all_met = partner.iter().all(|side| left(side) <= CLOSED);
+        if !all_met || !p.absolute || set.len() == source.faces.len() {
+            return Err(ENDS_MEET.into());
+        }
+        let sides = partner.iter().map(|(&x, &y)| edge_key(x, y)).collect();
+        return close_strips(source, out, &set, &sides);
     }
     // Slice points along each side, from its lower point to its higher.
     let segments = p.segments.max(1);
@@ -222,9 +307,11 @@ fn run_geometry(source: &Mesh, faces: &[usize], p: ChamferParameters) -> Result<
     };
     let mut new_faces: Vec<Face> =
         Vec::with_capacity(out.faces.len() + set.len() * segments as usize);
+    let mut sources = FaceSources::new();
     for (fi, face) in source.faces.iter().enumerate() {
         let Some(r) = rotated.get(&fi) else {
             new_faces.push(face.clone());
+            sources.push(same_corners(fi, face));
             continue;
         };
         let (s1, s2) = (side(r[1], r[2]), side(r[0], r[3]));
@@ -232,19 +319,51 @@ fn run_geometry(source: &Mesh, faces: &[usize], p: ChamferParameters) -> Result<
             let mut slice = face.clone();
             slice.vertices = vec![s2[k], s1[k], s1[k + 1], s2[k + 1]];
             new_faces.push(slice);
+            let at = |k: usize| k as f64 / f64::from(segments);
+            let left = |k| (fi, r[0], r[3], at(k));
+            let right = |k| (fi, r[1], r[2], at(k));
+            sources.push((fi, vec![left(k), right(k), right(k + 1), left(k + 1)]));
         }
     }
     out.faces = new_faces.into();
-    out.attributes.representations.clear();
+    carry_face_data(source, &mut out, &sources);
     Ok(out)
+}
+
+/// How much a run's sides grow from their middles (CEO-08): one factor from
+/// the longest half side, as [`growth`] has from the longest inset. Mode
+/// makes no difference. Absolute Size stops at nothing.
+fn run_growth<'a>(
+    source: &Mesh,
+    polygons: impl Iterator<Item = &'a [u32; 4]>,
+    p: ChamferParameters,
+) -> f64 {
+    let half =
+        |a: u32, b: u32| source.vertices[a as usize].distance(source.vertices[b as usize]) / 2.;
+    let (mut longest, mut average) = (0f64, 0f64);
+    for r in polygons {
+        let sides = (half(r[1], r[2]), half(r[0], r[3]));
+        longest = longest.max(sides.0).max(sides.1);
+        average = average.max((sides.0 + sides.1) / 2.);
+    }
+    if p.absolute {
+        (1. + (p.offset - average) / longest).max(0.)
+    } else {
+        1. + p.offset / longest
+    }
 }
 
 /// Rule 6: the selected chamfer of `count` strips (a ladder of quads
 /// between two outer polygons) as one strip: the first strip's outer rail
 /// joined to the last strip's, the rungs between them and the points only
 /// they used gone. A selection that isn't `count` strips across is refused
-/// (decided Q-CE-02). Returns the merged mesh and the strip's index.
-fn merge_source_segments(source: &Mesh, selected: &[u32], count: u32) -> Result<(Mesh, u32)> {
+/// (decided Q-CE-02). Returns the merged mesh, the strip's index
+/// and each remaining point's index before.
+fn merge_source_segments(
+    source: &Mesh,
+    selected: &[u32],
+    count: u32,
+) -> Result<(Mesh, u32, Vec<usize>)> {
     let chosen: BTreeSet<usize> = selected.iter().map(|&f| f as usize).collect();
     let mismatch = || {
         format!(
@@ -314,23 +433,57 @@ fn merge_source_segments(source: &Mesh, selected: &[u32], count: u32) -> Result<
     }
     let mut out = source.clone();
     let mut faces: Vec<Face> = Vec::with_capacity(out.faces.len());
+    let across: BTreeSet<u32> = chosen
+        .iter()
+        .flat_map(|&f| source.faces[f].vertices.iter().copied())
+        .collect();
     let mut strip = 0;
+    let mut sources = FaceSources::new();
     for (fi, face) in source.faces.iter().enumerate() {
         if fi == first {
             strip = faces.len() as u32;
             let mut merged = face.clone();
             merged.vertices = vec![rot[0], rot[1], c2, c3];
             faces.push(merged);
+            let ends = [(first, rot[0]), (first, rot[1]), (f, c2), (f, c3)];
+            let corners = ends.map(|(face, v)| (face, v, v, 0.)).to_vec();
+            sources.push((first, corners));
         } else if !chosen.contains(&fi) {
-            faces.push(face.clone());
+            let face = without_rungs(face, &across, &[rot[0], rot[1], c2, c3]);
+            sources.push(same_corners(fi, &face));
+            faces.push(face);
         }
     }
     out.faces = faces.into();
-    out.attributes.representations.clear();
+    carry_face_data(source, &mut out, &sources);
     let was_used: BTreeSet<u32> = (0..source.vertices.len() as u32).collect();
     let cleaned = crate::mesh_cleanup::remove_unreferenced(&out, Some(&was_used))?;
-    Ok((cleaned.mesh, strip))
+    Ok((cleaned.mesh, strip, cleaned.survivors))
 }
+
+/// An end polygon without the points the merged strip's rungs (points
+/// `across` the chamfer, but not its `borders`) left on its outline, so the
+/// two still share an edge.
+fn without_rungs(face: &Face, across: &BTreeSet<u32>, borders: &[u32; 4]) -> Face {
+    let v = &face.vertices;
+    let n = v.len();
+    let kept: Vec<u32> = (0..n)
+        .filter(|&i| {
+            let rung = across.contains(&v[i]) && !borders.contains(&v[i]);
+            !(rung && across.contains(&v[(i + n - 1) % n]) && across.contains(&v[(i + 1) % n]))
+        })
+        .map(|i| v[i])
+        .collect();
+    let mut face = face.clone();
+    if kept.len() >= 3 {
+        face.vertices = kept;
+    }
+    face
+}
+
+/// Borders or ends closer than this (metres) have met.
+const CLOSED: f64 = 1e-9;
+const ENDS_MEET: &str = "Chamfer Offset brings the strip's ends together or past each other";
 
 fn unit(v: DVec3, what: &str) -> Result<DVec3> {
     if !v.is_finite() || v.length() < 1e-9 {
@@ -340,7 +493,8 @@ fn unit(v: DVec3, what: &str) -> Result<DVec3> {
     }
 }
 type Edge = (u32, u32);
-/// Per point: its displacement per unit Offset, and its profile direction.
+/// Per point: a displacement (per unit Offset until [`point_moves`] settles
+/// it), and the direction away from the sharp corner.
 type Motion = BTreeMap<u32, (DVec3, DVec3)>;
 
 /// The strips, oriented: each as `[v0, v1, v2, v3]` with rails (v0,v1),
@@ -350,6 +504,14 @@ struct Strips {
     /// Each rail's outer polygon.
     rail_face: BTreeMap<Edge, usize>,
     cross: BTreeSet<Edge>,
+}
+
+impl Strips {
+    /// The two cross edges of strip `f`.
+    fn ends(&self, f: usize) -> [Edge; 2] {
+        let r = self.oriented[&f];
+        [edge_key(r[1], r[2]), edge_key(r[3], r[0])]
+    }
 }
 
 /// What orienting the strips found: strips between outer polygons, or a
@@ -399,6 +561,7 @@ fn orient_strips(
     p: ChamferParameters,
     strip_set: &BTreeSet<usize>,
     outer_set: &Option<BTreeSet<usize>>,
+    weights: Weights,
 ) -> Result<Oriented> {
     let mut uses: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
     for (fi, f) in source.faces.iter().enumerate() {
@@ -463,7 +626,7 @@ fn orient_strips(
             if outer_set.is_none() && beside.len() < 2 {
                 let faces: Vec<usize> = selected.iter().map(|&f| f as usize).collect();
                 return Ok(Oriented::Run(
-                    run_geometry(source, &faces, p).map_err(|_| AMBIGUOUS.to_string())?,
+                    run_geometry(source, &faces, p, weights).map_err(|_| AMBIGUOUS.to_string())?,
                 ));
             }
             return Err(AMBIGUOUS.into());
@@ -571,94 +734,212 @@ fn point_motion(
     Ok((motion, reach))
 }
 
-/// Each point's Offset (rules 2-4), refused when a point would reach its
-/// side's end. Also returns the cross edges.
-fn point_offsets(
+/// Two lines closer than this (metres) meet.
+const LINES_MEET: f64 = 1e-6;
+/// How far a wall's direction may be from square to the cap (its cosine's
+/// distance from 1) and still count as upright.
+const UPRIGHT: f64 = 1e-9;
+
+/// The virtual sharp corner at cross edge `(x, y)`: where the two borders'
+/// side edges meet, or, where a border turns a corner of its polygon (a
+/// ring's cap), that polygon's plane straight above the wall's border point
+/// (CEO-06). None where there is no such corner: lines that miss each other, or a ring round leaning walls (not settled).
+fn sharp_corner(
     source: &Mesh,
-    oriented: &BTreeMap<usize, [u32; 4]>,
+    strips: &Strips,
+    motion: &Motion,
+    reach: &BTreeMap<u32, f64>,
+    (x, y): Edge,
+) -> Option<DVec3> {
+    let pos = |v: u32| source.vertices[v as usize];
+    let direction = |v: u32| motion.get(&v).map(|m| m.1);
+    let turns = |v: u32| !reach.contains_key(&v);
+    if turns(x) != turns(y) {
+        let (cap, wall) = if turns(x) { (x, y) } else { (y, x) };
+        let polygon = strips
+            .rail_face
+            .iter()
+            .find_map(|(&(a, b), &g)| (a == cap || b == cap).then_some(g))?;
+        let normal = source.normal(polygon);
+        if direction(wall)?.dot(normal).abs() < 1. - UPRIGHT {
+            return None;
+        }
+        let height = (pos(cap) - pos(wall)).dot(normal);
+        // The wall runs down from the corner.
+        return (-direction(wall)?.dot(normal) * height >= 0.).then(|| pos(wall) + normal * height);
+    }
+    let (d0, d1) = (-direction(x)?, -direction(y)?);
+    let r = pos(x) - pos(y);
+    let b = d0.dot(d1);
+    let den = 1. - b * b;
+    if den <= 1e-9 {
+        // A flat strip grows from its middle (CEO-08).
+        return (b < 0.).then(|| (pos(x) + pos(y)) / 2.);
+    }
+    let t = (b * d1.dot(r) - d0.dot(r)) / den;
+    let s = (d1.dot(r) - b * d0.dot(r)) / den;
+    let (from_x, from_y) = (pos(x) + d0 * t, pos(y) + d1 * s);
+    let ahead = t.min(s) >= -CLOSED && t.max(s) > CLOSED;
+    (ahead && from_x.distance(from_y) < LINES_MEET).then(|| (from_x + from_y) / 2.)
+}
+
+/// How much every distance to the sharp corner grows over all the selected
+/// strips, joined or not (CEO-01, CEO-06, CEO-07): one factor, so the longest distance changes by the
+/// whole Offset and the others keep their ratio to it.
+fn growth(
+    source: &Mesh,
+    strips: &Strips,
+    corners: &BTreeMap<Edge, DVec3>,
+    p: ChamferParameters,
+) -> f64 {
+    let from_corner = |c: DVec3, (x, y): Edge| [x, y].map(|v| source.vertices[v as usize] - c);
+    let longest = corners
+        .iter()
+        .flat_map(|(&end, &c)| from_corner(c, end))
+        .map(DVec3::length)
+        .fold(0., f64::max);
+    let mut change = p.offset;
+    if p.absolute {
+        // The widest strip's average inset, measured square to the strip.
+        let average = |&f: &usize| {
+            let ends = strips.ends(f);
+            let line = (corners[&ends[1]] - corners[&ends[0]]).normalize_or_zero();
+            ends.iter()
+                .flat_map(|&end| from_corner(corners[&end], end))
+                .map(|v| v.reject_from_normalized(line).length())
+                .sum::<f64>()
+                / 4.
+        };
+        change -= strips.oriented.keys().map(average).fold(0., f64::max);
+    }
+    if p.width_mode {
+        // The sine of half the corner's angle, averaged over the ends.
+        let half_sine = |(&end, &c): (&Edge, &DVec3)| {
+            let [a, b] = from_corner(c, end).map(DVec3::normalize_or_zero);
+            ((1. - a.dot(b)) / 2.).max(0.).sqrt()
+        };
+        change *= corners.iter().map(half_sine).sum::<f64>() / corners.len() as f64;
+    }
+    1. + change / longest
+}
+
+/// Operandi's own rule where the measured one doesn't reach (Q-CE-08): Inset
+/// moves both borders by Offset, Absolute Size sets both insets to it, and
+/// Width scales both so the width changes by (or becomes) Offset.
+fn unmeasured_offsets(
+    source: &Mesh,
+    motion: &Motion,
+    (x, y): Edge,
+    p: ChamferParameters,
+) -> (f64, f64) {
+    let given = (p.offset, p.offset);
+    let (Some(&(mx, dx)), Some(&(my, dy))) = (motion.get(&x), motion.get(&y)) else {
+        return given;
+    };
+    let (d0, d1) = (-dx, -dy);
+    let r = source.vertices[x as usize] - source.vertices[y as usize];
+    let b = d0.dot(d1);
+    let den = 1. - b * b;
+    if !(p.width_mode || p.absolute) || den <= 1e-9 {
+        return given; // a flat strip has no corner to measure from
+    }
+    let t = (b * d1.dot(r) - d0.dot(r)) / den;
+    let s = (d1.dot(r) - b * d0.dot(r)) / den;
+    let (sx, sy) = (1. / mx.length(), 1. / my.length());
+    if p.width_mode {
+        let width = r.length();
+        let target = if p.absolute {
+            p.offset
+        } else {
+            width + p.offset
+        };
+        let more = target / width - 1.;
+        (t * more * sx, s * more * sy)
+    } else {
+        ((p.offset - t) * sx, (p.offset - s) * sy)
+    }
+}
+
+/// Every border point's displacement for these settings, its falloff share
+/// (SSF-06), and the direction it moves away from the corner in; refused when a point would reach its
+/// side's end.
+fn point_moves(
+    source: &Mesh,
+    strips: &Strips,
     motion: &Motion,
     reach: &BTreeMap<u32, f64>,
     p: ChamferParameters,
-) -> Result<(BTreeSet<Edge>, BTreeMap<u32, f64>)> {
-    let pos = &source.vertices;
-    // Each point's Offset (rules 2-4): the same for all in Inset mode; in
-    // Width mode and with Absolute Size worked out per cross edge from the
-    // virtual sharp corner. Where the two insets differ, Absolute Size sets
-    // both to Offset and Width mode scales both by the same factor
-    // (Operandi's reading of rules 3 and 4; the probes only had equal insets).
-    let cross_edges: BTreeSet<(u32, u32)> = oriented
-        .values()
-        .flat_map(|r| [edge_key(r[1], r[2]), edge_key(r[3], r[0])])
+    weights: Weights,
+) -> Result<Motion> {
+    let mut moves = Motion::new();
+    let corners: Option<BTreeMap<Edge, DVec3>> = strips
+        .cross
+        .iter()
+        .map(|&end| Some((end, sharp_corner(source, strips, motion, reach, end)?)))
         .collect();
-    let mut amount: BTreeMap<u32, f64> = motion.keys().map(|&v| (v, p.offset)).collect();
-    if p.width_mode || p.absolute {
-        for &(x, y) in &cross_edges {
-            let (Some(&(mx, dx)), Some(&(my, dy))) = (motion.get(&x), motion.get(&y)) else {
-                continue;
-            };
-            let (p0, p1) = (pos[x as usize], pos[y as usize]);
-            let (d0, d1) = (-dx, -dy);
-            let r = p0 - p1;
-            let b = d0.dot(d1);
-            let den = 1. - b * b;
-            if den <= 1e-9 {
-                continue; // a flat strip: no corner, Offset as given
+    if let Some(corners) = corners {
+        let grow = growth(source, strips, &corners, p);
+        for (&(x, y), &corner) in &corners {
+            for v in [x, y] {
+                let away = source.vertices[v as usize] - corner;
+                let direction = away.try_normalize().unwrap_or(motion[&v].1);
+                moves.insert(v, (away * (grow - 1.), direction));
             }
-            // Distances along each face from its border to the corner.
-            let t = (b * d1.dot(r) - d0.dot(r)) / den;
-            let s = (d1.dot(r) - b * d0.dot(r)) / den;
-            let width = r.length();
-            let (sx, sy) = (1. / mx.length(), 1. / my.length());
-            let (ax, ay) = if p.width_mode {
-                let target = if p.absolute {
-                    p.offset
-                } else {
-                    width + p.offset
-                };
-                let k = target / width;
-                (t * (k - 1.) * sx, s * (k - 1.) * sy)
-            } else {
-                ((p.offset - t) * sx, (p.offset - s) * sy)
-            };
-            amount.insert(x, ax);
-            amount.insert(y, ay);
+        }
+    } else {
+        for &(x, y) in &strips.cross {
+            let (ax, ay) = unmeasured_offsets(source, motion, (x, y), p);
+            for (v, amount) in [(x, ax), (y, ay)] {
+                let (m, direction) = motion[&v];
+                moves.insert(v, (m * amount, direction));
+            }
         }
     }
-    for (&v, &(m, _)) in motion {
-        if let Some(&limit) = reach.get(&v)
-            && amount[&v] * m.length() >= limit - 1e-9
-        {
-            return Err("Chamfer Offset reaches or crosses a side boundary".into());
-        }
+    for (&v, (by, _)) in &mut moves {
+        *by *= share(weights, v);
     }
-    Ok((cross_edges, amount))
+    let past_the_side = |(v, &(by, direction)): (&u32, &(DVec3, DVec3))| {
+        reach
+            .get(v)
+            .is_some_and(|&limit| by.dot(direction) >= limit - 1e-9)
+    };
+    if moves.iter().any(past_the_side) {
+        return Err("Chamfer Offset reaches or crosses a side boundary".into());
+    }
+    Ok(moves)
 }
 
-/// Rule 4 (CE08): the strips go and their borders meet in a sharp corner.
-fn close_to_corner(
+/// The strips go and their borders meet: in a sharp corner (rule 4, CE08),
+/// or, for a swapped strip, at its middle (CEO-08). `closed` are the edges
+/// that shrank to nothing.
+fn close_strips(
     source: &Mesh,
     mut out: Mesh,
     strip_set: &BTreeSet<usize>,
-    cross_edges: &BTreeSet<Edge>,
+    closed: &BTreeSet<Edge>,
 ) -> Result<Mesh> {
-    let mut into: BTreeMap<u32, u32> = BTreeMap::new();
-    for &(x, y) in cross_edges {
-        into.insert(y.max(x), y.min(x));
+    let into: BTreeMap<u32, u32> = closed.iter().map(|&(x, y)| (y.max(x), y.min(x))).collect();
+    let mut faces: Vec<Face> = Vec::new();
+    let mut sources = FaceSources::new();
+    for (fi, face) in source.faces.iter().enumerate() {
+        if strip_set.contains(&fi) {
+            continue;
+        }
+        // A polygon along a closed edge had both its ends: it keeps one.
+        let n = face.vertices.len();
+        let met = |i: usize| *into.get(&face.vertices[i]).unwrap_or(&face.vertices[i]);
+        let kept: Vec<usize> = (0..n).filter(|&i| met(i) != met((i + 1) % n)).collect();
+        if kept.len() < 3 {
+            continue;
+        }
+        let mut closed_face = face.clone();
+        closed_face.vertices = kept.iter().map(|&i| met(i)).collect();
+        faces.push(closed_face);
+        let corner = |&i: &usize| (fi, face.vertices[i], face.vertices[i], 0.);
+        sources.push((fi, kept.iter().map(corner).collect()));
     }
-    let faces: Vec<Face> = out
-        .faces
-        .iter()
-        .enumerate()
-        .filter(|(fi, _)| !strip_set.contains(fi))
-        .map(|(_, f)| {
-            let mut f = f.clone();
-            for v in &mut f.vertices {
-                *v = *into.get(v).unwrap_or(v);
-            }
-            f
-        })
-        .collect();
     out.faces = faces.into();
+    carry_face_data(source, &mut out, &sources);
     let was_used: BTreeSet<u32> = (0..source.vertices.len() as u32).collect();
     Ok(crate::mesh_cleanup::remove_unreferenced(&out, Some(&was_used))?.mesh)
 }
@@ -821,22 +1102,12 @@ fn rebuild_faces(
         ids
     };
     let mut faces = Vec::new();
-    let mut repr = Vec::new();
-    let mut smoothing = Vec::new();
-    // Per output face: its source face and, per corner, the UV source as
-    // `(a, b, t)`: `t` of the way from point a to point b in that face.
-    let mut uv_sources: Vec<(usize, Vec<UvSource>)> = Vec::new();
+    let mut sources = FaceSources::new();
     let segments = f64::from(p.segments);
     for (index, old) in source.faces.iter().enumerate() {
         let mut keep = |f: Face, corners: Vec<UvSource>| {
-            uv_sources.push((index, corners));
+            sources.push((index, corners));
             faces.push(f);
-            if !source.attributes.representations.is_empty() {
-                repr.push(PolygonRepresentation::Face);
-            }
-            if !source.attributes.smoothing_labels.is_empty() {
-                smoothing.push(source.attributes.smoothing_labels[index].clone());
-            }
         };
         if let Some(rot) = oriented.get(&index) {
             let left = between(rot[0], rot[3]);
@@ -847,7 +1118,7 @@ fn rebuild_faces(
             // Row k sits k/segments of the way from the first rail to the second.
             let side = |k: usize| {
                 let t = k as f64 / segments;
-                ((rot[0], rot[3], t), (rot[1], rot[2], t))
+                ((index, rot[0], rot[3], t), (index, rot[1], rot[2], t))
             };
             for (k, pair) in rows.windows(2).enumerate() {
                 let mut f = old.clone();
@@ -862,14 +1133,14 @@ fn rebuild_faces(
             f.vertices = (0..n)
                 .flat_map(|i| {
                     let (x, y) = (old.vertices[i], old.vertices[(i + 1) % n]);
-                    corners.push((x, x, 0.));
+                    corners.push((index, x, x, 0.));
                     let inserted = if cross.contains(&edge_key(x, y)) {
                         between(x, y)
                     } else {
                         Vec::new()
                     };
                     for j in 1..=inserted.len() {
-                        corners.push((x, y, j as f64 / segments));
+                        corners.push((index, x, y, j as f64 / segments));
                     }
                     std::iter::once(x).chain(inserted)
                 })
@@ -878,61 +1149,55 @@ fn rebuild_faces(
         }
     }
     out.faces = faces.into();
-    for (name, map) in out.uv_maps.iter_mut() {
-        let rows = &source.uv_maps[name];
-        *map = uv_sources
-            .iter()
-            .map(|(face, corners)| {
-                corners
-                    .iter()
-                    .map(|&(a, b, t)| {
-                        lerp(
-                            corner_uv(source, rows, *face, a),
-                            corner_uv(source, rows, *face, b),
-                            t,
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-    }
-    for (name, records) in out.attributes.uv_records.iter_mut() {
-        *records = records_from_uvs(&out.faces, &out.uv_maps[name]);
-    }
-    out.attributes.representations = repr;
-    out.attributes.smoothing_labels = smoothing;
+    carry_face_data(source, out, &sources);
 }
 
 /// Rebuild the selected chamfer (see the module notes). Unsupported
 /// associated attributes and shapes are refused before any output exists.
 pub fn chamfer_geometry(source: &Mesh, selected: &[u32], p: ChamferParameters) -> Result<Mesh> {
+    chamfer_geometry_weighted(source, selected, p, None)
+}
+
+/// [`chamfer_geometry`] under a falloff: `weights` has each point's share of
+/// Offset; Segments and Depth ignore it (SSF-06).
+pub fn chamfer_geometry_weighted(
+    source: &Mesh,
+    selected: &[u32],
+    p: ChamferParameters,
+    weights: Option<&[f64]>,
+) -> Result<Mesh> {
     source.validate()?;
     // CE12/CE14 (rule 6): a chamfer of several segments is first merged
     // into the one strip between its outer polygons, then rebuilt.
     if p.source_segments > 1 && p.source_segments <= 64 {
-        let (merged, strip) = merge_source_segments(source, selected, p.source_segments)?;
-        return chamfer_geometry(
+        let (merged, strip, kept) = merge_source_segments(source, selected, p.source_segments)?;
+        let kept: Option<Vec<f64>> =
+            weights.map(|_| kept.iter().map(|&v| share(weights, v as u32)).collect());
+        return chamfer_geometry_weighted(
             &merged,
             &[strip],
             ChamferParameters {
                 source_segments: 1,
+                swap_side: false,
                 ..p
             },
+            kept.as_deref(),
         );
     }
     check_request(source, p)?;
     // Rule 7 / Q-CE-03 (answered 2026-11-20): with Swap Side, or with no
     // unselected polygon beside the selection (everything or nothing
     // selected), the selected run is a chamfer running the other way.
-    if p.swap_side || selected.is_empty() {
-        let faces: Vec<usize> = if selected.is_empty() {
-            (0..source.faces.len()).collect()
-        } else {
-            selected.iter().map(|&f| f as usize).collect()
-        };
-        return run_geometry(source, &faces, p);
+    if selected.is_empty() {
+        let faces: Vec<usize> = (0..source.faces.len()).collect();
+        return run_geometry(source, &faces, p, weights);
     }
     let (strips, outer_set) = resolve(source, selected);
+    // Swapping only means something for one strip on its own (CEO-08).
+    if p.swap_side && strips.len() == 1 {
+        let faces: Vec<usize> = strips.iter().map(|&f| f as usize).collect();
+        return run_geometry(source, &faces, p, weights);
+    }
     if strips.is_empty() {
         return Err("Chamfer Edit: select the two polygons on either side of a chamfer".into());
     }
@@ -943,18 +1208,19 @@ pub fn chamfer_geometry(source: &Mesh, selected: &[u32], p: ChamferParameters) -
     {
         return Err("Chamfer Edit needs quad chamfer strips".into());
     }
-    if p.offset == 0. && p.segments == 1 {
+    if p.changes_nothing() {
         return Ok(source.clone());
     }
-    let strips = match orient_strips(source, selected, p, &strip_set, &outer_set)? {
+    let strips = match orient_strips(source, selected, p, &strip_set, &outer_set, weights)? {
         Oriented::Strips(strips) => strips,
         Oriented::Run(mesh) => return Ok(mesh),
     };
     let (motion, reach) = point_motion(source, &strip_set, &strips.rail_face)?;
-    let (cross_edges, amount) = point_offsets(source, &strips.oriented, &motion, &reach, p)?;
+    let moves = point_moves(source, &strips, &motion, &reach, p, weights)?;
+    let cross_edges = &strips.cross;
     let mut out = source.clone();
-    for (&v, &(m, _)) in &motion {
-        out.vertices[v as usize] += m * amount[&v];
+    for (&v, &(by, _)) in &moves {
+        out.vertices[v as usize] += by;
     }
     // Rule 4 (CE08): Absolute Size 0 closes the chamfer into a sharp corner:
     // the strips go and their borders meet.
@@ -964,15 +1230,15 @@ pub fn chamfer_geometry(source: &Mesh, selected: &[u32], p: ChamferParameters) -
             .iter()
             .all(|&(x, y)| out.vertices[x as usize].distance(out.vertices[y as usize]) < 1e-9)
     {
-        return close_to_corner(source, out, &strip_set, &cross_edges);
+        return close_strips(source, out, &strip_set, cross_edges);
     }
     if folds_over(source, &out, &strips.rail_face) {
         return Err("Chamfer Offset reaches or crosses a side boundary".into());
     }
-    if narrows_through(source, &out, &cross_edges) {
+    if narrows_through(source, &out, cross_edges) {
         return Err("Chamfer Offset narrows the chamfer to nothing or past it".into());
     }
-    let profile = add_profiles(&mut out, &strips.cross, &motion, p)?;
+    let profile = add_profiles(&mut out, &strips.cross, &moves, p)?;
     rebuild_faces(source, &mut out, &strips, &profile, p);
     out.validate()
         .map_err(|e| format!("Chamfer Edit produced an invalid mesh ({e}); nothing changed"))?;

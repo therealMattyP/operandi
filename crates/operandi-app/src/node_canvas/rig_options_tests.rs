@@ -50,6 +50,7 @@ fn drag_on_a(nav: &dyn CanvasNav) -> (Vec<CanvasEvent>, Vec2, f32) {
     let mut state = CanvasState::default();
     let mut view = CanvasView::default();
     let cx = StepInput {
+        pinned: None,
         fan: &super::gesture::NO_FAN,
         model: &model,
         style: &style,
@@ -190,7 +191,7 @@ fn a_wire_that_ignores_the_pointer_is_never_picked() {
     let style = CanvasStyle::default();
     let t = unit();
     let geo = ScreenGeometry::new(&model, &style, &t);
-    let on_wire = geo.wire_curve("w").expect("shown")[0] + vec2(1., 0.);
+    let on_wire = geo.wire_curve("w").expect("shown")[0][0] + vec2(1., 0.);
     // The pickable twin underneath is found instead.
     assert_eq!(geo.wire_at(on_wire).as_deref(), Some("kit"));
     model.wires.truncate(1);
@@ -220,6 +221,7 @@ fn painted(model: &CanvasModel, style: &CanvasStyle, zoom: f32) -> Vec<Shape> {
                 accepts: &accepts,
                 tool: None,
                 outside_wire: None,
+                pinned: None,
             };
             show(ui, &mut state, &mut view, &input);
         });

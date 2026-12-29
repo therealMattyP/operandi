@@ -72,6 +72,10 @@ pub struct ColorFile {
     /// New version-1 files use Steel as the base for omitted colours.
     #[serde(default)]
     steel_defaults: bool,
+    /// The built-in Steel leaves the selection swatches following Accent.
+    /// Files without this were written when picking Steel pinned them amber.
+    #[serde(default)]
+    steel_selection_links: bool,
 }
 
 impl ColorFile {
@@ -83,6 +87,7 @@ impl ColorFile {
             accent_links: true,
             selection_accent_links: true,
             steel_defaults: true,
+            steel_selection_links: true,
             colors: overrides
                 .iter()
                 .map(|(id, c)| (id.entry().key.to_owned(), hex(*c)))
@@ -118,8 +123,13 @@ impl ColorFile {
     /// Explicit RGB values, with the legacy Accent-link migration applied.
     fn explicit_colors(&self) -> Overrides {
         let mut colors = self.valid_colors();
+        let steel_pinned = !self.steel_selection_links
+            && self.selected_scheme() == Some(Scheme::BuiltIn(Preset::Steel));
         colors.retain(|id, color| {
             if matches!(id, ColorId::Selection | ColorId::SelectionFill) {
+                if steel_pinned && *color == id.entry().default {
+                    return false;
+                }
                 let was_default = id.legacy_accent_default() == Some(*color)
                     || (!self.steel_defaults && *color == id.entry().classic_default);
                 self.selection_accent_links || self.built_in || !was_default
@@ -140,15 +150,6 @@ impl ColorFile {
 
     fn saved_overrides(&self) -> Overrides {
         let mut colors = self.explicit_colors();
-        if !self.selection_accent_links
-            && self.selected_scheme() == Some(Scheme::BuiltIn(Preset::Steel))
-        {
-            // Old preferences omitted Steel's explicit selection colours
-            // because they matched the factory defaults at the time.
-            for id in [ColorId::Selection, ColorId::SelectionFill] {
-                colors.entry(id).or_insert(id.entry().default);
-            }
-        }
         if !self.steel_defaults {
             for (id, color) in Preset::ClassicGrey.colors() {
                 if !matches!(id, ColorId::Selection | ColorId::SelectionFill) {
@@ -407,9 +408,10 @@ mod tests {
             assert_eq!(
                 colors.len(),
                 match preset {
-                    // Accent followers but Selection, and Curves (CTC-03).
-                    Preset::ClassicGrey => COLORS.len() - 5,
-                    Preset::Steel => 41,
+                    // Accent followers but Selection, Curves (CTC-03),
+                    // Field Text and the two falloff colours.
+                    Preset::ClassicGrey => COLORS.len() - 8,
+                    Preset::Steel => 39,
                     Preset::HazyGray | Preset::Pewter => preset.viewport_scheme_len().unwrap(),
                     _ => 42,
                 },
@@ -429,8 +431,13 @@ mod tests {
         for preset in Preset::ALL {
             let scheme = Scheme::BuiltIn(preset);
             theme::set_overrides(&scheme.colors(Path::new("")).unwrap());
+            // Hazy Gray and Pewter copy the reference's version-16 interface as
+            // measured (spec hazy-gray-ui-2026-12-16, section 5), which is
+            // fainter than our own schemes' targets.
+            let hazy = matches!(preset, Preset::HazyGray | Preset::Pewter);
+            let pick = |ours: f64, reference: f64| if hazy { reference } else { ours };
             for (text, ground, minimum) in [
-                (Text, Panel, 7.),
+                (Text, Panel, pick(7., 5.6)),
                 (
                     ItemsText,
                     ItemsList,
@@ -440,9 +447,10 @@ mod tests {
                         7.
                     },
                 ),
-                (WeakText, Panel, 4.5),
-                (ItemsSelectedText, ItemsSelected, 4.5),
+                (WeakText, Panel, pick(4.5, 2.4)),
+                (ItemsSelectedText, ItemsSelected, pick(4.5, 3.6)),
                 (OnAccent, Accent, 4.5),
+                (FieldText, Field, 4.5),
             ] {
                 let ratio = contrast(theme::color(text), theme::color(ground));
                 assert!(
@@ -617,11 +625,7 @@ mod tests {
             assert_eq!(theme::viewport::grid(), parse_hex("#66707c").unwrap());
         }
         let steel = Scheme::BuiltIn(Preset::Steel);
-        let selection = parse_hex("#ffc24a").unwrap();
-        assert_eq!(
-            steel.colors(&root).unwrap(),
-            Overrides::from([(Selection, selection), (SelectionFill, selection)])
-        );
+        assert!(steel.colors(&root).unwrap().is_empty());
         for preset in [Preset::ClassicGrey, Preset::Fog, Preset::Steel] {
             let selected = Scheme::BuiltIn(preset);
             theme::set_overrides(&selected.colors(&root).unwrap());
@@ -666,6 +670,8 @@ mod tests {
             let expected = match entry.id {
                 Panel => parse_hex("#102030").unwrap(),
                 id if id.follows_accent_by_default() => parse_hex("#f49c1c").unwrap(),
+                // Unnamed in the file, so it follows the scheme's selection.
+                FalloffWarm => theme::color(Selection),
                 _ => entry.classic_default,
             };
             assert_eq!(theme::color(entry.id), expected, "{}", entry.key);
@@ -845,13 +851,13 @@ mod tests {
             r#"{"version":1,"scheme":"Steel","built_in":true,"steel_defaults":true}"#,
         )
         .unwrap();
-        assert_eq!(
-            old_steel.saved_overrides(),
-            Overrides::from([(Selection, former), (SelectionFill, former)]),
-        );
+        assert!(old_steel.saved_overrides().is_empty());
         file.selection_accent_links = true;
         assert_eq!(file.overrides().get(&Selection), Some(&former));
         for preset in Preset::ALL {
+            if preset == Preset::Steel {
+                continue; // Follows Accent: its own test below.
+            }
             let colors = Scheme::BuiltIn(preset).colors(Path::new("")).unwrap();
             theme::set_overrides(&colors);
             theme::set_override(Accent, Some(Color32::BLACK));
@@ -859,6 +865,36 @@ mod tests {
                 assert_eq!(Some(theme::color(id)), colors.get(&id).copied());
             }
         }
+        theme::set_overrides(&Overrides::new());
+    }
+
+    /// Picking Steel after another scheme gives the factory Steel look:
+    /// the Selection section follows Accent without Reset Section.
+    #[test]
+    fn picking_steel_puts_the_selection_back_on_accent() {
+        use ColorId::{Accent, Selection, SelectionFill};
+        let steel = Scheme::BuiltIn(Preset::Steel);
+        let grey = Scheme::BuiltIn(Preset::ClassicGrey);
+        theme::set_overrides(&grey.colors(Path::new("")).unwrap());
+        assert_ne!(theme::color(Selection), theme::color(Accent));
+        theme::set_overrides(&steel.colors(Path::new("")).unwrap());
+        assert!(current().is_empty());
+        for id in [Selection, SelectionFill] {
+            assert_eq!(theme::color(id), theme::color(Accent));
+        }
+
+        // Preferences saved while Steel pinned its old amber come back
+        // following Accent; an amber the user picks from now on stays.
+        let amber = Selection.entry().default;
+        let pinned = Overrides::from([(Selection, amber), (SelectionFill, amber)]);
+        theme::set_overrides(&pinned);
+        let mut file = ColorFile::for_preferences(Some(&steel));
+        assert_eq!(file.saved_overrides(), pinned);
+        file.steel_selection_links = false;
+        assert!(file.saved_overrides().is_empty());
+        let own = Color32::from_rgb(1, 2, 3);
+        file.colors.insert(Selection.entry().key.into(), hex(own));
+        assert_eq!(file.saved_overrides(), Overrides::from([(Selection, own)]));
         theme::set_overrides(&Overrides::new());
     }
 

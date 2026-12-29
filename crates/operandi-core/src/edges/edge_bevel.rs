@@ -16,6 +16,7 @@
 //! shared provisional rule in `corner_uv`; corner weights, colors and typed
 //! maps are interpolated the same way, and new polygons join their
 //! template polygon's sets.
+use crate::edges::{edge_chamfer_rim, edge_chamfer_stop};
 use crate::topology::edge_key;
 use crate::{Mesh, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,9 +105,9 @@ pub struct EdgeBevelOptions {
     /// away from the source edge (on), or the Offset along the side edge
     /// (off, like Edge Bevel's Inset). Edge Bevel ignores it.
     pub parallel: bool,
-    /// A side point that would pass the far end of its edge stops there
-    /// (on), or carries on along the same line (off). Provisional reading
-    /// (EBC-Q10).
+    /// Edge Chamfer: the whole chamfer stops as soon as two sliding points
+    /// meet on an unselected edge, or one reaches its far end; in Mode Width
+    /// each point stops by itself (CSE-01..13, `edge_chamfer_stop.rs`).
     pub stop_at_edge: bool,
     /// New points that land on another point merge with it (provisional,
     /// EBC-Q10).
@@ -118,16 +119,26 @@ pub struct EdgeBevelOptions {
     /// Edge Bevel's Mitering field and second handle (a tester's request,
     /// 2026-11-23; called Support Edges in this module): one more row of
     /// edges this far beyond the bevel on each side, in the neighbouring
-    /// polygons' planes; 0 adds none. Edge Chamfer ignores it.
+    /// polygons' planes; 0 adds none. Edge Chamfer's Mitering, with its own
+    /// rules (ECO-03, `edge_chamfer_mitering.rs`).
     pub support: f64,
+    /// Edge Chamfer: a selected open rim edge grows a flap (on), or is left
+    /// alone (off) (ECO-06, `edge_chamfer_rim.rs`). Edge Bevel refuses rim
+    /// edges either way.
+    pub boundary_extend: bool,
     /// Edge Bevel: how corners where strips meet are filled (Patch, the
     /// measured fill, by default). Edge Chamfer ignores it.
     pub corner: CornerPattern,
     /// A profile from the shared library (PR-11, PR-21): it replaces the
-    /// Round/Square/Sharp shape across the strip. `reverse_inset` is the
+    /// Round/Square/Sharp shape across the strip; on Edge Chamfer only
+    /// Round (CPF-13, `edge_chamfer_profile.rs`). `reverse_inset` is the
     /// panel's Reverse Depth; Keep Aspect and Inset aren't used here
     /// (Depth already sets the bulge).
     pub profile: crate::ProfilePick,
+    /// A Mesh Stack step rather than the tool: which polygon its new ones
+    /// copy wasn't measured (EBC-Q-MAT2). Never saved.
+    #[serde(skip)]
+    pub stack_step: bool,
 }
 impl Default for EdgeBevelOptions {
     fn default() -> Self {
@@ -141,8 +152,10 @@ impl Default for EdgeBevelOptions {
             use_material: false,
             material: "Default".into(),
             support: 0.,
+            boundary_extend: true,
             corner: CornerPattern::Balanced,
             profile: crate::ProfilePick::default(),
+            stack_step: false,
         }
     }
 }
@@ -268,10 +281,18 @@ pub fn edge_bevel_with(
     if selected.is_empty() {
         return Err(format!("Select edges for {what}"));
     }
-    // Each selected edge makes about `rows` polygons.
-    let added = selected.len().saturating_mul(rows as usize);
+    // Each selected edge makes about `rows` polygons, or as many as an Edge
+    // Chamfer's profile has pieces (CPF-12).
+    let profile = settings
+        .chamfer
+        .then(|| crate::edges::edge_chamfer_profile::laid(&settings.options))
+        .flatten();
+    let across = profile.map_or(rows as usize, |laid| laid.len() - 1);
+    let added = selected.len().saturating_mul(across);
     if added.saturating_add(mesh.faces.len()) > crate::MAX_MESH_ELEMENTS {
-        return Err(format!("{what}: Segments would make the mesh too large"));
+        return Err(format!(
+            "{what}: that many rows would make the mesh too large"
+        ));
     }
     let support = settings.options.support;
     if !support.is_finite() || support < 0. {
@@ -279,7 +300,36 @@ pub fn edge_bevel_with(
             "{what}: Mitering Offset must be a distance of 0 or more"
         ));
     }
-    if width == 0. && support > 0. && !settings.chamfer {
+    if settings.chamfer {
+        let held = edge_chamfer_stop::held(mesh, &selected, settings, weights);
+        let rims = edge_chamfer_rim::rim_edges(mesh, &selected);
+        if !rims.is_empty() {
+            mesh_can_be_bevelled(mesh, weights, what)?;
+            let others = edge_chamfer_rim::others(&selected, &rims);
+            let chamfered = if others.is_empty() {
+                EdgeBevelResult {
+                    mesh: mesh.clone(),
+                    strip_edges: Vec::new(),
+                    selected_after: Vec::new(),
+                }
+            } else {
+                // CSE-12: these hold at the limit the rim edges count in;
+                // the flaps keep growing with the Offset.
+                edge_bevel_with(mesh, &others, held.as_ref().unwrap_or(settings), weights)?
+            };
+            return edge_chamfer_rim::extend(chamfered, mesh, &rims, settings, weights, what);
+        }
+        if let Some(held) = held {
+            return edge_bevel_with(mesh, edges, &held, weights);
+        }
+    }
+    if width == 0. && support > 0. && settings.chamfer {
+        mesh_can_be_bevelled(mesh, weights, what)?;
+        return crate::edges::edge_chamfer_mitering::add_beside_edges(
+            mesh, &selected, support, what,
+        );
+    }
+    if width == 0. && support > 0. {
         // No bevel, only the inset: an edge on each side of each selected
         // edge, `support` away in its polygons' planes, the edge itself kept
         // (the Square shape does exactly this, EBC-P-02).
@@ -308,6 +358,44 @@ pub fn edge_bevel_with(
             strip_edges: edges,
         });
     }
+    mesh_can_be_bevelled(mesh, weights, what)?;
+    if support == 0. {
+        return crate::edge_bevel_junctions::general(mesh, &selected, settings, weights, what);
+    }
+    let plain = EdgeBevelSettings {
+        options: EdgeBevelOptions {
+            support: 0.,
+            ..settings.options.clone()
+        },
+        ..settings.clone()
+    };
+    if settings.chamfer {
+        let (chamfered, outline) =
+            crate::edge_bevel_junctions::outlined(mesh, &selected, &plain, weights, what)?;
+        let source_faces = mesh.faces.len();
+        return crate::edges::edge_chamfer_mitering::add(
+            chamfered,
+            &outline,
+            source_faces,
+            support,
+            what,
+        );
+    }
+    let bevelled = crate::edge_bevel_junctions::general(mesh, &selected, &plain, weights, what)?;
+    // The polygons beside the bevelled edges (the bevel keeps their slots)
+    // follow the strip's side; the polygons at the strips' ends get one
+    // straight edge across (EBM-01).
+    let beside: BTreeSet<usize> = (0..mesh.faces.len())
+        .filter(|&f| {
+            let v = &mesh.faces[f].vertices;
+            (0..v.len()).any(|i| selected.contains(&edge_key(v[i], v[(i + 1) % v.len()])))
+        })
+        .collect();
+    add_support_edges(bevelled, &beside, mesh.faces.len(), support, what)
+}
+
+/// Refuses the mesh data neither tool can carry yet.
+fn mesh_can_be_bevelled(mesh: &Mesh, weights: Option<&[f64]>, what: &str) -> Result<()> {
     // Vertex normal maps are carried (`edge_bevel_junctions`): a mesh with
     // hard edges always has one, and refusing it left Edge Bevel doing
     // nothing on such meshes (forum report, 2026-11-22).
@@ -327,27 +415,7 @@ pub fn edge_bevel_with(
     if weights.is_some_and(|w| w.len() != mesh.vertices.len()) {
         return Err(format!("{what}: falloff weights are out of date"));
     }
-    if settings.chamfer || support == 0. {
-        return crate::edge_bevel_junctions::general(mesh, &selected, settings, weights, what);
-    }
-    let plain = EdgeBevelSettings {
-        options: EdgeBevelOptions {
-            support: 0.,
-            ..settings.options.clone()
-        },
-        ..settings.clone()
-    };
-    let bevelled = crate::edge_bevel_junctions::general(mesh, &selected, &plain, weights, what)?;
-    // The polygons beside the bevelled edges (the bevel keeps their slots)
-    // follow the strip's side; the polygons at the strips' ends get one
-    // straight edge across (EBM-01).
-    let beside: BTreeSet<usize> = (0..mesh.faces.len())
-        .filter(|&f| {
-            let v = &mesh.faces[f].vertices;
-            (0..v.len()).any(|i| selected.contains(&edge_key(v[i], v[(i + 1) % v.len()])))
-        })
-        .collect();
-    add_support_edges(bevelled, &beside, mesh.faces.len(), support, what)
+    Ok(())
 }
 
 /// One row of Support Edges in polygon `face`: from one cut on a side edge
@@ -533,11 +601,24 @@ fn add_support_edges(
         done => done,
     }
     .map_err(|e| format!("{what}: Mitering Offset: {e}"))?;
-    // The rows split some of the bevel's own edges (where a strip's end
-    // lies along a side edge, as at the open ends of three sides of a
-    // square). The strips and the selection name the pieces instead: the
-    // old edges no longer exist, and a selection naming them was refused
-    // on the next change ("Invalid component selection").
+    Ok(EdgeBevelResult {
+        strip_edges: split_edges(&bevel.strip_edges, &cuts, &cut),
+        selected_after: split_edges(&bevel.selected_after, &cuts, &cut),
+        mesh: cut.mesh,
+    })
+}
+
+/// `edges` with each one that `cuts` split named by its pieces. The rows
+/// split some of the bevel's own edges (where a strip's end lies along a
+/// side edge, as at the open ends of three sides of a square). The strips
+/// and the selection name the pieces instead: the old edges no longer
+/// exist, and a selection naming them was refused on the next change
+/// ("Invalid component selection").
+pub(crate) fn split_edges(
+    edges: &[(u32, u32)],
+    cuts: &[crate::slice_cut::EdgeCut],
+    cut: &crate::slice_cut::CutResult,
+) -> Vec<(u32, u32)> {
     let mut on_edge: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
     for (c, &point) in cuts.iter().zip(&cut.cut_points) {
         let points = on_edge.entry(edge_key(c.a, c.b)).or_default();
@@ -545,32 +626,25 @@ fn add_support_edges(
             points.push(point);
         }
     }
-    let split = |edges: &[(u32, u32)]| -> Vec<(u32, u32)> {
-        let mut out = Vec::new();
-        for &(a, b) in edges {
-            let Some(points) = on_edge.get(&edge_key(a, b)) else {
-                out.push((a, b));
-                continue;
-            };
-            let from = cut.mesh.vertices[a as usize];
-            let mut chain = points.clone();
-            chain.sort_by(|&p, &q| {
-                let d = |v: u32| cut.mesh.vertices[v as usize].distance_squared(from);
-                d(p).total_cmp(&d(q))
-            });
-            chain.insert(0, a);
-            chain.push(b);
-            out.extend(chain.windows(2).map(|w| edge_key(w[0], w[1])));
-        }
-        out.sort_unstable();
-        out.dedup();
-        out
-    };
-    Ok(EdgeBevelResult {
-        strip_edges: split(&bevel.strip_edges),
-        selected_after: split(&bevel.selected_after),
-        mesh: cut.mesh,
-    })
+    let mut out = Vec::new();
+    for &(a, b) in edges {
+        let Some(points) = on_edge.get(&edge_key(a, b)) else {
+            out.push((a, b));
+            continue;
+        };
+        let from = cut.mesh.vertices[a as usize];
+        let mut chain = points.clone();
+        chain.sort_by(|&p, &q| {
+            let d = |v: u32| cut.mesh.vertices[v as usize].distance_squared(from);
+            d(p).total_cmp(&d(q))
+        });
+        chain.insert(0, a);
+        chain.push(b);
+        out.extend(chain.windows(2).map(|w| edge_key(w[0], w[1])));
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// EdgeBevelTool's last-used values (preset_store.rs).
@@ -586,7 +660,7 @@ impl crate::PresetKey for EdgeChamferToolPreset {
     const NAME: &str = "EdgeChamferToolPreset";
     type Value = EdgeBevelPreset;
 }
-/// The picked profile laid across a strip (PR-21): `rows` + 1 points from
+/// The picked profile laid across an Edge Bevel strip (PR-21): `rows` + 1 points from
 /// the first side (0, 0) to the second (1, 1), in the strip's corner frame
 /// where (1, 0) is the far corner of the parallelogram on the two sides (so
 /// Round bulges toward the original edge, Cove away from it). The profile is

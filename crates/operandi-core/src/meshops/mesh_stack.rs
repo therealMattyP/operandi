@@ -29,6 +29,7 @@ use crate::meshop_selection::SelOp;
 use crate::meshop_selection_items::SelLink;
 use crate::meshop_types::{Linked, OpContext, OpDef, Source, op_def};
 pub use crate::meshop_types::{op_defs, register};
+use crate::rigging::schematic_elbows::WireElbows;
 use crate::time_tick::Tick;
 use crate::{Mesh, Result, Shared};
 use glam::DMat4;
@@ -49,12 +50,24 @@ pub struct MeshStack {
     /// reused within a stack. Ids start at 1: 0 means "no op" wherever an
     /// op is named, as Select by Previous Operation's Source Item "(none)".
     pub next_id: u64,
+    /// Where each node sits on the stack's node graph level, by node key
+    /// (`base`, `result`, `op:<id>`, `sel:<id>`...), as drawn (NG-459,
+    /// node graph plan 4.6). Layout only: evaluation never reads it.
+    /// Saved from native version 157; empty means "arrange it".
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub layout: std::collections::BTreeMap<String, [f32; 2]>,
+    /// The elbows its graph's wires pass through, in the level's own page
+    /// units (NG-135c). Layout only, as `layout`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elbows: Vec<WireElbows>,
 }
 impl Default for MeshStack {
     fn default() -> Self {
         Self {
             ops: Vec::new(),
             next_id: 1,
+            layout: Default::default(),
+            elbows: Vec::new(),
         }
     }
 }
@@ -69,12 +82,19 @@ impl Default for MeshStack {
 struct SavedStack {
     ops: Vec<MeshOp>,
     next_id: u64,
+    /// The node graph layout (native version 157).
+    #[serde(default)]
+    layout: std::collections::BTreeMap<String, [f32; 2]>,
+    #[serde(default)]
+    elbows: Vec<WireElbows>,
 }
 impl From<SavedStack> for MeshStack {
     fn from(saved: SavedStack) -> Self {
         let SavedStack {
             mut ops,
             mut next_id,
+            layout,
+            elbows,
         } = saved;
         if let Some(op) = ops.iter_mut().find(|o| o.id == 0) {
             next_id = next_id.max(1);
@@ -95,7 +115,12 @@ impl From<SavedStack> for MeshStack {
                 }
             }
         }
-        Self { ops, next_id }
+        Self {
+            ops,
+            next_id,
+            layout,
+            elbows,
+        }
     }
 }
 
@@ -115,6 +140,23 @@ pub struct MeshOp {
     /// The Tool Chain input (MSF-02/05, meshop_tool_chain.rs): the
     /// falloff items linked into this op, in the order they apply.
     pub falloffs: Vec<crate::meshop_tool_chain::ChainLink>,
+    /// A Stash step's stored mesh (NG-288a, meshop_stash.rs): while set,
+    /// the step passes this copy on instead of the mesh coming in.
+    /// Saved with the scene. `None` on every other step.
+    pub stash: Option<Shared<Mesh>>,
+    /// Off the chain on the node graph (NG-462, node graph plan 4.6): the
+    /// step keeps its settings but isn't evaluated, so it passes the mesh
+    /// through wherever it sits, and the stack order skips it. Saved from
+    /// native version 157.
+    pub unplugged: bool,
+}
+impl MeshOp {
+    /// Whether the step runs: its eye is on and it's on the chain (MO-12,
+    /// NG-462). Every evaluation, cache and loop check reads this, not
+    /// `enabled` alone.
+    pub fn live(&self) -> bool {
+        self.enabled && !self.unplugged
+    }
 }
 
 /// MO-53 Select by Index numbers (polygons, edges or points, as the op's
@@ -246,7 +288,11 @@ impl OpKind {
     }
     /// Every value, never "default" (MO-90, SAFE-12).
     pub fn values(&self) -> serde_json::Value {
-        match self {
+        let now = match self {
+            Self::Op { .. } => self.revived(),
+            Self::Placeholder { .. } => Cow::Borrowed(self),
+        };
+        match now.as_ref() {
             Self::Op { values, .. } | Self::Placeholder { values, .. } => values.clone(),
         }
     }
@@ -299,7 +345,8 @@ impl OpKind {
         }
     }
     /// A placeholder whose type a kit has registered since it loaded, read
-    /// again (K7). Anything else comes back as it is.
+    /// again (K7), and a step whose type changed because its kit was updated
+    /// ([`OpDef::outdated`]). Anything else comes back as it is.
     pub fn revived(&self) -> Cow<'_, Self> {
         match self {
             Self::Placeholder {
@@ -310,6 +357,12 @@ impl OpKind {
             } if op_def(type_id).is_some() => {
                 Cow::Owned(Self::from_raw(type_id, *version, values.clone()))
             }
+            Self::Op { type_id, values } => match op_def(type_id) {
+                Some(def) if def.outdated(values) => {
+                    Cow::Owned(Self::from_raw(type_id, def.version(), values.clone()))
+                }
+                _ => Cow::Borrowed(self),
+            },
             _ => Cow::Borrowed(self),
         }
     }
@@ -329,8 +382,21 @@ impl OpKind {
         let map = values
             .as_object_mut()
             .ok_or("This operation has no values")?;
+        // EFX-01: an effector deformer takes its settings by name too;
+        // they wait on the step for its effector (meshop_effector_settings.rs).
+        let def = kind.def();
+        let moved = |k: &str| {
+            def.as_ref()
+                .is_some_and(|d| d.effector_settings().iter().any(|f| f.key == k))
+        };
         for (k, v) in changes {
-            if !map.contains_key(k) {
+            if def
+                .as_ref()
+                .is_some_and(|d| d.unsupported_fields().contains(&k.as_str()))
+            {
+                return Err(format!("{}: “{k}” is not implemented yet", kind.label()));
+            }
+            if !map.contains_key(k) && !moved(k) {
                 let names: Vec<_> = map.keys().cloned().collect();
                 return Err(format!(
                     "{} has no value “{k}” (it has {})",
@@ -344,6 +410,7 @@ impl OpKind {
             }
             map.insert(k.clone(), v.clone());
         }
+        crate::mesh_stack_tools::direction_follows_axis(kind.type_id(), changes, map);
         match Self::from_raw(kind.type_id(), kind.version(), values) {
             Self::Placeholder { reason, .. } => Err(reason),
             next => Ok(next),
@@ -381,6 +448,12 @@ struct RawOp {
     /// Tool Chain links (native version 69).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     falloffs: Vec<crate::meshop_tool_chain::ChainLink>,
+    /// A Stash step's stored mesh (native version 154).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stash: Option<Shared<Mesh>>,
+    /// Off the chain on the node graph (native version 157).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unplugged: bool,
 }
 /// Mirror and Array are saved as two items (registry rev 3, confirmed): a
 /// Clone Effector op carrying the copy channels (merge, dist) with a
@@ -491,6 +564,8 @@ impl Serialize for MeshOp {
             selops: Vec::new(),
             selection: self.selection.clone(),
             falloffs: self.falloffs.clone(),
+            stash: self.stash.clone(),
+            unplugged: self.unplugged,
         }
         .serialize(s)
     }
@@ -525,6 +600,8 @@ impl<'de> Deserialize<'de> for MeshOp {
             kind: read_saved(&raw.type_id, raw.version, raw.values),
             selection,
             falloffs: raw.falloffs,
+            stash: raw.stash,
+            unplugged: raw.unplugged,
         })
     }
 }
@@ -631,6 +708,7 @@ fn run_op(
     reads: &[f64],
     time: Tick,
     input: &Mesh,
+    shared_input: Option<&Shared<Mesh>>,
     pipe: &crate::meshop_tool_pipe::Pipe,
     chain: &crate::meshop_tool_chain::ToolChain,
     selection_world: DMat4,
@@ -677,9 +755,16 @@ fn run_op(
     };
     // A Selection input that picked nothing: nothing to do (PG-04).
     if selection.as_ref().is_some_and(Vec::is_empty) {
+        notes.push(crate::meshops::meshop_selection_empty::note(
+            &rows, input, element,
+        ));
         return Ok((input.clone(), notes));
     }
     let (clean, groups) = crate::meshop_selection::split_groups(input);
+    chain.validate()?;
+    let (chain, left_out) = chain.with_kit_weights(&clean)?;
+    let chain = &*chain;
+    notes.extend(left_out);
     let ctx = OpContext {
         input: &clean,
         op: op.id,
@@ -692,7 +777,6 @@ fn run_op(
         reads,
         effector: None,
     };
-    chain.validate()?;
     // G5 (MFP-11): a file or script can leave a Selection link on an op
     // that has no Selection input (some lost theirs); it isn't used.
     if !def.takes_selection() && selection_len > 0 {
@@ -716,7 +800,8 @@ fn run_op(
             problem: true,
         });
     }
-    let mut out = def.run(&ctx, values)?;
+    let shared_input = shared_input.filter(|_| matches!(clean, Cow::Borrowed(_)));
+    let mut out = def.run_on_shared(&ctx, values, shared_input)?;
     // A Set Work Plane step below places new primitives and shapes.
     pipe.place(def.id(), clean.vertices.len(), &mut out);
     // Its Tool Chain's falloffs shape how far the points move.
@@ -757,6 +842,9 @@ pub fn guarded_point_op(
                 ));
             }
         };
+        chain.validate()?;
+        let (chain, mut notes) = chain.with_kit_weights(input)?;
+        let chain = &*chain;
         let ctx = OpContext {
             input,
             op: op.id,
@@ -769,8 +857,6 @@ pub fn guarded_point_op(
             notes: Default::default(),
             falloff: (!chain.is_empty()).then_some(chain),
         };
-        chain.validate()?;
-        let mut notes = Vec::new();
         if chain.missing > 0 {
             notes.push(crate::meshop_types::OpNote {
                 item: 0,
@@ -789,7 +875,9 @@ pub fn guarded_point_op(
         notes.extend(ctx.notes.into_inner());
         Ok((out, notes))
     };
-    let (out, notes) = match catch_unwind(AssertUnwindSafe(run)) {
+    let (out, notes) = match catch_unwind(AssertUnwindSafe(|| {
+        crate::user_defaults::for_saved_steps(run)
+    })) {
         Ok(Ok(done)) => done,
         Ok(Err(e)) => return Err(e),
         Err(_) => return Err("It stopped unexpectedly (an internal error)".into()),
@@ -809,6 +897,7 @@ pub fn guarded_point_op(
 #[allow(clippy::too_many_arguments)]
 fn run_guarded(
     input: &Mesh,
+    shared_input: Option<&Shared<Mesh>>,
     op: &MeshOp,
     links: &[Linked],
     reads: &[f64],
@@ -820,17 +909,20 @@ fn run_guarded(
     selection: &[Option<SelOp>],
 ) -> std::result::Result<(Mesh, Vec<crate::meshop_types::OpNote>), String> {
     let (out, notes) = match catch_unwind(AssertUnwindSafe(|| {
-        run_op(
-            op,
-            links,
-            reads,
-            time,
-            input,
-            pipe,
-            chain,
-            selection_world,
-            selection,
-        )
+        crate::user_defaults::for_saved_steps(|| {
+            run_op(
+                op,
+                links,
+                reads,
+                time,
+                input,
+                shared_input,
+                pipe,
+                chain,
+                selection_world,
+                selection,
+            )
+        })
     })) {
         Ok(Ok(done)) => done,
         Ok(Err(e)) => return Err(e),
@@ -865,6 +957,7 @@ pub fn guarded_op(
 ) -> std::result::Result<(Mesh, Vec<crate::meshop_types::OpNote>), String> {
     let (out, notes) = run_guarded(
         input,
+        None,
         op,
         links,
         reads,
@@ -903,6 +996,7 @@ fn guarded_shared_op(
 ) -> std::result::Result<(Shared<Mesh>, Vec<crate::meshop_types::OpNote>), String> {
     let (out, notes) = run_guarded(
         input,
+        Some(input),
         op,
         links,
         reads,
@@ -936,7 +1030,7 @@ pub fn find_loop(scene: &crate::Scene) -> Option<(u64, u64)> {
     let mut edges: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
     for item in &scene.items {
         for op in item.mesh_stack.iter().flat_map(|s| &s.ops) {
-            if op.enabled {
+            if op.live() {
                 for to in op.kind.links(scene) {
                     edges.entry(item.id).or_default().push((op.id, to));
                 }
@@ -1075,11 +1169,31 @@ impl OpInputs {
 
 // ---- running a stack, with per-op caching (MO-02, MO-03) ----
 
+/// The mesh after a step.
+#[derive(Clone)]
+enum Output {
+    Made(Shared<Mesh>),
+    /// Inside a run of morphs added up in one go (morph_run.rs): made when
+    /// somebody reads it.
+    Between(crate::meshops::morph_run::Between),
+}
+impl Output {
+    fn mesh(&self) -> &Shared<Mesh> {
+        match self {
+            Self::Made(mesh) => mesh,
+            Self::Between(between) => between.mesh(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Entry {
     op: MeshOp,
     inputs: OpInputs,
-    output: Shared<Mesh>,
+    /// What the tool pipe steps below had set when it ran (a stashed
+    /// step's results above are reused only if this still holds).
+    pipe: crate::meshop_tool_pipe::Pipe,
+    output: Output,
     status: OpStatus,
     /// `output` without its group sets, made the first time someone
     /// selects on this level (MSS-31, mesh_stack_selection.rs).
@@ -1095,6 +1209,9 @@ struct Chain {
     /// The top result without group sets, made once so readers (links,
     /// the viewport) keep seeing the same shared mesh while it's current.
     shown: Shared<Mesh>,
+    /// The Python ops that ran to make this chain (not reused), with how
+    /// they ended: the run log records them when the chain is kept.
+    ran: Vec<(u64, OpStatus)>,
 }
 impl Chain {
     /// How many ops at the bottom still have valid results for this recipe.
@@ -1107,6 +1224,35 @@ impl Chain {
             .zip(ops.iter().zip(inputs))
             .take_while(|(e, (op, inputs))| &e.op == *op && e.inputs.same(inputs))
             .count()
+    }
+    /// NG-288a: after a Stash step that passes the same stored mesh as
+    /// last time, the cached results of the steps above it still hold when
+    /// they and their inputs are unchanged, whatever changed below.
+    fn above_stash(
+        &self,
+        done: &[Entry],
+        ops: &[MeshOp],
+        inputs: &[OpInputs],
+        pipe: &crate::meshop_tool_pipe::Pipe,
+    ) -> Option<&[Entry]> {
+        let n = done.len();
+        let last = done.last()?;
+        let old = self.entries.get(n - 1)?;
+        let stashed = crate::meshop_stash::stored(&last.op).is_some();
+        // Checked first: a Stash step's mesh is always made already.
+        if !stashed
+            || self.entries.len() != ops.len()
+            || !Shared::same(old.output.mesh(), last.output.mesh())
+        {
+            return None;
+        }
+        let above = &self.entries[n..];
+        let same = above.first().is_none_or(|e| &e.pipe == pipe)
+            && above
+                .iter()
+                .zip(ops[n..].iter().zip(&inputs[n..]))
+                .all(|(e, (op, inputs))| &e.op == op && e.inputs.same(inputs));
+        same.then_some(above)
     }
     fn complete(&self, base: &Shared<Mesh>, ops: &[MeshOp], inputs: &[OpInputs]) -> bool {
         self.entries.len() == ops.len() && self.valid_prefix(base, ops, inputs) == ops.len()
@@ -1121,6 +1267,54 @@ pub struct Evaluated {
     /// False while a newer recipe is still being evaluated (this is the
     /// last good result, SAFE-04).
     pub current: bool,
+}
+
+/// The Morph Influences at the bottom of `ops` that add up in one go
+/// (morph_run.rs) on `input`: none when there aren't at least two, or when
+/// the mesh needs what only a step run by itself does (its polygon groups
+/// carried, the limits reported).
+fn morphs_ahead(
+    input: &Mesh,
+    ops: &[MeshOp],
+    inputs: &[OpInputs],
+    limits: Limits,
+) -> Vec<crate::meshops::morph_run::Morph> {
+    let morphs: Vec<_> = (ops.iter().zip(inputs))
+        .map_while(|(op, inputs)| {
+            let plain = op.live()
+                && crate::meshop_stash::stored(op).is_none()
+                && inputs.falloffs.is_empty()
+                && inputs.falloffs.missing == 0
+                && inputs.selection.is_empty();
+            plain.then(|| crate::meshops::morph_run::Morph::of(op))?
+        })
+        .collect();
+    let alone = morphs.len() < 2
+        || input.faces.len() > limits.max_polygons
+        || input.vertices.len() > limits.max_points
+        || matches!(
+            crate::meshop_selection::split_groups(input).0,
+            Cow::Owned(_)
+        );
+    if alone { Vec::new() } else { morphs }
+}
+
+/// `morphs` run on `input` in one go, guarded as a step is (SAFE-04): the
+/// mesh after each, or `None` when they must run one by one.
+fn guarded_morph_run(
+    input: &Shared<Mesh>,
+    morphs: Vec<crate::meshops::morph_run::Morph>,
+) -> Option<Vec<Output>> {
+    let run = || crate::meshops::morph_run::run(input, morphs);
+    let (between, top) = catch_unwind(AssertUnwindSafe(run)).ok()??;
+    let made = std::iter::once(Output::Made(top));
+    Some(
+        between
+            .into_iter()
+            .map(Output::Between)
+            .chain(made)
+            .collect(),
+    )
 }
 
 /// Runs `ops` on `base`, reusing `reuse`'s results for the unchanged ops
@@ -1139,14 +1333,42 @@ fn run_chain(
     // What the tool pipe steps below each op have set.
     let mut pipe = crate::meshop_tool_pipe::Pipe::default();
     ops[..keep].iter().for_each(|op| pipe.after(op));
-    for (op, op_inputs) in ops[keep..].iter().zip(&inputs[keep..]) {
+    let mut ran = Vec::new();
+    // Steps before this one run by themselves: their run of morphs was
+    // tried and didn't pass the mesh check.
+    let mut one_by_one = keep;
+    while entries.len() < ops.len() {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
+        let at = entries.len();
         let input = entries
             .last()
-            .map_or_else(|| base.clone(), |e| e.output.clone());
-        let (output, status) = if !op.enabled {
+            .map_or_else(|| base.clone(), |e| e.output.mesh().clone());
+        if at >= one_by_one {
+            let morphs = morphs_ahead(&input, &ops[at..], &inputs[at..], limits);
+            let count = morphs.len();
+            if count > 0 {
+                if let Some(outputs) = guarded_morph_run(&input, morphs) {
+                    counter.fetch_add(count as u64, Ordering::Relaxed);
+                    // A morph sets nothing in the tool pipe.
+                    entries.extend(outputs.into_iter().enumerate().map(|(i, output)| Entry {
+                        op: ops[at + i].clone(),
+                        inputs: inputs[at + i].clone(),
+                        pipe: pipe.clone(),
+                        output,
+                        status: OpStatus::Ok,
+                        shown: Default::default(),
+                    }));
+                    continue;
+                }
+                one_by_one = at + count;
+            }
+        }
+        let (op, op_inputs) = (&ops[at], &inputs[at]);
+        let (output, status) = if let Some(stashed) = crate::meshop_stash::stored(op) {
+            stashed
+        } else if !op.live() {
             (input, OpStatus::Off)
         } else {
             counter.fetch_add(1, Ordering::Relaxed);
@@ -1174,22 +1396,32 @@ fn run_chain(
                 Err(reason) => (input, OpStatus::Failed(reason)),
             }
         };
+        if op.kind.type_id() == crate::meshop_python::PYTHON_MESHOP && op.live() {
+            ran.push((op.id, status.clone()));
+        }
+        let before = pipe.clone();
         pipe.after(op);
         entries.push(Entry {
             op: op.clone(),
             inputs: op_inputs.clone(),
-            output,
+            pipe: before,
+            output: Output::Made(output),
             status,
             shown: Default::default(),
         });
+        if let Some(above) = reuse.and_then(|c| c.above_stash(&entries, ops, inputs, &pipe)) {
+            entries.extend_from_slice(above);
+            break;
+        }
     }
     let top = entries
         .last()
-        .map_or_else(|| base.clone(), |e| e.output.clone());
+        .map_or_else(|| base.clone(), |e| e.output.mesh().clone());
     Some(Chain {
         base: base.clone(),
         shown: crate::meshop_selection::strip_groups(&top),
         entries,
+        ran,
     })
 }
 
@@ -1271,6 +1503,8 @@ struct State {
     background: bool,
     waker: Option<Arc<dyn Fn() + Send + Sync>>,
     limits: Limits,
+    /// Each Python op's run log (meshop_python_log.rs).
+    logs: crate::meshop_python_log::Logs,
     /// What a pointer drag in the app does to evaluations (#980).
     interaction: Interaction,
 }
@@ -1317,9 +1551,28 @@ impl std::fmt::Debug for Runtime {
         f.write_str("mesh_stack::Runtime")
     }
 }
+impl State {
+    /// Keeps `chain` as `item`'s latest evaluation, logging the Python
+    /// ops that ran for it.
+    fn keep(&mut self, item: u64, mut chain: Chain) {
+        for (op, status) in chain.ran.drain(..) {
+            self.logs.record(item, op, &status);
+        }
+        self.chains.insert(item, chain);
+    }
+}
 impl Runtime {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// The run log of Python op `op` on mesh `item` (meshop_python_log.rs);
+    /// `None` before it ran this session.
+    pub fn script_log(&self, item: u64, op: u64) -> Option<crate::meshop_python_log::ScriptLog> {
+        self.lock().logs.get(item, op).cloned()
+    }
+    /// Empties that log (its run count goes on).
+    pub fn clear_script_log(&self, item: u64, op: u64) {
+        self.lock().logs.clear(item, op);
     }
     /// Drops every cached result, so each stack runs again: a kit's
     /// mesh operations became runnable or stopped (kit_meshop.rs).
@@ -1402,11 +1655,32 @@ impl Runtime {
         else {
             return fail(MISSING_INPUT);
         };
-        let mesh = if source.mesh_stack.is_some() {
+        // An instance gives its source's result, unless that would loop
+        // back here: then its Base Mesh.
+        let stacked = match source.mesh_stack {
+            Some(_) => Some(source),
+            None => scene
+                .instance_stack_source(id)
+                .filter(|s| s.id != reader && !visiting.contains(&s.id)),
+        };
+        // A Particles item's simulated points stand for its mesh
+        // (physics_particles::with_particles runs after the stacks), with
+        // their data for the scripts that read it.
+        let shown = (source.shows_simulated_points())
+            .then(|| scene.particle_points.get(id))
+            .flatten();
+        let mesh = if let Some(shown) = shown {
+            match scene.world_matrix(id) {
+                Ok(world) if world != shown.world => {
+                    crate::physics_particles::points_mesh(&shown.data, world).into()
+                }
+                _ => shown.mesh(true).shared().clone(),
+            }
+        } else if let Some(stacked) = stacked {
             visiting.push(reader);
             let result = match want {
-                Want::Display => self.result_in(scene, source, visiting),
-                Want::Final => self.current_in(scene, source, visiting),
+                Want::Display => self.result_in(scene, stacked, visiting),
+                Want::Final => self.current_in(scene, stacked, visiting),
             };
             visiting.pop();
             match result {
@@ -1434,6 +1708,7 @@ impl Runtime {
                 to_local,
                 world,
                 rest,
+                points: shown.map(|s| s.data.clone()),
             }),
         })
     }
@@ -1448,7 +1723,7 @@ impl Runtime {
     ) -> Option<Vec<OpInputs>> {
         let mut out = Vec::with_capacity(ops.len());
         for op in ops {
-            if !op.enabled {
+            if !op.live() {
                 out.push(OpInputs::default());
                 continue;
             }
@@ -1463,7 +1738,11 @@ impl Runtime {
             } else {
                 Default::default()
             };
-            let selection = op.selection_rows(&scene.selection_items);
+            let mut selection = op.selection_rows(&scene.selection_items);
+            crate::meshop_selection::set_time(
+                selection.iter_mut().flatten(),
+                scene.time.current.seconds(),
+            );
             let selection_world = if crate::meshop_selection::uses_world(&selection) {
                 scene.world_matrix(item.id).unwrap_or(DMat4::IDENTITY)
             } else {
@@ -1546,7 +1825,7 @@ impl Runtime {
                 &self.runs,
             )?;
             let out = evaluated(&chain, true);
-            self.lock().chains.insert(item.id, chain);
+            self.lock().keep(item.id, chain);
             return Some(out);
         }
         let running = s.jobs.get(&item.id).is_some_and(|j| {
@@ -1614,7 +1893,7 @@ impl Runtime {
             }
             s.jobs.remove(&id);
             if let Some(chain) = chain {
-                s.chains.insert(id, chain);
+                s.keep(id, chain);
             }
             s.waker.clone()
         };
@@ -1637,6 +1916,7 @@ impl Runtime {
         let Some(op) = upto else {
             return Some((result.mesh, result.current));
         };
+        self.make_output(item.id, |e| e.op.id == op)?;
         let s = self.lock();
         let entry = s
             .chains
@@ -1646,7 +1926,7 @@ impl Runtime {
             .find(|e| e.op.id == op)?;
         let shown = entry
             .shown
-            .get_or_init(|| crate::meshop_selection::strip_groups(&entry.output))
+            .get_or_init(|| crate::meshop_selection::strip_groups(entry.output.mesh()))
             .clone();
         Some((shown, result.current))
     }
@@ -1662,21 +1942,23 @@ impl Runtime {
         upto: Option<u64>,
     ) -> Option<Shared<Mesh>> {
         let result = self.result(scene, item)?;
-        let s = self.lock();
-        let chain = s.chains.get(&item.id)?;
-        match upto {
-            Some(op) => chain
-                .entries
-                .iter()
-                .find(|e| e.op.id == op)
-                .map(|e| e.output.clone()),
-            None => Some(
-                chain
-                    .entries
-                    .last()
-                    .map_or(result.mesh, |e| e.output.clone()),
-            ),
+        if let Some(op) = upto {
+            return self.make_output(item.id, |e| e.op.id == op);
         }
+        let s = self.lock();
+        let top = s.chains.get(&item.id)?.entries.last();
+        Some(top.map_or(result.mesh, |e| e.output.mesh().clone()))
+    }
+    /// The mesh after the first cached step of `item` that `wanted` picks.
+    /// Making one inside a run of morphs uses worker threads, so it's done
+    /// with the cache unlocked.
+    fn make_output(&self, item: u64, wanted: impl Fn(&Entry) -> bool) -> Option<Shared<Mesh>> {
+        let output = {
+            let s = self.lock();
+            let mut entries = s.chains.get(&item)?.entries.iter();
+            entries.find(|e| wanted(e))?.output.clone()
+        };
+        Some(output.mesh().clone())
     }
     /// Blocks until no evaluation is running (tests, save, Freeze from a
     /// script). The UI never calls it.
@@ -1721,19 +2003,18 @@ impl Runtime {
         // Keep it: the next request for the same recipe reuses it. A
         // background job for an older recipe can't overwrite it with a
         // wrong answer, since every reuse re-checks the recipe (MO-03).
-        self.lock().chains.insert(item.id, chain);
+        self.lock().keep(item.id, chain);
         Some(out)
     }
     /// The cached result of op `index` in `item`'s stack (the mesh after
     /// it), from the last evaluation; `None` before one. The bridge reads
     /// a Python Mesh Op's own result with it (meshop_python.rs).
     pub fn op_result(&self, item: u64, index: usize) -> Option<Shared<Mesh>> {
-        let s = self.lock();
-        s.chains
-            .get(&item)?
-            .entries
-            .get(index)
-            .map(|e| e.output.clone())
+        let id = {
+            let s = self.lock();
+            s.chains.get(&item)?.entries.get(index)?.op.id
+        };
+        self.make_output(item, |e| e.op.id == id)
     }
     /// Forget results of items that are gone (SAFE-15: deleting an item
     /// frees its cache) and of items that no longer have a stack.
@@ -1746,6 +2027,7 @@ impl Runtime {
                 .any(|i| i.id == *id && i.mesh_stack.is_some())
         };
         s.chains.retain(|id, _| live(id));
+        s.logs.retain(|id| live(&id));
         let gone: Vec<u64> = s.jobs.keys().copied().filter(|id| !live(id)).collect();
         for id in gone {
             if let Some(job) = s.jobs.remove(&id) {
@@ -1819,6 +2101,15 @@ impl Runtime {
             }
             out.selection.others.remove(&item.id);
         }
+        // Instances show their source's result (instance_stacks.rs).
+        for id in crate::instance_stacks::share_results(&mut out, scene, base_edit) {
+            if out.selection.item == Some(id) {
+                out.selection.vertices.clear();
+                out.selection.edges.clear();
+                out.selection.faces.clear();
+            }
+            out.selection.others.remove(&id);
+        }
         Some(out)
     }
 }
@@ -1835,11 +2126,15 @@ mod tests {
             kind,
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         }
     }
     fn stack(kinds: Vec<OpKind>) -> MeshStack {
         let n = kinds.len() as u64;
         MeshStack {
+            layout: Default::default(),
+            elbows: Vec::new(),
             ops: kinds
                 .into_iter()
                 .enumerate()
@@ -1992,6 +2287,8 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(json).unwrap()
         );
         let s = MeshStack {
+            layout: Default::default(),
+            elbows: Vec::new(),
             ops: vec![op],
             next_id: 1,
         };
@@ -2205,6 +2502,8 @@ mod op_label_tests {
             kind: OpKind::new(t).unwrap(),
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         };
         let ops = [
             op(1, "prim.cube.item"),

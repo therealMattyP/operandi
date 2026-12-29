@@ -9,7 +9,7 @@
 //! the flat formats carry item transforms) and writes through a temporary in
 //! the destination folder, so a failed export never leaves a partial file.
 use crate::{Face, Item, Mesh, Result, Scene};
-use glam::{DMat4, DVec2, DVec3};
+use glam::{DMat3, DMat4, DVec2, DVec3};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
@@ -21,8 +21,12 @@ mod bvh;
 mod cad;
 #[cfg(test)]
 mod cad_tests;
+mod damaged_file;
+pub mod export_items;
+pub mod export_selected;
 mod fbx;
 mod fbx_write;
+pub mod file_items;
 mod geo;
 mod gltf_io;
 mod gltf_material;
@@ -35,13 +39,26 @@ mod gltf_write_tests;
 mod iges;
 pub mod import_into;
 mod import_steps;
+pub mod lw_files;
+pub mod lw_material;
 mod lwo;
+mod lwo_edge_weight;
+pub use lwo::lwo3::lwo3_source_materialx;
 #[cfg(test)]
 mod lwo_tests;
 mod lwo_write;
-mod lws;
+pub mod lws;
 #[cfg(test)]
 mod lws_tests;
+mod material_colors;
+#[cfg(test)]
+mod material_colors_tests;
+pub mod mdd;
+mod morph_io;
+#[cfg(test)]
+mod morph_io_tests;
+#[cfg(test)]
+mod morph_strength_tests;
 mod obj;
 mod obj_mtl;
 #[cfg(test)]
@@ -52,8 +69,15 @@ mod obj_read_tests;
 #[cfg(test)]
 mod obj_static_tests;
 mod ply;
+mod publish;
+mod smooth_shape;
+#[cfg(test)]
+mod smooth_shape_tests;
 mod step;
 mod stl;
+mod surface_normals;
+#[cfg(test)]
+mod surface_normals_tests;
 mod svg;
 mod svg_read;
 #[cfg(test)]
@@ -109,9 +133,11 @@ pub enum ExportFormat {
     /// LightWave scene (`lws.rs`): items, hierarchy, lights and cameras,
     /// with the meshes in an .lwo beside it.
     Lws,
+    /// LightWave 2025 object with node surfaces and corner normals.
+    Lwo3,
 }
 impl ExportFormat {
-    pub const ALL: [ExportFormat; 21] = [
+    pub const ALL: [ExportFormat; 22] = [
         Self::Obj,
         Self::StlBinary,
         Self::StlAscii,
@@ -132,6 +158,7 @@ impl ExportFormat {
         Self::Step,
         Self::Iges,
         Self::Lwo,
+        Self::Lwo3,
         Self::Lws,
     ];
     /// Menu and panel title.
@@ -157,6 +184,7 @@ impl ExportFormat {
             Self::Step => "STEP (.step)",
             Self::Iges => "IGES (.iges)",
             Self::Lwo => "LWO (.lwo)",
+            Self::Lwo3 => "LWO3 (.lwo)",
             Self::Lws => "LWS Scene (.lws)",
         }
     }
@@ -179,7 +207,7 @@ impl ExportFormat {
             Self::ThreeMf => "3mf",
             Self::Step => "step",
             Self::Iges => "iges",
-            Self::Lwo => "lwo",
+            Self::Lwo | Self::Lwo3 => "lwo",
             Self::Lws => "lws",
         }
     }
@@ -205,7 +233,7 @@ pub fn has_usd_exporter() -> bool {
 
 /// scene.saveAs `format:` values, in `command_registry::EXPORT_FORMATS`
 /// order.
-pub const SCRIPT_EXPORT_FORMATS: [ExportFormat; 21] = [
+pub const SCRIPT_EXPORT_FORMATS: [ExportFormat; 22] = [
     ExportFormat::Obj,
     ExportFormat::StlBinary,
     ExportFormat::StlAscii,
@@ -227,6 +255,7 @@ pub const SCRIPT_EXPORT_FORMATS: [ExportFormat; 21] = [
     ExportFormat::Iges,
     ExportFormat::Lwo,
     ExportFormat::Lws,
+    ExportFormat::Lwo3,
 ];
 
 /// The export format a file name's extension names: the first in
@@ -395,6 +424,16 @@ pub struct Imported {
     pub scene: Scene,
     pub notes: Vec<String>,
 }
+impl Imported {
+    /// Gives every material its group in the Shader Tree, when the reader
+    /// (FBX, STL, 3MF...) made only tags and stored materials. Renders work
+    /// those groups out by themselves, but the Shader Tree panel and an
+    /// import into another scene only see groups that are really there.
+    pub(crate) fn with_material_groups(mut self) -> Result<Self> {
+        self.scene.map_materials_into_default_tree()?;
+        Ok(self)
+    }
+}
 
 /// Read an interchange file into a new scene. Nothing is published on error.
 /// USD files use the default import options.
@@ -402,7 +441,11 @@ pub fn import(path: &Path) -> Result<Imported> {
     import_with(path, &UsdImportOptions::default())
 }
 
+pub use damaged_file::{guarded, is_guarded};
 pub use import_steps::{CANCELED, Progress, Steps};
+/// A program whose Alembic files are read in a helper process calls this
+/// first thing in `main` (operandi-alembic's helper.rs).
+pub use operandi_alembic::serve_if_asked as serve_alembic_if_asked;
 
 /// [`import`], with `usd` as a USD file's import options.
 pub fn import_with(path: &Path, usd: &UsdImportOptions) -> Result<Imported> {
@@ -413,6 +456,11 @@ pub fn import_with(path: &Path, usd: &UsdImportOptions) -> Result<Imported> {
 /// they say the person canceled (import_steps.rs). USD files and file
 /// types a kit adds report only that they started.
 pub fn import_watched(path: &Path, usd: &UsdImportOptions, steps: Steps) -> Result<Imported> {
+    guarded(|| read_file(path, usd, steps)?.with_material_groups())
+}
+
+/// The reader for `path`'s type; [`import_watched`] finishes what it made.
+fn read_file(path: &Path, usd: &UsdImportOptions, steps: Steps) -> Result<Imported> {
     use import_steps::{BUILDING_MESHES, READING_CONTENTS, READING_FILE};
     steps.at(READING_FILE, "Reading the file")?;
     if is_usd(path) {
@@ -460,6 +508,11 @@ pub fn import_watched(path: &Path, usd: &UsdImportOptions, steps: Steps) -> Resu
                 m.points
                     .par_iter_mut()
                     .for_each(|p| *p = turn * (*p * unit.metres()));
+                for (_, offsets) in &mut m.morphs {
+                    offsets
+                        .values_mut()
+                        .for_each(|d| *d = turn * (*d * unit.metres()));
+                }
             }
         }
         meshes
@@ -690,6 +743,9 @@ pub struct IoOptions {
     pub obj_save_groups: bool,
     /// Write a .mtl beside the .obj.
     pub obj_save_mtl: bool,
+    /// Give each .mtl material its color. Off, the file only lists the
+    /// names (Export Selected Layers' Just Layers; not a preference).
+    pub obj_mtl_colors: bool,
     pub stl_import_units: FileUnit,
     pub stl_export_units: FileUnit,
     pub gltf_export: GltfExportType,
@@ -704,6 +760,10 @@ pub struct IoOptions {
     pub up_axis: u8,
     /// TL-83: USD export of animation.
     pub usd_animation: UsdAnimation,
+    /// Whether formats of plain polygons get smoothed meshes as their smooth
+    /// shape or their rough cage; `None` = as the format does by default
+    /// (`smooth_shape.rs`).
+    pub smooth_shape: Option<bool>,
 }
 
 /// TL-83: what a USD export writes of the scene's animation.
@@ -749,6 +809,7 @@ impl Default for IoOptions {
             obj_export_units: FileUnit::Meters,
             obj_save_groups: false,
             obj_save_mtl: true,
+            obj_mtl_colors: true,
             stl_import_units: FileUnit::Meters,
             stl_export_units: FileUnit::Meters,
             gltf_export: GltfExportType::All,
@@ -758,6 +819,7 @@ impl Default for IoOptions {
             gltf_short_indices: false,
             up_axis: 1,
             usd_animation: UsdAnimation::On,
+            smooth_shape: None,
         }
     }
 }
@@ -820,9 +882,15 @@ pub fn export(path: &Path, scene: &Scene, format: ExportFormat) -> Result<Export
     }
     // LightWave keeps layers, pivots and hierarchy: items aren't flattened
     // and hidden items are written as hidden layers.
-    if format == ExportFormat::Lwo {
+    if matches!(format, ExportFormat::Lwo | ExportFormat::Lwo3) {
         let mut report = ExportReport::default();
-        let data = lwo_write::write(scene, &mut report, lwo_write::Places::World)?;
+        let data = lwo_write::write_in(
+            scene,
+            &mut report,
+            lwo_write::Places::World,
+            format == ExportFormat::Lwo3,
+            path.parent(),
+        )?;
         write_atomic(path, &data)?;
         return Ok(report);
     }
@@ -830,9 +898,16 @@ pub fn export(path: &Path, scene: &Scene, format: ExportFormat) -> Result<Export
     if format == ExportFormat::Lws {
         return lws::export(path, scene);
     }
+    let (scene, note) = smooth_shape::prepare(scene, format, io_options().smooth_shape)?;
+    export_polygons(path, &scene, format).map(|report| smooth_shape::noted(report, note))
+}
+
+/// [`export`] to a format that holds plain polygons.
+fn export_polygons(path: &Path, scene: &Scene, format: ExportFormat) -> Result<ExportReport> {
     // glTF keeps the hierarchy (gltf_write): items aren't baked.
     if matches!(format, ExportFormat::Gltf | ExportFormat::Glb) {
         let mut notes = Vec::new();
+        morph_io::influence_notes(scene, &mut notes);
         let data = gltf_write::write(scene, format == ExportFormat::Glb, &mut notes)?;
         write_atomic(path, &data)?;
         let hidden = scene
@@ -872,6 +947,9 @@ pub fn export(path: &Path, scene: &Scene, format: ExportFormat) -> Result<Export
     let turns = options.up_axis != 1 && format != ExportFormat::Svg;
     if unit != FileUnit::Meters || turns {
         for m in &mut meshes {
+            if turns {
+                surface_normals::transform_maps(&mut m.mesh, turn);
+            }
             for p in &mut m.mesh.vertices {
                 if turns {
                     *p = turn * *p;
@@ -898,6 +976,17 @@ pub fn export(path: &Path, scene: &Scene, format: ExportFormat) -> Result<Export
             .notes
             .push(format!("{hidden} hidden item(s) not exported"));
     }
+    if matches!(
+        format,
+        ExportFormat::Obj | ExportFormat::Fbx | ExportFormat::ThreeMf
+    ) && options.obj_mtl_colors
+        && let Some((materials, notes)) = material_colors::from_shader_tree(scene)
+    {
+        for m in &mut meshes {
+            m.materials.clone_from(&materials);
+        }
+        report.notes.extend(notes);
+    }
     let data = match format {
         ExportFormat::Obj => {
             let mtl = path.with_extension("mtl");
@@ -909,6 +998,7 @@ pub fn export(path: &Path, scene: &Scene, format: ExportFormat) -> Result<Export
                 &meshes,
                 options.obj_save_groups,
                 options.obj_save_mtl.then_some(mtl_name.as_str()),
+                options.obj_mtl_colors,
                 &mut report.notes,
             );
             if let Some(library) = library {
@@ -925,14 +1015,19 @@ pub fn export(path: &Path, scene: &Scene, format: ExportFormat) -> Result<Export
         ExportFormat::Svg => svg::write(&meshes, &mut report.notes),
         ExportFormat::PlyBinary => ply::write_binary(&meshes, &mut report.notes)?,
         ExportFormat::PlyAscii => ply::write_ascii(&meshes, &mut report.notes)?,
-        ExportFormat::Fbx => fbx_write::write(&meshes, &mut report.notes)?,
+        ExportFormat::Fbx => {
+            morph_io::influence_notes(scene, &mut report.notes);
+            fbx_write::write(&meshes, &mut report.notes)?
+        }
         ExportFormat::ThreeMf => threemf::write(&meshes, &mut report.notes)?,
         ExportFormat::Alembic => {
             write_atomic_with(path, |temp| abc::write(temp, &meshes, &mut report.notes))?;
             return Ok(report);
         }
         ExportFormat::Lxo => unreachable!("LXO returns through export_lxo above"),
-        ExportFormat::Lwo => unreachable!("LWO returns through lwo_write above"),
+        ExportFormat::Lwo | ExportFormat::Lwo3 => {
+            unreachable!("LWO returns through lwo_write above")
+        }
         ExportFormat::Lws => unreachable!("LWS returns through lws::export above"),
         ExportFormat::Step | ExportFormat::Iges => {
             unreachable!("STEP and IGES return through cad::export above")
@@ -966,7 +1061,7 @@ fn export_lxo(path: &Path, scene: &Scene) -> Result<ExportReport> {
     // Group Locators aren't written (LXO export has no empty items yet):
     // their children move up to the locator's own parent in place, so
     // they keep their world placement (GL-08, provisional).
-    let locators: Vec<u64> = model
+    let locators: std::collections::BTreeSet<u64> = model
         .items
         .iter()
         .filter(|i| i.is_transform_locator())
@@ -974,6 +1069,9 @@ fn export_lxo(path: &Path, scene: &Scene) -> Result<ExportReport> {
         .collect();
     if !locators.is_empty() {
         let ids: Vec<u64> = model.items.iter().map(|i| i.id).collect();
+        // `set_parent` looks through every item for Instancers whose copies
+        // must stay. Asked once here, not again for each item moved up.
+        let instancers = model.items.iter().any(|i| i.replicator.is_some());
         for id in ids {
             let up = |scene: &Scene, mut p: Option<u64>| {
                 while let Some(at) = p.filter(|at| locators.contains(at)) {
@@ -984,7 +1082,12 @@ fn export_lxo(path: &Path, scene: &Scene) -> Result<ExportReport> {
             let parent = model.item(id).and_then(|i| i.parent);
             if parent.is_some_and(|p| locators.contains(&p)) {
                 let target = up(&model, parent);
-                model.set_parent(id, target, true).map_err(|e| {
+                let moved = if instancers {
+                    model.set_parent(id, target, true)
+                } else {
+                    model.reparent(id, target, true)
+                };
+                moved.map_err(|e| {
                     format!("LXO export leaves Group Locators out, and an item under one can't keep its place: {e}")
                 })?;
             }
@@ -1014,10 +1117,7 @@ fn export_lxo(path: &Path, scene: &Scene) -> Result<ExportReport> {
     {
         model.select_item(None);
     }
-    let skipped = scene.items.len() - locators.len() - model.items.len();
-    if skipped > 0 {
-        notes.push(format!("{skipped} Backdrop(s) not exported"));
-    }
+    notes.extend(lxo_left_out(scene, &model));
     let scene = &model;
     let data = crate::lxo::center_pivot::write(scene, &mut notes)?;
     write_atomic(path, &data)?;
@@ -1030,6 +1130,37 @@ fn export_lxo(path: &Path, scene: &Scene) -> Result<ExportReport> {
         polygons: scene.items.iter().map(|i| i.mesh.faces.len()).sum(),
         notes,
     })
+}
+
+/// What LXO export leaves out of `scene`, one line per kind: items that
+/// aren't in the written `model`. Locators have their own line, and so
+/// does what the Shader Tree loses (`lxo/materials_own.rs`).
+fn lxo_left_out(scene: &Scene, model: &Scene) -> Vec<String> {
+    let kept: std::collections::BTreeSet<u64> = model.items.iter().map(|i| i.id).collect();
+    let mut kinds = std::collections::BTreeMap::<&str, usize>::new();
+    for item in &scene.items {
+        if kept.contains(&item.id) || item.is_transform_locator() {
+            continue;
+        }
+        let kind = if item.backdrop.is_some() {
+            "Backdrop(s)"
+        } else if item.camera.is_some() {
+            "Camera(s)"
+        } else if item.light.is_some() {
+            "Light(s)"
+        } else if item.environment.is_some() {
+            "Environment(s)"
+        } else if item.is_texture_item() {
+            "Texture Locator(s) and Texture Group(s)"
+        } else {
+            "other item(s)"
+        };
+        *kinds.entry(kind).or_default() += 1;
+    }
+    kinds
+        .into_iter()
+        .map(|(kind, n)| format!("{n} {kind} not exported"))
+        .collect()
 }
 
 /// Same-folder create-new temporary, sync, rename: the destination is either
@@ -1051,7 +1182,34 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 fn write_atomic_with(path: &Path, fill: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     refuse_scene_file(path)?;
     path.file_name().ok_or("Choose a file to export to")?;
-    operandi_files::write_atomic_with(path, fill)
+    if DISK_WAIT.with(std::cell::Cell::get) {
+        operandi_files::write_atomic_with(path, fill)
+    } else {
+        operandi_files::write_atomic_unsynced_with(path, fill)
+    }
+}
+
+thread_local! {
+    /// Whether this thread's exports wait for the disk (`without_disk_wait`).
+    static DISK_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Runs `f` with this thread's exports not waiting for the disk: each file
+/// still replaces the old one whole (never half written), but isn't forced
+/// onto the disk first, so a power cut straight after may lose it. For
+/// files another program reads at once and that are written again when
+/// they change, like a bridge's (Python `export_file(sync=False)`): the two
+/// forced writes per file took about 60% of each export of a
+/// 1,500-mesh send to LightWave.
+pub fn without_disk_wait<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DISK_WAIT.with(|w| w.set(self.0));
+        }
+    }
+    let _restore = Restore(DISK_WAIT.with(|w| w.replace(false)));
+    f()
 }
 
 /// Export never replaces an Operandi scene.
@@ -1094,6 +1252,19 @@ pub(crate) struct RawMesh {
     /// Becomes a Static Mesh item (static_mesh.rs; OBJ's Import as Static
     /// Mesh), triangulated.
     pub static_mesh: bool,
+    /// The file's UV set names in file order, when it named more than one
+    /// (FBX): the faces' own `uv` is the first, `extra_uvs` the rest.
+    /// Empty: the faces' UVs become [`UV_MAP`] as before. The mesh keeps
+    /// this order (VMO-02).
+    pub uv_names: Vec<String>,
+    /// The second and later UV sets, one row per face in `faces` order,
+    /// corners as the face lists them (`None`: no coordinates there).
+    pub extra_uvs: Vec<Vec<Option<Vec<DVec2>>>>,
+    /// Morph maps in file order (FBX blend shapes, glTF morph targets):
+    /// name and offset by index into `points` (morph_io.rs).
+    pub morphs: Vec<(String, BTreeMap<u32, DVec3>)>,
+    /// Morph Influences the file sets on those morphs (FXM-11, GLM-02).
+    pub influences: Vec<morph_io::RawInfluence>,
 }
 
 /// Build the new scene. Each non-empty raw mesh becomes one item; each
@@ -1118,10 +1289,13 @@ fn scene_from(meshes: Vec<RawMesh>, notes: &mut Vec<String>, steps: Steps) -> Re
         }
         let name = raw.name.clone();
         scene.materials.append(&mut raw.materials);
+        let influences = std::mem::take(&mut raw.influences);
         let Some(mesh) = built_mesh(raw, notes, &mut untriangulated)? else {
             continue;
         };
-        first.get_or_insert(add_mesh_item(&mut scene, name, mesh, static_mesh)?);
+        let id = add_mesh_item(&mut scene, name, mesh, static_mesh)?;
+        morph_io::add_influences(&mut scene, id, &influences)?;
+        first.get_or_insert(id);
         let done = built as f32 / total as f32;
         steps.within(BUILDING_MESHES, CHECKING, done, "Building the meshes")?;
     }
@@ -1271,9 +1445,20 @@ fn build_mesh(raw: RawMesh, notes: &mut Vec<String>) -> Result<Option<Mesh>> {
     }
     let mut normals = normal_rows(&raw.faces, &raw.corner_normals);
     drop(raw.corner_normals);
+    // The later UV sets follow the cleaned corners by point (VMO-02).
+    let raw_corners: Vec<Vec<u32>> = if raw.extra_uvs.is_empty() {
+        Vec::new()
+    } else {
+        raw.faces.iter().map(|f| f.vertices.clone()).collect()
+    };
     let cleaned = clean_faces(raw.faces, raw.points.len())
         .ok_or_else(|| format!("{}: polygon refers to a missing point", raw.name))?;
     let skipped = cleaned.iter().filter(|f| f.is_none()).count();
+    let extra_maps: Vec<Vec<Vec<Option<DVec2>>>> = raw
+        .extra_uvs
+        .iter()
+        .map(|set| extra_uv_rows(&cleaned, &raw_corners, set))
+        .collect();
     if skipped > 0 && !normals.is_empty() {
         normals = normals
             .into_iter()
@@ -1327,9 +1512,22 @@ fn build_mesh(raw: RawMesh, notes: &mut Vec<String>) -> Result<Option<Mesh>> {
         faces: faces.into(),
         ..Default::default()
     };
+    morph_io::add_imported(&mut mesh, raw.morphs, &remap);
+    let first_name = raw.uv_names.first().map_or(UV_MAP, String::as_str);
     if uvs.iter().flatten().any(Option::is_some) {
-        mesh.uv_maps.insert(UV_MAP.into(), uvs);
+        mesh.uv_maps.insert(first_name.into(), uvs);
     }
+    for (name, rows) in raw.uv_names.iter().skip(1).zip(extra_maps) {
+        if rows.iter().flatten().any(Option::is_some) && !mesh.uv_maps.contains_key(name) {
+            mesh.uv_maps.insert(name.clone(), rows);
+        }
+    }
+    let present: Vec<String> = (raw.uv_names.iter())
+        .filter(|n| mesh.uv_maps.contains_key(*n))
+        .cloned()
+        .collect();
+    let uv = crate::statistics::MapKind::Uv;
+    crate::scene_items::vertex_map_order::record_file_order(&mut mesh, uv, &present);
     if !normals.is_empty() {
         let name = IMPORTED_NORMAL_MAP.to_owned();
         mesh.attributes.normal_map_order = vec![name.clone()];
@@ -1475,12 +1673,45 @@ fn clean_face(f: RawFace, any_uv: bool) -> Option<CleanFace> {
     let face = Face {
         vertices,
         uv: None,
-        material: f.material,
+        material: f.material.into(),
         smooth: f.smooth,
         part: None,
         material_label: None,
     };
     Some(CleanFace { face, uvs })
+}
+
+/// One later UV set (`RawMesh::extra_uvs`) as a map's rows for the kept
+/// polygons: each kept corner takes the coordinate of the file corner at
+/// the same point (cleaning only drops repeated corners). A polygon gets
+/// a row only when every kept corner has a finite coordinate.
+fn extra_uv_rows(
+    cleaned: &[Option<CleanFace>],
+    raw_corners: &[Vec<u32>],
+    set: &[Option<Vec<DVec2>>],
+) -> Vec<Vec<Option<DVec2>>> {
+    cleaned
+        .iter()
+        .enumerate()
+        .filter_map(|(f, kept)| {
+            let kept = kept.as_ref()?;
+            let corners = &kept.face.vertices;
+            let row = set.get(f).and_then(Option::as_ref).and_then(|uvs| {
+                let raw = raw_corners.get(f)?;
+                corners
+                    .iter()
+                    .map(|v| {
+                        let at = raw.iter().position(|r| r == v)?;
+                        uvs.get(at).copied().filter(|u| u.is_finite())
+                    })
+                    .collect::<Option<Vec<DVec2>>>()
+            });
+            Some(match row {
+                Some(uvs) => uvs.into_iter().map(Some).collect(),
+                None => vec![None; corners.len()],
+            })
+        })
+        .collect()
 }
 
 /// Has the list at least three different values?
@@ -1614,6 +1845,8 @@ pub(crate) struct WorldMesh {
     pub smoothing: crate::shading::SmoothingSettings,
     /// The scene's stored materials, by tag name.
     pub materials: BTreeMap<String, crate::Material>,
+    /// Each morph map's Morph Influence strength now (morph_io::strengths).
+    pub morph_strengths: BTreeMap<String, f64>,
 }
 impl WorldMesh {
     /// Triangles of a polygon as corner indices. Uses the same ear clipping as
@@ -1653,11 +1886,16 @@ fn world_mesh(scene: &Scene, item: &Item) -> Result<WorldMesh> {
     for p in &mut mesh.vertices {
         *p = matrix.transform_point3(*p);
     }
+    morph_io::to_world(&mut mesh, matrix);
+    surface_normals::transform_maps(&mut mesh, DMat3::from_mat4(matrix));
     let polyline: Vec<bool> = (0..mesh.faces.len()).map(|f| mesh.is_polyline(f)).collect();
     let map = mesh
         .uv_maps
         .get(UV_MAP)
-        .or_else(|| mesh.uv_maps.values().next())
+        .or_else(|| {
+            crate::scene_items::vertex_map_order::first_uv_map_name(&mesh)
+                .and_then(|n| mesh.uv_maps.get(n))
+        })
         .cloned();
     let mut uvs: Option<Vec<Vec<Option<DVec2>>>> = map.or_else(|| {
         mesh.faces.iter().any(|f| f.uv.is_some()).then(|| {
@@ -1682,6 +1920,16 @@ fn world_mesh(scene: &Scene, item: &Item) -> Result<WorldMesh> {
                 uv[1..].reverse();
             }
         }
+        surface_normals::reverse_corners(&mut mesh, &polyline);
+        // The mesh's own maps follow, for writers that write every map
+        // (FBX's UV sets, VMO-02).
+        for rows in mesh.uv_maps.values_mut() {
+            for (f, row) in rows.iter_mut().enumerate() {
+                if !polyline.get(f).copied().unwrap_or(true) && row.len() > 1 {
+                    row[1..].reverse();
+                }
+            }
+        }
     }
     if uvs
         .as_ref()
@@ -1691,18 +1939,13 @@ fn world_mesh(scene: &Scene, item: &Item) -> Result<WorldMesh> {
     }
     Ok(WorldMesh {
         smoothing: scene.smoothing.clone(),
-        materials: scene.materials.clone(),
+        materials: scene.materials.to_owned_value(),
         name: item.name.clone(),
+        morph_strengths: morph_io::strengths(scene, item.id),
         mesh,
         polyline,
         uvs,
     })
-}
-
-/// Per-corner normals, by the scene's smoothing (SS-02) so an export
-/// shades like the viewport.
-pub(crate) fn corner_normals(m: &WorldMesh) -> Vec<Vec<DVec3>> {
-    crate::shading::mesh_corner_normals(&m.mesh, &m.smoothing)
 }
 
 /// Shortest decimal that reads back as the same f32. Interchange formats

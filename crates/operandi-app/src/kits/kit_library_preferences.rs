@@ -98,7 +98,10 @@ impl crate::Operandi {
                     c.decl.file_here().unwrap_or("its library")
                 ));
                 let pref = &c.decl.pref;
-                if rows::button(ui, "Choose...")
+                // UIC-116: repeated labels sit under their own fields, so
+                // their widget identities must distinguish each library.
+                let key = format!("kit-library:{}:{pref}", c.kit_id);
+                if rows::button_with_key(ui, &format!("{key}:choose"), "Choose...")
                     .on_hover_text(format!("Pick the folder {} is installed in", c.decl.name))
                     .clicked()
                 {
@@ -107,7 +110,7 @@ impl crate::Operandi {
                 ui.gated_ui(
                     crate::unavailable::unless(!c.automatic, "Already found automatically"),
                     |ui| {
-                        if rows::button(ui, "Automatic")
+                        if rows::button_with_key(ui, &format!("{key}:automatic"), "Automatic")
                             .on_hover_text("Find it in the usual install places again")
                             .clicked()
                         {
@@ -252,7 +255,8 @@ impl crate::Operandi {
     /// The kits Get … Kit… offers, with whether each is installed and on.
     fn gettable_kits(&self) -> Vec<Gettable> {
         let paths = self.environment.paths();
-        let state = operandi_core::kit_folder::KitState::read(&paths.kit_state());
+        let mut state = operandi_core::kit_folder::KitState::read(&paths.kit_state());
+        state.checked = self.kit_pythons.workers.checked();
         let found = operandi_core::kit_folder::discover(&paths.kits());
         operandi_core::kits::kit_get::GETTABLE
             .iter()

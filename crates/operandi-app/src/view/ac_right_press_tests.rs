@@ -218,6 +218,51 @@ fn element_right_press_picks_the_edge() {
     ));
 }
 
+/// #1778: pick Extend's Element frame before starting the extension.
+#[test]
+fn edge_extend_element_right_press_picks_center() {
+    let mut rig = Rig::new();
+    rig.a.click_to_start = true;
+    rig.a.run(Command::Mode(Mode::Edge));
+    rig.a.editor.scene.selection.edges = vec![(13, 14)].into();
+    rig.a.choose_element_center();
+    rig.activate(Tool::EdgeExtend);
+    assert!(rig.a.editor.is_armed());
+    let before = rig.a.editor.scene.clone();
+    let pick = DVec3::new(4., 2., 0.);
+    rig.right(pick, Vec2::ZERO);
+    close(rig.center(), pick, "picked edge midpoint");
+    assert_eq!(rig.a.editor.scene, before);
+    assert!(rig.a.editor.is_armed());
+
+    let at = rig.screen(DVec3::new(6., 12., 0.));
+    rig.frame(vec![Event::PointerMoved(at)]);
+    rig.frame(vec![crate::tests::pointer(at, true, Modifiers::NONE)]);
+    rig.frame(vec![crate::tests::pointer(at, false, Modifiers::NONE)]);
+    assert!(!rig.a.editor.is_armed());
+    close(
+        rig.a.transform_handle_center(),
+        pick,
+        "Extend handle center",
+    );
+    assert!(
+        rig.a.editor.scene.active().unwrap().mesh.faces.len()
+            > before.active().unwrap().mesh.faces.len()
+    );
+
+    // A second pick updates the live handles without restarting Extend.
+    let extended = rig.a.editor.scene.clone();
+    let next = DVec3::new(8., 6., 0.);
+    rig.right_at(rig.screen(next), Vec2::ZERO);
+    close(
+        rig.a.transform_handle_center(),
+        next,
+        "repicked Extend center",
+    );
+    assert!(!rig.a.editor.is_armed());
+    assert_eq!(rig.a.editor.scene, extended);
+}
+
 /// Test 6 (RB-04): Screen places and never snaps.
 #[test]
 fn screen_right_press_never_snaps() {

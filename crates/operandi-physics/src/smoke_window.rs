@@ -14,8 +14,8 @@
 //! box is kept: a domain's state ([`SmokeGrid`]) is the box's corner and
 //! size and its grids, and memory too goes with the plume, not with the
 //! domain. When the box moves, what the old and new boxes share is copied
-//! over ([`resize`]). Within the box the grids are still dense; tiles only
-//! where smoke is (OpenVDB style) would suit thin, spread-out smoke better.
+//! over ([`copy_grid`]). Smoke in separate places gets a box each
+//! (`smoke_islands.rs`); within a box the grids are dense.
 //!
 //! A domain whose `cfl` is 0 (fixed substeps) can move air any distance in
 //! a step, so it always runs on the whole domain.
@@ -77,6 +77,24 @@ impl Window {
         }
     }
 
+    /// Whether the box holds the domain's voxel `at`.
+    pub fn holds(&self, at: [usize; 3]) -> bool {
+        (0..3).all(|a| at[a] >= self.lo[a] && at[a] < self.lo[a] + self.n[a])
+    }
+
+    /// The domain's number for the box's voxel `c`.
+    pub fn domain_cell(&self, d: &Dims, c: usize) -> usize {
+        let at = self.dims(d).ijk(c);
+        d.cell(at[0] + self.lo[0], at[1] + self.lo[1], at[2] + self.lo[2])
+    }
+
+    /// The box's number for the domain's voxel `c`, which it holds.
+    pub fn box_cell(&self, d: &Dims, c: usize) -> usize {
+        let at = d.ijk(c);
+        self.dims(d)
+            .cell(at[0] - self.lo[0], at[1] - self.lo[1], at[2] - self.lo[2])
+    }
+
     /// The face nodes across `axis` that the box holds: one more along
     /// that axis.
     pub fn faces(&self, axis: usize) -> Window {
@@ -88,10 +106,10 @@ impl Window {
 
 /// Copies the nodes two boxes of one field share. Each box is its first
 /// node (in the domain's nodes) and its size in nodes.
-fn copy_shared(
-    from: &[f32],
+pub(crate) fn copy_shared<T: Copy>(
+    from: &[T],
     from_box: ([usize; 3], [usize; 3]),
-    to: &mut [f32],
+    to: &mut [T],
     to_box: ([usize; 3], [usize; 3]),
 ) {
     let (flo, fn_) = from_box;
@@ -111,11 +129,10 @@ fn copy_shared(
     }
 }
 
-/// The grid moved to box `to`: what the old box shares with it is kept,
-/// the rest is empty, still air.
-pub(crate) fn resize(grid: &SmokeGrid, to: Window) -> SmokeGrid {
-    let from = grid.window();
-    let mut out = SmokeGrid::empty(to);
+/// Copies what two boxes of one domain share, every channel and the
+/// face velocities.
+pub(crate) fn copy_grid(grid: &SmokeGrid, out: &mut SmokeGrid) {
+    let (from, to) = (grid.window, out.window);
     let cells = |w: &Window| (w.lo, w.n);
     for (src, dst) in [
         (&grid.density, &mut out.density),
@@ -135,47 +152,5 @@ pub(crate) fn resize(grid: &SmokeGrid, to: Window) -> SmokeGrid {
     {
         let (f, t) = (from.faces(axis), to.faces(axis));
         copy_shared(src, cells(&f), dst, cells(&t));
-    }
-    out
-}
-
-/// The voxel ranges (`lo..hi`, in the domain's voxels) holding anything
-/// in the grid's box; `None` when it is all empty.
-pub(crate) fn busy_range(grid: &SmokeGrid) -> Option<([usize; 3], [usize; 3])> {
-    let w = grid.window();
-    let mut lo = [usize::MAX; 3];
-    let mut hi = [0usize; 3];
-    let mut c = 0;
-    for k in 0..w.n[2] {
-        for j in 0..w.n[1] {
-            for i in 0..w.n[0] {
-                let busy = grid.density[c] != 0.0
-                    || grid.temperature[c] != 0.0
-                    || grid.fuel[c] != 0.0
-                    || grid.flame[c] != 0.0;
-                if busy {
-                    for (a, v) in [i, j, k].into_iter().enumerate() {
-                        lo[a] = lo[a].min(w.lo[a] + v);
-                        hi[a] = hi[a].max(w.lo[a] + v + 1);
-                    }
-                }
-                c += 1;
-            }
-        }
-    }
-    (0..3).all(|a| hi[a] > lo[a]).then_some((lo, hi))
-}
-
-/// Widens `lo..hi` to take in `other`.
-pub(crate) fn union(
-    a: Option<([usize; 3], [usize; 3])>,
-    b: Option<([usize; 3], [usize; 3])>,
-) -> Option<([usize; 3], [usize; 3])> {
-    match (a, b) {
-        (Some((alo, ahi)), Some((blo, bhi))) => Some((
-            [0, 1, 2].map(|i| alo[i].min(blo[i])),
-            [0, 1, 2].map(|i| ahi[i].max(bhi[i])),
-        )),
-        (x, None) | (None, x) => x,
     }
 }

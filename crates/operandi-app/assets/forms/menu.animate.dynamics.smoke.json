@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "menu.animate.dynamics.smoke",
+  "label": "Smoke and Fire",
+  "style": "menu",
+  "controls": [
+    { "command": "operandi.physics.smoke.add", "label": "Add Smoke Domain" },
+    { "command": "operandi.physics.smoke.source", "label": "Make Smoke Source" },
+    { "command": "operandi.physics.smoke.source type:fire", "label": "Make Fire Source" },
+    { "command": "operandi.physics.smoke.remove", "label": "Remove Smoke" }
+  ]
+}

@@ -103,7 +103,7 @@ fn check(case: &Value) -> std::result::Result<(), String> {
         mesh.faces.push(Face {
             vertices: p.into_iter().map(|i| i as u32).collect(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -121,6 +121,9 @@ fn check(case: &Value) -> std::result::Result<(), String> {
         .map_err(|err| format!("{id}: {err}"))?;
     let mut p = e.session.live.as_ref().unwrap().params.clone();
     *p.slice.axis_slice = settings(id);
+    // The cases record the cut a run of the tool makes, so the harness
+    // stands in for the viewport click that starts it (#1694, AXR-07).
+    p.slice.axis_slice.started = true;
     e.dispatch(Command::Preview(p))
         .map_err(|err| format!("{id}: {err}"))?;
     let out = &e.scene.active().unwrap().mesh;

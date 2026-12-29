@@ -41,7 +41,7 @@ fn node_view_opens_in_a_schematic_panel_at_the_material_level() {
     app.execute("operandi.window.nodeView");
     assert_eq!(app.graph_window.group, Some(group), "{}", app.status);
     assert_eq!(app.schematics.current(), FIRST);
-    assert_eq!(current_host(&app), Some(Host::NodeView));
+    assert_eq!(current_host(&app), Some(Host::Panel));
     assert_eq!(current_domain(&app), Domain::Material);
     let path = app.schematic_path();
     assert_eq!(path.text(), format!("Scene › {}", name(&app, group)));
@@ -76,7 +76,7 @@ fn panels_keep_their_own_levels() {
     app.schematic_checkout(window);
     assert_eq!(app.graph_window.group, Some(two));
     let panels = app.schematic_panels_text();
-    assert!(panels.contains("#1 Node View tab"), "{panels}");
+    assert!(panels.contains("#1 docked panel"), "{panels}");
     assert!(
         panels.contains(&format!("[material:{two}/Workspace] follow off")),
         "{panels}"
@@ -246,7 +246,8 @@ fn every_schematic_panel_command_is_ui_class() {
 fn entry_points_run_between_two_frames_all_show_their_panels() {
     // Found by the live MCP check: a script ran Node View, turned Follow
     // selection off and ran Show Graph before a frame drew; only the last
-    // entry point's panel was revealed and the Node View tab never opened.
+    // entry point's panel was revealed and the Node View (now the docked
+    // Schematic, #1953) never opened.
     use crate::layouts_tests::{data_root, frames, launch};
     use crate::panel_registry::PanelKind;
     let root = data_root();
@@ -262,7 +263,7 @@ fn entry_points_run_between_two_frames_all_show_their_panels() {
     a.execute(&format!("operandi.nodeMaterial.showGraph layer:{layer}"));
     frames(&mut a, &ctx, 3);
     let panels = a.schematic_panels_text();
-    assert!(a.registry_panel_open(PanelKind::NodeView), "{panels}");
-    assert!(panels.contains("#1 Node View tab: "), "{panels}");
+    assert!(a.registry_panel_open(PanelKind::Schematic), "{panels}");
+    assert!(panels.contains("#1 docked panel: "), "{panels}");
     assert!(panels.contains(" window 1: "), "{panels}");
 }

@@ -12,7 +12,7 @@
 use crate::mesh_stack_builtin::count;
 use crate::meshop_curve_common::{kind_of, points_of};
 use crate::meshop_curve_slice::pick_curve;
-use crate::meshop_cutter_common::{cutter_fields, cutter_op};
+use crate::meshop_cutter_common::{cutter_field_unavailable, cutter_fields, cutter_op};
 use crate::meshop_types::{OpContext, OpDef, Typed, TypedOp};
 use crate::path_slice::CutPath;
 use crate::{Mesh, Result};
@@ -28,6 +28,9 @@ cutter_op! {
 }
 
 impl TypedOp for PenSliceOp {
+    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        cutter_field_unavailable(key, values)
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let cutter = self.cutter()?;
         let Some(f) = pick_curve(ctx.input, self.index, "Polyline Index")? else {

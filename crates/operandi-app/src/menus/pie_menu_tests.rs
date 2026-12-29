@@ -99,6 +99,30 @@ fn tap_then_click_a_slot() {
     assert_eq!(a.camera.view, View::Front);
 }
 
+/// A button opens a pie while its frame is drawn, before the pie reads the
+/// frame's clicks. A click quick enough to be pressed and released in that
+/// one frame leaves the pie open, as a slower one does.
+#[test]
+fn a_quick_click_on_a_button_leaves_its_pie_open() {
+    let mut a = perspective_app();
+    let ctx = Context::default();
+    let click = |at| {
+        vec![
+            Event::PointerMoved(at),
+            pointer(at, true, Modifiers::NONE),
+            pointer(at, false, Modifiers::NONE),
+        ]
+    };
+    a.pie_request = Some(pie_menu::VIEW.into());
+    frame(&mut a, &ctx, click(AT));
+    assert!(a.pie.is_some(), "the click that opened it doesn't close it");
+    // The next click is the pie's, however quick.
+    let front = a.pie.as_ref().unwrap().rect(3).center();
+    frame(&mut a, &ctx, click(front));
+    assert!(a.pie.is_none());
+    assert_eq!(a.camera.view, View::Front);
+}
+
 /// A tapped pie closes, with no action, on a click away from every slot.
 #[test]
 fn tapped_pie_closes_on_a_click_elsewhere() {
@@ -212,8 +236,8 @@ fn choice_entries_mark_the_active_one() {
             .collect::<Vec<_>>()
     };
     assert_eq!(on(marks(&a, pie_menu::VIEW)), vec![1], "Perspective");
-    a.display.set_style(view_display::Style::Gooch, false);
-    assert_eq!(on(marks(&a, pie_menu::SHADING)), vec![5], "Gooch");
+    a.execute("Viewport Preset Random");
+    assert_eq!(on(marks(&a, pie_menu::SHADING)), vec![5], "Random");
     a.run(Command::Mode(Mode::Edge));
     assert_eq!(on(marks(&a, pie_menu::SELECTION)), vec![0], "Edges");
     // Running a shading entry sets the active meshes' style.

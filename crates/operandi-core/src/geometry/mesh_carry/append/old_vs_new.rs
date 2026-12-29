@@ -56,10 +56,10 @@ fn face(vertices: Vec<u32>, r: &mut Random) -> Face {
         uv: r
             .chance(20)
             .then(|| (0..n).map(|_| DVec2::new(r.unit(), r.unit())).collect()),
-        material: format!("material {}", r.below(3)),
+        material: format!("material {}", r.below(3)).into(),
         smooth: r.chance(50),
-        part: r.chance(40).then(|| format!("part {}", r.below(3))),
-        material_label: r.chance(20).then(|| "label".to_string()),
+        part: r.chance(40).then(|| format!("part {}", r.below(3)).into()),
+        material_label: r.chance(20).then(|| "label".into()),
     }
 }
 
@@ -851,6 +851,13 @@ fn append_point_data(generated: &Mesh, attr: &mut MeshAttributes, start: u32, fa
             b: c.b + start,
             weight: c.weight,
         }));
+    attr.vertex_weights.extend(
+        generated
+            .attributes
+            .vertex_weights
+            .iter()
+            .map(|(&v, &w)| (v + start, w)),
+    );
     for (name, map) in &generated.attributes.point_weights {
         attr.point_weights
             .entry(name.clone())
@@ -893,9 +900,12 @@ fn old_append_mesh(target: &mut Mesh, generated: Mesh) -> Result<()> {
         corner_colors: _,
         extrude_edge_uses: _,
         relative_morphs: _,
+        absolute_morphs: _,
+        rgba_colors: _,
         smoothing_labels: _,
         representations: _,
         creases: _,
+        vertex_weights: _,
         uv_records: _,
         normal_map_order: _,
         corner_normals: _,
@@ -906,6 +916,7 @@ fn old_append_mesh(target: &mut Mesh, generated: Mesh) -> Result<()> {
         // mesh it was drawn on.
         solid_sketch: _,
         current_uv_map: _,
+        map_order: _,
     } = &*generated.attributes;
     if target
         .vertices

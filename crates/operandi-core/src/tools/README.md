@@ -20,6 +20,10 @@ aren't modal.
   is `operandi-core/presets/factory-hauls.toml`.
 - `tool_preset.rs`: preset recipes (pipe layers + tool). Data:
   `presets/factory-tool-presets.toml`.
+- `tool_preset_user.rs`: the user's own presets (the data folder's
+  `tool-presets.toml`); `tool_preset_graph.rs`: a preset as the chain
+  Tool → layers → Preset and the graph's edits (plan 5.2). Undo of a
+  user preset change: `editor/preset_history.rs`.
 - `mid_tool_undo.rs`: undo while a tool is active.
 - `numeric.rs`, `numeric_session.rs`: numeric tool sessions.
 - `drop_action.rs`: dragging an item onto another in the viewport.

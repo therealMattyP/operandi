@@ -124,6 +124,7 @@ mod tests {
         a.editor.dispatch(Command::Mode(Mode::Item)).unwrap();
         a.editor.dispatch(Command::SelectItem(None)).unwrap();
         assert_eq!(selection_centre(&a.editor.scene), None);
+        a.camera.view = View::Perspective;
         let r = Rect::from_min_size(Pos2::ZERO, vec2(600., 400.));
         a.display.settings.drawing.orbit_selected = true;
         let target = a.camera.target;

@@ -262,7 +262,7 @@ fn bone_box(a: DVec3, b: DVec3, side: DVec3) -> Mesh {
         .map(|q| Face {
             vertices: q.to_vec(),
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

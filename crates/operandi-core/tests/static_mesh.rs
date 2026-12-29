@@ -359,10 +359,12 @@ fn a_shared_item_list_sheds_open_copies_by_being_swapped() {
     let items: std::sync::Arc<Vec<Item>> = std::sync::Arc::new(e.scene.items.to_vec());
     let sharer = items.clone();
     let slot = |list: &[Item]| list.iter().find(|i| i.id == id).unwrap().mesh.clone();
-    assert!(
-        static_mesh::shed_open_copies(&items).is_none(),
-        "nothing open"
-    );
+    let shed_all = |items: &[Item]| {
+        let mut sweep = static_mesh::OpenCopySweep::default();
+        let places = sweep.find(items);
+        (!places.is_empty()).then(|| sweep.without(items, &places))
+    };
+    assert!(shed_all(&items).is_none(), "nothing open");
 
     // A read through one holder opens the copy every holder sees.
     let opens = read_opens();
@@ -374,7 +376,7 @@ fn a_shared_item_list_sheds_open_copies_by_being_swapped() {
     let open_in = |list: &[Item]| list.iter().any(|i| i.mesh.has_spare_open());
     assert!(open_in(&items) && open_in(&sharer));
 
-    let shed = static_mesh::shed_open_copies(&items).expect("one item holds an open copy");
+    let shed = shed_all(&items).expect("one item holds an open copy");
     assert!(!open_in(&shed));
     assert_eq!(shed.len(), items.len());
     assert!(shed.iter().zip(items.iter()).all(|(a, b)| a == b));
@@ -383,7 +385,7 @@ fn a_shared_item_list_sheds_open_copies_by_being_swapped() {
         slot(&items).stamp(),
         "the same contents"
     );
-    assert!(static_mesh::shed_open_copies(&shed).is_none());
+    assert!(shed_all(&shed).is_none());
     assert_eq!(
         read_opens(),
         opens + 1,

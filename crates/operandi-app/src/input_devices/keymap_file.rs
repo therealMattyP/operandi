@@ -9,6 +9,9 @@
 //! key keeps it and the newcomer starts unassigned (the rule the old
 //! per-key migrations followed, now for every key).
 //!
+//! A factory key newer than the file gives way to the user's own key even
+//! where it is more specific (`new_defaults.rs`).
+//!
 //! A factory key the user saw clash with one of their keys and kept
 //! anyway (Jason 2026-12-04, "warn and keep both", IM-35) is listed under
 //! `kept`, so it isn't mistaken for a newcomer.
@@ -30,6 +33,7 @@
 //! folder for the user's own input-map.json.
 use crate::input_devices::input;
 use crate::input_devices::keymap::{self, Binding};
+use crate::input_devices::new_defaults;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -62,6 +66,10 @@ impl Keys {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct KeymapFile {
     pub version: u32,
+    /// The edition of the factory keys the file was saved with
+    /// (new_defaults.rs): newer ones give way to the user's own keys.
+    #[serde(default)]
+    pub edition: u32,
     /// Keys the user added (or moved a factory key to).
     #[serde(default)]
     pub bindings: Vec<Binding>,
@@ -100,6 +108,7 @@ pub fn diff(keys: &Keys) -> KeymapFile {
 pub fn diff_from(base: &Keys, keys: &Keys) -> KeymapFile {
     let mut file = KeymapFile {
         version: VERSION,
+        edition: new_defaults::EDITION,
         ..Default::default()
     };
     let mut changed = vec![];
@@ -195,11 +204,13 @@ pub fn apply_onto(base: Keys, file: &KeymapFile) -> Keys {
         }
     }
     let modifiers = file.modifiers.clone().unwrap_or(base.modifiers);
-    Keys {
+    let mut keys = Keys {
         actions,
         extras,
         modifiers,
-    }
+    };
+    new_defaults::yield_to_own_keys(&mut keys, &changed, &file.extras, file.edition);
+    keys
 }
 
 /// A version 2 file, or `None` for anything else.

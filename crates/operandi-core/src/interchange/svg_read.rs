@@ -283,9 +283,9 @@ fn push_curve(
     mesh.faces.push(Face {
         vertices: (first..mesh.vertices.len() as u32).collect(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
-        part,
+        part: part.map(Into::into),
         material_label: None,
     });
     let reps = &mut mesh.attributes.representations;

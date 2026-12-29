@@ -11,6 +11,7 @@ use std::{collections::BTreeSet, ops::Range};
 pub(super) struct WireChanges {
     pub wire: Vec<Range<usize>>,
     pub seams: Vec<Range<usize>>,
+    pub borders: Vec<Range<usize>>,
 }
 
 /// A large selection is cheaper to rebuild in one pass than to visit edge
@@ -122,6 +123,15 @@ impl UvGeometry {
         let seam_index = self.seam_starts.binary_search_by_key(&edge, |s| s.0).ok();
         if seam != seam_index.is_some() {
             return None;
+        }
+        let border_index = self.border_starts.binary_search_by_key(&edge, |s| s.0).ok();
+        if (uses.len() == 1) != border_index.is_some() {
+            return None;
+        }
+        if let Some(i) = border_index {
+            let offset = self.border_starts[i].1;
+            changes.borders.push(offset..offset + 1);
+            self.borders[offset] = first;
         }
         let i = self.wire_starts.binary_search_by_key(&edge, |s| s.0).ok()?;
         let start = self.wire_starts[i].1;

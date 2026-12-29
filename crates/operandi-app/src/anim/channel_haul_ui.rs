@@ -28,10 +28,13 @@ pub(crate) const KEY: &str = "C";
 
 /// Width of a row's haul mark (the mouse and the direction arrow), points.
 const MARK_WIDTH: f32 = 36.;
-/// Least width of a row's value cell, points (room for "-1234.567 mm").
+/// Width of a row's value field while it is open for typing, points
+/// (room for "-1234.567 mm").
 const VALUE_WIDTH: f32 = 80.;
 /// Width of a row's edited dot at its right (CC-42), points.
 const DOT_WIDTH: f32 = 14.;
+/// Room around a value's text in its cell (the text sits 3 pt in).
+const VALUE_PAD: f32 = 8.;
 
 /// One channel Channel Haul would change now.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,9 +91,7 @@ impl Operandi {
                 let name = if alone {
                     channel
                 } else {
-                    let item = scene
-                        .item(key.item)
-                        .map_or_else(|| key.item.to_string(), |i| i.name.clone());
+                    let item = crate::anim::channel_panel_ui::owner_name(scene, key.item);
                     format!("{item}: {channel}")
                 };
                 HaulRow { key, slot, name }
@@ -127,19 +128,43 @@ impl Operandi {
                     false,
                 );
                 ui.label(&row.name).on_hover_text(slot_text(row.slot));
+                // Jason 2026-12-16: mark and name sit left, the value
+                // right (then the edited dot), so values line up.
                 let height = ui.spacing().interact_size.y;
-                let size = vec2((ui.available_width() - DOT_WIDTH).max(VALUE_WIDTH), height);
-                ui.allocate_ui(size, |ui| {
-                    lines.extend(self.channel_haul_value(ui, &row.key))
+                let width = self.channel_haul_value_width(ui, &row.key);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (dot, response) =
+                        ui.allocate_exact_size(vec2(DOT_WIDTH, height), Sense::click());
+                    lines.extend(self.channel_haul_edit_dot(ui, dot, &response, &row.key));
+                    ui.allocate_ui(vec2(width.min(ui.available_width()), height), |ui| {
+                        lines.extend(self.channel_haul_value(ui, &row.key))
+                    });
                 });
-                let (dot, response) =
-                    ui.allocate_exact_size(vec2(DOT_WIDTH, height), Sense::click());
-                lines.extend(self.channel_haul_edit_dot(ui, dot, &response, &row.key));
             });
         }
         if !lines.is_empty() {
             self.channels_list_run(lines);
         }
+    }
+
+    /// How wide a row's value cell is: just its text, so the text ends at
+    /// the right edge; [`VALUE_WIDTH`] while it is open for typing.
+    fn channel_haul_value_width(&self, ui: &Ui, key: &ChannelKey) -> f32 {
+        let id = ui.id().with(("channel-haul-value", key));
+        if ui
+            .data(|d| d.get_temp::<bool>(id.with("open")))
+            .unwrap_or(false)
+        {
+            return VALUE_WIDTH;
+        }
+        let shown = crate::anim::channels_list_values::number_text(&self.editor.scene, key)
+            .unwrap_or_else(|| "—".into());
+        let galley = ui.painter().layout_no_wrap(
+            shown,
+            crate::typography::standard_font(),
+            ui.visuals().text_color(),
+        );
+        galley.size().x + VALUE_PAD
     }
 
     /// One row's value cell: the command lines a drag's end or a typed

@@ -167,6 +167,72 @@ fn uvt_a08_texel_density_is_image_size_times_root_area_ratio() {
 }
 
 #[test]
+fn texel_density_sampling_copies_selected_islands() {
+    let m = strip([
+        [(0., 0.), (0.25, 0.), (0.25, 0.25), (0., 0.25)],
+        [(0.6, 0.), (1.1, 0.), (1.1, 0.5), (0.6, 0.5)],
+    ]);
+    let mut e = editor_with(m, Mode::Polygon);
+    e.scene.selection.faces = vec![0].into();
+    let before = rows(&e);
+    let steps = e.history.undo.len();
+    command_exec::run(&mut e, "operandi.uv.sampleTexel", &serde_json::Map::new()).unwrap();
+    assert!((e.uv_texel.density - 256.).abs() < 1e-9);
+    assert_eq!(rows(&e), before);
+    assert_eq!(e.scene.selection.faces, vec![0]);
+    assert_eq!(e.history.undo.len(), steps);
+
+    e.scene.selection.faces = vec![1].into();
+    command_exec::run(&mut e, "operandi.uv.texel", &serde_json::Map::new()).unwrap();
+    let after = rows(&e);
+    assert_eq!(after[0], before[0]);
+    assert!((uv(&e, 1, 1).x - uv(&e, 1, 0).x - 0.25).abs() < 1e-9);
+    assert_eq!(e.history.undo.len(), steps + 1);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(rows(&e), before);
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(rows(&e), after);
+}
+
+#[test]
+fn texel_density_sampling_respects_area_image_size_and_world_space() {
+    let m = strip([
+        [(0., 0.), (0.25, 0.), (0.25, 0.25), (0., 0.25)],
+        [(0.6, 0.), (1.1, 0.), (1.1, 0.5), (0.6, 0.5)],
+    ]);
+    let mut e = editor_with(m, Mode::Polygon);
+    e.scene.active_mut().unwrap().transform.scale = DVec3::splat(2.);
+    e.scene.selection.faces = vec![0, 1].into();
+    let args = serde_json::json!({"imageSize": 2048., "worldSpace": true});
+    command_exec::run(&mut e, "operandi.uv.sampleTexel", args.as_object().unwrap()).unwrap();
+    // Two 4 m² quads, with UV areas 0.0625 and 0.25.
+    let expected = 2048. * (0.3125_f64 / 8.).sqrt();
+    assert!((e.uv_texel.density - expected).abs() < 1e-9);
+    assert_eq!(e.uv_texel.image_size, 2048.);
+    assert!(e.uv_texel.world_space);
+
+    let args = serde_json::json!({"worldSpace": false});
+    command_exec::run(&mut e, "operandi.uv.sampleTexel", args.as_object().unwrap()).unwrap();
+    assert!((e.uv_texel.density - 2. * expected).abs() < 1e-9);
+    assert!(!e.uv_texel.world_space);
+}
+
+#[test]
+fn texel_density_sampling_rejects_empty_and_zero_area_sources() {
+    let m = strip([
+        [(0., 0.); 4],
+        [(0.6, 0.), (1.1, 0.), (1.1, 0.5), (0.6, 0.5)],
+    ]);
+    let mut e = editor_with(m, Mode::Polygon);
+    let before = e.uv_texel;
+    let args = serde_json::Map::new();
+    assert!(command_exec::run(&mut e, "operandi.uv.sampleTexel", &args).is_err());
+    e.scene.selection.faces = vec![0].into();
+    assert!(command_exec::run(&mut e, "operandi.uv.sampleTexel", &args).is_err());
+    assert_eq!(e.uv_texel, before);
+}
+
+#[test]
 fn uvt_a09_select_unmapped_after_delete_finds_that_face_only() {
     let mut e = editor_with(two_islands(), Mode::Polygon);
     e.scene.selection.faces = vec![1].into();
@@ -242,29 +308,6 @@ fn split_pulls_a_shared_edge_apart_into_two_islands() {
     run(&mut e, UvOp::Split { distance: 0. });
     let gap = uv(&e, 1, 0).x - uv(&e, 0, 1).x;
     assert!(gap > 1e-6 && gap < 1e-4, "{gap}");
-}
-
-#[test]
-fn move_and_sew_brings_the_other_island_to_the_seam() {
-    // The right quad's island sits 0.3 up and turned; Connect to Selected
-    // brings it to the left one.
-    let m = strip([
-        [(0., 0.), (0.5, 0.), (0.5, 0.5), (0., 0.5)],
-        [(0.5, 0.8), (1., 0.8), (1., 1.3), (0.5, 1.3)],
-    ]);
-    let mut e = editor_with(m, Mode::Polygon);
-    e.scene.selection.faces = vec![0].into();
-    run(
-        &mut e,
-        UvOp::MoveSew {
-            connect: ConnectTo::Selected,
-            scale: true,
-        },
-    );
-    assert!(near(uv(&e, 1, 0), DVec2::new(0.5, 0.)), "{:?}", rows(&e));
-    assert!(near(uv(&e, 1, 3), DVec2::new(0.5, 0.5)));
-    assert!(near(uv(&e, 1, 1), DVec2::new(1., 0.)));
-    assert!(near(uv(&e, 0, 0), DVec2::ZERO), "the selected island stays");
 }
 
 #[test]

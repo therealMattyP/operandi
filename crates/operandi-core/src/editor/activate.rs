@@ -38,7 +38,7 @@ impl Editor {
     pub(super) fn handle_activate_native(&mut self, t: Tool) -> Result<AfterCommand> {
         // RPT-08: a new tool session starts with nothing to repeat.
         self.session.last_transform_step = None;
-        if self.spatial_falloff.is_some() && !t.card().layers.falloff {
+        if self.spatial_falloff.is_some() && !self.takes_falloff(t) {
             return Err(crate::tool_card::falloff_refusal());
         }
         // Another open tool was dropped first by `tool_switch`.
@@ -49,10 +49,17 @@ impl Editor {
         // never its last amounts.
         self.presets
             .reset_amounts(&crate::tool_memory::preset_amounts_of(t));
+        self.unpick_tweak_state();
         self.multi_extrude = None;
         // Several active meshes: the tool starts on each (multi_tools.rs).
         if let Some(targets) = Self::tool_mesh_targets(t, &self.scene) {
             self.activate_on_meshes(t, &targets)?;
+            return Ok(AfterCommand::BumpRevision);
+        }
+        if let Tool::Kit(tool) = t
+            && tool.hears_events()
+        {
+            self.activate_event_tool(tool)?;
             return Ok(AfterCommand::BumpRevision);
         }
         // A Backdrop is moved, rotated and scaled like any item (BD-41),
@@ -63,7 +70,10 @@ impl Editor {
             && t.transforms_items()
             && !self.scene.selection.mode.is_item_selection()
         {
-            self.dispatch(Command::Mode(Mode::Item))?;
+            // Part of starting the tool, so not an undo step of its own.
+            self.scene.selection.mode = Mode::Item;
+            self.scene.selection.tag = None;
+            self.uv_tear_off = false;
         }
         // PNM-02..04, PNM-D1: a primitive finds or makes its mesh.
         if t.is_primitive() {
@@ -73,7 +83,10 @@ impl Editor {
             .scene
             .active()
             .ok_or("Select a mesh; use New Mesh before creating a primitive")?;
-        let item_transform = self.scene.selection.mode.is_item_selection() && t.transforms_items();
+        // Element Move moves items in Items mode only (EMV-51).
+        let mode = self.scene.selection.mode;
+        let item_transform = mode.is_item_selection() && t.transforms_items()
+            || t == Tool::Tweak && mode == Mode::Item && !self.topology_pen_starting(t);
         if self.scene.selection.mode.edits_item_frame() && !item_transform {
             return Err("Use Move, Rotate, Scale or Transform in Center and Pivot modes".into());
         }
@@ -93,8 +106,11 @@ impl Editor {
             params,
             applied: false,
             preview_error: None,
+            kit_waiting: Vec::new(),
+            kit_events: Default::default(),
             point_copy_drag: false,
             pivots: Default::default(),
+            morph_on_base: false,
             // The action-centre layer: tools that work about a frame
             // capture it now.
             placed_centre: None,
@@ -141,7 +157,7 @@ impl Editor {
         // dragging it would only edit the hidden own value.
         if item_transform {
             let groups: &[&str] = match t {
-                Tool::Move => &["pos"],
+                Tool::Move | Tool::Tweak => &["pos"],
                 Tool::Rotate => &["rot"],
                 Tool::Scale => &["scl"],
                 _ => &["pos", "rot", "scl"],
@@ -165,7 +181,15 @@ impl Editor {
         if !item.is_mesh() && !item_transform {
             return Err(LOCATOR_NO_GEOMETRY.into());
         }
-        if !self.scene.shows(item) && !item_transform {
+        let adds = t.is_primitive() || matches!(t, Tool::VertexCreate | Tool::Contour);
+        let shown = if t == Tool::Box {
+            self.scene.shows_to_add(item)
+        } else if adds {
+            self.scene.shows(item)
+        } else {
+            self.scene.shows_to_edit(item)
+        };
+        if !shown && !item_transform {
             return Err("Show Mesh with its eye before component editing".into());
         }
         // Component tools work on moved/rotated/scaled items: frames and
@@ -175,7 +199,13 @@ impl Editor {
         // with its own message.
         if t.is_primitive() {
             self.scene.world_to_local(item.id)?;
-        } else if !item_transform && self.scene.world_matrix(item.id)?.determinant() == 0. {
+        } else if !item_transform
+            && self
+                .component_pivot_scene(&self.scene, t)
+                .world_matrix(item.id)?
+                .determinant()
+                == 0.
+        {
             return Err("Component tools need an invertible item transform".into());
         }
         // Move/Rotate/Scale also work on loose points (FAL-O weights are
@@ -203,8 +233,17 @@ impl Editor {
         Ok(())
     }
 
+    /// Whether `t`, started or live now, works with the tool falloff.
+    /// Topology Pen drags with Element Move but has its own falloff, and
+    /// Drag Snap moves whole pieces.
+    pub fn takes_falloff(&self, t: Tool) -> bool {
+        let live = self.session.live.as_ref();
+        let drag_snap = live.is_some_and(|l| l.tool == t && l.params.tweak_ignores_selection);
+        t.card().layers.falloff && !self.topology_pen_starting(t) && !drag_snap
+    }
+
     /// Tweak is starting as Topology Pen (its preset row is open).
-    fn topology_pen_starting(&self, t: Tool) -> bool {
+    pub(super) fn topology_pen_starting(&self, t: Tool) -> bool {
         t == Tool::Tweak
             && self
                 .session
@@ -226,29 +265,53 @@ impl Editor {
                 let faces = &self.scene.selection.faces;
                 let all: Vec<u32>;
                 let faces = if faces.is_empty() {
-                    all = (0..item.mesh.faces.len() as u32).collect();
+                    all = item.mesh.surface_faces();
                     &all
                 } else {
                     faces
                 };
-                item.mesh.validate_extrude_selection(faces)?;
+                // CM-05: curves are swept into strips (checked by the
+                // preview); the faces are checked as before.
+                let polygons = item.mesh.without_curves(faces);
+                let picked = !self.scene.selection.faces.is_empty();
+                let curves = if picked {
+                    item.mesh.curves_in(faces)
+                } else {
+                    (0..item.mesh.faces.len() as u32)
+                        .filter(|&f| item.mesh.is_polyline(f as usize))
+                        .collect()
+                };
+                if !polygons.is_empty() || curves.is_empty() {
+                    item.mesh.validate_extrude_selection(&polygons)?;
+                } else if picked {
+                    crate::extrude_curve_ribbon::check_ribbon_curves(&item.mesh, &curves)?;
+                }
             } else if t.is_bevel() && self.scene.selection.faces.is_empty() {
                 // PB-O-01: with nothing selected Bevel works on every polygon.
                 // Checked per polygon here; a closed mesh grouped as one
                 // region only shifts (GitHub #85).
-                let all: Vec<u32> = (0..item.mesh.faces.len() as u32).collect();
+                let all: Vec<u32> = item.mesh.surface_faces();
                 item.mesh.validate_polygon_selection(&all, false)?;
             } else if t == Tool::Bevel {
                 // A whole closed mesh grouped as one region shifts (#85).
-                item.mesh
-                    .validate_bevel_selection(&self.scene.selection.faces, true)?;
+                // Curves in the selection are skipped (#1868, CM-02).
+                let polygons = item.mesh.without_curves(&self.scene.selection.faces);
+                if !polygons.is_empty() {
+                    item.mesh.validate_bevel_selection(&polygons, true)?;
+                }
             } else if !t.is_smooth_shift() {
-                item.mesh
-                    .validate_polygon_selection(&self.scene.selection.faces, true)?;
+                let faces = &self.scene.selection.faces;
+                let polygons = item.mesh.without_curves(faces);
+                if !polygons.is_empty() || faces.is_empty() {
+                    item.mesh.validate_polygon_selection(&polygons, true)?;
+                }
             }
         }
         if t == Tool::SymmetryTool && self.active_symmetry().axis.is_none() {
             return Err("Turn Symmetry on (X, Y or Z) to use the Symmetry Tool".into());
+        }
+        if t == Tool::VertexColor {
+            self.check_start_vertex_color(&item.mesh)?;
         }
         if t.card().family == crate::tool_card::Family::Deform
             && self.scene.selection.mode.is_item_selection()
@@ -268,7 +331,12 @@ impl Editor {
         t: Tool,
     ) -> Result<(Parameters, Option<crate::ActionFrame>)> {
         let params = Parameters {
-            position: self.scene.workplane.center,
+            // A shape's position counts from the plane's centre (WPT-10).
+            position: if t.is_primitive() && self.scene.workplane.fixed {
+                DVec3::ZERO
+            } else {
+                self.scene.workplane.center
+            },
             // User-admitted Operandi sample settings, not factory defaults.
             radial: t.initial_radial(),
             delta: if t == Tool::Scale {
@@ -286,7 +354,12 @@ impl Editor {
         // Bend v2 (BN-02, BN-24 revised): the pivot is the action centre
         // and the spine is fitted from it over the target's box.
         let mut bend_frame = None;
-        let params = if t == Tool::Bend {
+        let params = if let Tool::Kit(tool) = t {
+            Parameters {
+                kit: tool.start_values(&params.kit),
+                ..params
+            }
+        } else if t == Tool::Bend {
             let plane = self.scene.workplane.plane;
             // With Symmetry on, the centre and spine come from the side the
             // user works on; the other side bends with the mirror image
@@ -318,12 +391,24 @@ impl Editor {
     /// The edge tools need edges they can work on; each is probed with a
     /// tiny change.
     fn check_start_edges(&self, t: Tool, item: &crate::Item) -> Result<()> {
+        // VW-02: Edge Weight in Vertex mode weights points, any or none
+        // selected (none: every point).
+        if t == Tool::EdgeCrease && self.scene.selection.mode == Mode::Vertex {
+            return Ok(());
+        }
+        // WX-02: on a weight map, any selected elements stand for their points.
+        if t == Tool::EdgeCrease
+            && let Some(name) = self.weight_tool_map()
+        {
+            return crate::weight_map_values::refuse_corner_values(&item.mesh, name);
+        }
         if t.card().family == crate::tool_card::Family::Edge {
             // TA-06 (tool-activation v1): Edge Bevel with nothing selected
-            // acts on every edge, and so does Edge Extrude (extrude-2026-11-05,
-            // EE07). The other edge tools still need a selection.
+            // acts on every edge, and so do Edge Extrude (extrude-2026-11-05,
+            // EE07) and Edge Weight (SW-04). The other edge tools still need
+            // a selection.
             let all_edges;
-            let edges = if matches!(t, Tool::EdgeBevel | Tool::EdgeExtrude)
+            let edges = if matches!(t, Tool::EdgeBevel | Tool::EdgeExtrude | Tool::EdgeCrease)
                 && self.scene.selection.mode == Mode::Edge
                 && self.scene.selection.edges.is_empty()
             {
@@ -437,6 +522,11 @@ impl Editor {
         // The action-centre layer: a tool that needs the neutral context
         // refuses any other, and the modes its card leaves out.
         let card = t.card();
+        if card.family == crate::tool_card::Family::Kit
+            && !card.modes.contains(self.scene.selection.mode)
+        {
+            return Err(format!("{} works in {}", t.label(), card.modes.describe()));
+        }
         if card.layers.action_centre == crate::tool_card::ActionCentre::Neutral
             && (!card.modes.contains(self.scene.selection.mode)
                 || self.action_context != crate::ActionContext::default()
@@ -475,7 +565,6 @@ impl Editor {
             // Probe eligibility; nothing selected means every polygon (IN10).
             crate::inset_geometry(&item.mesh, &self.scene.selection.faces, 0.)?;
         }
-        // Poly Haul: Tear and Slide pick points, so Vertex mode works too (C8).
         if t == Tool::PolyHaul && !self.scene.selection.faces.is_empty() {
             crate::poly_haul_geometry(&item.mesh, &self.scene.selection.faces, 0.)?;
         }
@@ -493,30 +582,9 @@ impl Editor {
         item: &crate::Item,
         params: Parameters,
     ) -> Result<Parameters> {
-        // Edge Weight starts at the first selected edge's current weight.
-        let params = if t == Tool::EdgeCrease {
-            let first = self.scene.selection.edges.first().copied();
-            let weight = first.and_then(|(a, b)| {
-                let (a, b) = (a.min(b), a.max(b));
-                item.mesh
-                    .attributes
-                    .creases
-                    .iter()
-                    .find(|c| (c.a, c.b) == (a, b))
-                    .map(|c| c.weight)
-            });
-            // With Additive the field is the amount added, from 0.
-            Parameters {
-                shift: if params.edge_weight_additive {
-                    0.
-                } else {
-                    weight.unwrap_or(0.)
-                },
-                ..params
-            }
-        } else {
-            params
-        };
+        // Edge Weight starts at its remembered Weight, not the edges'
+        // (SW-06): tool memory keeps it (`Parameters::remembered`).
+
         // Edge and Vertex Extrude start with Width 0, as the reference does
         // after a reset (LO-05, LO-Q1): the tool does nothing until a Width
         // is dragged or typed.
@@ -600,10 +668,18 @@ impl Editor {
         };
         let params = if t == Tool::Extrude {
             // Each new activation starts at zero extent (#1462).
-            Parameters {
+            let mut p = Parameters {
                 extent: DVec3::ZERO,
                 ..self.presets.get::<crate::ExtrudePreset>().clone()
+            };
+            // #2831: a map this mesh doesn't have, such as an earlier
+            // Default Texture Map, gives way to the default.
+            let mesh = self.scene.active().map(|i| &i.mesh);
+            let has = |name: &String| mesh.is_some_and(|m| m.uv_maps.contains_key(name));
+            if !p.extrude_uv_map.as_ref().is_some_and(has) {
+                p.extrude_uv_map = Some(crate::user_defaults::texture_map());
             }
+            p
         } else {
             params
         };
@@ -665,7 +741,11 @@ impl Editor {
         if t == Tool::UvRelax {
             return self.start_relax_controls(params);
         }
-        self.remembered_primitive_settings(t, params)
+        let mut params = self.remembered_primitive_settings(t, params);
+        if let Some(smooth) = self.row_smooth_options(t) {
+            params.smooth = smooth;
+        }
+        params
     }
 
     /// Continue the live tool on a new stage (e.g. Shift-click on caps).

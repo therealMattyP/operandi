@@ -182,7 +182,7 @@ fn list(ui: &mut Ui, dialog: &mut BindMapDialog) {
                     .on_hover_text(&joint.role);
                     let pick = &mut dialog.picks[i];
                     let shown = if *pick == 0 { NONE } else { &maps[*pick - 1] };
-                    egui::ComboBox::from_id_salt(("acs-bind-map", i))
+                    ComboBox::from_id_salt(("acs-bind-map", i))
                         .width(FIELD_WIDTH)
                         .selected_text(shown)
                         .show_ui(ui, |ui| {

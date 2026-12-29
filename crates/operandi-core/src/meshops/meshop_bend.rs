@@ -1,26 +1,30 @@
 //! Bend as a Mesh Stack deformer (`deform.bend.item`, Operandi's own id),
-//! DI-10: curls the points into an arc with the Bend tool's kernel
-//! (bend.rs). Its effector item is the bend's base (DVM-02, MFP-05): its
-//! position is where the bend starts and its rotation turns the Axis; its
-//! scale changes nothing. Along the Axis from the effector the bend builds up over
-//! Length to the full Angle; points beyond carry on bent at the full
-//! amount, and points behind the Center don't move. With Use Length off,
-//! Radius sets the arc's radius instead, and the bend builds up over
-//! Radius × Angle. With Angle at 0° nothing changes.
+//! DI-10: curls the points into an arc. Its effector item is the bend's
+//! base (DVM-02, MFP-05, EFX-05): its position is where the bend starts
+//! and its rotation turns the bend's frame; its scale changes nothing.
 //!
-//! Provisional (DI-Q1): the arc is the Bend tool's; it leans the way the
-//! Bend tool starts for that spine (an Axis up Y curls toward +X, BH-Q10).
+//! EFX-10/11 (measured): the Axis is the direction the mesh runs along,
+//! and a positive Angle curls it towards the next axis round, X to +Y,
+//! Y to +Z, Z to +X (a negative Angle the other way). From the effector
+//! along the Axis the mesh follows a circular arc of radius
+//! Length ÷ Angle (Use Length on) or Radius (Use Length off), for the arc
+//! length Angle × radius; the rest of the mesh beyond carries on straight
+//! in the bent direction. With Angle at 0° nothing changes.
+//!
+//! Provisional (EFX-Q2): points behind the effector's origin along the
+//! Axis don't move (measured only for points below a raised effector).
 //! While Use Length is on, Radius is greyed and unused.
 //!
 //! Version 3: the effector item replaces the Center rows; older steps open
-//! with an effector item at their Center ([`from_v2`]).
-use crate::bend::BendOptions;
+//! with an effector item at their Center ([`from_v2`]). Steps saved before
+//! EFX-10 curled the other way round (an Axis up Y towards +X): they now
+//! curl the measured way.
 use crate::mesh_stack_builtin::{check, choice, distance};
 use crate::meshop_deformer_common::{FOLDER, axis_of, deform, strength};
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::meshops::meshop_effector::Placement;
 use crate::{Mesh, Result};
-use glam::{DMat3, DMat4, DVec3};
+use glam::{DMat4, DVec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -200,20 +204,48 @@ impl TypedOp for BendOp {
         if !turn.is_finite() || !at.is_finite() {
             return Err("The effector's placement can't be read".into());
         }
-        let spine = along * range;
-        let o = BendOptions {
-            angle: self.angle.to_degrees(),
-            base: DVec3::ZERO,
-            spine,
-            both_sides: false,
-            axis: crate::bend::starting_axis(spine, DMat3::IDENTITY),
-            deform_space: true,
+        // EFX-10: X curls to +Y, Y to +Z, Z to +X; a negative Angle the
+        // other way.
+        let toward = axis_of((self.axis + 1) % 3, "Bend")? * self.angle.signum();
+        let arc = BendArc {
+            along,
+            toward,
+            radius: range / self.angle.abs(),
+            length: range,
         };
-        let direction = o.direction(DMat3::IDENTITY);
         let back = turn.inverse();
         deform(ctx, self.strength, |p| {
-            at + turn * o.bend_point(back * (p - at), direction)
+            at + turn * arc.place(back * (p - at))
         })
+    }
+}
+
+/// A bend in the effector's own space (EFX-11): the mesh runs along
+/// `along` and curls towards `toward` on a circle of `radius`, for
+/// `length` along the Axis.
+struct BendArc {
+    along: DVec3,
+    toward: DVec3,
+    radius: f64,
+    length: f64,
+}
+impl BendArc {
+    /// Where point `p` goes.
+    fn place(&self, p: DVec3) -> DVec3 {
+        let u = p.dot(self.along);
+        if u <= 0. {
+            // EFX-Q2: behind the effector nothing moves.
+            return p;
+        }
+        let w = p.dot(self.toward);
+        let across = p - self.along * u - self.toward * w;
+        let phi = u.min(self.length) / self.radius;
+        let (s, c) = phi.sin_cos();
+        let spine = self.along * (self.radius * s) + self.toward * (self.radius * (1. - c));
+        // Inward (towards the circle's centre) and along the bent spine.
+        let inward = self.toward * c - self.along * s;
+        let tangent = self.along * c + self.toward * s;
+        across + spine + inward * w + tangent * (u - self.length).max(0.)
     }
 }
 

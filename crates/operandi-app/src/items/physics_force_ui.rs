@@ -47,6 +47,13 @@ pub(crate) fn force_answers(r: &mut crate::command_handlers::Commands) {
 }
 
 impl Operandi {
+    /// The key light (UIC-112) of the next physics row, for the channels
+    /// `names` of the selected items; `changed`: not a new item's value.
+    pub(crate) fn physics_row_light(&self, names: &[&str], changed: bool) {
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        self.anim_row_names(&names, changed);
+    }
+
     /// The Dynamics Force tab (UIC-100..124 rows).
     pub(crate) fn physics_force_tab(&mut self, ui: &mut Ui) {
         let Some(item) = self.editor.scene.active().cloned() else {
@@ -60,22 +67,67 @@ impl Operandi {
             .scene
             .items
             .iter()
+            // Particles and Whitewater items are pushed too, and can be
+            // picked like a body.
             .filter(|i| {
                 i.physics_body()
                     .is_some_and(|b| b.role == BodyRole::Dynamic)
+                    || i.is_particles()
+                    || i.is_whitewater()
             })
             .map(|i| (i.id, i.name.clone()))
             .collect();
+        let meshes: Vec<(Option<u64>, String)> = std::iter::once((None, "None".to_string()))
+            .chain(
+                (self.editor.scene.items.iter())
+                    .filter(|i| i.is_mesh() && i.id != item.id)
+                    .map(|i| (Some(i.id), i.name.clone())),
+            )
+            .collect();
+        let domains: Vec<(Option<u64>, String)> = std::iter::once((None, "None".to_string()))
+            .chain((self.editor.scene.smoke_domains()).map(|i| (Some(i.id), i.name.clone())))
+            .chain(
+                (self.editor.scene.items.iter())
+                    .filter(|i| i.is_liquid())
+                    .map(|i| (Some(i.id), i.name.clone())),
+            )
+            .collect();
         let mut next = old.clone();
+        // UIC-112: each row is a channel (physics_channels.rs).
+        let light = |names: &[&str], changed: bool| self.physics_row_light(names, changed);
         crate::form::rows::section(ui, "Force", false, |ui| {
-            force_rows(ui, item.id, &mut next);
+            force_rows(ui, item.id, &mut next, &light);
+            if next.kind == ForceType::Surface {
+                surface_row(ui, item.id, &mut next, &meshes);
+            }
+            if next.kind == ForceType::Flow {
+                domain_row(ui, item.id, &mut next, &domains);
+            }
+            if next.kind == ForceType::Water {
+                water_rows(ui, item.id, &mut next, &meshes, &light);
+            }
         });
-        crate::form::rows::section(ui, "Falloff", false, |ui| {
-            falloff_rows(ui, item.id, &mut next);
-        });
+        // Water floats whole bodies on its surface: no falloff, and no
+        // per-point values to scale by.
+        let water = next.kind == ForceType::Water;
+        if !water {
+            crate::form::rows::section(ui, "Falloff", false, |ui| {
+                falloff_rows(ui, item.id, &mut next, &light);
+            });
+        }
         crate::form::rows::section(ui, "Bodies", false, |ui| {
             body_rows(ui, &mut next, &bodies);
         });
+        if !water {
+            // PHYS-Q42: a typed name, committed on Enter like a rule's text.
+            let by_value = next.by_value.clone().unwrap_or_default();
+            let key = (item.id, 0, "Scale by Value");
+            if let Some(t) = self.rule_text(ui, key, &by_value, "a value's name; empty pushes all")
+            {
+                let t = t.trim().to_string();
+                next.by_value = (!t.is_empty()).then_some(t);
+            }
+        }
         if let Some(edit) = force_change(&old, &next) {
             self.run(Command::Physics(PhysicsCommand::Force(
                 ForceCommand::Edit {
@@ -141,7 +193,7 @@ fn force_glyph(frame: glam::DMat4, f: &PhysicsForce, half: f64) -> Vec<Mark> {
         ]));
     };
     match f.kind {
-        ForceType::Radial | ForceType::Newton => {
+        ForceType::Radial | ForceType::Newton | ForceType::Surface => {
             // Out for a radial push, in for a pull (Newton, or a negative
             // radial strength).
             let outward = f.kind == ForceType::Radial && f.strength >= 0.0;
@@ -204,6 +256,41 @@ fn force_glyph(frame: glam::DMat4, f: &PhysicsForce, half: f64) -> Vec<Mark> {
                 wave(n) + DVec3::Y * 0.2,
                 &mut marks,
             );
+        }
+        ForceType::Water => {
+            // A wave line with an arrow lifting out of it.
+            let n = 12;
+            let wave = |k: usize| {
+                let t = k as f64 / n as f64;
+                DVec3::new(
+                    t * 2.0 - 1.0,
+                    (t * std::f64::consts::TAU * 2.0).sin() * 0.12 - 0.3,
+                    0.0,
+                )
+            };
+            for k in 0..n {
+                marks.push(Mark::Line([p(wave(k)), p(wave(k + 1))]));
+            }
+            arrow(-DVec3::Y * 0.3, DVec3::Y * 0.8, &mut marks);
+        }
+        ForceType::Flow => {
+            // Three wisps rising, as a plume's air carries what is in it.
+            let n = 12;
+            for x in [-0.4, 0.0, 0.4] {
+                let wisp = |k: usize| {
+                    let t = k as f64 / n as f64;
+                    let sway = (t * std::f64::consts::TAU + x * 4.0).sin() * 0.1;
+                    DVec3::new(x + sway, t * 1.6 - 0.8, 0.0)
+                };
+                for k in 0..n {
+                    marks.push(Mark::Dotted([p(wisp(k)), p(wisp(k + 1))]));
+                }
+                arrow(
+                    wisp(n) - DVec3::Y * 0.2,
+                    wisp(n) + DVec3::Y * 0.2,
+                    &mut marks,
+                );
+            }
         }
         ForceType::Directional | ForceType::Wind => {
             let sign = if f.strength >= 0.0 { 1.0 } else { -1.0 };
@@ -288,13 +375,20 @@ fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, range: (f64, f6
     });
 }
 
+/// Gives the next row the key light of the channels named, and whether it
+/// differs from a new item's.
+pub(crate) type RowLights<'a> = &'a dyn Fn(&[&str], bool);
+
 /// Enable, Type, Strength, Ignore Mass and the type's own settings.
-fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
+fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce, light: RowLights) {
     use operandi_core::physics_forces::{SPEED_LIMIT, STRENGTH_LIMIT};
+    let new = PhysicsForce::default();
+    light(&["forceEnable"], next.enabled != new.enabled);
     crate::option_row::check(ui, "Enable", &mut next.enabled)
         .on_hover_text("Off leaves the force in the scene without pushing anything");
     let kinds: Vec<(ForceType, &str)> =
         ForceType::ALL.into_iter().map(|k| (k, k.label())).collect();
+    light(&["forceType"], next.kind != new.kind);
     crate::option_row::choice(
         ui,
         &format!("force-type-{id}"),
@@ -305,9 +399,11 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
     .response
     .on_hover_text(
         "Directional pushes along Y; Wind pulls bodies to its speed; Radial pushes out; \
-             Newton pulls in; Drag slows; Vortex turns around Y; Turbulence pushes at random",
+             Newton pulls in; Drag slows; Vortex turns around Y; Turbulence pushes at random; \
+             Surface pulls to a mesh; Flow moves things with a Smoke Domain's air or a liquid's flow",
     );
     let unit = format!(" {}", next.kind.strength_unit(next.per_mass));
+    light(&["forceStrength"], next.strength != new.strength);
     number(
         ui,
         "Strength",
@@ -316,18 +412,26 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
         (-STRENGTH_LIMIT, STRENGTH_LIMIT),
         &unit,
     );
-    crate::option_row::check(ui, "Ignore Mass", &mut next.per_mass)
-        .on_hover_text("Push light and heavy bodies the same (an acceleration, not a force)");
+    // Water lifts by the displaced water's weight: mass always counts.
+    if next.kind != ForceType::Water {
+        light(&["forceIgnoreMass"], next.per_mass != new.per_mass);
+        crate::option_row::check(ui, "Ignore Mass", &mut next.per_mass)
+            .on_hover_text("Push light and heavy bodies the same (an acceleration, not a force)");
+    }
     match next.kind {
-        ForceType::Wind => number(
-            ui,
-            "Speed",
-            &mut next.speed,
-            0.1,
-            (0.0, SPEED_LIMIT),
-            " m/s",
-        ),
-        ForceType::Newton => {
+        ForceType::Wind => {
+            light(&["forceSpeed"], next.speed != new.speed);
+            number(
+                ui,
+                "Speed",
+                &mut next.speed,
+                0.1,
+                (0.0, SPEED_LIMIT),
+                " m/s",
+            );
+        }
+        ForceType::Newton | ForceType::Surface => {
+            light(&["forceSoftening"], next.softening != new.softening);
             crate::option_row::field_row(ui, "Softening", |ui| {
                 ui.add(
                     crate::numeric_tab::DragValue::new(&mut next.softening)
@@ -335,19 +439,30 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
                         .range(0.0..=1.0e4)
                         .distance(),
                 )
-                .on_hover_text("Keeps the pull finite near the centre");
+                .on_hover_text(if next.kind == ForceType::Surface {
+                    "Within this distance of the surface the pull fades out, so things settle on it"
+                } else {
+                    "Keeps the pull finite near the centre"
+                });
             });
         }
-        ForceType::Drag => number(
-            ui,
-            "Spin Drag",
-            &mut next.spin_drag,
-            0.05,
-            (0.0, 1.0e4),
-            " 1/s",
-        ),
-        ForceType::Vortex => number(ui, "Inward", &mut next.inward, 0.01, (0.0, 1.0), ""),
+        ForceType::Drag => {
+            light(&["forceSpinDrag"], next.spin_drag != new.spin_drag);
+            number(
+                ui,
+                "Spin Drag",
+                &mut next.spin_drag,
+                0.05,
+                (0.0, 1.0e4),
+                " 1/s",
+            );
+        }
+        ForceType::Vortex => {
+            light(&["forceInward"], next.inward != new.inward);
+            number(ui, "Inward", &mut next.inward, 0.01, (0.0, 1.0), "");
+        }
         ForceType::Turbulence => {
+            light(&["forceFrequency"], next.frequency != new.frequency);
             number(
                 ui,
                 "Frequency",
@@ -357,6 +472,7 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
                 " 1/m",
             );
             let mut octaves = f64::from(next.octaves);
+            light(&["forceOctaves"], next.octaves != new.octaves);
             number(
                 ui,
                 "Octaves",
@@ -367,8 +483,10 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
             );
             next.octaves = octaves.round() as u32;
             let mut seed = f64::from(next.seed);
+            light(&["forceSeed"], next.seed != new.seed);
             number(ui, "Seed", &mut seed, 1.0, (0.0, f64::from(u32::MAX)), "");
             next.seed = seed.round() as u32;
+            light(&["forceSpeed"], next.speed != new.speed);
             number(
                 ui,
                 "Drift Speed",
@@ -378,16 +496,150 @@ fn force_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
                 " m/s",
             );
         }
-        ForceType::Directional | ForceType::Radial => {}
+        ForceType::Water => {
+            light(&["forceSpeed"], next.speed != new.speed);
+            number(
+                ui,
+                "Current",
+                &mut next.speed,
+                0.05,
+                (-SPEED_LIMIT, SPEED_LIMIT),
+                " m/s",
+            );
+        }
+        // Flow Source has its own row (`domain_row`).
+        ForceType::Directional | ForceType::Radial | ForceType::Flow => {}
     }
 }
 
+/// Surface: the mesh a Surface force pulls to.
+fn surface_row(ui: &mut Ui, id: u64, next: &mut PhysicsForce, meshes: &[(Option<u64>, String)]) {
+    let choices: Vec<(Option<u64>, &str)> = meshes.iter().map(|(i, n)| (*i, n.as_str())).collect();
+    crate::option_row::choice(
+        ui,
+        &format!("force-surface-{id}"),
+        "Surface",
+        &mut next.surface,
+        &choices,
+    )
+    .response
+    .on_hover_text("The mesh it pulls particles and bodies to, as it is at the start frame");
+}
+
+/// Flow: the Smoke Domain whose air, or the liquid whose flow, it
+/// moves with (PHYS-Q50).
+fn domain_row(ui: &mut Ui, id: u64, next: &mut PhysicsForce, domains: &[(Option<u64>, String)]) {
+    let choices: Vec<(Option<u64>, &str)> = domains.iter().map(|(i, n)| (*i, n.as_str())).collect();
+    crate::option_row::choice(
+        ui,
+        &format!("force-domain-{id}"),
+        "Flow Source",
+        &mut next.domain,
+        &choices,
+    )
+    .response
+    .on_hover_text(
+        "The Smoke Domain whose air, or the liquid whose flow, carries what is inside it, as the \
+         frame before left it; outside it the force does nothing",
+    );
+}
+
+/// Water: the item whose Ocean op makes the sea (none: flat water at the
+/// force's height), the water's density and drag.
+fn water_rows(
+    ui: &mut Ui,
+    id: u64,
+    next: &mut PhysicsForce,
+    meshes: &[(Option<u64>, String)],
+    light: RowLights,
+) {
+    let new = PhysicsForce::new(ForceType::Water);
+    let choices: Vec<(Option<u64>, &str)> = meshes.iter().map(|(i, n)| (*i, n.as_str())).collect();
+    crate::option_row::choice(
+        ui,
+        &format!("force-water-{id}"),
+        "Water Surface",
+        &mut next.water,
+        &choices,
+    )
+    .response
+    .on_hover_text(
+        "A mesh with an Ocean op in its Mesh Stack: bodies float on its waves. \
+         None: still water at the force's height, flowing at Current along its Z axis",
+    );
+    light(
+        &["forceWaterDensity"],
+        next.water_density != new.water_density,
+    );
+    number(
+        ui,
+        "Water Density",
+        &mut next.water_density,
+        1.0,
+        (0.0, 100_000.0),
+        " kg/m³",
+    );
+    light(&["forceWaterDrag"], next.water_drag != new.water_drag);
+    number(
+        ui,
+        "Water Drag",
+        &mut next.water_drag,
+        0.01,
+        (0.0, 1.0e4),
+        " 1/s",
+    );
+    wake_rows(ui, next);
+}
+
+/// Wake, and its square's Size, Cell and Damping while it is on.
+fn wake_rows(ui: &mut Ui, next: &mut PhysicsForce) {
+    let mut on = next.wake.is_some();
+    crate::option_row::check(ui, "Wake", &mut on).on_hover_text(
+        "The floating bodies make waves that spread over the Water Surface \
+         (bow waves, wakes, splashes), in a square around the force",
+    );
+    if on != next.wake.is_some() {
+        next.wake = on.then(Default::default);
+    }
+    let Some(wake) = next.wake.as_mut() else {
+        return;
+    };
+    number(ui, "Wake Size", &mut wake.size, 0.1, (0.1, 1.0e4), " m");
+    number(ui, "Wake Cell", &mut wake.cell, 0.01, (0.01, 100.0), " m");
+    number(
+        ui,
+        "Wake Damping",
+        &mut wake.damping,
+        0.01,
+        (0.0, 100.0),
+        " 1/s",
+    );
+}
+
+/// A change of the Wake rows, as an edit.
+fn wake_change(old: &PhysicsForce, new: &PhysicsForce) -> Option<ForceEdit> {
+    let (a, b) = match (&old.wake, &new.wake) {
+        (None, None) => return None,
+        (Some(_), None) => return Some(ForceEdit::Wake(false)),
+        (None, Some(_)) => return Some(ForceEdit::Wake(true)),
+        (Some(a), Some(b)) => (a, b),
+    };
+    let edits = [
+        (a.size != b.size).then_some(ForceEdit::WakeSize(b.size)),
+        (a.cell != b.cell).then_some(ForceEdit::WakeCell(b.cell)),
+        (a.damping != b.damping).then_some(ForceEdit::WakeDamping(b.damping)),
+    ];
+    edits.into_iter().flatten().next()
+}
+
 /// Falloff, Size, Curve, Invert.
-fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
+fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce, light: RowLights) {
+    let new = PhysicsForce::default();
     let kinds: Vec<(FalloffKind, &str)> = FalloffKind::ALL
         .into_iter()
         .map(|k| (k, k.label()))
         .collect();
+    light(&["forceFalloff"], next.falloff != new.falloff);
     crate::option_row::choice(
         ui,
         &format!("force-falloff-{id}"),
@@ -401,6 +653,14 @@ fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
         (next.falloff == FalloffKind::None).then_some(FALLOFF_OFF),
         |ui| {
             let mut size = next.falloff_size;
+            light(
+                &[
+                    "forceFalloffSizeX",
+                    "forceFalloffSizeY",
+                    "forceFalloffSizeZ",
+                ],
+                size != new.falloff_size,
+            );
             crate::option_row::vector(
                 ui,
                 "Size",
@@ -421,6 +681,7 @@ fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
                 .into_iter()
                 .map(|c| (c, c.label()))
                 .collect();
+            light(&["forceCurve"], next.curve != new.curve);
             crate::option_row::choice(
                 ui,
                 &format!("force-curve-{id}"),
@@ -430,17 +691,21 @@ fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce) {
             )
             .response
             .on_hover_text("How the force fades from full inside to nothing at the edge");
+            light(&["forceInvert"], next.invert != new.invert);
             crate::option_row::check(ui, "Invert", &mut next.invert)
                 .on_hover_text("Push outside the shape instead of inside");
         },
     );
 }
 
-/// All Bodies, then one switch per dynamic body.
+/// All Bodies, then one switch per dynamic body, Particles item and
+/// Whitewater item.
 fn body_rows(ui: &mut Ui, next: &mut PhysicsForce, bodies: &[(u64, String)]) {
     let mut all = next.bodies.is_empty();
-    crate::option_row::check(ui, "All Dynamic Bodies", &mut all)
-        .on_hover_text("Push every dynamic body, or only the ones switched on below");
+    crate::option_row::check(ui, "All Dynamic Bodies", &mut all).on_hover_text(
+        "Push every dynamic body, particle system and whitewater, \
+             or only the ones switched on below",
+    );
     if all {
         next.bodies.clear();
         return;
@@ -474,7 +739,9 @@ pub(crate) fn goal_rows(
     id: u64,
     next: &mut PhysicsBody,
     items: &[(Option<u64>, String)],
+    light: RowLights,
 ) {
+    let new = PhysicsBody::default();
     ui.gated_ui(
         (next.role != BodyRole::Dynamic).then_some(DYNAMIC_ONLY),
         |ui| {
@@ -497,6 +764,10 @@ pub(crate) fn goal_rows(
             .on_hover_text("An item whose (animated) place pulls this body, like a spring");
             ui.gated_ui(next.goal.is_none().then_some(GOAL_OFF), |ui| {
                 let range = operandi_core::physics_items::GOAL_RANGE;
+                light(
+                    &["bodyGoalStrength"],
+                    next.goal_stiffness != new.goal_stiffness,
+                );
                 number(
                     ui,
                     "Goal Strength",
@@ -505,6 +776,7 @@ pub(crate) fn goal_rows(
                     (*range.start(), *range.end()),
                     " 1/s²",
                 );
+                light(&["bodyGoalDamping"], next.goal_damping != new.goal_damping);
                 number(
                     ui,
                     "Goal Damping",
@@ -513,6 +785,7 @@ pub(crate) fn goal_rows(
                     (*range.start(), *range.end()),
                     " 1/s",
                 );
+                light(&["bodyGoalTurns"], next.goal_turn != new.goal_turn);
                 crate::option_row::check(ui, "Goal Turns", &mut next.goal_turn)
                     .on_hover_text("The goal turns the body to its own rotation too");
             });
@@ -539,6 +812,46 @@ fn force_change(old: &PhysicsForce, new: &PhysicsForce) -> Option<ForceEdit> {
         (old.curve != new.curve).then_some(ForceEdit::Curve(new.curve)),
         (old.invert != new.invert).then_some(ForceEdit::Invert(new.invert)),
         (old.bodies != new.bodies).then_some(ForceEdit::Bodies(new.bodies.clone())),
+        (old.surface != new.surface).then_some(ForceEdit::Surface(new.surface)),
+        (old.by_value != new.by_value).then_some(ForceEdit::ByValue(new.by_value.clone())),
+        (old.domain != new.domain).then_some(ForceEdit::Domain(new.domain)),
+        (old.water != new.water).then_some(ForceEdit::Water(new.water)),
+        (old.water_density != new.water_density)
+            .then_some(ForceEdit::WaterDensity(new.water_density)),
+        (old.water_drag != new.water_drag).then_some(ForceEdit::WaterDrag(new.water_drag)),
     ];
-    edits.into_iter().flatten().next()
+    edits
+        .into_iter()
+        .flatten()
+        .next()
+        .or_else(|| wake_change(old, new))
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+    use operandi_core::physics_forces::ForceWake;
+
+    /// Each Wake row is its own edit: turning it on, then each number.
+    #[test]
+    fn each_wake_row_is_its_own_edit() {
+        let off = PhysicsForce::new(ForceType::Water);
+        let mut on = off.clone();
+        on.wake = Some(ForceWake::default());
+        assert_eq!(force_change(&off, &on), Some(ForceEdit::Wake(true)));
+        assert_eq!(force_change(&on, &off), Some(ForceEdit::Wake(false)));
+        let mut wider = on.clone();
+        wider.wake.as_mut().unwrap().size = 60.0;
+        assert_eq!(force_change(&on, &wider), Some(ForceEdit::WakeSize(60.0)));
+        let mut finer = on.clone();
+        finer.wake.as_mut().unwrap().cell = 0.1;
+        assert_eq!(force_change(&on, &finer), Some(ForceEdit::WakeCell(0.1)));
+        let mut calmer = on.clone();
+        calmer.wake.as_mut().unwrap().damping = 1.0;
+        assert_eq!(
+            force_change(&on, &calmer),
+            Some(ForceEdit::WakeDamping(1.0))
+        );
+        assert_eq!(force_change(&on, &on.clone()), None);
+    }
 }

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "kit.block_shop.pie",
+  "label": "Blocks",
+  "style": "pie",
+  "controls": [
+    { "command": "Cube", "label": "Cube" },
+    { "command": "Bevel", "label": "Bevel" },
+    { "command": "block_shop.blockout", "label": "New Blockout" }
+  ]
+}

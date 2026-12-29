@@ -70,6 +70,7 @@ const fn own(kind: ContinuumKind) -> MaterialValues {
         ContinuumKind::Snow => (1.4e5, 0.2, 400.0, 30.0),
         ContinuumKind::Soil => (5.0e5, 0.3, 1800.0, 35.0),
         ContinuumKind::Slurry | ContinuumKind::Liquid => (0.0, 0.0, 1000.0, 30.0),
+        ContinuumKind::Jelly => (5.0e4, 0.4, 1050.0, 30.0),
     };
     MaterialValues {
         youngs_modulus,
@@ -226,6 +227,34 @@ pub const CONTINUUM_PRESETS: &[ContinuumPreset] = &[
         "Water",
         ContinuumKind::Liquid,
         own(ContinuumKind::Liquid),
+    ),
+    preset(
+        "jelly",
+        "Jelly",
+        ContinuumKind::Jelly,
+        own(ContinuumKind::Jelly),
+    ),
+    preset(
+        "rubber",
+        "Rubber",
+        ContinuumKind::Jelly,
+        MaterialValues {
+            youngs_modulus: 1.0e6,
+            poisson_ratio: 0.45,
+            density: 1100.0,
+            ..own(ContinuumKind::Jelly)
+        },
+    ),
+    preset(
+        "foam",
+        "Foam",
+        ContinuumKind::Jelly,
+        MaterialValues {
+            youngs_modulus: 2.0e4,
+            poisson_ratio: 0.2,
+            density: 100.0,
+            ..own(ContinuumKind::Jelly)
+        },
     ),
 ];
 

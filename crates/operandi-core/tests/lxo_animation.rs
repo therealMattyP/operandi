@@ -426,10 +426,13 @@ fn the_core_transform_wins_over_a_zeroed_one() {
     transform(&mut f, 3, "rotation", 1, 1, [0.25, 0., 0.], &[]);
     let c = import(&f.bytes()).unwrap();
     assert_eq!(c.scene.items[0].transform.rotation.x, 0.25);
-    assert_eq!(
-        c.report.omissions["extra rotation transforms not combined"],
-        1
-    );
+    // The zeroed one is its Rotation Zero entry, above it.
+    let stack = c.scene.items[0].transform_stack.as_ref().unwrap();
+    assert!(matches!(
+        &stack.slots[1],
+        operandi_core::transform_stack::StackSlot::Extra(e)
+            if e.zero && e.name == "Rotation Zero" && e.value.x == 0.5
+    ));
 }
 
 #[test]
@@ -464,6 +467,139 @@ fn an_added_position_entry_becomes_a_stack_entry() {
             .omissions
             .contains_key("extra translation transforms not combined")
     );
+}
+
+/// The measured file (question 17): a pivot with its compensation puts the
+/// item where it was, and a pivot made here from the same steps agrees.
+#[test]
+fn a_pivot_s_compensation_keeps_the_item_in_place() {
+    use glam::DVec3;
+    let mut f = File::new(&["Default"], &NAMES);
+    f.item("locator", "Loc", 1, &[]);
+    let entry = |f: &mut File, id, kind, word, at, v, inverse: Option<u32>| {
+        let mut subs = vec![string_channel(TYPE, word), link_at("xfrmCore", 1, at)];
+        match kind {
+            "translation" => subs.push(vector("pos", v)),
+            "rotation" => {
+                subs.push(vector("rot", v));
+                subs.push(string_channel(ORDER, "zxy"));
+            }
+            _ => {}
+        }
+        subs.extend(inverse.map(|t| link("xfrmLocal", t)));
+        f.item(kind, "", id, &subs);
+    };
+    entry(&mut f, 2, "transform", "inv", 0, [0.; 3], None);
+    transform(&mut f, 3, "scale", 1, 1, [1.; 3], &[]);
+    entry(&mut f, 4, "transform", "inv", 2, [0.; 3], None);
+    entry(&mut f, 5, "rotation", "core", 3, [0., 0.6981317, 0.], None);
+    entry(
+        &mut f,
+        6,
+        "rotation",
+        "sys",
+        4,
+        [std::f64::consts::FRAC_PI_6, 0., 0.],
+        Some(4),
+    );
+    let turn = [-0.1014798, 0.1042901, -0.3289567];
+    entry(&mut f, 7, "rotation", "7", 5, turn, None);
+    entry(&mut f, 8, "translation", "core", 6, [1., 2., 3.], None);
+    let place = [0.7660444, 0., 0.6427876];
+    entry(&mut f, 9, "translation", "piv", 7, place, Some(2));
+    let back = [0.2339556, 0., -0.6427876];
+    entry(&mut f, 10, "translation", "pivc", 8, back, None);
+    let c = import(&f.bytes()).unwrap();
+    let id = c.scene.items[0].id;
+    let world = c.scene.world_matrix(id).unwrap();
+    let origin = world.w_axis.truncate();
+    assert!(origin.abs_diff_eq(DVec3::new(1., 2., 3.), 1e-5), "{origin}");
+    let turned = glam::DMat3::from_rotation_y(0.6981317);
+    assert!(glam::DMat3::from_mat4(world).abs_diff_eq(turned, 1e-5));
+    let pivot = c.scene.item_pivot(id).unwrap();
+    assert!(pivot.abs_diff_eq(DVec3::new(2., 2., 3.), 1e-5), "{pivot}");
+    let stack = c.scene.items[0].transform_stack.as_ref().unwrap();
+    let mut own = operandi_core::transform_stack::TransformStack::default();
+    own.set_pivot(*stack.pivot().unwrap());
+    assert_eq!(stack.slots, own.slots);
+    let left_out = |k: &&String| k.contains("transform");
+    assert_eq!(c.report.omissions.keys().find(left_out), None);
+}
+
+/// A locator with a moved and tilted pivot, as the note
+/// lxo-transform-types-2026-12-11 lists its transform items.
+fn pivoted_locator(f: &mut File) {
+    f.item("locator", "Loc", 1, &[]);
+    let inverse = [string_channel(TYPE, "inv"), link_at("xfrmCore", 1, 0)];
+    f.item("transform", "", 2, &inverse);
+    transform(f, 3, "scale", 1, 1, [2., 1., 0.5], &[]);
+    let inverse = [string_channel(TYPE, "inv"), link_at("xfrmCore", 1, 2)];
+    f.item("transform", "", 4, &inverse);
+    transform(f, 5, "rotation", 1, 3, [0., 0.7, 0.], &[]);
+    let turn = [
+        string_channel(TYPE, "sys"),
+        string_channel(ORDER, "zxy"),
+        vector("rot", [0.5, 0., 0.]),
+        link_at("xfrmCore", 1, 4),
+        link("xfrmLocal", 4),
+    ];
+    f.item("rotation", "", 6, &turn);
+    transform(f, 7, "translation", 1, 5, [1., 2., 3.], &[]);
+    let place = [
+        string_channel(TYPE, "piv"),
+        vector("pos", [1., 0., 0.5]),
+        link_at("xfrmCore", 1, 6),
+        link("xfrmLocal", 2),
+    ];
+    f.item("translation", "", 8, &place);
+}
+
+#[test]
+fn a_pivot_comes_in_as_the_item_s_pivot() {
+    use glam::{DMat4, DVec3};
+    let mut f = File::new(&["Default"], &NAMES);
+    pivoted_locator(&mut f);
+    let c = import(&f.bytes()).unwrap();
+    let item = &c.scene.items[0];
+    let pivot = item.pivot().expect("pivot kept");
+    assert_eq!(pivot.position, DVec3::new(1., 0., 0.5));
+    assert_eq!(pivot.rotation, DVec3::new(0.5, 0., 0.));
+    assert_eq!(item.transform.translation, DVec3::new(1., 2., 3.));
+    // The product of the file's list, last to first.
+    let (place, turn) = (
+        DMat4::from_translation(pivot.position),
+        DMat4::from_rotation_x(0.5),
+    );
+    let want = place
+        * DMat4::from_translation(DVec3::new(1., 2., 3.))
+        * turn
+        * DMat4::from_rotation_y(f64::from(0.7f32))
+        * turn.inverse()
+        * DMat4::from_scale(DVec3::new(2., 1., 0.5))
+        * place.inverse();
+    let got = c.scene.world_matrix(item.id).unwrap();
+    assert!(got.abs_diff_eq(want, 1e-6), "{got} {want}");
+    let left_out = |k: &&String| k.contains("transform");
+    assert_eq!(c.report.omissions.keys().find(left_out), None);
+    // A pivot made here has the same rows, so both edit alike.
+    let mut own = operandi_core::transform_stack::TransformStack::default();
+    own.set_pivot(*pivot);
+    assert_eq!(item.transform_stack.as_ref().unwrap().slots, own.slots);
+}
+
+#[test]
+fn keys_on_a_pivot_come_in_on_the_item_s_pivot_channels() {
+    let mut f = File::new(&["Default"], &["type", "order", "visible", "pos.X"]);
+    pivoted_locator(&mut f);
+    envelope(&mut f, 1, &[(0., 1., 0.), (1., 3., 0.)]);
+    f.action("scene", 2, &[owner(8), keyed(3, 1, 1.)]);
+    let c = import(&f.bytes()).unwrap();
+    let id = c.scene.items[0].id;
+    let key = operandi_core::animation::ChannelKey::new(id, "pivot.pos.X");
+    let channel = c.scene.animation.channels.get(&key).expect("keys kept");
+    assert_eq!(channel.curve.keys.len(), 2);
+    let left_out = |k: &&String| k.contains("transform");
+    assert_eq!(c.report.omissions.keys().find(left_out), None);
 }
 
 #[test]
@@ -705,7 +841,16 @@ fn sc72_workspaces_and_node_places_come_in_with_their_names_and_order() {
     assert_eq!(at(0, &a), (-10. * s, 4. * s));
     assert!(at(0, &b).1 > at(0, &a).1 + 40., "pushed below A");
     assert_eq!(at(1, &a), (0., 0.));
-    assert_eq!(at(1, &b), (5. * s, 8. * s));
+    // B's place (5, 8) overlaps A, whose rows grew 15% (Sylvain,
+    // 2026-12-21): it goes just below A, keeping its x.
+    let m = operandi_core::rigging::schematic_layout::Metrics::default();
+    let a_bottom = m.head_h + m.row_h + 6.;
+    assert_eq!(at(1, &b).0, 5. * s);
+    assert!(
+        at(1, &b).1 > a_bottom && at(1, &b).1 < a_bottom + 10.,
+        "{:?}",
+        at(1, &b)
+    );
     assert_eq!(ws[0].nodes.len(), 2);
     let notes = c.report.notes.join("\n");
     assert!(notes.contains("2 workspaces with 4 node places"), "{notes}");
@@ -1047,6 +1192,26 @@ fn render_pass_groups_come_in_with_channels_passes_and_values() {
     assert_eq!((x(&e), eye(&e).as_str()), (1., "Default"));
 }
 
+/// A pass lists every channel its group carries; the ones it leaves alone
+/// are marked and hold 0, which isn't their value.
+#[test]
+fn channels_a_pass_only_lists_keep_the_scenes_values() {
+    const PLACEHOLDER: u8 = 0x20;
+    let mut listed = action_float(POS_X, 0.);
+    // The type word's low byte follows the one-word name index.
+    listed.1[3] |= PLACEHOLDER;
+    let mut f = pass_scene();
+    f.action("scene", 1, &[]);
+    let records = [owner(10), listed, owner(1), action_text(VISIBLE, "off")];
+    f.pass_action("Down (2)", 0, &records);
+    let c = import(&f.bytes()).unwrap();
+    let names: Vec<String> = pass_values(&c, "Down (2)")
+        .into_iter()
+        .map(|(channel, _)| channel.split(':').nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["visible"], "pos.X stays 1, not 0");
+}
+
 #[test]
 fn render_pass_groups_other_groups_and_passes_without_layers() {
     // No pass groups: nothing changes.
@@ -1123,4 +1288,1166 @@ fn render_pass_material_values_become_layer_channels() {
         &operandi_core::render_passes::read(&e.scene, a).unwrap(),
         stored
     );
+}
+
+// --- Morph Influences (SPEC-MORPH-INFLUENCE MIF-30/31) ---------------------
+
+/// A CHNS string channel by name.
+fn named_string(name: &str, value: &str) -> ([u8; 4], Vec<u8>) {
+    let mut d = Vec::new();
+    text(&mut d, name);
+    text(&mut d, value);
+    (*b"CHNS", d)
+}
+
+fn int_channel(index: u32, v: i32) -> ([u8; 4], Vec<u8>) {
+    let mut d = Vec::new();
+    vx(&mut d, index);
+    u16(&mut d, 1);
+    u32(&mut d, v as u32);
+    (*b"CHAN", d)
+}
+
+#[test]
+fn mif_31_morph_influences_import_into_the_mesh_stack_with_keys() {
+    use operandi_core::meshop_morph_influence::morph_influences;
+    use operandi_core::time_tick::Tick;
+    // CHNM: type, order, visible, enable, strength, useLocal, fps.
+    let mut f = File::new(
+        &["Default"],
+        &[
+            "type", "order", "visible", "enable", "strength", "useLocal", "fps",
+        ],
+    );
+    f.layer(0, "Box", 1);
+    f.points(&QUAD);
+    f.polygons(b"FACE", &[&[0, 3, 2, 1]]);
+    f.item("mesh", "Box", 1, &[]);
+    f.item("scene", "", 20, &[float_channel(6, 24.)]);
+    let influence = |map: &str, enable: i32, strength: f64, local: i32, mesh: u32| {
+        vec![
+            named_string("mapName", map),
+            int_channel(3, enable),
+            float_channel(4, strength),
+            int_channel(5, local),
+            link("deformers", mesh),
+            link("deformTree", 20),
+        ]
+    };
+    f.item("morphDeform", "Smile", 40, &influence("M", 1, 0., 0, 1));
+    f.item("morphDeform", "Blink", 41, &influence("B", 0, 0.25, 1, 1));
+    // Linked to an item the file doesn't have.
+    f.item("morphDeform", "Lost", 42, &influence("M", 1, 1., 0, 99));
+    envelope(&mut f, 0, &[(0., 0., 0.), (10. / 24., 1., 0.)]);
+    f.action("scene", 1, &[owner(40), keyed(4, 0, 0.)]);
+    let c = import(&f.bytes()).unwrap();
+    let s = &c.scene;
+    let b = s.items.iter().find(|i| i.name == "Box").unwrap();
+    let found = morph_influences(s, b.id, None, Tick::from_seconds(10. / 24.));
+    assert_eq!(found.len(), 2, "{:?}", c.report.summary());
+    assert_eq!(found[0].label.as_deref(), Some("Smile"));
+    assert_eq!(found[0].settings.map_name, "M");
+    assert!(found[0].settings.enable && !found[0].settings.use_local);
+    assert!(
+        (found[0].settings.strength - 1.).abs() < 1e-6,
+        "keyed Strength"
+    );
+    assert_eq!(found[1].label.as_deref(), Some("Blink"));
+    assert!(!found[1].settings.enable && found[1].settings.use_local);
+    assert!((found[1].settings.strength - 0.25).abs() < 1e-6);
+    let at_start = morph_influences(s, b.id, None, Tick::from_seconds(0.));
+    assert!(at_start[0].settings.strength.abs() < 1e-6);
+    let summary = c.report.summary();
+    assert!(!summary.contains("animated morph amounts"), "{summary}");
+    assert!(
+        summary.contains("morph influences whose mesh isn't imported"),
+        "{summary}"
+    );
+}
+
+// --- dynamics simulation cached by Modo (BAKE chunks) ----------------------
+
+/// A BAKE chunk: `item`'s `channel`, matrices from `start` seconds at
+/// `rate` samples a second, each stored row by row, position last.
+fn bake(f: &mut File, item: u32, channel: &str, start: f64, rate: f64, matrices: &[glam::DMat4]) {
+    let mut d = Vec::new();
+    u32(&mut d, item);
+    u32(&mut d, matrices.len() as u32);
+    f32(&mut d, start);
+    f32(&mut d, rate);
+    text(&mut d, channel);
+    text(&mut d, "matrix4");
+    for m in matrices {
+        for v in m.to_cols_array() {
+            f32(&mut d, v);
+        }
+    }
+    f.chunk(b"BAKE", &d);
+}
+
+/// A falling, turning box simulated from frame 0 at 30 fps: three cached
+/// samples at frames 1 to 3, plus a soft body's cached mesh.
+fn simulated_box(keyed_too: bool) -> File {
+    use glam::{DMat4, DQuat, DVec3};
+    let mut f = File::new(&["Default"], &["type", "order", "visible", "pos.Y", "fps"]);
+    f.layer(0, "Box", 1);
+    f.points(&QUAD);
+    f.polygons(b"FACE", &[&[0, 3, 2, 1]]);
+    f.item("mesh", "Box", 1, &[]);
+    transform(&mut f, 10, "translation", 1, 0, [0., 1., 0.], &[]);
+    f.item("scene", "", 20, &[float_channel(4, 30.)]);
+    let heights = [0.9, 0.7, 0.4];
+    let turns = [0.1, 0.2, 0.3];
+    let at: Vec<DMat4> = heights
+        .iter()
+        .map(|&y| DMat4::from_translation(DVec3::new(0., y, 0.)))
+        .collect();
+    let turn: Vec<DMat4> = turns
+        .iter()
+        .map(|&a| DMat4::from_quat(DQuat::from_rotation_z(a)))
+        .collect();
+    bake(&mut f, 1, "wposMatrix", 1. / 30., 30., &at);
+    bake(&mut f, 1, "wrotMatrix", 1. / 30., 30., &turn);
+    // A soft body beside it: its points sink 0.1 a frame.
+    f.layer(1, "Jelly", 2);
+    f.points(&QUAD);
+    f.polygons(b"FACE", &[&[0, 3, 2, 1]]);
+    f.item("mesh", "Jelly", 2, &[]);
+    let mut mesh = Vec::new();
+    u32(&mut mesh, 2);
+    u32(&mut mesh, 3);
+    f32(&mut mesh, 1. / 30.);
+    f32(&mut mesh, 30.);
+    text(&mut mesh, "mesh");
+    text(&mut mesh, "tgroup");
+    f.chunk(b"BAKE", &mesh);
+    for k in 0..3u32 {
+        let mut group = Vec::new();
+        [1, 0x8000_0000 | k, 0]
+            .into_iter()
+            .for_each(|v| u32(&mut group, v));
+        f.chunk(b"3GRP", &group);
+        let mut surface = Vec::new();
+        [4, 0, 1, 0, 0]
+            .into_iter()
+            .for_each(|v| u32(&mut surface, v));
+        f.chunk(b"3SRF", &surface);
+        let mut points = Vec::new();
+        for p in QUAD {
+            f32(&mut points, p[0]);
+            f32(&mut points, p[1] - 0.1 * f64::from(k + 1));
+            f32(&mut points, p[2]);
+        }
+        f.chunk(b"VRTS", &points);
+    }
+    if keyed_too {
+        envelope(&mut f, 0, &[(0., 1., 0.), (1., 5., 0.)]);
+        f.action("scene", 1, &[owner(10), keyed(3, 0, 1.)]);
+    }
+    f
+}
+
+#[cfg(feature = "physics")]
+#[test]
+fn a_cached_modo_simulation_plays_back_as_keys() {
+    use operandi_core::animation::ChannelKey;
+    let c = import(&simulated_box(false).bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let s = &c.scene;
+    let b = s.items.iter().find(|i| i.name == "Box").unwrap();
+    let value = |channel: &str, frame: i64| {
+        s.animation.channels[&ChannelKey::new(b.id, channel)]
+            .curve
+            .value_at(s.time.rate.tick_of(frame))
+    };
+    // Frame 0 keeps the setup place; frames 1 to 3 are the cache.
+    for (frame, y) in [(0, 1.0), (1, 0.9), (2, 0.7), (3, 0.4)] {
+        let got = value("pos.Y", frame);
+        assert!((got - y).abs() < 1e-4, "frame {frame}: {got}");
+    }
+    let turn = value("rot.Z", 3);
+    assert!((turn - 0.3).abs() < 1e-3, "{turn}");
+    let summary = c.report.summary();
+    assert!(
+        summary.contains("1 bodies imported as position and rotation keys, frames 0 to 3"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("1 soft bodies' points imported as point caches"),
+        "{summary}"
+    );
+}
+
+/// Jelly's points at `frame` as the shown scene has them.
+fn jelly_at(scene: &operandi_core::Scene, frame: i64) -> Vec<glam::DVec3> {
+    let mut e = operandi_core::Editor {
+        scene: scene.clone(),
+        ..Default::default()
+    };
+    let t = e.scene.time.rate.tick_of(frame);
+    e.set_current_time(t, false).unwrap();
+    let id = e.scene.items.iter().find(|i| i.name == "Jelly").unwrap().id;
+    let shown = e.evaluated(operandi_core::evaluate::Purpose::Final);
+    shown.item(id).unwrap().mesh.vertices.clone()
+}
+
+fn sunk(by: f64) -> Vec<glam::DVec3> {
+    QUAD.iter()
+        .map(|p| glam::dvec3(p[0], p[1] - by, p[2]))
+        .collect()
+}
+
+fn near(a: &[glam::DVec3], b: &[glam::DVec3]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (*a - *b).length() < 1e-6)
+}
+
+#[test]
+fn a_cached_soft_body_plays_its_points_and_keeps_them_through_a_save() {
+    let c = import(&simulated_box(false).bytes()).unwrap_or_else(|e| panic!("{e}"));
+    // Frame 0 is the mesh as it is; frames 1 to 3 the cache; between
+    // samples the points blend, past the last they stay.
+    let check = |scene: &operandi_core::Scene| {
+        for (frame, by) in [(0, 0.0), (1, 0.1), (2, 0.2), (3, 0.3), (9, 0.3)] {
+            let got = jelly_at(scene, frame);
+            assert!(near(&got, &sunk(by)), "frame {frame}: {got:?}");
+        }
+    };
+    check(&c.scene);
+    let bytes = operandi_core::persistence::encode(&c.scene).unwrap();
+    let back = operandi_core::persistence::decode(&bytes).unwrap();
+    assert_eq!(back, c.scene);
+    check(&back);
+}
+
+#[test]
+fn a_point_cache_refuses_a_mesh_that_changed() {
+    let c = import(&simulated_box(false).bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let mut scene = c.scene;
+    let id = scene.items.iter().find(|i| i.name == "Jelly").unwrap().id;
+    scene.item_mut(id).unwrap().mesh.vertices[0].x += 0.5;
+    let got = jelly_at(&scene, 2);
+    assert!(!near(&got, &sunk(0.2)), "{got:?}");
+}
+
+#[cfg(feature = "physics")]
+#[test]
+fn a_keyed_body_keeps_its_own_keys_over_the_cache() {
+    use operandi_core::animation::ChannelKey;
+    let c = import(&simulated_box(true).bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let s = &c.scene;
+    let b = s.items.iter().find(|i| i.name == "Box").unwrap();
+    let curve = &s.animation.channels[&ChannelKey::new(b.id, "pos.Y")].curve;
+    let got = curve.value_at(s.time.rate.tick_of(30));
+    assert!((got - 5.).abs() < 1e-6, "{got}");
+    assert!(
+        !s.animation
+            .channels
+            .contains_key(&ChannelKey::new(b.id, "rot.Z"))
+    );
+    assert!(
+        c.report
+            .summary()
+            .contains("1 keyed bodies kept their own keys")
+    );
+}
+
+// --- Modo's dynamics setup as Operandi physics ---------------------------
+
+/// CHNM for the dynamics scenes.
+const DYN: [&str; 12] = [
+    "type",
+    "order",
+    "visible",
+    "reEnable",
+    "reType",
+    "reState",
+    "reStatic",
+    "reCollisionShape",
+    "reMassSource",
+    "reMass",
+    "numIterations",
+    "physicsRate",
+];
+const DYN_MORE: [&str; 11] = [
+    "reBounce",
+    "reImpulseOn",
+    "strength",
+    "speed",
+    "enable",
+    "fps",
+    "reLinearDamping",
+    "reAngularDamping",
+    "reUseGravity",
+    "rePressure",
+    "rePoseMatch",
+];
+
+fn dyn_names() -> Vec<&'static str> {
+    DYN.iter().chain(&DYN_MORE).copied().collect()
+}
+fn channel_index(name: &str) -> u32 {
+    dyn_names().iter().position(|n| *n == name).unwrap() as u32
+}
+
+/// A body mesh `id` named `name` at `y`, linked to solver 50.
+fn dyn_body(f: &mut File, id: u32, name: &str, y: f64, subs: &[([u8; 4], Vec<u8>)]) {
+    f.layer(id as u16, name, id);
+    f.points(&QUAD);
+    f.polygons(b"FACE", &[&[0, 3, 2, 1]]);
+    let mut all = vec![
+        float_channel(channel_index("reEnable"), 1.),
+        string_channel(channel_index("reType"), "rigid"),
+        link_at("dynamic", 50, id),
+    ];
+    all.extend(subs.iter().cloned());
+    f.item("mesh", name, id, &all);
+    transform(f, 100 + id, "translation", id, 0, [0., y, 0.], &[]);
+}
+
+/// A static floor, a ball hanging from it on a hinge (the ball is Modo's
+/// Body B), a wind and Modo's solver at 120 steps a second.
+fn dynamics_scene() -> File {
+    let names = dyn_names();
+    let mut f = File::new(&["Default"], &names);
+    dyn_body(
+        &mut f,
+        1,
+        "Floor",
+        0.,
+        &[
+            float_channel(channel_index("reStatic"), 1.),
+            string_channel(channel_index("reCollisionShape"), "plane"),
+            link_at("dynamic", 60, 0),
+        ],
+    );
+    dyn_body(
+        &mut f,
+        2,
+        "Ball",
+        2.,
+        &[
+            string_channel(channel_index("reState"), "dynamic"),
+            string_channel(channel_index("reCollisionShape"), "sphere"),
+            string_channel(channel_index("reMassSource"), "localMass"),
+            float_channel(channel_index("reMass"), 2.),
+            float_channel(channel_index("reBounce"), 0.8),
+            link_at("dynamic", 60, 1),
+        ],
+    );
+    f.item("scene", "", 20, &[float_channel(channel_index("fps"), 30.)]);
+    f.item(
+        "solver",
+        "Dynamics",
+        50,
+        &[
+            float_channel(channel_index("numIterations"), 20.),
+            float_channel(channel_index("physicsRate"), 120.),
+        ],
+    );
+    f.item("consHinge", "Hinge", 60, &[]);
+    transform(&mut f, 160, "translation", 60, 0, [0., 1., 0.], &[]);
+    f.item(
+        "force.wind",
+        "Wind Force",
+        70,
+        &[
+            float_channel(channel_index("strength"), 0.5),
+            float_channel(channel_index("speed"), 0.25),
+            float_channel(channel_index("enable"), 0.),
+        ],
+    );
+    f.item(
+        "force.radial",
+        "Radial Force",
+        71,
+        &[float_channel(channel_index("strength"), 2.)],
+    );
+    // A Linear force under a locator 5 up and turned a quarter about Z.
+    f.item("locator", "Rig", 80, &[]);
+    transform(&mut f, 180, "translation", 80, 0, [0., 5., 0.], &[]);
+    transform(
+        &mut f,
+        181,
+        "rotation",
+        80,
+        1,
+        [0., 0., std::f64::consts::FRAC_PI_2],
+        &[],
+    );
+    f.item(
+        "force.linear",
+        "Push",
+        90,
+        &[
+            float_channel(channel_index("strength"), 4.),
+            link("parent", 80),
+        ],
+    );
+    transform(&mut f, 190, "translation", 90, 0, [1., 0., 0.], &[]);
+    f
+}
+
+#[test]
+fn modo_dynamics_come_in_as_bodies_a_solver_a_constraint_and_a_force() {
+    use operandi_core::physics_constraints::ConstraintType;
+    use operandi_core::physics_items::{BodyRole, ColliderChoice, MassMode, PhysicsData};
+    let c = import(&dynamics_scene().bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let s = &c.scene;
+    let by = |n: &str| s.items.iter().find(|i| i.name == n).unwrap();
+    // Modo's endless plane: a 1 km box under the floor, its top on it.
+    assert!(by("Floor").physics_body().is_none());
+    let ground = by("Floor Plane");
+    assert_eq!(ground.parent, Some(by("Floor").id));
+    let g = ground.physics_body().unwrap();
+    assert_eq!(
+        (g.role, g.shape, g.size),
+        (BodyRole::Collider, ColliderChoice::Box, 1000.)
+    );
+    let top = s.world_matrix(ground.id).unwrap().w_axis.y + 500.;
+    assert!(top.abs() < 1e-9, "{top}");
+    let ball = by("Ball").physics_body().unwrap();
+    assert_eq!(
+        (ball.role, ball.shape),
+        (BodyRole::Dynamic, ColliderChoice::Sphere)
+    );
+    assert_eq!((ball.mass_mode, ball.mass), (MassMode::Mass, 2.));
+    assert!((ball.restitution - 0.8).abs() < 1e-6);
+    let solver = by("Dynamics").dynamics_solver().unwrap();
+    assert!(solver.enabled, "no cache, so the solver is on");
+    assert_eq!((solver.iterations, solver.substeps), (20, 4));
+    let hinge = by("Hinge");
+    let Some(PhysicsData::Constraint(h)) = hinge.common.physics.as_deref() else {
+        panic!("not a constraint");
+    };
+    assert_eq!(h.kind, ConstraintType::Hinge);
+    // Modo's Body B (the ball) moves; ours is A.
+    assert_eq!((h.body_a, h.body_b), (Some(by("Ball").id), Some(ground.id)));
+    assert!((hinge.transform.translation.y - 1.).abs() < 1e-9);
+    // Modo's hinge angle turns Body B about -Z (measured), ours about X.
+    let x = hinge.transform.rotation_quat() * glam::DVec3::X;
+    assert!((x.z + 1.).abs() < 1e-6, "{x}");
+    // Wind isn't measured, so it stays out and is reported.
+    assert!(!s.items.iter().any(|i| i.name == "Wind Force"));
+    // Strengths act per physics step: × 30 fps / 120 steps a second.
+    // Modo's Radial pulls in for a positive strength; ours pushes out.
+    let radial = by("Radial Force").physics_force().unwrap();
+    assert!((radial.strength + 0.5).abs() < 1e-9 && !radial.per_mass);
+    // Under its parent: 1 along the turned X is 1 up from (0, 5, 0), and
+    // it pushes along its Y, which the parent turned to -X.
+    let push = by("Push");
+    let m = s.world_matrix(push.id).unwrap();
+    assert!(
+        (m.w_axis.truncate() - glam::dvec3(0., 6., 0.)).length() < 1e-6,
+        "{m}"
+    );
+    assert!((m.y_axis.truncate().normalize() + glam::DVec3::X).length() < 1e-6);
+    assert!((push.physics_force().unwrap().strength - 1.).abs() < 1e-9);
+    let summary = c.report.summary();
+    assert!(
+        summary.contains("Modo dynamics: 2 bodies, 1 constraints and 2 forces imported"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("Modo dynamics: force.wind forces (not measured) not imported"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("approximated: 1 plane shapes"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn modo_damping_comes_in_and_unmeasured_soft_bodies_are_reported() {
+    let names = dyn_names();
+    let mut f = File::new(&["Default"], &names);
+    dyn_body(
+        &mut f,
+        1,
+        "Floater",
+        1.,
+        &[
+            string_channel(channel_index("reState"), "dynamic"),
+            float_channel(channel_index("reLinearDamping"), 0.5),
+            float_channel(channel_index("reAngularDamping"), 0.1),
+            float_channel(channel_index("reUseGravity"), 0.),
+        ],
+    );
+    dyn_body(
+        &mut f,
+        2,
+        "Jelly",
+        2.,
+        &[
+            string_channel(channel_index("reType"), "softbody"),
+            float_channel(channel_index("rePressure"), 0.5),
+            float_channel(channel_index("rePoseMatch"), 0.3),
+            float_channel(channel_index("reLinearDamping"), 0.5),
+        ],
+    );
+    f.item("solver", "Dynamics", 50, &[]);
+    let c = import(&f.bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let by = |n: &str| c.scene.items.iter().find(|i| i.name == n).unwrap();
+    let b = by("Floater").physics_body().unwrap();
+    // Bullet's damping, a share of speed lost per second: -ln(1 - d).
+    assert!(
+        (b.linear_damping - 2f64.ln()).abs() < 1e-6,
+        "{}",
+        b.linear_damping
+    );
+    assert!((b.angular_damping + 0.9f64.ln()).abs() < 1e-6);
+    // Affected by Gravity and soft bodies aren't measured: reported.
+    assert_eq!(b.gravity_scale, 1.);
+    assert!(by("Jelly").common.physics.is_none());
+    let summary = c.report.summary();
+    assert!(summary.contains("Modo dynamics: 1 bodies"), "{summary}");
+    assert!(
+        summary.contains("soft bodies' settings (not measured)"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("bodies without gravity (not measured)"),
+        "{summary}"
+    );
+}
+
+/// Channels for the joint and drag measurements, after the usual ones.
+const DYN_JOINTS: [&str; 15] = [
+    "breakable",
+    "stressBreak",
+    "rotateLimit",
+    "lowerRotateLimit",
+    "upperRotateLimit",
+    "motorEnable",
+    "motorTargetVelocity",
+    "motorMaxForce",
+    "limitLowerLinear",
+    "lowerLinearLimit",
+    "limitUpperLinear",
+    "upperLinearLimit",
+    "torque",
+    "invert",
+    "inward",
+];
+
+#[test]
+fn modo_s_pin_slide_hinge_motor_break_force_and_drag_come_in_as_measured() {
+    use operandi_core::physics_constraint_axes::AxisMode;
+    use operandi_core::physics_constraints::ConstraintType;
+    use operandi_core::physics_forces::ForceType;
+    use operandi_core::physics_items::PhysicsData;
+    let names: Vec<&str> = dyn_names().into_iter().chain(DYN_JOINTS).collect();
+    let id = |n: &str| names.iter().position(|x| *x == n).unwrap() as u32;
+    let mut f = File::new(&["Default"], &names);
+    let fixed = [float_channel(channel_index("reStatic"), 1.)];
+    dyn_body(
+        &mut f,
+        1,
+        "Anchor",
+        0.,
+        &[
+            fixed[0].clone(),
+            link_at("dynamic", 60, 0),
+            link_at("dynamic", 61, 0),
+            link_at("dynamic", 62, 0),
+        ],
+    );
+    dyn_body(&mut f, 2, "Bob", 1., &[link_at("dynamic", 60, 1)]);
+    dyn_body(&mut f, 3, "Slide", 2., &[link_at("dynamic", 61, 1)]);
+    dyn_body(&mut f, 4, "Pinned", 3., &[link_at("dynamic", 62, 1)]);
+    f.item("scene", "", 20, &[float_channel(channel_index("fps"), 30.)]);
+    f.item(
+        "solver",
+        "Dynamics",
+        50,
+        &[float_channel(channel_index("physicsRate"), 240.)],
+    );
+    f.item(
+        "consHinge",
+        "Hinge",
+        60,
+        &[
+            float_channel(id("breakable"), 1.),
+            float_channel(id("stressBreak"), 0.5),
+            float_channel(id("motorEnable"), 1.),
+            float_channel(id("motorTargetVelocity"), 2.),
+            float_channel(id("motorMaxForce"), 0.01),
+        ],
+    );
+    f.item(
+        "consSlideHinge",
+        "Slide Hinge",
+        61,
+        &[
+            float_channel(id("limitLowerLinear"), 1.),
+            float_channel(id("lowerLinearLimit"), -0.1),
+            float_channel(id("limitUpperLinear"), 1.),
+            float_channel(id("upperLinearLimit"), 0.3),
+            float_channel(id("rotateLimit"), 0.),
+        ],
+    );
+    f.item("consPin", "Pin", 62, &[]);
+    f.item(
+        "force.drag",
+        "Drag Force",
+        70,
+        &[float_channel(channel_index("strength"), 2.)],
+    );
+    let c = import(&f.bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let by = |n: &str| c.scene.items.iter().find(|i| i.name == n).unwrap();
+    let joint = |n: &str| match by(n).common.physics.as_deref() {
+        Some(PhysicsData::Constraint(j)) => j.clone(),
+        _ => panic!("{n} is not a constraint"),
+    };
+    // Breaks past an impulse per step, 0.5 N·s × 240 steps a second; the
+    // motor's most is the same, 0.01 × 240 N·m, at Modo's rad/s.
+    let h = joint("Hinge");
+    assert_eq!(h.break_force, Some(120.));
+    assert!(
+        h.motor && h.motor_speed == 2. && (h.motor_force - 2.4).abs() < 1e-6,
+        "{} {} {}",
+        h.motor,
+        h.motor_speed,
+        h.motor_force
+    );
+    // Slides and turns about X; Modo's limits are of A against B.
+    let s = joint("Slide Hinge");
+    assert_eq!(s.kind, ConstraintType::Custom);
+    assert_eq!(s.body_a, Some(by("Slide").id));
+    let (slide, turn) = (&s.axes[0], &s.axes[3]);
+    assert_eq!(slide.mode, AxisMode::Limited);
+    assert!((slide.lower + 0.3).abs() < 1e-6 && (slide.upper - 0.1).abs() < 1e-6);
+    assert_eq!(turn.mode, AxisMode::Free);
+    assert!(
+        s.axes[1..3]
+            .iter()
+            .chain(&s.axes[4..])
+            .all(|a| a.mode == AxisMode::Locked)
+    );
+    assert_eq!(joint("Pin").kind, ConstraintType::Fixed);
+    // Drag slows every body alike at strength × 30 / 240 per second and
+    // leaves their spin.
+    let d = by("Drag Force").physics_force().unwrap();
+    assert_eq!(d.kind, ForceType::Drag);
+    assert!(d.per_mass && (d.strength - 0.25).abs() < 1e-9 && d.spin_drag == 0.);
+    let summary = c.report.summary();
+    assert!(
+        summary.contains("3 constraints and 1 forces imported"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn a_modo_radial_falloff_comes_in_as_a_smooth_sphere_where_it_maps() {
+    use operandi_core::physics_forces::{FalloffCurve, FalloffKind};
+    let names: Vec<&str> = dyn_names()
+        .into_iter()
+        .chain(["radius.X", "radius.Y", "radius.Z", "decayMode", "invert"])
+        .collect();
+    let id = |n: &str| names.iter().position(|x| *x == n).unwrap() as u32;
+    let mut f = File::new(&["Default"], &names);
+    dyn_body(&mut f, 1, "Box", 1., &[]);
+    f.item("scene", "", 20, &[float_channel(channel_index("fps"), 30.)]);
+    f.item(
+        "solver",
+        "Dynamics",
+        50,
+        &[float_channel(channel_index("physicsRate"), 120.)],
+    );
+    f.item(
+        "force.linear",
+        "Lifted",
+        70,
+        &[float_channel(channel_index("strength"), 4.)],
+    );
+    f.item("force.linear", "Squashed", 71, &[]);
+    f.item("force.radial", "Off Centre", 72, &[]);
+    let radius = |r: [f64; 3]| {
+        vec![
+            float_channel(id("radius.X"), r[0]),
+            float_channel(id("radius.Y"), r[1]),
+            float_channel(id("radius.Z"), r[2]),
+        ]
+    };
+    // Half strength, 2 m round, 3 m up: a Linear force's push doesn't
+    // depend on where it is, so ours moves to the falloff.
+    let mut half = radius([2.; 3]);
+    half.extend([
+        float_channel(channel_index("strength"), 0.5),
+        link("forceFalloff", 70),
+    ]);
+    f.item("falloff.radial", "Half", 80, &half);
+    transform(&mut f, 180, "translation", 80, 0, [0., 3., 0.], &[]);
+    let mut flat = radius([1., 0.5, 1.]);
+    flat.push(link("forceFalloff", 71));
+    f.item("falloff.radial", "Flat", 81, &flat);
+    let mut away = radius([1.; 3]);
+    away.push(link("forceFalloff", 72));
+    f.item("falloff.radial", "Away", 82, &away);
+    transform(&mut f, 182, "translation", 82, 0, [1., 0., 0.], &[]);
+    let c = import(&f.bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let by = |n: &str| c.scene.items.iter().find(|i| i.name == n);
+    let lifted = by("Lifted").unwrap();
+    let push = lifted.physics_force().unwrap();
+    assert_eq!(
+        (push.falloff, push.curve),
+        (FalloffKind::Sphere, FalloffCurve::Smooth)
+    );
+    assert_eq!(push.falloff_size, [2.; 3]);
+    // 4 × 30 / 120 N, times the falloff's half strength.
+    assert!((push.strength - 0.5).abs() < 1e-9, "{}", push.strength);
+    assert!((lifted.transform.translation.y - 3.).abs() < 1e-9);
+    // A squashed falloff and a Radial force's falloff off its centre
+    // don't map: those forces stay out, reported.
+    assert!(by("Squashed").is_none() && by("Off Centre").is_none());
+    let summary = c.report.summary();
+    assert!(
+        summary.contains("forces with a falloff that isn't round"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("forces with a falloff away from a Radial force's centre"),
+        "{summary}"
+    );
+}
+
+#[cfg(feature = "physics")]
+#[test]
+fn with_modo_s_cached_result_the_solver_comes_in_switched_off() {
+    let mut f = dynamics_scene();
+    let still = [glam::DMat4::from_translation(glam::DVec3::new(0., 2., 0.))];
+    bake(&mut f, 2, "wposMatrix", 1. / 30., 30., &still);
+    bake(
+        &mut f,
+        2,
+        "wrotMatrix",
+        1. / 30.,
+        30.,
+        &[glam::DMat4::IDENTITY],
+    );
+    let c = import(&f.bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let solver = c
+        .scene
+        .dynamics_solvers()
+        .next()
+        .unwrap()
+        .dynamics_solver()
+        .unwrap();
+    assert!(!solver.enabled);
+    assert!(c.report.summary().contains("the solver switched off"));
+}
+// --- actors and actions (spec actors-actions-2026-12-28, AF-01..08) ---------
+
+/// A keyed record marked straight (AF-07).
+const LINEAR_MARK: u16 = 0x200;
+/// A record of a channel the action doesn't hold (AF-05).
+const PLACEHOLDER: u16 = 0x20;
+
+/// A driven action's own channel, named after PASS_NAMES (AF-06).
+const STATE: u32 = PASS_NAMES.len() as u32;
+/// Its driver.
+const DRIVER: u32 = STATE + 1;
+
+fn marked(mut record: ([u8; 4], Vec<u8>), mark: u16) -> ([u8; 4], Vec<u8>) {
+    // The type word follows the one-word name index.
+    let ty = u16::from_be_bytes([record.1[2], record.1[3]]) | mark;
+    record.1[2..4].copy_from_slice(&ty.to_be_bytes());
+    record
+}
+
+fn parent(layer: u32) -> ([u8; 4], Vec<u8>) {
+    (*b"PRNT", layer.to_be_bytes().to_vec())
+}
+
+/// Numbers of the layers, as their headers give them.
+const SCENE_LAYER: u32 = 1;
+const WALK_LAYER: u32 = 7;
+const IDLE_LAYER: u32 = 8;
+
+/// LocA (1), moved by translation 10, in the actor "Hero" (30) with the
+/// actions Walk (51) and Idle (50). Its item record holds what Walk shows;
+/// the setup value of pos.X is 1, and pos.Y has none. `walk` adds to Walk's
+/// layer and `playing` is what the edit layer builds on.
+fn actor_scene(walk: &[([u8; 4], Vec<u8>)], playing: &[u32]) -> File {
+    actor_scene_keyed(walk, playing, &[])
+}
+
+/// [`actor_scene`] with `keys` in the scene layer.
+fn actor_scene_keyed(
+    walk: &[([u8; 4], Vec<u8>)],
+    playing: &[u32],
+    keys: &[([u8; 4], Vec<u8>)],
+) -> File {
+    let own = ["state", "Driver"];
+    let names: Vec<&str> = PASS_NAMES.into_iter().chain(own).collect();
+    actor_scene_named(&names, walk, playing, keys)
+}
+
+/// [`actor_scene_keyed`] in a file with the channel `names`.
+fn actor_scene_named(
+    names: &[&str],
+    walk: &[([u8; 4], Vec<u8>)],
+    playing: &[u32],
+    keys: &[([u8; 4], Vec<u8>)],
+) -> File {
+    let mut f = File::new(&["Default"], names);
+    f.item("locator", "LocA", 1, &[]);
+    transform(&mut f, 10, "translation", 1, 0, [9., 0., 0.], &[]);
+    group(
+        &mut f,
+        "Hero",
+        30,
+        "actor",
+        &[
+            link("itemGroups", 1),
+            link_at("itemGroups", 51, 1),
+            link_at("itemGroups", 50, 2),
+        ],
+    );
+    f.item("scene", "Scene", 40, &[link("currentGroups", 30)]);
+    f.item("actionclip", "Idle", 50, &[tag(b"ACPA", "Idle")]);
+    f.item("actionclip", "Walk", 51, &[tag(b"ACPA", "Walk layer")]);
+    envelope(&mut f, 1, &[(0., 2., 0.), (1., 4., 0.)]);
+    envelope(&mut f, 2, &[(0., 3., 0.), (1., 6., 0.)]);
+    f.action("setup", 2, &[owner(10), action_float(POS_X, 1.)]);
+    f.action("scene", SCENE_LAYER, keys);
+    let mut layer = vec![owner(10), keyed(POS_X, 1, 2.)];
+    layer.extend(walk.iter().cloned());
+    f.pass_action("Walk layer", WALK_LAYER, &layer);
+    // pos.X is a channel the layer only lists (AF-05).
+    let listed = marked(action_float(POS_X, 0.), PLACEHOLDER);
+    let idle = [owner(10), listed, action_float(POS_Y, 5.)];
+    f.pass_action("Idle", IDLE_LAYER, &idle);
+    let edit: Vec<_> = playing.iter().map(|&p| parent(p)).collect();
+    f.action("edit", 3, &edit);
+    f
+}
+
+fn at(c: &lxo::Candidate, channel: &str) -> f64 {
+    let item = c.scene.items.iter().find(|i| i.name == "LocA").unwrap().id;
+    let key = operandi_core::animation::ChannelKey::new(item, channel);
+    operandi_core::animation::read(&c.scene, &key).unwrap()
+}
+
+#[test]
+fn actors_come_in_with_their_actions_and_the_one_that_plays() {
+    use operandi_core::actors::Held;
+    let still = [marked(action_float(POS_Y, 3.), PLACEHOLDER)];
+    let c = import(&actor_scene(&still, &[WALK_LAYER, SCENE_LAYER]).bytes()).unwrap();
+    let actors = &c.scene.animation.actors;
+    let hero = &actors.list[0];
+    let item = c.scene.items.iter().find(|i| i.name == "LocA").unwrap().id;
+    assert_eq!((hero.name.as_str(), actors.list.len()), ("Hero", 1));
+    assert_eq!(actors.current, Some(hero.id));
+    assert_eq!(Vec::from_iter(&hero.items), [&item]);
+    let names: Vec<&str> = hero.actions.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Walk", "Idle"], "in link order");
+    let (walk, idle) = (&hero.actions[0], &hero.actions[1]);
+    assert_eq!(hero.active, Some(walk.id));
+    let held = |a: &operandi_core::actors::Action| -> Vec<String> {
+        a.values.keys().map(|k| k.channel.clone()).collect()
+    };
+    assert_eq!(held(walk), ["pos.X"], "a placeholder is left out");
+    assert_eq!(held(idle), ["pos.Y"]);
+    assert!(matches!(idle.values.values().next(), Some(Held::Plain(v)) if *v == 5.));
+    // Walk plays; without it the setup value shows, not what the item
+    // record held.
+    assert_eq!((at(&c, "pos.X"), at(&c, "pos.Y")), (2., 0.));
+    let (hero, idle) = (hero.id, idle.id);
+    let mut e = operandi_core::Editor {
+        scene: c.scene.clone(),
+        ..Default::default()
+    };
+    let mut shown = |action| {
+        e.activate_action(hero, action).unwrap();
+        let read = |channel: &str| {
+            let key = operandi_core::animation::ChannelKey::new(item, channel);
+            operandi_core::animation::read(&e.scene, &key).unwrap()
+        };
+        (read("pos.X"), read("pos.Y"))
+    };
+    assert_eq!(shown(None), (1., 0.));
+    assert_eq!(shown(Some(idle)), (1., 5.));
+    assert!(
+        c.report
+            .notes
+            .contains(&"1 actors imported with 2 actions".to_owned()),
+        "{:?}",
+        c.report.notes
+    );
+    assert!(!c.report.omissions.keys().any(|k| k.contains("action")));
+}
+
+#[test]
+fn an_actor_with_no_action_playing_shows_the_scene() {
+    let c = import(&actor_scene(&[], &[SCENE_LAYER, WALK_LAYER]).bytes()).unwrap();
+    assert_eq!(c.scene.animation.actors.list[0].active, None);
+    assert_eq!(at(&c, "pos.X"), 1.);
+}
+
+/// AF-07: one mark on every keyed channel is the action's Interpolation,
+/// over untouched keys; different marks go into the keys.
+#[test]
+fn straight_actions_come_in_straight() {
+    use operandi_core::anim_curve::PlayAs;
+    let walk = |second| {
+        let mut f = actor_scene(&[], &[SCENE_LAYER]);
+        let layer = [
+            owner(10),
+            marked(keyed(POS_X, 1, 2.), LINEAR_MARK),
+            marked(keyed(POS_Y, 2, 3.), second),
+        ];
+        f.pass_action("Both", 9, &layer);
+        f.item(
+            "actionclip",
+            "Both",
+            52,
+            &[tag(b"ACPA", "Both"), link("itemGroups", 30)],
+        );
+        let c = import(&f.bytes()).unwrap();
+        let hero = c.scene.animation.actors.list[0].clone();
+        hero.actions.into_iter().find(|a| a.name == "Both").unwrap()
+    };
+    let (same, mixed) = (walk(LINEAR_MARK), walk(0));
+    assert_eq!(same.interpolation, PlayAs::Linear);
+    assert_eq!(mixed.interpolation, PlayAs::Curve);
+    let slopes = |a: &operandi_core::actors::Action| -> Vec<_> {
+        let curves = a.values.values().map(|h| h.curve().unwrap());
+        curves.map(|c| c.keys[0].slope_out).collect()
+    };
+    let (kept, baked) = (slopes(&same), slopes(&mixed));
+    assert_eq!(kept[0], kept[1], "the keys stay as the file has them");
+    assert_ne!(
+        baked[0], baked[1],
+        "only the marked channel is made straight"
+    );
+}
+
+/// AF-02, AF-11: a pose comes in with its values, and its layer isn't taken
+/// for the setup layer. AF-08: what isn't built yet is counted.
+#[test]
+fn poses_come_in() {
+    let mut f = actor_scene(&[], &[WALK_LAYER, SCENE_LAYER]);
+    let more = [1, 60, 61].map(|id| link("itemGroups", id));
+    group(&mut f, "More", 31, "actor", &more);
+    f.item("actionpose", "Wave", 60, &[tag(b"ACPA", "Wave")]);
+    let mut d = Vec::new();
+    text(&mut d, "Wave");
+    text(&mut d, "setup");
+    u32(&mut d, 9);
+    for (id, body) in [owner(10), action_float(POS_X, 77.)] {
+        d.extend_from_slice(&id);
+        u16(&mut d, body.len() as u16);
+        d.extend_from_slice(&body);
+    }
+    f.chunk(b"ACTN", &d);
+    f.item("actionclip", "No layer", 61, &[]);
+    let c = import(&f.bytes()).unwrap();
+    let left = |what: &str| c.report.omissions.get(what).copied();
+    assert_eq!(
+        left("actions and poses with no stored values (imported empty)"),
+        Some(1)
+    );
+    let more = &c.scene.animation.actors.list[1];
+    let pose = &more.poses[0];
+    assert_eq!(
+        (pose.name.as_str(), more.active_pose),
+        ("Wave", Some(pose.id))
+    );
+    let stored = pose.values.iter().map(|(k, v)| (k.channel.as_str(), *v));
+    assert_eq!(Vec::from_iter(stored), [("pos.X", 77.)]);
+    let mut e = operandi_core::Editor {
+        scene: c.scene.clone(),
+        ..Default::default()
+    };
+    let hero = e.scene.animation.actors.list[0].id;
+    e.activate_action(hero, None).unwrap();
+    let scene = lxo::Candidate {
+        scene: e.scene.clone(),
+        ..c
+    };
+    assert_eq!(at(&scene, "pos.X"), 1.);
+}
+
+/// AF-06: a driven action comes in with its driver's keys, and plays.
+#[test]
+fn driven_actions_come_in_with_their_drivers() {
+    const NOD: u32 = 62;
+    const DRIVER_KEYS: u32 = 9;
+    const ON: f64 = 1.;
+    const ALL_OFF: f64 = 2.;
+    let scene = |state: f64| {
+        let keys = [owner(NOD), keyed(DRIVER, DRIVER_KEYS, 0.)];
+        let mut f = actor_scene_keyed(&[], &[SCENE_LAYER], &keys);
+        envelope(&mut f, DRIVER_KEYS, &[(0., 0., 0.), (1., 1., 0.)]);
+        let more = [1, NOD].map(|id| link("itemGroups", id));
+        group(&mut f, "More", 31, "actor", &more);
+        let mut driver = Vec::new();
+        text(&mut driver, "Driver");
+        text(&mut driver, "percent");
+        let clip = [
+            tag(b"ACPA", "Walk layer"),
+            (*b"UCHN", driver),
+            float_channel(STATE, state),
+            float_channel(DRIVER, 0.),
+        ];
+        f.item("actionclip", "Nod", NOD, &clip);
+        import(&f.bytes()).unwrap()
+    };
+    let driving = |c: &lxo::Candidate| {
+        let more = &c.scene.animation.actors.list[1];
+        let nod = &more.actions[0];
+        (nod.driven.as_ref().map(|d| d.off), more.driving_off)
+    };
+    let mut on = scene(ON);
+    assert_eq!(driving(&on), (Some(false), false));
+    let nod = on.scene.animation.actors.list[1].actions[0].id;
+    let key = operandi_core::animation::ChannelKey::new(nod, "Driver");
+    assert_eq!(on.scene.animation.channels[&key].curve.keys.len(), 2);
+    assert!(on.scene.animation.rig.user_channel(nod, "Driver").is_some());
+    let end = operandi_core::time_tick::Tick::from_seconds(1.);
+    on.scene = operandi_core::animation::evaluate_at(&on.scene, end).into_owned();
+    assert_eq!(at(&on, "pos.X"), 4., "the end of the action's keys");
+    assert_eq!(driving(&scene(0.)), (Some(true), false));
+    assert_eq!(driving(&scene(ON + ALL_OFF)), (Some(false), true));
+    assert!(!on.report.omissions.keys().any(|k| k.contains("driven")));
+}
+
+/// AF-12, AF-13: an actor's onion skinning comes in, with the markers of
+/// the actor and its actions.
+#[test]
+fn onion_skinning_and_its_markers_come_in() {
+    use operandi_core::anim::actors::onion::{OnionSkin, SkinItems, SkinMode};
+    const CLIP: u32 = 62;
+    let words = |name: &str, value: &str| {
+        let mut d = Vec::new();
+        text(&mut d, name);
+        text(&mut d, value);
+        (*b"CHNS", d)
+    };
+    // Two times, then what isn't worked out.
+    let marker = |start: f64, end: f64| {
+        let mut d = Vec::new();
+        f32(&mut d, start);
+        f32(&mut d, end);
+        u32(&mut d, 7);
+        (*b"TMRK", d)
+    };
+    let own = [
+        "state",
+        "Driver",
+        "oskEnable",
+        "oskPre",
+        "oskStep",
+        "oskAlpha",
+        "oskDesatStep",
+        "oskLazyUpdate",
+    ];
+    let names: Vec<&str> = PASS_NAMES.into_iter().chain(own).collect();
+    let at = |name: &str| names.iter().position(|n| *n == name).unwrap() as u32;
+    let mut f = actor_scene_named(&names, &[], &[SCENE_LAYER], &[]);
+    let mut color = Vec::new();
+    text(&mut color, "oskColorPre");
+    u16(&mut color, 2);
+    u16(&mut color, 3);
+    for (c, x) in [("R", 1.), ("G", 0.25), ("B", 0.)] {
+        text(&mut color, c);
+        f32(&mut color, x);
+    }
+    let more = [
+        link("itemGroups", 1),
+        link("itemGroups", CLIP),
+        words("oskMode", "markers"),
+        words("oskModeMeshes", "sel"),
+        words("oskModeLocators", "all"),
+        (*b"CHNV", color),
+        float_channel(at("oskEnable"), 0.),
+        float_channel(at("oskPre"), 3.),
+        float_channel(at("oskStep"), 2.),
+        float_channel(at("oskAlpha"), 0.5),
+        float_channel(at("oskLazyUpdate"), 0.),
+        marker(0.5, 0.5),
+    ];
+    group(&mut f, "More", 31, "actor", &more);
+    let clip = [tag(b"ACPA", "Walk layer"), marker(1., 1.5)];
+    f.item("actionclip", "Nod", CLIP, &clip);
+    let scene = import(&f.bytes()).unwrap().scene;
+    let [hero, more] = &scene.animation.actors.list[..] else {
+        panic!("two actors");
+    };
+    assert_eq!(hero.onion, None);
+    let expected = OnionSkin {
+        enabled: false,
+        mode: SkinMode::Markers,
+        before: 3,
+        frame_step: 2,
+        color_before: [1., 0.25, 0.],
+        alpha: 0.5,
+        meshes: SkinItems::Selected,
+        locators: SkinItems::All,
+        lazy: false,
+        ..Default::default()
+    };
+    assert_eq!(more.onion, Some(expected));
+    let markers = scene.animation.markers.iter();
+    let read = markers.map(|m| (m.owner, m.time.seconds(), m.length.seconds()));
+    let action = more.actions[0].id;
+    assert_eq!(
+        Vec::from_iter(read),
+        [(Some(more.id), 0.5, 0.), (Some(action), 1., 0.5)]
+    );
+}
+
+fn numbers(id: &[u8; 4], list: &[u32]) -> ([u8; 4], Vec<u8>) {
+    let bytes = list.iter().flat_map(|n| n.to_be_bytes()).collect();
+    (*id, bytes)
+}
+
+/// AF-04: layers come in the lowest first with their switches, values and
+/// mask, and play over the action.
+#[test]
+fn action_layers_come_in_over_their_action() {
+    use operandi_core::anim::curve_mix::LayerKind;
+    const TOP: u32 = 0;
+    const LOW: u32 = 2;
+    const MASK: u32 = 3;
+    const MISSING: u32 = 77;
+    let build = |on: u32, flags: u32| {
+        let walk = [numbers(b"ACTL", &[on, 3, TOP, LOW, MISSING])];
+        let mut f = actor_scene(&walk, &[WALK_LAYER, SCENE_LAYER]);
+        let low = [
+            numbers(b"ALYR", &[WALK_LAYER, 1, 0, 0, 0]),
+            owner(10),
+            keyed(POS_X, 2, 3.),
+        ];
+        f.pass_action("Limp", LOW, &low);
+        // Placeholder records: in a mask they are what is masked.
+        let masked = marked(action_float(POS_Y, 0.), PLACEHOLDER);
+        f.pass_action("OverrideMask", MASK, &[owner(10), masked]);
+        let top = numbers(b"ALYR", &[WALK_LAYER, flags, 1, 1, MASK]);
+        f.pass_action("Arms", TOP, &[top]);
+        import(&f.bytes()).unwrap()
+    };
+    let c = build(1, 1 + 2 + 4);
+    let walk = &c.scene.animation.actors.list[0].actions[0];
+    let seen = |i: usize| {
+        let l = &walk.layers[i];
+        (l.name.as_str(), l.kind, l.muted, l.locked)
+    };
+    assert_eq!(seen(0), ("Limp", LayerKind::Additive, false, false));
+    assert_eq!(seen(1), ("Arms", LayerKind::Override, false, true));
+    assert_eq!(walk.active_layer, Some(walk.layers[1].id));
+    assert!(!walk.layers_off && walk.solo.is_none());
+    let mask = walk.layers[1].mask.as_ref().unwrap();
+    let channels: Vec<&str> = mask.channels.iter().map(|k| k.channel.as_str()).collect();
+    assert_eq!(channels, ["pos.Y"]);
+    // 2 from the action, 3 more from Limp; Arms leaves pos.X alone.
+    assert_eq!(at(&c, "pos.X"), 5.);
+    let missing = c.report.omissions.get("action layers not in the file");
+    assert_eq!(missing, Some(&1));
+    // Off, muted or beside a soloed layer.
+    assert_eq!(at(&build(0, 1), "pos.X"), 2.);
+    let soloed = build(1, 1 + 16);
+    assert_eq!(at(&soloed, "pos.X"), 2.);
+    let muted = build(1, 1 + 8);
+    assert!(muted.scene.animation.actors.list[0].actions[0].layers[1].muted);
 }

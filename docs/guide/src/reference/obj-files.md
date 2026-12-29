@@ -52,6 +52,10 @@ Picture paths are read from the OBJ's folder; a picture that isn't there still g
 
 A material name the polygons use that the library doesn't define, or every name when there is no library or the file isn't found, still gets its own `<name> (Material)` group, below the library's groups in the order the names first come in the OBJ. Its **Material** layer has plain grey starting values, ready for you to edit.
 
+## Export
+
+**File > Export ▸ Wavefront OBJ…** writes a normal (`vn`) for each polygon corner, following the **Smoothing Angle**, smoothing groups and hard edges, so a box stays sharp and a tube smooth in other programs. A mesh with a vertex normal map keeps that map's normals, turned with the item. A smoothed mesh written as its rough shape gets no normals.
+
 ## Tips
 
 - Shading looks wrong (dark patches, odd creases)? Import the file again with **Import Normals** off. If it looks right then, the file's own normals are the cause.

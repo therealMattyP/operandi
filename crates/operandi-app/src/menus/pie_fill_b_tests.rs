@@ -2,7 +2,7 @@
 //! PIE-T3..T6): the new pies, their keys, the Topology Pen option slots
 //! and the Brushes pie's tool-scoped B.
 use crate::pie_menu::{self, Mark, Pie};
-use crate::tests::{box_app, draw};
+use crate::tests::{box_app, draw, draw_held, pointer};
 use crate::*;
 use operandi_core::PenMode;
 
@@ -180,7 +180,7 @@ fn new_pies_slots() {
             "Next Key",
             "Preview GL 1/2",
             "Play",
-            "Camera View",
+            "Layouts",
             "Previous Key",
             "Discard Changes"
         ])
@@ -355,4 +355,45 @@ fn b_opens_brushes_only_with_a_brush() {
 fn animate_layout_binds_the_animate_pie() {
     let animate = include_str!("../../assets/layouts/animate.json");
     assert!(animate.contains(&format!("\"{}\": \"Alt+Space\"", pie_menu::ANIMATE_LINE)));
+}
+
+/// #2240: with Animate open, Alt+Space must still lead back to another
+/// layout. Its pie's Layouts slot opens the Layouts pie in place.
+#[test]
+fn the_animate_pie_leads_back_to_the_other_layouts() {
+    let (mut a, ctx) = (Operandi::empty(), Context::default());
+    a.execute("layout.restore Animate");
+    draw(&mut a, &ctx, SIZE, vec![]);
+    assert_eq!(a.layouts.current, "Animate", "{}", a.status);
+    let space = |pressed| Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::ALT,
+    };
+    let held = |a: &mut Operandi, event| draw_held(a, &ctx, SIZE, vec![event], Modifiers::ALT);
+    held(&mut a, Event::PointerMoved(AT));
+    held(&mut a, space(true));
+    let open = a.pie.as_ref().expect("Alt+Space opens a pie");
+    assert_eq!(open.pie.name, pie_menu::ANIMATE);
+    let slot = (0..pie_menu::SLOTS)
+        .find(|&i| open.pie.slot(i).is_some_and(|e| e.label == "Layouts"))
+        .expect("a Layouts slot");
+    let at = open.rect(slot).center();
+    // Let go over Layouts: its pie takes the place of Animate's.
+    held(&mut a, Event::PointerMoved(at));
+    held(&mut a, space(false));
+    let open = a.pie.as_ref().expect("the Layouts pie is open");
+    assert_eq!(open.pie.name, pie_menu::LAYOUTS);
+    let model = (0..pie_menu::SLOTS)
+        .find(|&i| open.pie.slot(i).is_some_and(|e| e.label == "Model"))
+        .expect("Model is a starred layout");
+    let at = open.rect(model).center();
+    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        let press = pointer(at, pressed, Modifiers::NONE);
+        draw(&mut a, &ctx, SIZE, vec![press]);
+    }
+    assert_eq!(a.layouts.current, "Model", "{}", a.status);
 }

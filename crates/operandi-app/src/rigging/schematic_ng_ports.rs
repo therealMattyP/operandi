@@ -11,6 +11,10 @@
 //! dim, until an output's wire is let go on the background and *Bind* is
 //! picked. Hovering an instance lights the port's other instances and its
 //! source, and a selected instance shows the port's properties.
+//!
+//! Its wires behave as any other (NG-130c): picked, lit, bent by elbows,
+//! cut and deleted. The receiving one gone, the port is unbound; a giving
+//! one gone, that input is no longer fed.
 
 use crate::controls::unavailable::Gate;
 use crate::node_canvas::canvas::BoxFrame;
@@ -19,9 +23,11 @@ use crate::node_canvas::model::{
 };
 use crate::node_canvas::view::Transform;
 use crate::*;
+use operandi_core::rigging::composed_ports;
 use operandi_core::rigging::graph_ports::{self, GraphPort};
+use operandi_core::rigging::schematic_elbows;
 use operandi_core::schematic_pages::{PageId, PageView};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A port being named, before Create.
 #[derive(Clone, Debug)]
@@ -93,6 +99,9 @@ fn instance_box(
     CanvasBox {
         display: Display::Pin,
         raised: false,
+        banks: None,
+        resize_min: None,
+        value_w: 0.,
         id: BoxId::new(graph_ports::instance_key(p.id, n)),
         rect: [i.x, i.y, w, h],
         ports: vec![Port {
@@ -101,6 +110,7 @@ fn instance_box(
             side,
             y: h / 2.,
             label: None,
+            indent: 0.,
             label_colour: None,
             colour,
             drag,
@@ -108,9 +118,11 @@ fn instance_box(
             removable: false,
             declared: true,
             button: false,
+            value: None,
         }],
         hidden: false,
         title: p.name.clone(),
+        icon: None,
         header_h: h,
         look: BoxLook {
             strip: None,
@@ -124,6 +136,8 @@ fn instance_box(
                 visuals.weak_text_color()
             },
             locked: false,
+            pinned: false,
+            ..BoxLook::default()
         },
         selected,
         movable: true,
@@ -142,7 +156,9 @@ fn pin_size(name: &str, vertical: bool) -> [f32; 2] {
     let text = CHAR_W * name.chars().count() as f32;
     let ring = RING_RADIUS + RING_GLOBAL;
     if vertical {
-        [text.max(2. * ring), ring + LABEL_GAP + LABEL_SIZE]
+        // The dashed link starts at the label end of the box. Leave room
+        // for the font's line height and a gap before that edge.
+        [text.max(2. * ring), ring + LABEL_SIZE + 2. * LABEL_GAP]
     } else {
         [ring + LABEL_GAP + text, BOX_H]
     }
@@ -161,7 +177,7 @@ pub(super) fn add_instances(
     look: &super::schematic_display::NodeLook,
     view: &PageView,
     page: PageId,
-    selected: &std::collections::BTreeSet<String>,
+    (selected, picked_wires): (&BTreeSet<String>, &BTreeSet<String>),
     (vertical, links, hovered): (bool, bool, Option<u64>),
     built: &mut super::schematic_canvas::RigModel,
 ) {
@@ -177,13 +193,13 @@ pub(super) fn add_instances(
             .iter()
             .find(|n| bound && n.key == p.node);
         let colour = source.map_or(ui.visuals().weak_text_color(), |n| {
-            crate::node_canvas::port_looks::wire_colour(&look.port_type(n, &p.channel, true))
+            crate::node_canvas::port_icons::card_colour(&look.port_type(n, &p.channel, true))
         });
         // NG-127c: hovering an instance lights its source too.
         if hovered == Some(p.id)
             && let Some(b) = built.model.boxes.iter_mut().find(|b| b.id.0 == p.node)
         {
-            b.look.outline = ui.visuals().selection.bg_fill;
+            b.look.outline = crate::theme::orange();
         }
         // NG-127d: the receiving instance's link to each giving one here.
         let receiving = p
@@ -244,17 +260,45 @@ pub(super) fn add_instances(
                 }
             }
             for (id, from, to) in drawn {
+                let key = super::schematic_elbows_ui::key_between(&from, &to);
                 built.push_display_wire(Wire {
                     id,
                     from,
                     to,
                     colour,
-                    selected: false,
-                    ignores_pointer: true,
+                    selected: picked_wires.contains(&key),
+                    dashed: false,
+                    ignores_pointer: false,
+                    elbows: vec![],
+                    selected_elbow: None,
                 });
             }
         }
     }
+}
+
+/// The keys (`schematic_elbows::wire_key`) of the port wires among canvas
+/// wires `ids`.
+pub(super) fn wire_keys(built: &super::schematic_canvas::RigModel, ids: &[String]) -> Vec<String> {
+    let port = |r: &PortRef| graph_ports::parse_key(&r.node.0).is_some();
+    built
+        .model
+        .wires
+        .iter()
+        .filter(|w| (port(&w.from) || port(&w.to)) && ids.contains(&w.id))
+        .map(|w| super::schematic_elbows_ui::key_of(built, w))
+        .collect()
+}
+
+/// What a port wire's key stands for: its port and instance, and the input
+/// fed (`node|channel`) when it's a giving one.
+fn wire_of(key: &str) -> Option<(u64, usize, Option<String>)> {
+    let (from, _, to, to_port) = schematic_elbows::parse_wire_key(key)?;
+    if let Some((id, n)) = graph_ports::parse_key(to) {
+        return Some((id, n, None));
+    }
+    let (id, n) = graph_ports::parse_key(from)?;
+    Some((id, n, Some(graph_ports::feed(to, to_port))))
 }
 
 /// How an instance's ring and name are drawn (NG-127c).
@@ -331,7 +375,7 @@ pub(super) fn paint_ring(f: &BoxFrame, ring: RingLook, vertical: bool) {
     let dashes = (std::f32::consts::TAU * radius / step).floor().max(4.) as usize;
     let slice = std::f32::consts::TAU / dashes as f32;
     let dash = slice * RING_DASH / (RING_DASH + RING_GAP);
-    let accent = f.painter.ctx().style().visuals.selection.bg_fill;
+    let accent = crate::theme::orange();
     let text = if lit { accent } else { f.canvas_box.look.text };
     let colour = if lit {
         accent
@@ -382,7 +426,7 @@ fn new_port_form(ui: &mut Ui, draft: &mut PortDraft, unbound: &[(u64, String)]) 
     let mut pick = DraftPick::None;
     ui.strong("New nodegraph port");
     let field = ui.add(
-        egui::TextEdit::singleline(&mut draft.name)
+        crate::controls::field_edit::singleline(&mut draft.name)
             .hint_text("Name")
             .desired_width(f32::INFINITY),
     );
@@ -429,7 +473,7 @@ fn map_first(view: &PageView, from: &PortRef) -> Vec<String> {
         .schematic
         .nodes
         .iter()
-        .any(|n| n.key == from.node.0 && n.outputs.contains(&from.port));
+        .any(|n| n.key == from.node.0 && composed_ports::lists(&n.outputs, &from.port));
     if shown {
         return vec![];
     }
@@ -705,8 +749,9 @@ impl Operandi {
                             compact: false,
                             expanded: None,
                             metrics: &Default::default(),
+                            vertical: false,
                         };
-                        crate::node_canvas::port_looks::wire_colour(
+                        crate::node_canvas::port_icons::card_colour(
                             &look.port_type(n, &p.channel, true),
                         )
                     });
@@ -729,7 +774,7 @@ impl Operandi {
                 menu_frame(ui).show(ui, |ui| {
                     ui.set_width(MENU_W);
                     let field = ui.add(
-                        egui::TextEdit::singleline(&mut choice.search)
+                        crate::controls::field_edit::singleline(&mut choice.search)
                             .hint_text("Search ports")
                             .frame(false)
                             .desired_width(f32::INFINITY),
@@ -793,15 +838,62 @@ impl Operandi {
         true
     }
 
+    /// The lines removing port wires `keys` (NG-130c), with the instances
+    /// `nodes` deleted too: a receiving wire unbinds its port, as its
+    /// instance does (NG-69); a giving one stops feeding its input, with
+    /// the rig wire it stands for and its elbows.
+    pub(super) fn schematic_port_wire_lines(
+        &self,
+        page: PageId,
+        view: &PageView,
+        keys: &[String],
+        nodes: &[String],
+    ) -> Vec<String> {
+        let scene = &self.editor.scene;
+        let mut gone = nodes.to_vec();
+        let wires: Vec<_> = keys.iter().filter_map(|k| Some((k, wire_of(k)?))).collect();
+        for (_, (id, n, _)) in wires.iter().filter(|(_, w)| w.2.is_none()) {
+            gone.push(graph_ports::instance_key(*id, *n));
+        }
+        let ports = graph_ports::ports(scene);
+        let instances: Vec<(u64, usize)> = gone
+            .iter()
+            .filter_map(|k| graph_ports::parse_key(k))
+            .collect();
+        let mut out = vec![];
+        for (key, (id, n, feed)) in &wires {
+            let (Some(feed), Some(p)) = (feed, ports.iter().find(|p| p.id == *id)) else {
+                continue;
+            };
+            // Its instance deleted takes the wire with it.
+            if instances.contains(&(*id, *n)) {
+                continue;
+            }
+            // Unbinding the port already unwires every input it fed.
+            let unbound = instances
+                .iter()
+                .any(|(i, m)| i == id && p.instances.get(*m).is_some_and(|i| i.receiving));
+            if !unbound {
+                out.extend(unwire(view, p, feed));
+            }
+            out.push(format!(
+                "operandi.graph.ngPortUnfeed port:{id} instance:{n} feeds:{{{feed}}}"
+            ));
+            if let PageId::Saved(ws) = page
+                && !schematic_elbows::elbows(scene, ws, key).is_empty()
+            {
+                out.push(schematic_elbows::elbows_line(ws, key, &[]));
+            }
+        }
+        out.extend(self.schematic_port_delete_lines(view, &gone));
+        out
+    }
+
     /// Delete on selected instances: a giving one goes with the wires it
     /// stands for; the receiving one leaves the port unbound, its giving
     /// instances in place and the source's wires to their inputs removed
     /// (NG-69).
-    pub(super) fn schematic_port_delete_lines(
-        &self,
-        view: &PageView,
-        keys: &[String],
-    ) -> Vec<String> {
+    fn schematic_port_delete_lines(&self, view: &PageView, keys: &[String]) -> Vec<String> {
         let mut picked: Vec<(u64, usize)> = keys
             .iter()
             .filter_map(|k| graph_ports::parse_key(k))
@@ -905,7 +997,8 @@ impl Operandi {
             ui.set_width(PROPS_W - 2. * super::schematic_menu_list::MENU_MARGIN);
             ui.strong("Nodegraph port");
             let typed = &mut self.schematic.port_name.as_mut().expect("set above").1;
-            let field = ui.add(egui::TextEdit::singleline(typed).desired_width(f32::INFINITY));
+            let field =
+                ui.add(crate::controls::field_edit::singleline(typed).desired_width(f32::INFINITY));
             crate::controls::numeric_tab::register(ui, &field, Some(typed));
             let done = field.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter));
             let trimmed = typed.trim().to_owned();
@@ -953,6 +1046,7 @@ fn port_facts(scene: &operandi_core::Scene, view: &PageView, p: &GraphPort) -> V
                 compact: false,
                 expanded: None,
                 metrics: &Default::default(),
+                vertical: false,
             };
             (
                 look.port_type(n, &p.channel, true).name().to_owned(),

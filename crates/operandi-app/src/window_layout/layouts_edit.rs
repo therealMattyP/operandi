@@ -12,7 +12,7 @@
 //!   folder's `Layouts` folder (UIC-194). Only user layouts can be renamed
 //!   or deleted; only shipped ones can be reverted (provisional, LAY-Q12).
 //! - The quick switcher (UIC-18, LAY-32): Ctrl+Shift+Tab, Layout > Recent
-//!   Layouts…, and the Layouts pie on Ctrl+`. Real Ctrl on a Mac.
+//!   Layouts…, and the Layouts pie on Ctrl+Alt+`. Real Ctrl on a Mac.
 //! - Pieces (UIC-192, LAY-72): a view-area panel or the whole view area
 //!   saved under a name and a category, reused anywhere; saving it again
 //!   updates every layout that shows it.
@@ -199,7 +199,7 @@ impl crate::layouts::Layouts {
             .collect()
     }
 
-    /// The layouts the Ctrl+` pie shows (spec PIE-10): the starred ones,
+    /// The layouts the Layouts pie shows (spec PIE-10): the starred ones,
     /// in switcher order; every layout when none is starred.
     pub fn pie_names(&self) -> Vec<String> {
         let names = self.names();
@@ -791,7 +791,7 @@ impl Operandi {
     /// Fresh views just put in the layout get cameras and settings (as a
     /// layout file opening does).
     fn adopt_new_views(&mut self, slots: &BTreeMap<u32, Slot>) {
-        let mut camera = self.camera.clone();
+        let mut camera = self.camera.unlocked();
         camera.view = camera::View::Perspective;
         for (&key, slot) in slots {
             self.cameras.insert(key, camera.clone());
@@ -1277,7 +1277,8 @@ impl Operandi {
                     Dialog::New { name, copy } => {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            ui.text_edit_singleline(name).request_focus();
+                            ui.add(crate::controls::field_edit::singleline(name))
+                                .request_focus();
                         });
                         ui.checkbox(copy, "As Copy of Current Layout");
                         ok_allowed = !name.trim().is_empty();
@@ -1285,14 +1286,15 @@ impl Operandi {
                     Dialog::SaveAs { name } => {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            ui.text_edit_singleline(name).request_focus();
+                            ui.add(crate::controls::field_edit::singleline(name))
+                                .request_focus();
                         });
                         ok_allowed = !name.trim().is_empty();
                     }
                     Dialog::Rename { name, opening, .. } => {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            let edit = ui.text_edit_singleline(name);
+                            let edit = ui.add(crate::controls::field_edit::singleline(name));
                             crate::numeric_tab::register(ui, &edit, Some(name));
                             crate::numeric_tab::focus_and_select_on_open(&edit, name, opening);
                         });
@@ -1304,11 +1306,11 @@ impl Operandi {
                     Dialog::SavePiece { name, category, .. } => {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            ui.text_edit_singleline(name).request_focus();
+                            crate::controls::field_edit::add_singleline(ui, name).request_focus();
                         });
                         ui.horizontal(|ui| {
                             ui.label("Category");
-                            ui.text_edit_singleline(category);
+                            crate::controls::field_edit::add_singleline(ui, category);
                         });
                         ok_allowed = !name.trim().is_empty();
                     }

@@ -31,7 +31,7 @@ impl Operandi {
         }
         // UIC-81: the title is the command's name without "…".
         self.flip_it = Some(FlipItDialog {
-            preset: row.id.as_str(),
+            preset: operandi_core::tool_preset_user::intern(&row.id),
             form: self.form_dialog(&row.label, rows()),
         });
     }

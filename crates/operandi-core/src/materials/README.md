@@ -12,9 +12,11 @@ view), [`openpbr/`](../openpbr/README.md) (the material model).
 ## Start here
 
 - `shader_tree.rs` with `shader_tree/` (`layers.rs`, `channels.rs`,
-  `edits.rs`): the tree's data and its edits.
+  `edits.rs`): the tree's data and its edits. `layer_list.rs` is the list
+  the layers live in: copies share them, so an edit copies only the layers
+  it changes. Take `&mut` only to change something.
 - `shader_eval.rs` with `shader_eval/` (`fold.rs`, `eval.rs`,
-  `placement.rs`, `principled.rs`): folds the tree bottom to top into one
+  `placement.rs`, `principled.rs`, `baked_value.rs`): folds the tree bottom to top into one
   value per channel, then maps it onto principled surface inputs.
 - `shader_wgsl.rs`: that folded value as WGSL for the realtime viewport.
   `shader_osl.rs` does the same as OSL for renderer kits.
@@ -29,6 +31,8 @@ view), [`openpbr/`](../openpbr/README.md) (the material model).
 - `texture_locator.rs`, `gradient.rs`, `process_occlusion.rs`,
   `shader_instances.rs`, `shader_library.rs`, `shader_layer_menu.rs`:
   named after their feature.
+- `dot_field.rs`: many soft dots in space as one lookup table (Stitch
+  Holes), read by every renderer.
 - `shading.rs`: smooth shading. `colour_math.rs`: the colour picker's
   maths. `editor_color.rs`: organisational colour tags.
 

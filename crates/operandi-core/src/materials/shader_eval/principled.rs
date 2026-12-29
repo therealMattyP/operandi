@@ -130,6 +130,10 @@ pub struct Principled {
     pub glass_principled: bool,
     /// A Node Material mixed over the whole surface (NM-31).
     pub node: Option<NodeUse>,
+    /// The graphs with the layers above them mixed in: rendered in the
+    /// place of `node` when there is one (GST-01..08). Not part of the saved
+    /// MaterialX form, which holds the layers alone.
+    pub stack: Option<std::sync::Arc<GraphStack>>,
     /// Material values the render's outputs write (material_values.rs),
     /// empty unless asked for with [`Surface::principled_with_values`].
     pub values: Vec<(crate::material_values::MaterialValue, Expr)>,
@@ -162,6 +166,17 @@ pub struct SeeThrough {
 /// The IOR every surface reflects with; Specular IOR Level then scales its
 /// straight-on reflectance (0.04 at level 0.5) in a straight line.
 pub const SPECULAR_IOR: f64 = 1.5;
+/// The straight-on reflectance [`SPECULAR_IOR`] gives at Specular IOR
+/// Level 1: what a Principled material reflects at Specular Amount 100 %.
+pub const PRINCIPLED_F0: f64 = 0.08;
+/// The most an index can reflect straight on in Cycles (`ior_from_F0`).
+const MAX_F0: f64 = 0.99;
+
+/// The index of refraction reflecting `f0` straight on, up to 99 %.
+pub fn index_for_reflectance(f0: f64) -> f64 {
+    let s = f0.clamp(0., MAX_F0).sqrt();
+    (1. + s) / (1. - s)
+}
 
 impl Principled {
     /// The inputs that change the render: subsurface radius and scale go
@@ -205,8 +220,15 @@ impl Principled {
             thin_walled: self.thin_walled,
             glass_principled: self.glass_principled,
             node: self.node.clone(),
+            stack: self.stack.clone(),
             values: self.values.clone(),
         }
+    }
+    /// The surface as its MaterialX form holds it: without the graphs'
+    /// stack, which is made again from the layers.
+    pub fn without_stack(mut self) -> Principled {
+        self.stack = None;
+        self
     }
     /// The surface on a mesh without UVs: a normal map has no tangent
     /// space there, so it does nothing (G-07). Bump and displacement stay.
@@ -240,12 +262,28 @@ impl Principled {
 }
 
 impl Surface {
+    /// The colour the viewport draws: Diffuse Color × Diffuse Amount, but
+    /// Diffuse Color alone on a Principled material, as in renders
+    /// (DFA-01; Jason, 2026-12-23). Layers on Diffuse Amount don't count
+    /// there either.
+    pub fn viewport_base(&self) -> Expr {
+        let colour = self.get(Ch::DiffuseColor).clone();
+        match self.shading_model {
+            ShadingModel::Principled => colour,
+            ShadingModel::PhysicallyBased
+            | ShadingModel::Traditional
+            | ShadingModel::EnergyConserving => {
+                Expr::times(colour, self.get(Ch::DiffuseAmount).clone())
+            }
+        }
+    }
     /// Maps the folded channels onto Cycles (research hand-off "shader
     /// settings -> Cycles translation map v0.1", 2026-11-06, fixes 1-4):
     /// - Base Color = Diffuse Color; Diffuse Amount is ignored, except by
     ///   the Physically Based model (Diffuse Color × Diffuse Amount).
-    /// - IOR is always 1.5 and Specular IOR Level = Specular Amount: 50 %
-    ///   reflects 0.04 straight on, 100 % 0.08, in a straight line.
+    /// - Specular Amount is a straight line. Principled reflects 0.04
+    ///   straight on at 50 % and 0.08 at 100 %; the other models reflect
+    ///   the amount itself (SPA-01, [`Surface::specular_index`]).
     /// - With Match Specular on (the default), Reflection Amount, Color and
     ///   Fresnel do nothing. Off (provisional, ST-Q27): Reflection Amount
     ///   splits by Reflection Fresnel (G-02) into Metallic and the Coat.
@@ -258,8 +296,8 @@ impl Surface {
     ///   not in it: the renderer holds the surface out instead (it stays
     ///   visible, only the picture's alpha changes).
     /// - Luminous Color × Luminous Intensity is the emission.
-    /// - Traditional and Energy Conserving translate as Principled
-    ///   (provisional, ST-Q28).
+    /// - Traditional and Energy Conserving otherwise translate as
+    ///   Principled (provisional, ST-Q28).
     pub fn principled(&self) -> Principled {
         use Input::*;
         let c = |ch: Ch| self.get(ch).clone();
@@ -283,6 +321,7 @@ impl Surface {
             )
         };
         let (metallic, coat) = self.metallic_and_coat();
+        let (ior, level) = self.specular_index();
         let mut inputs = vec![
             (BaseColor, base),
             (Metallic, metallic),
@@ -298,18 +337,8 @@ impl Surface {
             (CoatRoughness, c(Ch::ClearcoatRoughness)),
             (EmissionColor, c(Ch::LuminousColor)),
             (EmissionStrength, c(Ch::LuminousIntensity)),
-            // Use Refractive Index (group extras §3): the material's own
-            // index sets the reflections; Specular Amount is then unused.
-            if self.use_refractive_index {
-                (Ior, c(Ch::RefractiveIndex))
-            } else {
-                (Ior, Expr::scalar(SPECULAR_IOR))
-            },
-            if self.use_refractive_index {
-                (SpecularIorLevel, Expr::scalar(0.5))
-            } else {
-                (SpecularIorLevel, c(Ch::SpecularAmount))
-            },
+            (Ior, ior),
+            (SpecularIorLevel, level),
         ];
         let amount = c(Ch::TransparentAmount);
         let see_through = (amount != Expr::scalar(0.)).then(|| {
@@ -435,13 +464,50 @@ impl Surface {
             glass_principled,
             // A Node Material nothing shows of renders as the layers.
             node: self.node.clone().filter(|n| n.coverage != Expr::scalar(0.)),
+            stack: self.stack.clone(),
             values: Vec::new(),
         }
     }
 
+    /// The index and Specular IOR Level the surface reflects with.
+    ///
+    /// Use Refractive Index (group extras §3): the material's own index;
+    /// Specular Amount is then unused. Principled: IOR 1.5 at level
+    /// Specular Amount. The other models reflect Specular Amount itself
+    /// (SPA-01): the index that does, or for a textured amount the highest
+    /// index, scaled down by the level, so that every value stays in the
+    /// range other renderers and file formats take.
+    fn specular_index(&self) -> (Expr, Expr) {
+        let half = Expr::scalar(0.5);
+        if self.use_refractive_index {
+            return (self.get(Ch::RefractiveIndex).clone(), half);
+        }
+        let amount = self.get(Ch::SpecularAmount).clone();
+        if self.shading_model == ShadingModel::Principled {
+            return (Expr::scalar(SPECULAR_IOR), amount);
+        }
+        match amount.constant() {
+            Some(f0) => (Expr::scalar(index_for_reflectance(f0[0])), half),
+            None => (
+                Expr::scalar(index_for_reflectance(MAX_F0)),
+                Expr::times(amount, Expr::scalar(0.5 / MAX_F0)),
+            ),
+        }
+    }
+
+    /// The reflectance straight on per unit of Specular Amount (SPA-01).
+    pub(crate) fn specular_scale(&self) -> f64 {
+        match self.shading_model {
+            ShadingModel::Principled => PRINCIPLED_F0,
+            ShadingModel::Traditional
+            | ShadingModel::EnergyConserving
+            | ShadingModel::PhysicallyBased => 1.,
+        }
+    }
+
     /// The straight-on reflectance the principled surface's specular
-    /// layer has (no angle dependence): Specular IOR Level × 0.08 at IOR
-    /// [`SPECULAR_IOR`] (0.04 at 50 %), or ((n − 1) / (n + 1))² with Use
+    /// layer has (no angle dependence): Specular Amount ×
+    /// [`Surface::specular_scale`], or ((n − 1) / (n + 1))² with Use
     /// Refractive Index on (Specular IOR Level 0.5 there).
     pub(crate) fn specular_f0(&self) -> Expr {
         if self.use_refractive_index {
@@ -454,7 +520,10 @@ impl Surface {
             );
             Expr::times(ratio.clone(), ratio)
         } else {
-            Expr::times(self.get(Ch::SpecularAmount).clone(), Expr::scalar(0.08))
+            Expr::times(
+                self.get(Ch::SpecularAmount).clone(),
+                Expr::scalar(self.specular_scale()),
+            )
         }
     }
 
@@ -484,7 +553,7 @@ impl Surface {
 
     /// One height from every bump layer, scaled by Bump Amplitude (G-07):
     /// the tilt grows with both. A constant height has no slope.
-    fn bump(&self) -> Option<Expr> {
+    pub(super) fn bump(&self) -> Option<Expr> {
         let height = self.get(Ch::Bump).clone();
         if height.constant().is_some() {
             return None;
@@ -496,14 +565,14 @@ impl Surface {
         Some(Expr::times(height, amplitude))
     }
 
-    fn normal_map(&self) -> Option<Expr> {
+    pub(super) fn normal_map(&self) -> Option<Expr> {
         let n = self.get(Ch::NormalMap);
         (*n != Expr::Const(FLAT_NORMAL)).then(|| n.clone())
     }
 
     /// The folded displacement clamped to ±1 (the clamp applies to the
     /// result, not to each layer), times Displacement Distance.
-    fn displacement(&self) -> Option<Expr> {
+    pub(super) fn displacement(&self) -> Option<Expr> {
         let d = self.get(Ch::Displacement).clone();
         let distance = self.get(Ch::DisplacementDistance).clone();
         if d == Expr::scalar(0.) || distance == Expr::scalar(0.) {
@@ -524,6 +593,13 @@ impl crate::Scene {
         match self.mapped_default_tree() {
             Ok(Some(tree)) => std::borrow::Cow::Owned(tree),
             _ => std::borrow::Cow::Borrowed(&self.shader_tree),
+        }
+    }
+    /// Makes the tree renders use the scene's own, so an edit starts from
+    /// what they already show. A tree that is already its own stays shared.
+    pub(crate) fn adopt_render_tree(&mut self) {
+        if let Ok(Some(tree)) = self.mapped_default_tree() {
+            self.shader_tree = tree.into();
         }
     }
     /// An item's id followed by the ids of the items above it.

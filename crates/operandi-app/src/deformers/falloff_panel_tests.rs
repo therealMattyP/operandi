@@ -1583,7 +1583,7 @@ fn falloff_tints_only_the_points_the_tool_moves() {
 }
 
 /// FS-01: the falloff shows as the weight tint on the active mesh's
-/// surface (green no influence, red full), not as point dots: the
+/// surface (`TINT_WGSL` colours it), not as point dots: the
 /// geometry carries each corner's weight, the views turn the tint on, and
 /// unselected points (PF-01) and Show Falloffs off show nothing.
 #[test]
@@ -1608,7 +1608,7 @@ fn falloff_shows_as_surface_shading() {
     let fill = crate::gpu_scene::fill_for_tests(a.editor.scene.active().unwrap());
     crate::gpu_scene::set_tints(Tints::default());
     assert!(fill.iter().all(|v| v.tint.weight[3] == 255));
-    let max = Tint::weight(tint.weights.iter().copied().fold(0., f32::max) as f64);
+    let max = Tint::falloff(tint.weights.iter().copied().fold(0., f32::max) as f64);
     assert!(fill.iter().any(|v| v.tint.weight == max));
     // Another item's geometry doesn't carry it.
     let mut other = a.editor.scene.active().unwrap().clone();
@@ -1637,6 +1637,54 @@ fn falloff_shows_as_surface_shading() {
     assert!(a.view_tints().falloff.is_none());
 }
 
+/// The falloff has colours of its own, apart from weight maps' (Greg via
+/// Jason, 2026-12-28): unset, the mesh's own colour to the selection's, also
+/// where the polygon is selected; both can be changed.
+#[test]
+fn falloff_colours_are_their_own_and_follow_mesh_and_selection() {
+    use crate::gpu_scene::{Tint, Tints, tint_rows};
+    use crate::theme::{ColorId, set_override, viewport};
+    let row = |c: egui::Color32| {
+        let [r, g, b, _] = c.to_array().map(|v| f32::from(v) / 255.);
+        [r, g, b, 1.]
+    };
+    // A falloff's weight is told apart from a weight map's.
+    assert_eq!(Tint::falloff(0.5)[0], Tint::weight(0.5)[0]);
+    assert_ne!(Tint::falloff(0.5), Tint::weight(0.5));
+    // Unset: the surface keeps its colour (Cool's w is 0), and Warm is the
+    // live selection colour.
+    assert_eq!(tint_rows()[0][3], 0.);
+    assert_eq!(tint_rows()[1], row(viewport::selection()));
+    let pick = egui::Color32::from_rgb(10, 20, 30);
+    set_override(ColorId::Selection, Some(pick));
+    assert_eq!(tint_rows()[1], row(pick));
+    let weight_maps = tint_rows()[2..].to_vec();
+    set_override(ColorId::FalloffCool, Some(pick));
+    set_override(ColorId::FalloffWarm, Some(egui::Color32::WHITE));
+    assert_eq!(tint_rows()[0], row(pick));
+    assert_eq!(tint_rows()[1], row(egui::Color32::WHITE));
+    assert_eq!(tint_rows()[2..], weight_maps, "weight maps keep theirs");
+    for id in [
+        ColorId::Selection,
+        ColorId::FalloffCool,
+        ColorId::FalloffWarm,
+    ] {
+        set_override(id, None);
+    }
+    // A selected polygon fills with the selection colour, so the corners
+    // bring the colour it has unselected for the falloff to start from.
+    let mut a = box_app();
+    a.run(Command::SpatialFalloff(Some(Falloff::Linear(
+        LinearFalloff::default(),
+    ))));
+    crate::gpu_scene::set_tints(a.view_tints());
+    let fill = crate::gpu_scene::fill_for_tests(a.editor.scene.active().unwrap());
+    crate::gpu_scene::set_tints(Tints::default());
+    let [r, g, b, _] = viewport::solid().to_array();
+    assert!(!fill.is_empty());
+    assert!(fill.iter().all(|v| v.tint.distortion == [r, g, b, 0]));
+}
+
 /// PF-07: the Falloff menu's types end with Coplanar; Invert isn't one of
 /// them, and choosing it stacks an Invert layer on the falloff in use.
 #[test]
@@ -1658,4 +1706,24 @@ fn invert_is_not_a_falloff_type_and_stacks_on_the_current_one() {
         "{:?}",
         a.editor.added_falloffs
     );
+}
+
+/// Jason 2026-12-20: the Falloff button shows one word: "Falloff" when
+/// off, else the type, with Vertex Map as "Map" and Soft Selection as
+/// "Soft". Every type in the menu has a one-word label.
+#[test]
+fn the_falloff_button_shows_one_word() {
+    use crate::falloff_panel::falloff_word;
+    let a = app_with(Tool::Move);
+    assert_eq!(falloff_word(None), "Falloff");
+    for (kind, _) in a.falloff_types() {
+        let word = falloff_word(Some(kind));
+        assert!(!word.contains(' '), "{word}");
+        match kind {
+            Falloff::VertexMap(_) => assert_eq!(word, "Map"),
+            Falloff::SoftSelection(_) => assert_eq!(word, "Soft"),
+            _ => assert_eq!(word, kind.label()),
+        }
+    }
+    assert_eq!(falloff_word(Some(Falloff::Invert)), "Invert");
 }

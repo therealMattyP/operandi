@@ -33,6 +33,8 @@ pub struct FillSet {
 pub struct FillPipelines {
     pub samples: u32,
     pub fill: wgpu::RenderPipeline,
+    /// `fill` for views that show no tint (gpu.rs `full_fill_pipeline`).
+    pub fill_untinted: wgpu::RenderPipeline,
     /// `fill` for Instancer copies drawn by instancing (instance_draw.rs).
     pub fill_inst: wgpu::RenderPipeline,
     pub glass: [wgpu::RenderPipeline; crate::gpu::GLASS_PASSES],

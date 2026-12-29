@@ -41,6 +41,9 @@ pub struct SolverSetup {
     /// The bodies an Instancer's copies became (stage 5), by Instancer
     /// item: a force whose body list names the Instancer pushes them all.
     pub replicas: BTreeMap<u64, Vec<u64>>,
+    /// The Mesh Stacks of the bodies with Reshape Each Frame on (stage 6):
+    /// the simulation runs them after every frame.
+    pub reshapes: crate::physics::physics_reshape::StackHook,
 }
 
 /// The setup of Dynamics Solver `solver_id`; `None` when it is off or not
@@ -61,29 +64,44 @@ pub fn build_setup(scene: &Scene, solver_id: u64) -> Result<Option<SolverSetup>>
         plain.physics_poses = Default::default();
         &plain
     };
-    let settings = solver_settings(scene, solver)?;
+    let range = solver_settings(scene, solver)?;
     let rate = scene.time.rate;
-    let start = crate::animation::evaluate_at(scene, rate.tick_of(settings.frame_start.into()));
+    let start = crate::animation::evaluate_at(scene, rate.tick_of(range.frame_start.into()));
+    // Keyed solver channels (physics_channels.rs) take their value at the
+    // start frame, like every other part of the setup.
+    let settings = match start.item(solver_id).and_then(Item::dynamics_solver) {
+        Some(keyed) if !keyed.enabled => return Ok(None),
+        Some(keyed) => solver_settings(&start, keyed)?,
+        None => range,
+    };
+    let mut settings = settings;
+    add_time_scale_track(scene, solver_id, &mut settings);
     let mut out = SolverSetup {
         setup: op::SimSetup {
             settings,
             bodies: Vec::new(),
             colliders: Vec::new(),
             kinematic_tracks: Vec::new(),
+            constraint_tracks: Vec::new(),
             constraints: Vec::new(),
             flips: Vec::new(),
             forces: Vec::new(),
             goals: Vec::new(),
             hook_key: None,
+            shape_hook_key: None,
             particles: Vec::new(),
             cloths: Vec::new(),
             mpms: Vec::new(),
             smokes: Vec::new(),
+            whitewaters: Vec::new(),
+            worlds: Vec::new(),
+            rules: Vec::new(),
         },
         scales: BodyScales::new(),
         problems: Vec::new(),
         followers: Vec::new(),
         replicas: BTreeMap::new(),
+        reshapes: Default::default(),
     };
     let mut kinematic = Vec::new();
     for item in &start.items {
@@ -108,25 +126,86 @@ pub fn build_setup(scene: &Scene, solver_id: u64) -> Result<Option<SolverSetup>>
             Err(e) => out.problems.push(format!("{}: {e}", item.name)),
         }
     }
+    let patterns = crate::physics_replica_links::patterns(&start);
     for item in &start.items {
         let Some(c) = item.physics_constraint() else {
             continue;
         };
+        if patterns.contains(&item.id) {
+            continue;
+        }
         if let Err(e) = add_constraint(&start, item, c, &mut out) {
             out.problems.push(format!("{}: {e}", item.name));
         }
     }
-    crate::physics_particle_adapter::add_particles(&start, scene, solver_id, &mut out)?;
+    drop_lost_leads(&start, &mut out);
     crate::physics_cloth_adapter::add_cloths(&start, scene, solver_id, &mut out)?;
     crate::physics_continua_adapter::add_continua(&start, solver_id, &mut out)?;
+    // After the liquids, before the particles: emitters may emit from it.
+    crate::physics::physics_whitewater_adapter::add_whitewaters(&start, &mut out);
+    // After the cloths, Material Bodies and whitewater: emitters may emit
+    // from them.
+    crate::physics_particle_adapter::add_particles(&start, scene, solver_id, &mut out)?;
+    crate::physics_continua_adapter::add_takes(&start, solver_id, &mut out);
     crate::physics_smoke_adapter::add_smokes(&start, scene, solver_id, &mut out)?;
     crate::physics_force_adapter::add_forces_and_goals(&start, scene, &mut out)?;
-    out.setup.kinematic_tracks = kinematic_tracks(scene, &out.setup.settings, &kinematic)?;
+    crate::physics::physics_water_adapter::add_floats(&start, &mut out);
+    if let Some(keyed) = start.item(solver_id).and_then(Item::dynamics_solver) {
+        crate::physics::physics_rules_adapter::add_rules(scene, solver_id, &keyed.rules, &mut out)?;
+    }
+    let constraints =
+        crate::physics::physics_constraint_tracks::TrackBuilder::new(&start, &out.setup);
+    let (kinematic_tracks, constraint_tracks) =
+        animated_tracks(scene, &out.setup.settings, &kinematic, constraints, &start)?;
+    out.setup.kinematic_tracks = kinematic_tracks;
+    out.setup.constraint_tracks = constraint_tracks;
+    if !out.reshapes.is_empty() {
+        out.setup.shape_hook_key = Some(out.reshapes.key());
+    }
     Ok(Some(out))
 }
 
 /// Adds the constraint on `item` when its body A belongs to this setup.
 /// A constraint whose bodies are elsewhere is left to their solver.
+/// A constraint that follows one this solver doesn't have (or one that
+/// can't be followed) follows nothing, and says so.
+fn drop_lost_leads(scene: &Scene, out: &mut SolverSetup) {
+    let constraints = out.setup.constraints.clone();
+    for c in &mut out.setup.constraints {
+        let Some(f) = c.follows else {
+            continue;
+        };
+        let mut alone = constraints.clone();
+        alone.retain(|o| o.id == c.id || o.id == f.lead);
+        for o in &mut alone {
+            if o.id == f.lead {
+                o.follows = None;
+            }
+        }
+        if op::validate_follows(&alone).is_err() {
+            c.follows = None;
+            let name = |id: u64| {
+                scene
+                    .item(id)
+                    .map_or_else(|| id.to_string(), |i| i.name.clone())
+            };
+            out.problems.push(format!(
+                "{}: can't follow {} (it isn't a hinge, slider or free custom constraint of this solver)",
+                name(c.id.0),
+                name(f.lead.0)
+            ));
+        }
+    }
+    // What is left can still go round in a circle.
+    if let Err(e) = op::validate_follows(&out.setup.constraints) {
+        for c in &mut out.setup.constraints {
+            c.follows = None;
+        }
+        out.problems
+            .push(format!("Constraints that follow each other: {e}"));
+    }
+}
+
 fn add_constraint(
     scene: &Scene,
     item: &Item,
@@ -152,6 +231,12 @@ fn add_constraint(
     if c.kind.has_free_axis() && c.limited && c.lower > c.upper {
         return Err("its lower limit is above its upper limit".into());
     }
+    if c.kind == ConstraintType::Custom
+        && let Some(k) = crate::physics_constraint_axes::flipped_limits(&c.axes)
+    {
+        let axis = crate::physics_constraint_axes::AXIS_LABELS[k];
+        return Err(format!("its {axis} lower limit is above its upper limit"));
+    }
     let world = scene.world_matrix(item.id)?;
     let (_, rotation, position) = world.to_scale_rotation_translation();
     let rotation = if rotation.is_finite() && rotation.length() > 0.5 {
@@ -159,6 +244,30 @@ fn add_constraint(
     } else {
         DQuat::IDENTITY
     };
+    let kind = solver_kind(c, position);
+    out.setup.constraints.push(op::ConstraintDesc {
+        id: op::ConstraintId(item.id),
+        body_a: op::BodyId(a),
+        body_b: c.body_b.map(op::BodyId),
+        frame: pose(position, rotation),
+        kind,
+        break_force: c.break_force.map(|v| v as f32),
+        break_torque: c.break_torque.map(|v| v as f32),
+        collide_connected: c.collide,
+        follows: c.follow.map(|lead| op::Follow {
+            lead: op::ConstraintId(lead),
+            ratio: c.follow_ratio as f32,
+        }),
+    });
+    let (_, a_rotation, a_position) = world_parts(scene, a)?;
+    let a_start = DMat4::from_rotation_translation(a_rotation, a_position);
+    out.followers.push((item.id, a, a_start.inverse() * world));
+    Ok(())
+}
+
+/// The solver kind of `c`, whose frame is at `position` (a spring's
+/// rest length, when it has none of its own, is how far it reaches).
+pub(crate) fn solver_kind(c: &PhysicsConstraint, position: DVec3) -> op::ConstraintKind {
     let limits = |c: &PhysicsConstraint| c.limited.then_some([c.lower as f32, c.upper as f32]);
     let motor = |c: &PhysicsConstraint| {
         c.motor.then_some(op::Motor {
@@ -166,9 +275,12 @@ fn add_constraint(
             max_force: c.motor_force as f32,
         })
     };
-    let kind = match c.kind {
+    match c.kind {
         ConstraintType::Fixed => op::ConstraintKind::Fixed,
         ConstraintType::Bond => op::ConstraintKind::Bond,
+        ConstraintType::Custom => op::ConstraintKind::Custom {
+            axes: crate::physics_constraint_axes::solver_axes(&c.axes),
+        },
         ConstraintType::Ball => op::ConstraintKind::Ball,
         ConstraintType::Hinge => op::ConstraintKind::Hinge {
             limits: limits(c),
@@ -186,21 +298,7 @@ fn add_constraint(
             stiffness: c.stiffness as f32,
             damping: c.damping as f32,
         },
-    };
-    out.setup.constraints.push(op::ConstraintDesc {
-        id: op::ConstraintId(item.id),
-        body_a: op::BodyId(a),
-        body_b: c.body_b.map(op::BodyId),
-        frame: pose(position, rotation),
-        kind,
-        break_force: c.break_force.map(|v| v as f32),
-        break_torque: c.break_torque.map(|v| v as f32),
-        collide_connected: c.collide,
-    });
-    let (_, a_rotation, a_position) = world_parts(scene, a)?;
-    let a_start = DMat4::from_rotation_translation(a_rotation, a_position);
-    out.followers.push((item.id, a, a_start.inverse() * world));
-    Ok(())
+    }
 }
 
 fn solver_settings(scene: &Scene, solver: &DynamicsSolver) -> Result<op::SolverSettings> {
@@ -227,7 +325,50 @@ fn solver_settings(scene: &Scene, solver: &DynamicsSolver) -> Result<op::SolverS
             crate::physics_items::SolverCompute::Cpu => op::Compute::Cpu,
             crate::physics_items::SolverCompute::Gpu => op::Compute::Gpu,
         },
+        time_scale: steady_time_scale(solver.time_scale),
     })
+}
+
+/// A Time Scale that doesn't change: none at real time, so the setup
+/// (and its hash) is what it was before slow motion.
+fn steady_time_scale(scale: f64) -> Vec<f32> {
+    if scale == 1.0 {
+        Vec::new()
+    } else {
+        vec![clamp_time_scale(scale)]
+    }
+}
+
+/// Keys may overshoot between them; the solver takes only the range.
+fn clamp_time_scale(scale: f64) -> f32 {
+    let range = crate::physics_items::TIME_SCALE_RANGE;
+    scale.clamp(*range.start(), *range.end()) as f32
+}
+
+/// A keyed Time Scale (physics_channels.rs) is read on every frame, so a
+/// run can ease into slow motion and out: one value per step, the first
+/// for the step into the frame after the start. Unkeyed it stays as
+/// `solver_settings` set it.
+fn add_time_scale_track(scene: &Scene, solver_id: u64, settings: &mut op::SolverSettings) {
+    let key = crate::animation::ChannelKey::new(solver_id, "solverTimeScale");
+    if !scene.animation.channels.contains_key(&key) {
+        return;
+    }
+    let rate = scene.time.rate;
+    let scales: Vec<f32> = (settings.frame_start + 1..=settings.frame_end)
+        .map(|frame| {
+            let posed = crate::animation::evaluate_at(scene, rate.tick_of(frame.into()));
+            let solver = posed.item(solver_id).and_then(Item::dynamics_solver);
+            clamp_time_scale(solver.map_or(1.0, |s| s.time_scale))
+        })
+        .collect();
+    settings.time_scale = if scales.iter().all(|&v| v == 1.0) {
+        Vec::new()
+    } else if scales.windows(2).all(|w| w[0] == w[1]) {
+        scales[..1].to_vec()
+    } else {
+        scales
+    };
 }
 
 /// An item's world placement split into scale, turn and position.
@@ -242,9 +383,44 @@ pub(crate) fn world_parts(scene: &Scene, id: u64) -> Result<(DVec3, DQuat, DVec3
 
 fn add_body(scene: &Scene, item: &Item, body: &PhysicsBody, out: &mut SolverSetup) -> Result<()> {
     let (scale, rotation, position) = world_parts(scene, item.id)?;
+    if body.reshape && body.role != BodyRole::Collider {
+        return add_reshaping_body(scene, item, body, (scale, rotation, position), out);
+    }
     let (shape, offset) = collider_shape(item, body, scale)?;
     push_body(item.id, body, pose(position, rotation), shape, offset, out);
     out.scales.insert(item.id, scale);
+    Ok(())
+}
+
+/// A body with Reshape Each Frame on: its collider is the hull of its
+/// points, which its Mesh Stack changes after every frame.
+fn add_reshaping_body(
+    scene: &Scene,
+    item: &Item,
+    body: &PhysicsBody,
+    (scale, rotation, position): (DVec3, DQuat, DVec3),
+    out: &mut SolverSetup,
+) -> Result<()> {
+    let shape = crate::physics::physics_reshape::body_shape(&item.mesh, scale);
+    if shape.points.len() < 4 || shape.faces.is_empty() {
+        return Err("Reshape Each Frame needs a mesh with polygons".into());
+    }
+    let hull = op::ColliderShape::ConvexHull {
+        points: shape.points.clone(),
+    };
+    push_body(
+        item.id,
+        body,
+        pose(position, rotation),
+        hull,
+        op::Pose::IDENTITY,
+        out,
+    );
+    if let Some(last) = out.setup.bodies.last_mut() {
+        last.reshape = Some(shape);
+    }
+    out.scales.insert(item.id, scale);
+    out.reshapes.add(scene, item, scale);
     Ok(())
 }
 
@@ -276,6 +452,11 @@ pub(crate) fn push_body(
         },
         may_sleep: body.may_sleep,
         start_asleep: body.start_asleep,
+        linear_damping: body.linear_damping as f32,
+        angular_damping: body.angular_damping as f32,
+        gravity_scale: body.gravity_scale as f32,
+        temperature: body.temperature as f32,
+        reshape: None,
     });
     out.setup.colliders.push(op::ColliderDesc {
         body: id,
@@ -431,15 +612,19 @@ fn bounds(points: &[op::Vec3]) -> (DVec3, DVec3) {
 }
 
 /// Each animated kinematic body's world pose at every frame of the range
-/// (KinematicTrack); a body that doesn't move gets none and stays at its
-/// start pose.
-fn kinematic_tracks(
+/// (KinematicTrack), and the settings of the constraints that change
+/// (physics_constraint_tracks.rs); a body that doesn't move gets none and
+/// stays at its start pose. `start` is the scene at the start frame.
+fn animated_tracks(
     scene: &Scene,
     settings: &op::SolverSettings,
     bodies: &[u64],
-) -> Result<Vec<op::KinematicTrack>> {
-    if bodies.is_empty() || scene.animation.channels.is_empty() {
-        return Ok(Vec::new());
+    mut constraints: crate::physics::physics_constraint_tracks::TrackBuilder,
+    start: &Scene,
+) -> Result<(Vec<op::KinematicTrack>, Vec<op::ConstraintTrack>)> {
+    if scene.animation.channels.is_empty() || (bodies.is_empty() && constraints.is_empty()) {
+        constraints.add_frame(start);
+        return Ok((Vec::new(), constraints.finish(settings.frame_start)));
     }
     let rate = scene.time.rate;
     let mut poses: BTreeMap<u64, Vec<op::Pose>> = BTreeMap::new();
@@ -449,8 +634,9 @@ fn kinematic_tracks(
             let (_, rotation, position) = world_parts(&posed, id)?;
             poses.entry(id).or_default().push(pose(position, rotation));
         }
+        constraints.add_frame(&posed);
     }
-    Ok(poses
+    let kinematic = poses
         .into_iter()
         .filter(|(_, track)| track.windows(2).any(|w| w[0] != w[1]))
         .map(|(id, track)| op::KinematicTrack {
@@ -458,12 +644,24 @@ fn kinematic_tracks(
             first_frame: settings.frame_start,
             poses: track,
         })
-        .collect())
+        .collect();
+    Ok((kinematic, constraints.finish(settings.frame_start)))
 }
 
-/// The first frame whose kinematic poses differ between two setups of one
-/// solver, or `None` when every track is the same.
+/// The first frame whose kinematic poses or constraint settings differ
+/// between two setups of one solver, or `None` when every track is the
+/// same.
 pub fn first_track_change(old: &op::SimSetup, new: &op::SimSetup) -> Option<i32> {
+    let constraints = crate::physics::physics_constraint_tracks::first_constraint_change(old, new);
+    let poses = first_pose_change(old, new);
+    match (poses, constraints) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The first frame whose kinematic poses differ between two setups.
+fn first_pose_change(old: &op::SimSetup, new: &op::SimSetup) -> Option<i32> {
     let start = new.settings.frame_start;
     let end = new.settings.frame_end;
     let pose_of = |setup: &op::SimSetup, body: op::BodyId, frame: i32| {

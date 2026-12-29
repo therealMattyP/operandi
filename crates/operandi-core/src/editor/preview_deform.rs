@@ -190,6 +190,20 @@ impl Editor {
         if !p.delta.is_finite() {
             return Err("Tweak offset must be finite".into());
         }
+        // EMV-51: in Items mode the selected items move. A script can still
+        // name an element.
+        if p.tweak.is_none() && self.element_move_moves_items() {
+            return if p.holds() || p.delta != DVec3::ZERO {
+                crate::transforms::element_move_items::move_items(
+                    scene,
+                    &live.base,
+                    p.delta,
+                    &p.hands_on,
+                )
+            } else {
+                Ok(())
+            };
+        }
         if let Some(grab) = p.tweak {
             let item = scene.active().ok_or("Select a mesh")?;
             if item.id != grab.item {
@@ -227,7 +241,10 @@ impl Editor {
             }) {
                 Some(plan)
                     if plan.grab == grab
-                        && plan.options == options
+                        && plan.more == p.tweak_more
+                        // An element held by Element Move keeps the
+                        // weights of its grab; new options are for the next.
+                        && (plan.options == options || p.tweak_at.is_some())
                         && plan.symmetry == symmetry =>
                 {
                     plan
@@ -243,6 +260,16 @@ impl Editor {
                     let seeds = selected
                         .filter(|_| tear_off)
                         .map(|points| points.iter().copied().collect());
+                    let seeds = if p.tweak_more.is_empty() {
+                        seeds
+                    } else {
+                        let all = std::iter::once(grab.element).chain(p.tweak_more.clone());
+                        Some(crate::tweak::points_of_all(
+                            base_mesh,
+                            all,
+                            options.connect,
+                        )?)
+                    };
                     let mut plan = crate::tweak::tweak_plan_with(
                         base_mesh,
                         world,
@@ -254,15 +281,39 @@ impl Editor {
                             .then_some(&pieces as crate::tweak::PieceFinder<'_>),
                         seeds,
                     )?;
+                    plan.more.clone_from(&p.tweak_more);
+                    let element_move = self.takes_falloff(Tool::Tweak);
+                    if element_move && let Some(falloff) = self.active_falloff() {
+                        let mix = self.spatial_falloff_mix;
+                        crate::tweak::mix_falloff(&mut plan, &live.base, &falloff, mix)?;
+                    }
                     // Range and connectivity may find points outside the UV selection.
                     if let Some(points) = selected {
                         plan.moves.retain(|(v, _)| points.contains(v));
                     }
+                    if element_move && uv_space.is_none() {
+                        crate::tweak::limit_to_selection(&mut plan, base_mesh, &scene.selection)?;
+                    }
                     plan
                 }
             };
+            if uv_space.is_none()
+                && self.takes_falloff(Tool::Tweak)
+                && plan.moves.is_empty()
+                && p.delta != DVec3::ZERO
+            {
+                return Err(
+                    "Element Move: only what is selected moves. Drag a selected element, or deselect everything first"
+                        .into(),
+                );
+            }
             let item = scene.active_mut().ok_or("Select a mesh")?;
             crate::tweak_apply(&mut item.mesh, base_mesh, &plan, offset)?;
+            // With a morph picked the drag edits that morph (EMV-45).
+            if uv_space.is_none() && self.takes_falloff(Tool::Tweak) && self.edit_morph().is_none()
+            {
+                crate::tweak_maps::carry_maps(&mut item.mesh, base_mesh, &plan, &p.hands_on);
+            }
             p.tweak_plan = Some(plan);
         } else if p.delta != DVec3::ZERO {
             return Err("Tweak: press on a vertex, edge or polygon and drag".into());

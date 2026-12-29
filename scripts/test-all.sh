@@ -7,6 +7,9 @@
 #   scripts/test-all.sh            build, then run every test program
 #   scripts/test-all.sh <filter>   ... passing <filter> to each program
 #
+# OPERANDI_TEST_SCOPE="-p a -p b" tests only those crates instead of the
+# workspace (scripts/test-scope.py; merge-check.sh sets it).
+#
 # Each program runs in its own package folder, as `cargo test` does. The
 # workspace has no doc tests, so none are run. Output of each program goes
 # to a log; failing programs' logs are printed at the end.
@@ -27,7 +30,8 @@ trap 'rm -rf "$LIST" "$JSON" "$ERRS" "$LOGS"' EXIT
 BUILD_STATUS=0
 # OPERANDI_TEST_FEATURES=<a,b> builds them with those Cargo features
 # (merge-check.sh turns on the extras this way).
-"$CARGO_BIN" test --locked --workspace ${OPERANDI_TEST_FEATURES:+--features "$OPERANDI_TEST_FEATURES"} \
+# shellcheck disable=SC2086
+"$CARGO_BIN" test --locked ${OPERANDI_TEST_SCOPE:---workspace} ${OPERANDI_TEST_FEATURES:+--features "$OPERANDI_TEST_FEATURES"} \
     --no-run --message-format=json >"$JSON" 2>"$ERRS" ||
     BUILD_STATUS=$?
 if [ "$BUILD_STATUS" != 0 ]; then
@@ -56,8 +60,11 @@ for line in open(sys.argv[1]):
     except ValueError:
         continue
     if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]:
-        name = m["target"]["name"] + "-" + m["target"]["kind"][0]
-        print(name, os.path.dirname(m["manifest_path"]), m["executable"], sep="\t")
+        crate = os.path.dirname(m["manifest_path"])
+        # With the crate: two crates may name a test program the same (each
+        # "all"), and one result would overwrite the other.
+        name = "%s-%s (%s)" % (m["target"]["name"], m["target"]["kind"][0], os.path.basename(crate))
+        print(name, crate, m["executable"], sep="\t")
 ' "$JSON" >"$LIST"
 if [ ! -s "$LIST" ]; then
     echo "test-all: Cargo built no test programs; nothing was tested." >&2
@@ -84,7 +91,10 @@ wait $PIDS
 
 FAILED=0
 PASSED=0
+RESULTS=0
 for status in "$LOGS"/*.status; do
+    [ -e "$status" ] || continue
+    RESULTS=$((RESULTS + 1))
     name=$(basename "$status" .status)
     if [ "$(cat "$status")" != 0 ]; then
         FAILED=$((FAILED + 1))
@@ -95,4 +105,10 @@ for status in "$LOGS"/*.status; do
     fi
 done
 echo "test-all: $PASSED tests passed in $(($(date +%s) - START)) s; $FAILED test programs failed."
+# Every program must have left a result of its own.
+PROGRAMS=$(wc -l <"$LIST" | tr -d ' ')
+if [ "$RESULTS" != "$PROGRAMS" ]; then
+    echo "test-all: $PROGRAMS test programs ran but only $RESULTS left a result." >&2
+    exit 1
+fi
 [ "$FAILED" = 0 ]

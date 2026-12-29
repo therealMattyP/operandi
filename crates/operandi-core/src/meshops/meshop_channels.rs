@@ -15,8 +15,26 @@
 //! value the op refuses leaves it as it was. Writing is the posing path
 //! (no undo step), used by the rig's links and modifiers and by keys;
 //! the Mesh Stack then evaluates the posed scene as any other.
+//!
+//! An effector item's settings are its channels too (`effector.angle`,
+//! meshop_effector_settings.rs, EFX-03); a mesh's old op channel for a
+//! setting that moved onto its effector reads and writes the effector's.
+use crate::meshops::meshop_effector_settings as settings;
 use crate::{Result, Scene};
 use serde_json::{Map, Value, json};
+
+/// The unit a setting of `kind` reads in.
+fn field_unit(kind: &crate::meshop_types::FieldKind) -> OpUnit {
+    use crate::meshop_types::FieldKind;
+    match kind {
+        FieldKind::Distance => OpUnit::Distance,
+        FieldKind::Angle => OpUnit::Angle,
+        FieldKind::Percent => OpUnit::Percent,
+        FieldKind::Count { .. } | FieldKind::Choice(_) => OpUnit::Whole,
+        FieldKind::Check => OpUnit::Switch,
+        _ => OpUnit::Plain,
+    }
+}
 
 /// The prefix of an op channel's name: `op<id>.`.
 const PREFIX: &str = "op";
@@ -86,7 +104,14 @@ fn shaped(old: &Value, part: Option<usize>, value: f64) -> Option<Value> {
 /// name; `Some(None)` when it is one but has no number now (the op or
 /// value is gone, or holds text).
 pub fn read(scene: &Scene, item: u64, name: &str) -> Option<Option<f64>> {
+    if let Some(v) = settings::read(scene, item, name) {
+        return Some(v);
+    }
     let (id, value, part) = parse(name)?;
+    // EFX-01: a setting that moved to the step's effector reads there.
+    if let Some(fx) = settings::moved_channel(scene, item, id, value) {
+        return Some(settings::read_setting(scene, fx, value));
+    }
     let op = scene
         .item(item)
         .and_then(|i| i.mesh_stack.as_ref())
@@ -97,7 +122,13 @@ pub fn read(scene: &Scene, item: u64, name: &str) -> Option<Option<f64>> {
 /// Writes channel `name` of item `item` (posing, no undo step). `None`
 /// when it isn't an op channel name.
 pub fn write(scene: &mut Scene, item: u64, name: &str, value: f64) -> Option<Result<()>> {
+    if let Some(r) = settings::write(scene, item, name, value) {
+        return Some(r);
+    }
     let (id, key, part) = parse(name)?;
+    if let Some(fx) = settings::moved_channel(scene, item, id, key) {
+        return Some(settings::write_setting(scene, fx, key, value));
+    }
     Some(write_value(scene, item, id, key, part, value))
 }
 
@@ -139,6 +170,10 @@ fn write_value(
 /// The op channels item `item` has, for listing (`op<id>.<name>`, with
 /// `.X`/`.Y`/`.Z` parts for three-number values).
 pub fn names(scene: &Scene, item: u64) -> Vec<String> {
+    let own = settings::channel_names(scene, item);
+    if !own.is_empty() {
+        return own;
+    }
     let Some(stack) = scene.item(item).and_then(|i| i.mesh_stack.as_ref()) else {
         return Vec::new();
     };
@@ -197,7 +232,15 @@ pub enum OpUnit {
 pub fn unit(scene: &Scene, item: u64, name: &str) -> Option<OpUnit> {
     use crate::meshop_python::ChannelKind;
     use crate::meshop_types::FieldKind;
+    if let Some(kind) = settings::channel_field(scene, item, name) {
+        return Some(field_unit(&kind));
+    }
     let (id, value, _) = parse(name)?;
+    if let Some(fx) = settings::moved_channel(scene, item, id, value) {
+        let kind =
+            settings::channel_field(scene, fx, &format!("{}{value}", settings::CHANNEL_PREFIX))?;
+        return Some(field_unit(&kind));
+    }
     let op = scene
         .item(item)?
         .mesh_stack

@@ -551,7 +551,7 @@ pub fn edit_rows(ui: &mut egui::Ui, map: &mut MouseActions, navigation: Navigati
 /// One action's button picker and modifier boxes.
 fn chord_row(ui: &mut egui::Ui, i: usize, slot: &mut Option<MouseChord>) {
     let mut button = slot.map(|c| c.button);
-    egui::ComboBox::from_id_salt(("mouse-action-button", i))
+    crate::controls::dropdown::ComboBox::from_id_salt(("mouse-action-button", i))
         .selected_text(button.map_or("None", Button::label))
         .show_ui(ui, |ui| {
             ui.selectable_value(&mut button, None, "None");

@@ -14,20 +14,15 @@ impl Editor {
         if let Command::CenterSelection(axes) = cmd {
             return self.center_selection(axes).map(|()| None);
         }
-        if let Command::ResetTransform { items, part } = cmd {
-            return self.reset_transform(items, part).map(|()| None);
-        }
-        if let Command::TransformStackEdit { item, edit } = cmd {
-            return self.edit_transform_stack(item, edit).map(|()| None);
-        }
+        let cmd = match self.route_transform_edits(cmd)? {
+            Some(cmd) => cmd,
+            None => return Ok(None),
+        };
         if let Command::MatchWorkplane(edit) = cmd {
             return self.match_workplane(edit).map(|()| None);
         }
         if let Command::ApplyChannelPreset(preset) = cmd {
             return self.apply_channel_preset(preset).map(|()| None);
-        }
-        if let Command::FreezeTransform { items, part } = cmd {
-            return self.freeze_transform(items, part).map(|()| None);
         }
         if let Command::VertexCommand(command) = cmd {
             return self.vertex_command(command).map(|()| None);
@@ -50,26 +45,23 @@ impl Editor {
         if let Command::NewWeightMap { name, value } = cmd {
             return self.new_weight_map(name, value).map(|()| None);
         }
+        if let Command::CreateTangentBasis { uvs } = &cmd {
+            return self.create_tangent_basis(uvs).map(|()| None);
+        }
+        let cmd = match self.route_morph_commands(cmd)? {
+            Some(cmd) => cmd,
+            None => return Ok(None),
+        };
+        let cmd = match self.route_weight_map_edit(cmd)? {
+            Some(cmd) => cmd,
+            None => return Ok(None),
+        };
+        let cmd = match self.route_color_commands(cmd)? {
+            Some(cmd) => cmd,
+            None => return Ok(None),
+        };
         if let Command::SelectWeightMap(name) = cmd {
-            // VM-02: tool context; a live tool under a Vertex Map falloff
-            // re-applies with the new map.
-            if name.as_ref().is_some_and(|n| n.trim().is_empty()) {
-                return Err("A weight map needs a name".into());
-            }
-            let reweight = name != self.selected_weight_map
-                && self.session.last_transform_step.is_some()
-                && self.active_falloff().is_some_and(|f| f.reads_map());
-            let mut next = self.clone();
-            next.selected_weight_map = name;
-            if next.spatial_falloff.is_some()
-                && let Some(l) = next.session.live.as_ref().filter(|l| l.applied)
-            {
-                next.dispatch(Command::Preview(l.params.clone()))?;
-            } else if reweight {
-                next.reapply_transform_falloff()?;
-            }
-            *self = next;
-            return Ok(None);
+            return self.select_weight_map(name).map(|()| None);
         }
         if let Command::SyncVertexOrder {
             source_item,
@@ -157,6 +149,54 @@ impl Editor {
         Ok(Some(cmd))
     }
 
+    /// Reset, Freeze, Zero and the other edits of an item's transform rows.
+    /// Returns as `route_direct_edits` does.
+    fn route_transform_edits(&mut self, cmd: Command) -> Result<Option<Command>> {
+        match cmd {
+            Command::ResetTransform { items, part } => self.reset_transform(items, part)?,
+            Command::FreezeTransform { items, part } => self.freeze_transform(items, part)?,
+            Command::ZeroTransform { items, part } => self.zero_transform(items, part)?,
+            Command::TransformStackEdit { item, edit } => self.edit_transform_stack(item, edit)?,
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    /// `Command::SelectWeightMap` (VM-02): tool context; a live tool under a
+    /// Vertex Map falloff re-applies with the new map.
+    fn select_weight_map(&mut self, name: Option<String>) -> Result<()> {
+        if name.as_ref().is_some_and(|n| n.trim().is_empty()) {
+            return Err("A weight map needs a name".into());
+        }
+        let reweight = name != self.selected_weight_map
+            && self.session.last_transform_step.is_some()
+            && self.active_falloff().is_some_and(|f| f.reads_map());
+        let mut next = self.clone();
+        // WX-90: what Edge Weight has done so far stays with the map (or
+        // the edges) it was done to; the next drag goes to the new pick.
+        if name != self.selected_weight_map
+            && next
+                .session
+                .live
+                .as_ref()
+                .is_some_and(|l| l.tool == Tool::EdgeCrease && l.applied)
+        {
+            next.settle_kit_falloff()?;
+            next.keep_live_stage();
+        }
+        next.color_map_shown = name.is_none() && !next.picked_color_maps.is_empty();
+        next.selected_weight_map = name;
+        if next.spatial_falloff.is_some()
+            && let Some(l) = next.session.live.as_ref().filter(|l| l.applied)
+        {
+            next.dispatch(Command::Preview(l.params.clone()))?;
+        } else if reweight {
+            next.reapply_transform_falloff()?;
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// Picking a tool, inserting a unit or changing the item selection
     /// while a tool is open: the open tool is dropped first, on a staged
     /// copy, so a failure leaves everything as it was.
@@ -217,14 +257,8 @@ impl Editor {
         // activating the tool by hand does. A drag in the Items list
         // (`MoveItems`: reorder, parent, unparent) does the same (#979), so
         // rows can be sorted without putting the tool down first.
-        if matches!(
-            &cmd,
-            Command::SelectItem(_)
-                | Command::SelectItems(_)
-                | Command::ToggleItemSelection(_)
-                | Command::SelectGroup(_)
-                | Command::MoveItems { .. }
-        ) && self.selection_keeps_tool()
+        if (cmd.selects_items() || matches!(&cmd, Command::MoveItems { .. }))
+            && self.selection_keeps_tool()
             && let Some(live) = self.session.live.as_ref()
         {
             let tool = live.tool;
@@ -246,6 +280,9 @@ impl Editor {
             && let Some(live) = self.session.live.as_ref()
         {
             return self.retarget_transform(live.tool, cmd).map(|()| None);
+        }
+        if self.convert_drops_tool(&cmd) {
+            return self.drop_tool_then(cmd).map(|()| None);
         }
         // Grow and Shrink (Shift+Up/Down) re-target a live transform tool
         // the same way in component modes (UIC-306, Jason 2026-11-27), and
@@ -287,21 +324,7 @@ impl Editor {
             return Ok(None);
         }
         if let Command::EnterTagMode { convert } = cmd {
-            let kind = self.polygon_tag_kind;
-            if let Some(reason) = kind.unavailable_reason() {
-                return Err(format!("{}: {reason}", kind.label()));
-            }
-            // The shared mode route drops an open tool first.
-            let mode = self.scene.selection.mode;
-            self.dispatch_mode(Mode::Polygon)?;
-            let before = self.scene.clone();
-            // Convert reads the selection of the mode we came from.
-            self.scene.selection.mode = mode;
-            self.scene.enter_tag_mode(kind, convert)?;
-            if convert && self.scene.selection.faces != before.selection.faces {
-                self.record_selection("Convert to Tags".into(), before);
-            }
-            return Ok(None);
+            return self.dispatch_tag_mode(convert).map(|()| None);
         }
         if let Command::SolidSketchStrip = &cmd {
             return self.strip_solid_sketch().map(|()| None);
@@ -422,6 +445,9 @@ impl Editor {
             }
             Command::SetSubdivision(settings) => {
                 return self.set_subdivision(settings.clone()).map(|()| None);
+            }
+            Command::StepSubdivisionLevel(which, up) => {
+                return self.step_subdivision_level(*which, *up).map(|()| None);
             }
             Command::Freeze(options) => return self.freeze_mesh(options).map(|()| None),
             Command::SetSmoothing {

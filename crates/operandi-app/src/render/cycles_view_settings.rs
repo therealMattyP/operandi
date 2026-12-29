@@ -17,6 +17,8 @@ pub(crate) const SETTINGS_HEIGHT: f32 = 475.;
 const VERSION: u8 = 1;
 const SAMPLES: RangeInclusive<u32> = 1..=65_536; // Same range as Preview Settings.
 const THRESHOLD: RangeInclusive<f32> = 0.0..=1.0; // Cycles' adaptive threshold.
+// CP-46: the live view denoises from this sample on (Cycles' own default 1).
+const DENOISE_START: RangeInclusive<u32> = 1..=65_536;
 const BOUNCES: RangeInclusive<u32> = 0..=operandi_core::render_settings::MAX_DEPTH; // Same limit as the Render item.
 const TEXTURE_SIZES: [(u32, &str); 7] = [
     (0, "Unlimited"),
@@ -95,6 +97,7 @@ pub(crate) struct Quality {
     pub samples: u32,
     pub threshold: f32,
     pub denoise: bool,
+    pub denoise_start_sample: u32,
     pub shadows: bool,
     pub reflections: bool,
     pub refraction: bool,
@@ -115,6 +118,7 @@ impl Default for Quality {
             samples: super::preview::DEFAULT_SAMPLES,
             threshold: super::preview::DEFAULT_THRESHOLD,
             denoise: true,
+            denoise_start_sample: 2,
             shadows: true,
             reflections: true,
             refraction: true,
@@ -131,7 +135,7 @@ impl Default for Quality {
 }
 
 impl Quality {
-    fn fast() -> Self {
+    pub(super) fn fast() -> Self {
         Self {
             // Fast trades indirect light and source detail for a short refinement.
             samples: 16,
@@ -177,6 +181,20 @@ impl Quality {
             lights.retain(|light| !light.caustics_only);
         }
         settings.texture_size_limit = self.texture_cap;
+        settings.denoise_options = self.denoise_options();
+    }
+
+    /// The live view's denoising: quicker than a final render's (Balanced
+    /// quality, the Albedo guide, a Fast prefilter), from the Denoise
+    /// Start Sample on (CP-46). Final renders keep the Render item's rows.
+    fn denoise_options(self) -> operandi_cycles::DenoiseOptions {
+        use operandi_core::render_settings::{DenoiseGuides, DenoisePrefilter, DenoiseQuality};
+        operandi_cycles::DenoiseOptions {
+            quality: DenoiseQuality::Balanced.cycles_code(),
+            passes: DenoiseGuides::Albedo.cycles_passes(),
+            prefilter: DenoisePrefilter::Fast.cycles_code(),
+            start_sample: self.denoise_start_sample,
+        }
     }
 }
 
@@ -186,6 +204,7 @@ impl Settings {
         self.version == VERSION
             && SAMPLES.contains(&q.samples)
             && THRESHOLD.contains(&q.threshold)
+            && DENOISE_START.contains(&q.denoise_start_sample)
             && [
                 q.total_bounces,
                 q.diffuse_bounces,
@@ -255,6 +274,7 @@ impl Quality {
             "samples" => self.samples = number(name, value, SAMPLES)?,
             "noiseThreshold" => self.threshold = number(name, value, THRESHOLD)?,
             "denoise" => self.denoise = boolean(name, value)?,
+            "denoiseStartSample" => self.denoise_start_sample = number(name, value, DENOISE_START)?,
             "shadows" => self.shadows = boolean(name, value)?,
             "reflections" => self.reflections = boolean(name, value)?,
             "refraction" => self.refraction = boolean(name, value)?,
@@ -414,8 +434,21 @@ fn sampling_rows(ui: &mut Ui, q: &mut Quality, d: Quality) {
         "Denoise",
         &mut q.denoise,
         d.denoise,
-        "Clean up noise while the view is still",
+        "Clean up noise as the view refines",
     );
+    // UIC-93/117: the start sample sits under Denoise, greyed while it is off.
+    let start_unavailable = unless(q.denoise, "Turn on Denoise to set Denoise Start Sample");
+    ui.gated_ui(start_unavailable, |ui| {
+        rows::number_d(
+            ui,
+            "Denoise Start Sample",
+            &mut q.denoise_start_sample,
+            d.denoise_start_sample,
+            Unit::Count,
+            DENOISE_START,
+            "Sample at which denoising starts. Later shows the raw picture longer but denoises less often",
+        );
+    });
 }
 
 fn light_rows(ui: &mut Ui, q: &mut Quality, scene: operandi_cycles::Rays) {
@@ -514,7 +547,7 @@ fn simplify_rows(ui: &mut Ui, q: &mut Quality, d: Quality) {
         &mut q.navigation,
         &d.navigation,
         &NAVIGATION,
-        "Set the fraction of viewport resolution rendered during movement. Auto adapts to rendering speed",
+        "Set the fraction of viewport resolution rendered during movement. Auto lets Cycles start each new view coarse and sharpen it",
     );
     rows::number_d(
         ui,
@@ -557,6 +590,7 @@ fn quality_command(before: Quality, after: Quality) -> String {
     changed!(samples, "samples");
     changed!(threshold, "noiseThreshold");
     changed!(denoise, "denoise");
+    changed!(denoise_start_sample, "denoiseStartSample");
     changed!(shadows, "shadows");
     changed!(reflections, "reflections");
     changed!(refraction, "refraction");

@@ -335,6 +335,8 @@ impl Symmetry {
         mesh.uv_maps = uv_maps.into();
         mesh.attributes.representations = representations;
         carry_mirrored_face_data(&mut mesh, &sources, |v| mirrored_of[v as usize])?;
+        let pairs = (0..n as u32).map(|v| (v, mirrored_of[v as usize]));
+        mirror_morphs(&mut mesh, self, pairs);
         mesh.validate()?;
         Ok((mesh, Creation::Mirrored))
     }
@@ -550,7 +552,6 @@ pub(crate) fn check_mirrorable(mesh: &Mesh) -> Result<()> {
         && a.point_uvs.is_empty()
         && a.corner_weights.is_empty()
         && a.corner_colors.is_empty()
-        && a.relative_morphs.is_empty()
         && a.creases.is_empty()
         && a.uv_records.is_empty()
         && a.corner_normals.is_empty()
@@ -560,6 +561,36 @@ pub(crate) fn check_mirrorable(mesh: &Mesh) -> Result<()> {
         return Err("Symmetry can't mirror this tool's extra mesh data yet".into());
     }
     Ok(())
+}
+
+/// Morph values of new mirrored points (MRF-51/52): a relative offset is
+/// mirrored (the axis part negated); an absolute value is reflected across
+/// the plane (a clean rule, where the reference sometimes copies as is).
+/// A source with no value gives none. `pairs` are (source, copy); a point
+/// that is its own copy (welded on the plane) keeps its values.
+pub(crate) fn mirror_morphs(
+    mesh: &mut Mesh,
+    symmetry: Symmetry,
+    pairs: impl Iterator<Item = (u32, u32)>,
+) {
+    if mesh.attributes.relative_morphs.is_empty() {
+        return;
+    }
+    let pairs: Vec<(u32, u32)> = pairs.filter(|(a, b)| a != b).collect();
+    let a = &mut *mesh.attributes;
+    for (name, map) in a.relative_morphs.iter_mut() {
+        let absolute = a.absolute_morphs.contains(name);
+        for &(from, to) in &pairs {
+            if let Some(&v) = map.get(&from) {
+                let w = if absolute {
+                    symmetry.mirror(v)
+                } else {
+                    symmetry.mirror_vector(v)
+                };
+                map.insert(to, w);
+            }
+        }
+    }
 }
 
 /// Face labels and admitted topology exceptions follow the polygons that

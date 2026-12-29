@@ -239,7 +239,7 @@ Notes:
 
 ### Operandi-only today
 
-Operandi-only commands and phrases (106): command.list, operandi.solidSketch.strip, operandi.materialx.import, operandi.materialx.export, operandi.pen.create, operandi.remesh, operandi.sketch.sweep, vert.splitEdge, vert.removeEdge, vert.weld, operandi.view3d.matcap, item.pattern, item.editorColor, mesh.new, item.visibility, item.drop, item.transform, symmetry.set, smoothing.set, backdrop.image, backdrop.size, image.list, operandi.nodeMaterial.import, operandi.nodeMaterial.showGraph, operandi.nodeMaterial.setDefault, operandi.pbview.thumbnailSize, operandi.pbview.kindFilter, operandi.pbview.onlyUsable, selset.ungroup, operandi.bench.orbit, operandi.bench.drag, Cancel, Continue, Tool Properties, Ellipsoid Unit, Ellipsoid New Unit, Smooth Shift Clone, Spike Strength, Transform, Move, Rotate, Scale, Edge Weight, Delete Item, Delete Item Forward, New Mesh, Instance, Toggle Subdivision, Toggle Catmull-Clark, Freeze, Absolute Scaling, Snaps and Precision, Preset Browser, Preset Browser Popover, Detriangulate, UV Unwrap, UV View, Remesh, Symmetrize Positive, Symmetrize Negative, Vertex Split Edge, Vertex Remove Edge, Vertices, Edges, Polygons, Items, Materials, Selection Fill, Select Through, Select Set, Falloff, Symmetry, Action Center, Top View, Front View, Right View, Perspective View, View, Zoom In, Zoom Out, Re-centre, Turn, Turn Upright, Align Selected, Fit and Align Selected, Viewport Properties, Shaded View, Wireframe View, Wireframe Overlay None, Wireframe Overlay Uniform, Wireframe Overlay Colored, Shading, Toggle, Snapping Toggle, Snapping Options, Pie: View Direction, Pie: Selection & Transforms, Pie: Shading Style, Pie: Viewport Toggles, Pie: Falloffs, Pie: Action Centers, Pie: Modeling, Open Render Window, Preview, Preferences, Reset Preferences
+Operandi-only commands and phrases (107): command.list, operandi.solidSketch.strip, operandi.materialx.import, operandi.materialx.export, operandi.pen.create, operandi.remesh, operandi.sketch.sweep, vert.splitEdge, vert.removeEdge, vert.weld, operandi.view3d.matcap, item.pattern, item.editorColor, mesh.new, item.visibility, item.drop, item.transform, symmetry.set, smoothing.set, backdrop.image, backdrop.size, image.list, operandi.nodeMaterial.import, operandi.nodeMaterial.showGraph, operandi.nodeMaterial.setDefault, operandi.pbview.thumbnailSize, operandi.pbview.kindFilter, operandi.pbview.onlyUsable, operandi.pbview.layout, selset.ungroup, operandi.bench.orbit, operandi.bench.drag, Cancel, Continue, Tool Properties, Ellipsoid Unit, Ellipsoid New Unit, Smooth Shift Clone, Spike Strength, Transform, Move, Rotate, Scale, Edge Weight, Delete Item, Delete Item Forward, New Mesh, Instance, Toggle Subdivision, Toggle Catmull-Clark, Freeze, Absolute Scaling, Snaps and Precision, Preset Browser, Preset Browser Popover, Detriangulate, UV Unwrap, UV View, Remesh, Symmetrize Positive, Symmetrize Negative, Vertex Split Edge, Vertex Remove Edge, Vertices, Edges, Polygons, Items, Materials, Selection Fill, Select Through, Select Set, Falloff, Symmetry, Action Center, Top View, Front View, Right View, Perspective View, View, Zoom In, Zoom Out, Re-centre, Turn, Turn Upright, Align Selected, Fit and Align Selected, Viewport Properties, Shaded View, Wireframe View, Wireframe Overlay None, Wireframe Overlay Uniform, Wireframe Overlay Colored, Shading, Toggle, Snapping Toggle, Snapping Options, Pie: View Direction, Pie: Selection & Transforms, Pie: Shading Style, Pie: Viewport Toggles, Pie: Falloffs, Pie: Action Centers, Pie: Modeling, Open Render Window, Preview, Preferences, Reset Preferences
 
 Environment images (registry thread, 2026-11-12):
 
@@ -371,7 +371,8 @@ Wired so far:
   `specular`, `importance`, `opacity` (0–1), `usePrototypeTransform`,
   `blendMode`, `enable` (the light material). The map's own commands cover
   the rest: `item.setType` (light Type), `light.temperature` (Set
-  Temperature, kelvins) and `light.mesh` (Mesh Light Prototype). Every Light
+  Temperature, kelvins), `light.mesh` (Mesh Light Prototype) and
+  `light.photometryFile` (a Photometric light's IES file). Every Light
   Properties row runs its command (`camera_light_ui::run_light`): core
   builds the one `Command` from the line and the app runs it the usual
   way, so drags and colour picks still fold into one undo step. A test
@@ -384,7 +385,8 @@ Wired so far:
   it belongs to the image, so every layer showing it changes together.
 - **Environment items** (`environment_channels.rs`): `intensity` (float),
   `visCamera`, `visIndirect`, `visReflection`, `visRefraction` (bool),
-  `lpeLabel` (text).
+  `lpeLabel` (text), `mistStart`, `mistDepth` (distance), `mistFalloff`
+  (float).
 - **Environment Material** (`layer:<its id>`): `enable`, `invert`, `blend`,
   `opacity`; `type` (enum Constant | 2 Color Gradient | 4 Color Gradient |
   Overcast | Physically-based Daylight); `zenColor`, `skyColor`,
@@ -431,6 +433,124 @@ panel, and checks that each row that changed the layer ran the command for
 that row's own setting. Rows it can't change that way (dropdowns, text)
 are counted, not driven; rows that change the layer without a command and
 aren't claimed (Ignore Scale Group) stay gaps.
+
+### Physics: Dynamics Solver and Dynamics Force
+
+`physics/physics_channels.rs` (pilot; provisional names, PHYS-Q01). Each
+set runs the edit the item's Properties row makes
+(`operandi.physics.solver.set`, `operandi.physics.force.set`), so the same
+ranges are refused, and every one of them holds keys.
+
+- **Dynamics Solver:** `solverEnable` (bool), `solverSubsteps`,
+  `solverIterations`, `solverSeed`, `solverCheckpoint` (int),
+  `solverGravityX`, `solverGravityY`, `solverGravityZ` (float, m/s²),
+  `solverTimeScale` (float, simulated time per frame), `solverMethod`
+  (enum rapier | avbd), `solverCompute` (enum cpu | gpu). Keyed values
+  are read at the solver's start frame, except Time Scale, which is read
+  on every frame. Start and End Frame
+  aren't channels yet (they can follow the scene's range).
+- **Dynamics Force:** `forceType` (enum directional | wind | radial |
+  newton | drag | vortex | turbulence), `forceStrength`, `forceSpeed`,
+  `forceSpinDrag`, `forceFrequency` (float), `forceSoftening`,
+  `forceFalloffSizeX`, `forceFalloffSizeY`, `forceFalloffSizeZ`
+  (distance), `forceInward` (percent), `forceOctaves`, `forceSeed` (int),
+  `forceFalloff` (enum none | sphere | box | cylinder | linear),
+  `forceCurve` (enum linear | easeIn | easeOut | smooth), `forceIgnoreMass`,
+  `forceInvert`, `forceEnable` (bool). A keyed `forceStrength` is read on
+  every frame of the solver's range; the other force settings at its
+  start frame. The body list isn't a channel.
+
+### Physics: bodies and Particle Emitters
+
+`physics/physics_body_channels.rs` and
+`physics/physics_emitter_channels.rs` (provisional names, PHYS-Q24). Each
+set runs the Properties row's edit (`operandi.physics.set`'s
+`EditBody`, `operandi.physics.emitter.set`), so the same ranges are
+refused, and every one of them holds keys.
+
+- **Body** (a mesh or locator with a physics body): `bodyType` (enum
+  dynamic | kinematic | collider), `bodyShape` (enum auto | box | sphere |
+  capsule | convexHull | mesh | decomposition), `bodyMassMode` (enum
+  density | mass), `bodyDensity`, `bodyMass`, `bodyFriction`,
+  `bodyVelocityX/Y/Z`, `bodySpinX/Y/Z`, `bodyGoalStrength`,
+  `bodyGoalDamping`, `bodyLinearDamping`, `bodyAngularDamping`,
+  `bodyGravityScale` (float),
+  `bodyMargin`, `bodySize` (distance),
+  `bodyBounce` (percent), `bodyMaySleep`, `bodyStartAsleep`,
+  `bodyGoalTurns` (bool). Keyed values are read at the solver's start
+  frame. Collision group and filter, the solver and the goal aren't
+  channels.
+- **Particle Emitter:** `emitterEnable`, `emitterRandomRotation` (bool),
+  `emitterShape` (enum point | sphere | box | disc | surface | impacts |
+  hits | deaths | breaks), `emitterSizeX/Y/Z` (distance),
+  `emitterMinImpulse`, `emitterRate`, `emitterSpeed`, `emitterSpread`
+  (degrees), `emitterLifetime`, `emitterParticleSize`, `emitterSpin`
+  (float), `emitterSpeedRandom`, `emitterInherit`,
+  `emitterLifetimeRandom`, `emitterSizeRandom` (percent), `emitterBurst`
+  (int). A keyed `emitterRate` is read on every frame of the solver's
+  range; the others at its start frame. Start and End Frame and the
+  system, surface and event-system links aren't channels.
+
+### Physics: Particles, constraints, cloth, Material Bodies, smoke, Particle Surfaces
+
+`physics/physics_particles_channels.rs`,
+`physics_constraint_channels.rs`, `physics_cloth_channels.rs`,
+`physics_continuum_channels.rs`, `physics_smoke_channels.rs` and
+`physics_surface_channels.rs` (provisional names, PHYS-Q24). Each set runs
+the Properties row's edit (`operandi.physics.particles.set`,
+`.constraint.set`, `.cloth.set`, `.continuum.set`, `.smoke.set`,
+`.smoke.sourceSet`, `.surface.set`), so the same ranges are refused, and
+every one of them holds keys. Keyed values are read at the solver's start
+frame, except a Particle Surface's, which are read on the shown frame.
+
+- **Particles:** `particlesEnable`, `particlesCollide`, `particlesRoll`,
+  `particlesDieOnHit`, `particlesKeepApart`, `particlesPushBodies` (bool),
+  `particlesRadius` (distance), `particlesMass`, `particlesDrag`,
+  `particlesGravityScale`,
+  `particlesFriction` (float), `particlesBounce` (percent),
+  `particlesMaxCount`, `particlesPrototypes`, `particlesSeed` (int).
+- **Constraint:** `constraintType` (enum fixed | ball | hinge | slider |
+  spring | bond), `constraintLimited`, `constraintMotor`,
+  `constraintCollide` (bool), `constraintLower`, `constraintUpper`,
+  `constraintMotorSpeed`, `constraintMotorForce`, `constraintStiffness`,
+  `constraintDamping` (float), `constraintSpringEndX/Y/Z` (distance). The
+  two bodies, the pivot, rest length and break force/torque aren't
+  channels.
+- **Cloth:** `clothEnable`, `clothTethers`, `clothCollide`,
+  `clothSelfCollide`, `clothPushBodies` (bool), `clothMethod` (enum xpbd | vbd),
+  `clothMassPerArea`, `clothMassPerLength`, `clothStretch`, `clothBend`,
+  `clothStrainLimit`, `clothPressure`, `clothDrag`, `clothDragAlong`,
+  `clothDamping`, `clothGravityScale`, `clothFriction`,
+  `clothVelocityX/Y/Z` (float),
+  `clothKeepShape` (percent), `clothThickness` (distance),
+  `clothSubsteps`, `clothPasses` (int).
+- **Material Body:** `continuumEnable`, `continuumGrow`,
+  `continuumCollide`, `continuumPushBodies`, `continuumNoSlip`,
+  `continuumOpenTop`, `continuumKeepSwirls`, `continuumEvenParticles`
+  (bool), `continuumType` (enum sand | snow | soil | slurry | liquid),
+  `continuumMethod` (enum mls | positionBased), `continuumResolution`,
+  `continuumDomainMargin` (distance), `continuumVelocityX/Y/Z`,
+  `continuumGravityScale`, `continuumFriction`, `continuumFrictionAngle`,
+  `continuumCohesion`, `continuumStiffness`, `continuumDensity`,
+  `continuumViscosity`, `continuumSurfaceTension`, `continuumCfl` (float),
+  `continuumSplashiness` (percent), `continuumNarrowBand`,
+  `continuumMaxSubsteps`, `continuumIterations` (int). Domain corners,
+  preset and the optional material values (Poisson's ratio, snow
+  hardening, bulk modulus) aren't channels.
+- **Smoke Domain:** `smokeEnable`, `smokeCollide`, `smokeClosedFloor`,
+  `smokeGrow` (bool), `smokeVoxelSize`, `smokeSizeX/Y/Z` (distance),
+  `smokeBuoyancy`, `smokeWeight`, `smokeFade`, `smokeCooling`,
+  `smokeSwirl`, `smokeIgnition`, `smokeBurnRate`, `smokeFlameHeat`,
+  `smokeFlameSmoke`, `smokeCfl` (float), `smokeSubsteps`,
+  `smokeMaxSubsteps` (int).
+- **Smoke Source:** `smokeSourceEnable` (bool), `smokeSourceDensity`,
+  `smokeSourceTemperature`, `smokeSourceFuel`,
+  `smokeSourceVelocityX/Y/Z` (float), `smokeSourceRadius`,
+  `smokeSourceThickness` (distance), `smokeSourceInherit` (percent). The
+  start and end frame, Emit From and its value aren't channels.
+- **Particle Surface:** `surfaceEnable`, `surfaceUseSizes` (bool),
+  `surfaceRadius`, `surfaceVoxelSize` (distance), `surfaceReach` (float),
+  `surfaceSmoothing` (int). The source and material aren't channels.
 
 ### Every item: Display, Assembly, targeting
 
@@ -507,6 +627,11 @@ every row of the group runs the command.
 **Colours:** `pref.value color.<key> <#rrggbb|default|?>`, one key per
 Display > Colors colour, generated from the colour table (`theme::COLORS`
 keys such as `color.viewport.background`).
+
+**Kits:** `pref.value kit.<kit id>.<key> <value|?>`, one key per
+`[[setting]]` of a kit that is on (`kits/kit_setting_page.rs`), in map
+units; a choice goes by its name. The kit's page runs it for every edit,
+once the press that makes the edit is over.
 
 Still click-only on the Preferences pages (15): the buttons (Choose…,
 Clear, Browse…, Default, Input Map…, the colour Scheme row) and five rows

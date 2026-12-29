@@ -67,6 +67,9 @@ pub struct FileIoPreferences {
     pub copy_into_project: bool,
     /// TL-83: what USD exports write of the animation.
     pub usd_animation: operandi_core::interchange::UsdAnimation,
+    /// Smooth Shape: every format of plain polygons gets smoothed meshes
+    /// smooth, not only STL and 3MF. Off; files saved before it had no entry.
+    pub smooth_shape: bool,
 }
 impl Default for FileIoPreferences {
     fn default() -> Self {
@@ -94,6 +97,7 @@ impl Default for FileIoPreferences {
             jpeg_quality: 90,
             copy_into_project: true,
             usd_animation: o.usd_animation,
+            smooth_shape: o.smooth_shape == Some(true),
         }
     }
 }
@@ -109,6 +113,7 @@ impl FileIoPreferences {
             obj_export_units: self.obj_export_units,
             obj_save_groups: self.obj_save_groups,
             obj_save_mtl: self.obj_save_mtl,
+            obj_mtl_colors: true,
             stl_import_units: self.stl_import_units,
             stl_export_units: self.stl_export_units,
             gltf_export: self.gltf_export,
@@ -119,6 +124,7 @@ impl FileIoPreferences {
             up_axis: crate::camera::up_axis(),
             // TL-83; scene.saveAs animation: overrides it per export.
             usd_animation: self.usd_animation,
+            smooth_shape: self.smooth_shape.then_some(true),
         });
     }
     pub fn image(&self) -> ImageOptions {
@@ -271,6 +277,71 @@ fn obj_section(
     });
 }
 
+/// The File I/O page's Export section: what every format shares.
+fn export_section(ui: &mut egui::Ui, f: &mut FileIoPreferences, d: &FileIoPreferences) {
+    use crate::form::rows;
+    rows::section(ui, "Export", false, |ui| {
+        rows::check_d(
+            ui,
+            "Smooth Shape",
+            &mut f.smooth_shape,
+            d.smooth_shape,
+            "Write smoothed meshes as the smooth shape you see, at their render \
+             level, in every format. Off, STL and 3MF files still are smooth, but \
+             OBJ, PLY, glTF, FBX, Alembic, GEO and SVG files get the rough unsmoothed \
+             shape",
+        );
+    });
+}
+
+/// The File I/O page's glTF section.
+fn gltf_section(ui: &mut egui::Ui, f: &mut FileIoPreferences, d: &FileIoPreferences) {
+    use crate::form::rows;
+    rows::section(ui, "glTF", false, |ui| {
+        let types: Vec<_> = GltfExportType::ALL
+            .iter()
+            .map(|&t| (t, t.label()))
+            .collect();
+        rows::choice_d(
+            ui,
+            "Export Type",
+            &mut f.gltf_export,
+            &d.gltf_export,
+            &types,
+            "One .glb file, or .gltf with its data beside it",
+        );
+        rows::check_d(
+            ui,
+            "Save Geometry",
+            &mut f.gltf_geometry,
+            d.gltf_geometry,
+            "Write the meshes",
+        );
+        rows::check_d(
+            ui,
+            "Save Materials",
+            &mut f.gltf_materials,
+            d.gltf_materials,
+            "Write the materials",
+        );
+        rows::check_d(
+            ui,
+            "Save Tangent Basis",
+            &mut f.gltf_tangents,
+            d.gltf_tangents,
+            "Write tangents for normal maps",
+        );
+        rows::choice_d(
+            ui,
+            "Indices Data Type",
+            &mut f.gltf_short_indices,
+            &d.gltf_short_indices,
+            &[(true, "Unsigned Short"), (false, "Unsigned Integer")],
+            "The number type polygon indices are written as",
+        );
+    });
+}
+
 impl crate::Operandi {
     /// Preferences > File I/O.
     pub(crate) fn file_io_page(&mut self, ui: &mut egui::Ui) {
@@ -284,6 +355,7 @@ impl crate::Operandi {
                 let d = FileIoPreferences::default();
                 use crate::form::{Unit, rows};
                 let units: Vec<_> = FileUnit::ALL.iter().map(|&u| (u, u.label())).collect();
+                export_section(ui, f, &d);
                 obj_section(ui, f, &d, &units);
                 rows::section(ui, "STL", false, |ui| {
                     rows::choice_d(
@@ -303,49 +375,7 @@ impl crate::Operandi {
                         "The unit an STL file's numbers are written in",
                     );
                 });
-                rows::section(ui, "glTF", false, |ui| {
-                    let types: Vec<_> = GltfExportType::ALL
-                        .iter()
-                        .map(|&t| (t, t.label()))
-                        .collect();
-                    rows::choice_d(
-                        ui,
-                        "Export Type",
-                        &mut f.gltf_export,
-                        &d.gltf_export,
-                        &types,
-                        "One .glb file, or .gltf with its data beside it",
-                    );
-                    rows::check_d(
-                        ui,
-                        "Save Geometry",
-                        &mut f.gltf_geometry,
-                        d.gltf_geometry,
-                        "Write the meshes",
-                    );
-                    rows::check_d(
-                        ui,
-                        "Save Materials",
-                        &mut f.gltf_materials,
-                        d.gltf_materials,
-                        "Write the materials",
-                    );
-                    rows::check_d(
-                        ui,
-                        "Save Tangent Basis",
-                        &mut f.gltf_tangents,
-                        d.gltf_tangents,
-                        "Write tangents for normal maps",
-                    );
-                    rows::choice_d(
-                        ui,
-                        "Indices Data Type",
-                        &mut f.gltf_short_indices,
-                        &d.gltf_short_indices,
-                        &[(true, "Unsigned Short"), (false, "Unsigned Integer")],
-                        "The number type polygon indices are written as",
-                    );
-                });
+                gltf_section(ui, f, &d);
                 // The animation switch: the USD animation row shows with
                 // animation.
                 if crate::anim_switch::enabled() {

@@ -194,7 +194,7 @@ pub fn convert_mesh(mesh: &Mesh, selected: &[u32], from: CurveType, to: CurveTyp
         out.vertices.extend(pts.iter().copied());
         let ids: Vec<u32> = (first..out.vertices.len() as u32).collect();
         crate::vertex_commands::append_face(&mut out, ids, None);
-        out.faces.last_mut().unwrap().material = mesh.faces[f].material.clone();
+        out.faces.last_mut().unwrap().material = mesh.faces[f].material;
         out.attributes
             .representations
             .push(PolygonRepresentation::Polyline {
@@ -524,7 +524,11 @@ impl crate::Editor {
         };
         let item = self.scene.item(source).ok_or("Missing item")?;
         let converted = convert_mesh(&item.mesh, &faces, from, to)?;
-        let (transform, parent) = (item.transform.clone(), item.parent);
+        let (transform, stack, parent) = (
+            item.transform.clone(),
+            item.transform_stack.clone(),
+            item.parent,
+        );
         let before = self.scene.clone();
         let next = self.scene.next_id.max(self.next_item_id);
         self.scene.next_id = next;
@@ -535,6 +539,7 @@ impl crate::Editor {
             let new = self.scene.items.last_mut().ok_or("Missing item")?;
             new.name = name;
             new.transform = transform;
+            new.transform_stack = stack;
             new.parent = parent;
             let count = converted.faces.len() as u32;
             new.mesh = converted.into();

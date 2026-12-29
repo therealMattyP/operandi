@@ -114,13 +114,18 @@ struct ViewCamera {
     /// in layouts from builds whose Maximise scaled the lens instead.
     #[serde(default)]
     own_lens: bool,
+    /// LV-35: locked to the other locked flat views (view_lock.rs).
+    /// Missing, so off, in older layouts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    locked: bool,
 }
 
 impl From<&Camera> for ViewCamera {
     fn from(camera: &Camera) -> Self {
         Self {
             view: camera.view,
-            target: camera.target,
+            // The view's own numbers: it opens in a scene with another plane.
+            target: camera.own_target(),
             distance: camera.distance,
             yaw: camera.yaw,
             pitch: camera.pitch,
@@ -128,6 +133,7 @@ impl From<&Camera> for ViewCamera {
             lens: camera.lens,
             near_depth: Some(camera.near_surface_depth()).filter(|d| d.is_finite()),
             own_lens: true,
+            locked: camera.lock.is_some(),
         }
     }
 }
@@ -164,8 +170,23 @@ pub(super) fn camera_from_slot(slot: &Slot) -> Camera {
         } else {
             f64::INFINITY
         },
+        lock: saved.locked.then(Default::default),
         ..Camera::default()
     }
+}
+
+/// At launch a saved 3D view opens at the default look for its type, not
+/// where it was left (view_home.rs).
+pub(super) fn views_open_at_home(frame: &mut Frame) {
+    frame.each_slot_mut(&mut |slot| {
+        if slot.kind != VIEW_3D || slot.settings["camera"].is_null() {
+            return;
+        }
+        let home = ViewCamera::from(&camera_from_slot(slot).at_home());
+        if let Ok(value) = serde_json::to_value(home) {
+            slot.settings["camera"] = value;
+        }
+    });
 }
 
 #[derive(Deserialize, Serialize)]
@@ -315,19 +336,21 @@ pub(super) struct Layouts {
     pub message_line_rect: Option<Rect>,
     /// This frame's answer to `message_line_in_tool_properties`.
     pub(crate) message_line_here: bool,
-    /// The logo's rect last frame (tests): the top bar's collapse control;
-    /// `None` while the bar is collapsed.
-    pub logo_rect: Option<Rect>,
-    /// The collapsed top bar's line, last frame (tests); `None` while the
-    /// bar is open.
-    pub strip_rect: Option<Rect>,
+    /// The mode bar's tool set segment last frame (tests).
+    #[cfg(test)]
+    pub(crate) tool_set_segment_rect: Option<Rect>,
+    /// The tool set segment's "▾" button last frame, when some sets
+    /// didn't fit (tests).
+    #[cfg(test)]
+    pub(crate) tool_set_overflow_rect: Option<Rect>,
     // ---- stage 2 (layouts_edit.rs) ----
     /// Starred layouts (UIC-14), by name.
     pub stars: BTreeSet<String>,
     /// The Layouts pie filters to starred layouts and the current layout.
     pub starred_only: bool,
-    /// The top bar (logo, menus, file state, tool sets) is collapsed to a
-    /// thin line (UIC-16; the logo is the control, Jason 2026-11-18).
+    /// The old top bar (logo and tool sets) was collapsed to a thin line
+    /// (UIC-16). That row is gone (Jason, 2026-12-17); the flag is still
+    /// read and saved so older state files load, but nothing draws it.
     pub top_collapsed: bool,
     /// The docked side bars are collapsed to a line at their window edge
     /// (Jason 2026-11-18: a double-click on the resize line). Their width
@@ -348,6 +371,8 @@ pub(super) struct Layouts {
     /// set's name, its tabs' names in the order shown. App-wide, like the
     /// stars; sets left out keep their built-in order.
     pub(crate) tab_order: BTreeMap<String, Vec<String>>,
+    /// The user's own toolbox tabs (toolbox_user_tabs.rs), app-wide.
+    pub(crate) user_tabs: Vec<crate::window_layout::toolbox_user_tabs::UserTab>,
     /// The locks a layout without its own starts with: the old app-wide
     /// View > Layout locks (layout-locks.json).
     pub default_locks: LayoutLocks,
@@ -402,6 +427,8 @@ struct StateFile {
     locks: BTreeMap<String, LayoutLocks>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     tab_order: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    user_tabs: Vec<crate::window_layout::toolbox_user_tabs::UserTab>,
     /// Set once saved layouts with the mode bar at the bottom (the old
     /// Model and Animate default) were moved to the top, its default again
     /// since Jason, 2026-12-14. A file without it gets that move once.
@@ -560,8 +587,10 @@ impl Layouts {
             menu_bar_rect: None,
             message_line_rect: None,
             message_line_here: false,
-            logo_rect: None,
-            strip_rect: None,
+            #[cfg(test)]
+            tool_set_segment_rect: None,
+            #[cfg(test)]
+            tool_set_overflow_rect: None,
             stars,
             starred_only: false,
             top_collapsed: false,
@@ -572,6 +601,7 @@ impl Layouts {
             mru: Vec::new(),
             locks: BTreeMap::new(),
             tab_order: BTreeMap::new(),
+            user_tabs: Vec::new(),
             default_locks: LayoutLocks::default(),
             dialog: None,
             switcher: None,
@@ -640,11 +670,19 @@ fn take_keys<T>(map: &mut BTreeMap<u32, T>, keys: &[u32]) -> BTreeMap<u32, T> {
         .collect()
 }
 
+/// A Node View tab's name in layouts saved before One Schematic step 6
+/// (#1953): it opens the Schematic panel, at the material level.
+pub(crate) const OLD_NODE_VIEW: &str = "Node View";
+
 /// A panel kind by its registry name (UIC-157). Older layout files call the
-/// Mesh Stack panel "Mesh Ops", its name before 2026-11-19; they still open.
+/// Mesh Stack panel "Mesh Ops", its name before 2026-11-19, and name the
+/// Node View tab the Schematic now is (`OLD_NODE_VIEW`); they still open.
 pub(super) fn kind_named(name: &str) -> Option<PanelKind> {
     if name.eq_ignore_ascii_case("Mesh Ops") {
         return Some(PanelKind::MeshStack);
+    }
+    if name.eq_ignore_ascii_case(OLD_NODE_VIEW) {
+        return Some(PanelKind::Schematic);
     }
     if name.eq_ignore_ascii_case(panel_registry::panel_type(PanelKind::Timeline).name) {
         return Some(PanelKind::Timeline);
@@ -653,6 +691,7 @@ pub(super) fn kind_named(name: &str) -> Option<PanelKind> {
         .iter()
         .find(|t| t.name.eq_ignore_ascii_case(name))
         .map(|t| t.kind)
+        .or_else(|| crate::window_layout::kit_panel_tab::kind_named(name))
 }
 
 /// A tab group from a file's slots: unknown kinds become named empty tabs
@@ -700,9 +739,17 @@ impl Operandi {
     pub(super) fn start_layouts(&mut self) {
         let folder = self.layouts_folder();
         self.layouts = Layouts::read(&shipped(), Some(&folder));
+        for doc in self.layouts.list.iter_mut().filter_map(|e| e.user.as_mut()) {
+            views_open_at_home(&mut doc.frame);
+            for window in &mut doc.windows {
+                views_open_at_home(&mut window.frame);
+            }
+        }
         // The toolbox forms' user copies sit in the same Layouts folder
         // (LAY-87).
-        self.forms = crate::toolbox_form::shipped_store(Some(&folder));
+        let forms = crate::toolbox_form::shipped_store(Some(&folder));
+        let before = std::mem::replace(&mut self.forms, forms);
+        self.forms.keep_kit_forms(before);
         for problem in &self.forms.problems {
             log_ring::log_line!("Forms: {problem}");
         }
@@ -739,6 +786,7 @@ impl Operandi {
                 .filter_map(|(n, l)| Some((self.layouts.find(n)?.name().to_owned(), *l)))
                 .collect();
             self.layouts.tab_order = state.tab_order.clone();
+            self.layouts.user_tabs = state.user_tabs.clone();
         }
         let Some(first) = self.layouts.list.first().map(|e| e.name().to_owned()) else {
             self.refresh_bindings();
@@ -826,6 +874,13 @@ impl Operandi {
         if std::mem::take(&mut self.layouts.migrating) {
             self.load_layout(ctx);
         }
+    }
+
+    /// At launch, once the view properties loaded: the old layout files'
+    /// migration, then every view on the new-view look (Performance).
+    pub(super) fn finish_layouts_at_launch(&mut self, ctx: &Context) {
+        self.finish_layout_migration(ctx);
+        self.start_views_on_new_look();
     }
 
     /// Before the side panels draw: widths from a layout just opened.
@@ -962,6 +1017,7 @@ impl Operandi {
             mru: l.mru.clone(),
             locks: l.locks.clone(),
             tab_order: l.tab_order.clone(),
+            user_tabs: l.user_tabs.clone(),
             mode_bar_top_default: true,
         })
         .unwrap_or_default();
@@ -1043,7 +1099,7 @@ impl Operandi {
     }
 
     pub(super) fn registry_slot(&self, group: &PanelGroup, kind: PanelKind) -> Slot {
-        let mut slot = Slot::new(&group.name(kind));
+        let mut slot = Slot::new(&group.saved_name(kind));
         if kind == PanelKind::Items && self.item_list.filter != ListFilter::default() {
             slot.settings = serde_json::json!({ "filter": self.item_list.filter });
         }
@@ -1056,7 +1112,7 @@ impl Operandi {
         let (set, tab, uv_tab) = self.toolbox_selection();
         let toolbox = ((set, tab, uv_tab) != self.layouts.toolbox_default).then(|| ToolboxState {
             set: set.label().into(),
-            tab: tab.label().into(),
+            tab: self.tab_key(tab),
             uv_tab,
         });
         let mut views = self.views.clone();
@@ -1435,6 +1491,24 @@ impl Operandi {
         // per-view maps.
         self.forget_unlisted_views();
         self.uv_views.retain(|k, _| self.views.views().contains(k));
+        self.adopt_node_view_tab();
+    }
+
+    /// NG-453a (#1953): a layout saved with a Node View tab has the
+    /// Schematic panel there (`kind_named`). The tab takes the panel's own
+    /// name, so it saves as "Schematic" and this runs once, and the panel
+    /// shows the material level as the Node View did.
+    fn adopt_node_view_tab(&mut self) {
+        let mut found = false;
+        for slot in self.views.dock_tabs.values_mut() {
+            if slot.kind.eq_ignore_ascii_case(OLD_NODE_VIEW) {
+                slot.kind = panel_registry::panel_type(PanelKind::Schematic).name.into();
+                found = true;
+            }
+        }
+        if found {
+            self.schematic_panel_show_material();
+        }
     }
 
     /// Open `name` from its file: the user's copy, or the shipped file when
@@ -1532,7 +1606,18 @@ impl Operandi {
             self.status = format!("{target} layout");
             return Ok(());
         }
-        if self.editor.session.live.is_some() || self.pointer_held {
+        if self.pointer_held || self.editor.session.tweak_held {
+            return Err("Finish the drag before switching layouts".into());
+        }
+        // UIC-195/198: transform tools stay active between completed drags,
+        // so switching the window arrangement can keep their session intact.
+        if self
+            .editor
+            .session
+            .live
+            .as_ref()
+            .is_some_and(|live| !live.tool.is_transform())
+        {
             return Err("Drop the tool before switching layouts".into());
         }
         // The layout being left keeps its file up to date, then its state.

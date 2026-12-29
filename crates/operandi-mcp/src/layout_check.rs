@@ -276,11 +276,10 @@ pub fn world_points(
 
 /// The points checked: vertices and polygon centres of the given items
 /// (or every shown mesh but the layout's proxies), world space, as the
-/// view picks them.
+/// view shows them, Mesh Stacks applied.
 fn points(editor: &Editor, items: Option<&[u64]>) -> Result<Vec<DVec3>> {
-    let picked = editor.evaluated(operandi_core::evaluate::Purpose::Pick);
-    let expanded = operandi_core::reference_item::expand(&picked);
-    let scene = expanded.as_ref().unwrap_or(&picked);
+    let shown = editor.before_replicators(operandi_core::evaluate::Purpose::Final);
+    let scene: &operandi_core::Scene = &shown;
     let wanted = |item: &operandi_core::Item| {
         let owner = operandi_core::reference_item::member_reference(item.id).unwrap_or(item.id);
         match items {

@@ -9,7 +9,8 @@
 
 1. Select what you want to change, or nothing to work on the whole mesh.
 2. Click **Soft Drag** in the **Move Tools** section of the **Deform** tool tab.
-3. Drag in the view: the circle centres on each press.
+3. Drag in the view: the circle centres on each press. Drag again
+   somewhere else as often as you like; the drags before it stay.
 4. Right-drag to change the circle's **Size**.
 5. Press **Q**, or click **Drop Tool**, to keep the change and close the tool. **Cancel** takes it back.
 

@@ -32,10 +32,26 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[arg("id", TEXT, N)])
         .example("operandi.kit.tool id:loom_worker")
         .ui(),
+    script("operandi.kit.itemDraw", Files, "Asks a running kit for a kit item's own drawing now (item:<id>) and returns it as JSON, checked as the viewport checks it: valid, its bytes and the draw list, or why it is refused. For tests and agents; the viewport doesn't change.")
+        .operandi()
+        .args(&[arg("item", INT, N)])
+        .example("operandi.kit.itemDraw item:12")
+        .query()
+        .quiet(),
     script("operandi.kit.disable", Files, "Turns a kit off (id:): its file types leave File > Import; scenes that used it still open. Not undoable.")
         .operandi()
         .args(&[arg("id", TEXT, N)])
         .example("operandi.kit.disable id:off_import")
+        .side_effect(),
+    script("operandi.kit.showInInterface", Files, "Shows or hides what a kit that is on (id:) adds to Operandi's own panels and menus: its menu entries, toolbox tabs, pie entries and keys. show:false keeps the kit on, and its commands, panels and Kits menu work as before. Not undoable.")
+        .operandi()
+        .args(&[arg("id", TEXT, N), opt("show", BOOL, N, Some("true"))])
+        .example("operandi.kit.showInInterface id:command_macro show:false")
+        .side_effect(),
+    script("operandi.kit.keyOn", Files, "Turns the key a kit (id:) brings for a command line (command:) on or off (on:false). The Input Map lists every kit's keys. Not undoable.")
+        .operandi()
+        .args(&[arg("id", TEXT, N), arg("command", TEXT, N), opt("on", BOOL, N, Some("true"))])
+        .example("operandi.kit.keyOn id:command_macro command:command_macro.pair on:false")
         .side_effect(),
     script("operandi.kit.reload", Files, "Reads the Kits folder again, after adding or changing a kit by hand. Not undoable.")
         .operandi()
@@ -57,9 +73,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .quiet()
         .operandi()
         .example("operandi.kit.check path:/nonexistent/reference_kit"),
-    script("operandi.kit.remove", Files, "Removes a kit (id:): turns it off, deletes its folder from the Kits folder and forgets it in kits.toml. Not undoable.")
+    script("operandi.kit.remove", Files, "Removes a kit (id:): turns it off, deletes its folder from the Kits folder and forgets it in kits.toml and what it kept; keepSettings:true keeps its settings for a later install. Not undoable.")
         .operandi()
-        .args(&[arg("id", TEXT, N)])
+        .args(&[arg("id", TEXT, N), opt("keepSettings", BOOL, N, Some("false"))])
         .example("operandi.kit.remove id:off_import")
         .side_effect(),
     script("operandi.kit.manager", Files, "Shows or hides the Kit Manager window (System > Kits…): every kit, on or off, what it adds, Install, Remove, Reload.")

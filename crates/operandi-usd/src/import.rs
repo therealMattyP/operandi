@@ -1341,7 +1341,7 @@ impl<'a> Builder<'a> {
             out.faces.push(Face {
                 vertices: (base..base + e.points.len() as u32).collect(),
                 uv: None,
-                material: tag.clone(),
+                material: tag.as_str().into(),
                 smooth: true,
                 part: None,
                 material_label: None,
@@ -1357,6 +1357,19 @@ impl<'a> Builder<'a> {
                 .add_point_typed(crate::curves::WIDTHS_MAP, "weight1", width_values);
         }
         Ok(())
+    }
+
+    /// The material tag of a polygon bound to material number `material`
+    /// (negative: none). A material named "Default" is the default
+    /// material (Operandi writes untagged polygons that way), so it gives
+    /// no tag; its group still comes in.
+    fn face_tag(&self, material: i64) -> operandi_core::Tag {
+        usize::try_from(material)
+            .ok()
+            .and_then(|m| self.tags.get(m))
+            .filter(|t| !operandi_core::material::is_default_name(t))
+            .map(|t| t.as_str().into())
+            .unwrap_or_default()
     }
 
     /// Appends one Mesh prim to `out`; returns its subdivision settings
@@ -1462,12 +1475,7 @@ impl<'a> Builder<'a> {
             let material = face_material[*f];
             // A material named "Default" is the default material (Operandi
             // writes untagged polygons that way); its group still comes in.
-            let tag = usize::try_from(material)
-                .ok()
-                .and_then(|m| self.tags.get(m))
-                .filter(|t| !operandi_core::material::is_default_name(t))
-                .cloned()
-                .unwrap_or_default();
+            let tag = self.face_tag(material);
             if let Ok(m) = usize::try_from(material) {
                 self.used.insert(m);
             }
@@ -1664,7 +1672,7 @@ impl<'a> Builder<'a> {
         }
         let tag = display_colour_tag(c);
         for f in faces.iter_mut().filter(|f| f.material.is_empty()) {
-            f.material = tag.clone();
+            f.material = tag.as_str().into();
         }
         self.display_colours.insert(tag, c);
         Ok(true)

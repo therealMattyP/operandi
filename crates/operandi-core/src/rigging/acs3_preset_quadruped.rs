@@ -438,7 +438,11 @@ fn build_chain(
     let mut add = |scene: &mut crate::Scene, role: &str, name: &str, parent, at| {
         leg::place(scene, before, made, module, (role, name), parent, at)
     };
-    let bend = add(scene, "bend", "Bend", parent, at)?;
+    // Bend's rotation is added to every segment, so it has to read zero at
+    // rest: this holder carries the chain's own turn (a tail points
+    // backwards, a neck leans) instead of Bend.
+    let bend_rest = add(scene, "bendRest", "BendRest", parent, at)?;
+    let bend = add(scene, "bend", "Bend", bend_rest, at)?;
     let panel = if let Some(id) = built.controller(&module.role("panel")) {
         id
     } else {
@@ -465,6 +469,7 @@ fn build_chain(
             parent,
             world,
         )?;
+        hand_over_drivers(scene, ctrl, offset);
         scene.set_parent(ctrl, Some(offset), true)?;
         scene
             .item_mut(ctrl)
@@ -506,9 +511,29 @@ fn build_chain(
     Ok(())
 }
 
+/// `offset` takes over segment controller `ctrl`'s place, so what the
+/// shared builders already wired to `ctrl` moves with it: the stretch
+/// that sets its position now sets the offset's (else the segment's
+/// length counts twice), and its Orientation Space goes, because the
+/// chain isolates at its first offset.
+fn hand_over_drivers(scene: &mut crate::Scene, ctrl: u64, offset: u64) {
+    let pieces = &mut scene.animation.rig.pieces;
+    for p in pieces.iter_mut().filter(|p| p.item == ctrl) {
+        if p.names.get("driven").is_some_and(|d| d.starts_with("pos.")) {
+            p.item = offset;
+        }
+    }
+    let spaces: Vec<u64> = pieces
+        .iter()
+        .filter(|p| p.item == ctrl && p.kind == super::acs3_isolate::KIND)
+        .map(|p| p.id)
+        .collect();
+    pieces.retain(|p| !spaces.contains(&p.id) && !spaces.contains(&p.item));
+}
+
 pub(crate) fn chain_special(role: &str) -> bool {
     let piece = role.rsplit('.').next().unwrap_or_default();
-    matches!(piece, "bend" | "chainStretch")
+    matches!(piece, "bend" | "bendRest" | "chainStretch")
         || piece.starts_with("bendOffset")
         || piece.starts_with("bendTurn")
 }

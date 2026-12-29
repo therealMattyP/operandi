@@ -27,6 +27,12 @@ indented comment.
 | `percent` | a fraction (1.0 = 100 %) | a percentage |
 | `xyz` | (x, y, z), metres | three rows |
 | `rgb` | (r, g, b), linear 0-1 | three rows |
+| `gradient` | a curve: `channels["g"](x)` samples it | a curve with keys |
+
+A gradient's header value is its keys as `(input, output)` pairs, which
+run linear: `lift: gradient = [(0, 0), (1, 1)]`; a third item names the
+shape toward the next key (`"smooth"`, `"linear"`, `"stepped"`). It
+isn't keyable.
 
 A missing channel raises `KeyError` naming the ones there are.
 

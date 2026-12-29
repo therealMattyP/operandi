@@ -114,7 +114,7 @@ impl Default for CommandHistory {
 }
 
 impl CommandHistory {
-    fn now(&self) -> f64 {
+    pub(crate) fn now(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
     }
 }
@@ -148,6 +148,16 @@ impl Operandi {
     /// Runs `text` as a line from `source` and records it (UIC-224).
     pub(crate) fn execute_from(&mut self, source: Source, text: &str) {
         let _ = self.execute_reporting(source, text);
+    }
+
+    /// Whether a person started the line that runs now, so a dialog has
+    /// someone to answer it.
+    pub(crate) fn a_person_runs_this(&self) -> bool {
+        let source = self.history.current.as_ref().map(|record| record.source);
+        !matches!(
+            source,
+            Some(Source::Script | Source::Macro | Source::Bridge)
+        )
     }
 
     /// [`Self::execute_from`] with the line's own result, as its record
@@ -205,10 +215,20 @@ impl Operandi {
         self.last_failure = None;
         self.history.current = Some(record.clone());
         self.history.depth = 1;
+        self.tool_line_starts();
         self.execute_line(text);
+        self.tool_line_ran(source);
         self.history.depth = 0;
         if let Some(current) = self.history.current.take() {
             record = current;
+        }
+        // Lines a core command ran as its parts (NG-353, UIC-227).
+        let cap = self.editor.history.settings.max_sub_commands;
+        for line in std::mem::take(&mut self.editor.history.ran_lines) {
+            record.push_sub(canonical_line(&line), cap);
+        }
+        if let Some(line) = self.editor.history.recorded_as.take() {
+            self.record_as(&mut record, &line);
         }
         let failure = self.last_failure.take();
         match &failure {
@@ -311,6 +331,26 @@ impl Operandi {
     /// The step this line made keeps the line's final record (with its
     /// outcome and sub-commands). `moved_to_session`: the line started a
     /// new tool session, so it waits for that session's drop instead.
+    /// Records `record` as `line` instead of what was typed (NG-362a:
+    /// nodes by key, not by name), here and in the undo step that took it.
+    fn record_as(&mut self, record: &mut CommandRecord, line: &str) {
+        let line = canonical_line(line);
+        if let Some(step) = self
+            .editor
+            .history
+            .undo
+            .last_mut()
+            .map(std::sync::Arc::make_mut)
+        {
+            for r in step.records.0.iter_mut() {
+                if r.time == record.time && r.line == record.line {
+                    r.line = line.clone();
+                }
+            }
+        }
+        record.line = line;
+    }
+
     fn attach_to_step(&mut self, record: &CommandRecord, moved_to_session: bool) {
         let Some(step) = self
             .editor

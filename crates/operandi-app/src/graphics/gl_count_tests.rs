@@ -102,6 +102,8 @@ fn gpu_geometry_count_matches_and_follows_changes() {
     );
     // Hidden: the views stop drawing it and the count drops it; its
     // geometry stays built for when it is shown again (`Resident::park`).
+    // In Items mode: selected in a component mode it would show (#2764).
+    a.editor.scene.selection.mode = Mode::Item;
     a.editor.scene.active_mut().unwrap().visible = false;
     draw(&mut a, &ctx, size, vec![]);
     let id = a.editor.scene.active().unwrap().id;
@@ -192,8 +194,11 @@ fn gl_line_counts_drawn_triangles() {
     assert_eq!(resident(&a), Some(8_832));
     assert_eq!(a.drawn_triangles(), 8_832, "from the GPU fill");
     assert_eq!(gl_line(&a), "GL: 8,832");
-    // Hidden items don't count.
+    // Hidden items don't count, unless their selection shows them (#2764).
     a.editor.scene.active_mut().unwrap().visible = false;
+    a.editor.scene.selection.mode = Mode::Polygon;
+    assert_eq!(a.drawn_triangles(), 8_832);
+    a.editor.scene.selection.mode = Mode::Item;
     assert_eq!(a.drawn_triangles(), 0);
 }
 

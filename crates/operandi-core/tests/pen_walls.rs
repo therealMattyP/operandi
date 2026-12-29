@@ -44,7 +44,7 @@ fn both_sides_makes_a_mitred_strip() {
         m.faces.push(Face {
             vertices: q,
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

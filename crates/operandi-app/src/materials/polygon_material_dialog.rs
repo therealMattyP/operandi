@@ -100,7 +100,7 @@ impl Operandi {
                 let material = self.editor.scene.material_shown(&name);
                 let rows = rows(&name, self.editor.scene.material_names());
                 let mut dialog = SetMaterialDialog {
-                    form: self.form_dialog("Set Material", rows).focus("name"),
+                    form: self.form_dialog("Set Material", rows).focus_name("name"),
                     loaded: name,
                     target,
                     shown: material.clone(),

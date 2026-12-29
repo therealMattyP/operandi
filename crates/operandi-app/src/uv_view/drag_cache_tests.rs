@@ -11,6 +11,8 @@ fn matches_rebuild(item: &operandi_core::Item) -> Rc<uv_cache::UvData> {
     assert_eq!(cached.geometry.seams, fresh.seams);
     assert_eq!(cached.geometry.wire_starts, fresh.wire_starts);
     assert_eq!(cached.geometry.seam_starts, fresh.seam_starts);
+    assert_eq!(cached.geometry.borders, fresh.borders);
+    assert_eq!(cached.geometry.border_starts, fresh.border_starts);
     for ((_, _, corners), bounds) in fresh.polygons.iter().zip(&cached.bounds) {
         assert_eq!(*bounds, uv_patch::bounds(corners));
     }

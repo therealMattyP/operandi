@@ -82,7 +82,7 @@ pub const LIGHT_FIELDS: &[(&str, &str)] = &[
     ),
     ("cone_angle", "rad, full cone (Spot)"),
     ("soft_edge", "rad (Spot)"),
-    ("shape", "Rectangular, Elliptical (Area, Portal)"),
+    ("shape", "Rectangle, Ellipse (Area, Portal)"),
     ("width", "m (Area, Portal)"),
     ("height", "m (Area, Portal)"),
     ("length", "m (Cylinder)"),
@@ -162,37 +162,137 @@ pub fn light_json(l: &LightSettings) -> Value {
     })
 }
 
+/// Most copies `item_get copies:true` lists, so a huge Instancer can't
+/// flood the answer.
+const MAX_LISTED_COPIES: usize = 10_000;
+
+/// Instancer `rep`'s copies as the view shows them (Display Density),
+/// read from its Instance Set: instance id, item copied, world place,
+/// turn (radians, XYZ, as the bridge's other rotations) and scale, its
+/// shading random number (0..1), its point's time and colour when it has
+/// them, the point stream's named attributes, and its override when it
+/// has one. Hidden copies are listed with `hidden: true` from their
+/// override.
+fn instancer_copies(e: &Editor, rep: u64) -> Value {
+    let scene = e.before_replicators(operandi_core::evaluate::Purpose::Final);
+    let set = operandi_core::duplication::instance_set::instance_set(&scene, rep, true);
+    let copies = &set.copies;
+    let overrides = scene
+        .item(rep)
+        .and_then(|i| i.replicator.as_deref())
+        .map(|r| r.overrides.clone())
+        .unwrap_or_default();
+    let mut list: Vec<Value> = copies
+        .iter()
+        .take(MAX_LISTED_COPIES)
+        .enumerate()
+        .map(|(row, c)| {
+            let (scale, turn, at) = c.world.to_scale_rotation_translation();
+            let angles = operandi_core::Transform::default().angles_for(turn);
+            let mut copy = json!({
+                "id": c.id, "source": c.source,
+                "position": [at.x, at.y, at.z],
+                "rotation": [angles.x, angles.y, angles.z],
+                "scale": [scale.x, scale.y, scale.z],
+                "random": f64::from(set.randoms[row]) / f64::from(u32::MAX),
+                "override": overrides.get(&c.id),
+            });
+            copy_stream_values(&mut copy, &set, row);
+            copy
+        })
+        .collect();
+    // Hidden copies aren't placed; their override still names them.
+    list.extend(
+        overrides
+            .iter()
+            .filter(|(_, o)| o.hidden)
+            .map(|(id, o)| json!({"id": id, "hidden": true, "override": o})),
+    );
+    json!({
+        "list": list,
+        "count": copies.len(),
+        "truncated": copies.len() > MAX_LISTED_COPIES,
+        "units": {"position": "m, world", "rotation": "rad, Euler XYZ, world", "scale": "factor", "time_offset": "s", "color": "linear RGB, 0..1"},
+    })
+}
+
+/// Row `row`'s point-stream values on its `item_get copies` entry: time
+/// (when its point shifts or scales it), colour and named attributes
+/// (when the stream has any).
+fn copy_stream_values(
+    copy: &mut Value,
+    set: &operandi_core::duplication::instance_set::InstanceSet,
+    row: usize,
+) {
+    use operandi_core::duplication::point_set::Column;
+    let extra = &set.extras[row];
+    if extra.has_time() {
+        copy["time_offset"] = json!(extra.time_offset);
+        copy["time_scale"] = json!(extra.time_scale);
+    }
+    if let Some(c) = extra.color {
+        copy["color"] = json!([c.x, c.y, c.z]);
+    }
+    if set.attributes.is_empty() {
+        return;
+    }
+    let values: serde_json::Map<String, Value> = (set.attributes.iter())
+        .map(|(name, column)| {
+            let value = match column {
+                Column::Number(v) => json!(v[row]),
+                Column::Vector(v) => json!([v[row].x, v[row].y, v[row].z]),
+            };
+            (name.clone(), value)
+        })
+        .collect();
+    copy["attributes"] = Value::Object(values);
+}
+
 /// `item_get`: one item's kind, transform and own properties.
 pub fn item_get(e: &Editor, args: &Map<String, Value>) -> Result<Value> {
-    crate::commands::check_keys("item_get", args, &["item"])?;
+    crate::commands::check_keys("item_get", args, &["item", "copies"])?;
     let scene = &e.scene;
     let i = item(scene, args)?;
-    let kind = if i.camera.is_some() {
-        "camera"
-    } else if i.light.is_some() {
-        "light"
-    } else if i.backdrop.is_some() {
-        "backdrop"
-    } else if i.environment.is_some() {
-        "environment"
-    } else if i.is_group_locator() {
-        "groupLocator"
-    } else if i.is_plain_locator() {
-        "locator"
-    } else {
-        "mesh"
-    };
+    let kind = operandi_core::item_query::kind(i);
     let t = &i.transform;
     let mut out = json!({
         "id": i.id, "name": i.name, "kind": kind, "parent": i.parent, "visible": i.visible,
         "transform": {
             "translation": [t.translation.x, t.translation.y, t.translation.z],
             "rotation": [t.rotation.x, t.rotation.y, t.rotation.z],
+            "rotation_order": t.rotation_order().label(),
             "scale": [t.scale.x, t.scale.y, t.scale.z],
             "shear": [t.shear.x, t.shear.y, t.shear.z],
         },
-        "transform_units": {"translation": "m", "rotation": "rad, Euler XYZ", "scale": "factor", "shear": "lean per unit: XY, XZ, YZ"},
+        "transform_units": {"translation": "m", "rotation": format!("rad, Euler {}", t.rotation_order().label()), "scale": "factor", "shear": "lean per unit: XY, XZ, YZ"},
     });
+    // An Instancer's, generator's or Push Apart's settings, in the
+    // scene-file JSON its `*.set` command takes (merge:true changes some).
+    if let Some(r) = &i.replicator {
+        out["replicator"] = serde_json::to_value(r.as_ref()).map_err(|err| err.to_string())?;
+        if args.get("copies").and_then(Value::as_bool).unwrap_or(false) {
+            out["copies"] = instancer_copies(e, i.id);
+        }
+        out["picked_copies"] = json!(
+            scene
+                .selection
+                .picked_copies()
+                .filter(|p| p.instancer == i.id)
+                .map(|p| p.ids.clone())
+                .unwrap_or_default()
+        );
+    } else if args.contains_key("copies") {
+        return Err(format!("{} isn't an Instancer: copies needs one", i.name));
+    }
+    if let Some(g) = &i.generator {
+        out["generator"] = serde_json::to_value(g.as_ref()).map_err(|err| err.to_string())?;
+    }
+    if let Some(c) = &i.section_cut {
+        out["section_cut"] = serde_json::to_value(c.as_ref()).map_err(|err| err.to_string())?;
+    }
+    if let Some(p) = &i.push_apart {
+        out["push_apart"] = serde_json::to_value(p.as_ref()).map_err(|err| err.to_string())?;
+    }
     if let Some(c) = &i.camera {
         out["camera"] = camera_json(scene, i.id, c);
         out["camera_units"] = units(CAMERA_FIELDS);
@@ -208,12 +308,19 @@ pub fn item_get(e: &Editor, args: &Map<String, Value>) -> Result<Value> {
     if i.environment.is_some() {
         out["environment"] = crate::environment::environment_json(e, i.id)?;
     }
-    if kind == "mesh" {
+    // Gaussian Splats items run Mesh Operations too.
+    if kind == "mesh" || i.mesh_stack.is_some() {
         out["mesh"] = json!({
             "vertices": i.mesh.vertices.len(),
             "edges": i.mesh.edges().len(),
             "faces": i.mesh.faces.len(),
         });
+        if let Some(counts) = crate::bridge::evaluated_counts(e, i) {
+            out["mesh"]["evaluated"] = counts;
+        }
+        if let Some(counts) = crate::bridge::smoothed_counts(e, i) {
+            out["mesh"]["smoothed"] = counts;
+        }
         out["subdivision"] = crate::shading::subdivision_json(i);
         // BRQ-94: the Mesh Operations, bottom (first applied) to top.
         if let Some(stack) = &i.mesh_stack {
@@ -252,6 +359,11 @@ pub fn item_get(e: &Editor, args: &Map<String, Value>) -> Result<Value> {
                                 row
                             })
                             .collect::<Vec<_>>(),
+                        "falloffs": op
+                            .falloffs
+                            .iter()
+                            .map(|l| falloff_row(scene, l))
+                            .collect::<Vec<_>>(),
                         "status": statuses.get(n).map(crate::bridge::op_status),
                     }))
                     .collect::<Vec<_>>()
@@ -259,6 +371,26 @@ pub fn item_get(e: &Editor, args: &Map<String, Value>) -> Result<Value> {
         }
     }
     Ok(out)
+}
+
+/// One row of a Mesh Operation's Falloffs: the falloff item it links and
+/// the row's own settings, as `meshop.falloffLinkSet` takes them.
+fn falloff_row(
+    scene: &operandi_core::Scene,
+    link: &operandi_core::meshop_tool_chain::ChainLink,
+) -> Value {
+    let item = scene.item(link.falloff);
+    let mut row = json!({
+        "falloff": link.falloff,
+        "name": item.map(|i| i.name.clone()),
+        "enable": link.enable,
+        "invert": link.invert,
+        "blend": link.blend.word(),
+    });
+    if item.is_none() {
+        row["missing"] = json!(true);
+    }
+    row
 }
 
 pub use operandi_core::command_exec::fold_steps;
@@ -284,7 +416,7 @@ fn pick<T: Copy>(all: &[T], label: fn(T) -> &'static str, key: &str, given: &Val
 }
 
 fn number(key: &str, v: &Value) -> Result<f64> {
-    v.as_f64().ok_or_else(|| format!("{key} must be a number"))
+    crate::commands::number_value(v).ok_or_else(|| format!("{key} must be a number"))
 }
 fn flag(key: &str, v: &Value) -> Result<bool> {
     v.as_bool()
@@ -463,7 +595,7 @@ pub fn schema(fields: &[(&str, &str)]) -> Value {
 pub const RENDER_FIELDS: &[(&str, &str)] = &[
     (
         "samples",
-        "Maximum Quality: samples per pixel, 1 or more (new scenes 256, older scenes 16)",
+        "Maximum Quality: samples per pixel, 1 or more (new scenes 64, older scenes 16)",
     ),
     (
         "denoise",
@@ -479,11 +611,11 @@ pub const RENDER_FIELDS: &[(&str, &str)] = &[
     ),
     (
         "diffuse_depth",
-        "Diffuse Depth, 0-128 bounces (new scenes 4)",
+        "Diffuse Depth, 0-128 bounces (new scenes 8)",
     ),
     (
         "reflection_depth",
-        "Reflection Depth, 0-128 bounces (new scenes 8)",
+        "Reflection Depth, 0-128 bounces (new scenes 4)",
     ),
     (
         "refraction_depth",
@@ -495,7 +627,7 @@ pub const RENDER_FIELDS: &[(&str, &str)] = &[
     ),
     (
         "caustics",
-        "Indirect Caustics: None, Reflection Only, Refraction Only or Both (default)",
+        "Indirect Caustics: None, Reflection Only, Refraction Only (new scenes) or Both",
     ),
     (
         "direct_caustics",
@@ -523,7 +655,7 @@ pub const RENDER_FIELDS: &[(&str, &str)] = &[
     ),
     (
         "cycles",
-        "Cycles-only rows, an object; set any of: min_samples, seed, animate_seed, clamp_direct, time_limit (final render minutes), total_bounces (0 = automatic), volume_depth (7), transparency_depth (8), light_tree (true), light_threshold, filter_glossy (1), path_guiding, surface_guiding, volume_guiding, training_samples (128), transparent_background, volume_step_rate (1), max_volume_steps (1024), use_tiling (true), tile_size (2048), texture_limit (0 = full size)",
+        "Cycles-only rows, an object; set any of: min_samples, seed, animate_seed, clamp_direct, time_limit (final render minutes), total_bounces (0 = automatic), volume_depth (7), transparency_depth (8), light_tree (true), light_threshold, filter_glossy (1), path_guiding, surface_guiding, volume_guiding, training_samples (128), transparent_background, volume_step_rate (1), max_volume_steps (1024), use_tiling (true), tile_size (2048), texture_limit (0 = full size), sampling_pattern (Automatic, TabulatedSobol, BlueNoise), scrambling_distance (1, Tabulated Sobol only), min_bounces (0), min_transparent_bounces (0), volume_biased (false), direct_light_sampling (MultipleImportance, ForwardPathTracing, NextEventEstimation), transparent_glass (false), transparent_roughness (0)",
     ),
     (
         "exposure",
@@ -538,6 +670,14 @@ pub const RENDER_FIELDS: &[(&str, &str)] = &[
         "Final Color, Photographic control: brightness x ISO/100 (default 100)",
     ),
     ("gamma", "Final Color output gamma (default 1)"),
+    (
+        "tone_mapping",
+        "Final Color output's Tone Mapping: Reinhard RGB (default) or Reinhard Luminance; tone_amount says how much",
+    ),
+    (
+        "tone_amount",
+        "Final Color output's tone mapping amount, 0-1 (default 0 = off): keeps bright parts from burning out",
+    ),
     (
         "resolution",
         "[width, height] px of the render camera's picture (sets its Resolution Override); false turns the override off",
@@ -637,6 +777,8 @@ pub fn render_settings_get(e: &Editor, args: &Map<String, Value>) -> Result<Valu
         "white_level": fc.as_ref().map(|o| o.settings.white_level),
         "iso": fc.as_ref().map(|o| o.settings.iso),
         "gamma": fc.as_ref().map(|o| o.settings.gamma),
+        "tone_mapping": fc.as_ref().map(|o| o.settings.tone_map.label()),
+        "tone_amount": fc.as_ref().map(|o| o.settings.tone_amount),
         "final_color_output": fc.as_ref().map(|o| o.id),
         "resolution": size,
         "render_camera": camera,
@@ -769,11 +911,18 @@ pub fn render_settings_set(e: &mut Editor, args: &Map<String, Value>) -> Result<
     }
     e.dispatch(Command::SetRenderSettings(s))?;
     // Exposure and gamma: the Final Color Render Output's settings.
-    if ["exposure", "white_level", "iso", "gamma"]
-        .iter()
-        .any(|k| get(k).is_some())
+    if [
+        "exposure",
+        "white_level",
+        "iso",
+        "gamma",
+        "tone_mapping",
+        "tone_amount",
+    ]
+    .iter()
+    .any(|k| get(k).is_some())
     {
-        use operandi_core::render_outputs::ExposureControl;
+        use operandi_core::render_outputs::{ExposureControl, ToneMap};
         let o = final_color(&e.scene)
             .ok_or("The shader tree has no enabled Final Color output, which holds exposure")?;
         let mut out = o.settings.clone();
@@ -789,8 +938,14 @@ pub fn render_settings_set(e: &mut Editor, args: &Map<String, Value>) -> Result<
         if let Some(v) = get("gamma") {
             out.gamma = number("gamma", v)?;
         }
+        if let Some(v) = get("tone_mapping") {
+            out.tone_map = pick(ToneMap::ALL, ToneMap::label, "tone_mapping", v)?;
+        }
+        if let Some(v) = get("tone_amount") {
+            out.tone_amount = number("tone_amount", v)?;
+        }
         if !out.valid() {
-            return Err("Exposure, white level, ISO or gamma is out of range".into());
+            return Err("Exposure, white level, ISO, gamma or tone_amount is out of range".into());
         }
         e.dispatch(Command::ShaderTree(
             operandi_core::ShaderTreeEdit::SetOutput {

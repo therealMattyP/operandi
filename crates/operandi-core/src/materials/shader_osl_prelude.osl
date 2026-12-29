@@ -132,6 +132,23 @@ void op_cells(vector p0, float randomness, int flat, output float f1, output flo
     }
   }
 }
+float op_yarn(float across, float along, float over, float width, float roundness) {
+  float cell = floor(across);
+  float t = abs(across - cell - 0.5) / max(width * 0.5, 1e-6);
+  if (t >= 1.0) return 0.0;
+  float odd = cell - 2.0 * floor(cell * 0.5);
+  float wave = over * (1.0 - 2.0 * odd) * sin(M_PI * along);
+  float s = max((t - (1.0 - roundness)) / max(roundness, 1e-6), 0.0);
+  float edge = 1.0 - sqrt(max(1.0 - s * s, 0.0));
+  return 0.75 + 0.25 * wave - roundness * width * edge;
+}
+float op_yarn_height(float uu, float vv, float width, float roundness) {
+  float pu = 2.0 * uu;
+  float pv = 2.0 * vv;
+  float upright = op_yarn(pu, pv, 1.0, width, roundness);
+  float flat = op_yarn(pv, pu, -1.0, width, roundness);
+  return max(max(upright, flat), 0.0);
+}
 float op_weave(float uu, float vv, float width, float roundness) {
   float pu = 2.0 * uu;
   float pv = 2.0 * vv;
@@ -260,7 +277,7 @@ float op_pat(int mode, float k[12], vector p) {
     return 0.5 - 0.5 * sum / float(n);
   }
   if (mode == 7) {
-    return 1.0 - op_weave(uu, vv, k[2], k[3]);
+    return 1.0 - (k[4] > 0.5 ? op_yarn_height(uu, vv, k[2], k[3]) : op_weave(uu, vv, k[2], k[3]));
   }
   if (mode == 8) {
     float g = op_gabor(uu, vv, k[2], k[3], k[4], k[5], k[6]);
@@ -485,6 +502,16 @@ vector op_ramp(float x, float lo, float hi, vector rgb[], float alpha[], int wan
     return vector(a);
   }
   return rgb[i] + (rgb[j] - rgb[i]) * w;
+}
+// The nearest of some soft dots, as dot_field::DotField::strength.
+vector op_dots(vector p, vector centres[], float radius) {
+  float near = length(p - centres[0]);
+  for (int i = 1; i < arraylength(centres); i++) {
+    near = min(near, length(p - centres[i]));
+  }
+  float t = clamp(1.0 - near / radius, 0.0, 1.0);
+  if (t < 0.5) { return vector(t / (1.0 + 3.0 * (1.0 - 2.0 * t))); }
+  return vector(1.0 - (1.0 - t) / (1.0 + 3.0 * (2.0 * t - 1.0)));
 }
 // Cycles' Mix Color modes, as shader_eval::Mix::apply.
 vector op_mix_blend(vector a, vector b, float t) { return a + (b - a) * t; }

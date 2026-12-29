@@ -27,7 +27,7 @@ impl TypedOp for PartTagOp {
         let mut mesh = ctx.input.clone();
         for f in ctx.chosen_or_all()? {
             if !mesh.is_polyline(f as usize) {
-                mesh.faces[f as usize].part = Some(self.part_name.clone());
+                mesh.faces[f as usize].part = Some(self.part_name.as_str().into());
             }
         }
         Ok(mesh)

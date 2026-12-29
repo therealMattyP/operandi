@@ -526,11 +526,7 @@ pub fn setup_local(scene: &Scene, id: u64) -> DMat4 {
             }
         }
     }
-    let local = t.matrix();
-    match scene.animation.rig.pivots.get(&id) {
-        Some(p) => p.apply(local),
-        None => local,
-    }
+    item.placement_with(&t)
 }
 
 /// Whether `a` and `b` differ only in their weight maps.

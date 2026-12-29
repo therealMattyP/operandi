@@ -10,7 +10,7 @@
 use crate::form::Unit;
 use crate::tool_form::{self as tf, ToolForm};
 use crate::*;
-use operandi_core::{MergeOptions, ReorderMode, VertexCommand};
+use operandi_core::{MakeType, MergeOptions, ReorderMode, VertexCommand};
 
 /// One-shot rows of the Vertex panel's Commands section, in panel order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,11 +113,12 @@ pub(crate) const VERBS: [&str; 13] = operandi_core::command_line::VERTEX_VERBS;
 /// Option dialogs of the Vertex rows (New Vertex, Align, Merge, Reorder).
 pub(crate) struct VertexDialog {
     kind: VertexDialogKind,
-    form: form::Dialog,
+    pub(crate) form: form::Dialog,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VertexDialogKind {
     NewVertex,
+    MakePolygon,
     Align,
     Merge,
     Join,
@@ -128,6 +129,7 @@ impl VertexDialogKind {
     fn title(self) -> &'static str {
         match self {
             Self::NewVertex => "New Vertex",
+            Self::MakePolygon => "Make Polygon",
             Self::Align => "Align",
             Self::Merge => "Merge",
             Self::Join => "Join",
@@ -149,6 +151,21 @@ impl VertexDialogKind {
                         .tip(format!("The new vertex's {a} position"))
                 })
                 .collect(),
+            Self::MakePolygon => {
+                let types = MakeType::ALL.map(MakeType::label);
+                let closes = (0..types.len())
+                    .filter(|&i| MakeType::ALL[i].closes())
+                    .collect();
+                let auto = MakeType::ALL.iter().position(|t| *t == MakeType::Auto);
+                vec![
+                    Row::choice("type", "Type", &types, auto.unwrap_or(0))
+                        .tip("What the selected vertices become. Selected edges always make what Auto makes"),
+                    // UIC-92: only a Curve or Polyline can be closed.
+                    Row::check("close", "Close Curve", false)
+                        .when(When::ChoiceIn("type", closes))
+                        .tip("Join the curve's last vertex back to its first"),
+                ]
+            }
             Self::Align => {
                 let axes: Vec<&str> = ALIGN_AXES.iter().map(|(n, _)| *n).collect();
                 vec![
@@ -297,6 +314,11 @@ impl Operandi {
         }
     }
 
+    /// Make Polygon... (bare `poly.make`): asks for Type and Close Curve.
+    pub(crate) fn open_make_polygon(&mut self) {
+        self.open_vertex_dialog(VertexDialogKind::MakePolygon);
+    }
+
     fn open_vertex_dialog(&mut self, kind: VertexDialogKind) {
         if self.has_modal() {
             self.status = "Close the current dialog first".into();
@@ -334,6 +356,10 @@ impl Operandi {
                 v.number("y"),
                 v.number("z"),
             ))),
+            VertexDialogKind::MakePolygon => {
+                let kind = MakeType::ALL[v.choice("type").min(MakeType::ALL.len() - 1)];
+                self.polygon_make_as(kind, kind.closes() && v.bool("close"))
+            }
             VertexDialogKind::Align => {
                 self.run_vertex_command(VertexCommand::Align {
                     axes: ALIGN_AXES[v.choice("axis").min(ALIGN_AXES.len() - 1)].1,
@@ -412,7 +438,7 @@ impl Operandi {
             .editor
             .scene
             .active()
-            .filter(|i| self.editor.scene.shows(i))?;
+            .filter(|i| self.editor.scene.shows_to_edit(i))?;
         let matrix = self.editor.scene.world_matrix(item.id).ok()?;
         let surface = self.pick_surface();
         let mut best: Option<(f32, u32)> = None;
@@ -440,8 +466,14 @@ impl Operandi {
         if !creating {
             return false;
         }
-        let plane = (self.actual_plane(), self.workplane_center());
-        let Some(point) = self.work_point(p, r, plane.0, plane.1) else {
+        let (plane, center) = self.shape_plane();
+        // Align to Screen acts with the automatic plane only, where a shape's
+        // own axes are the world's.
+        let point = match self.facing_normal() {
+            Some(_) => self.placed_point(p, r, center),
+            None => self.shape_point(p, r, plane, center),
+        };
+        let Some(point) = point else {
             self.status = "Create: click where the pointer meets the work plane".into();
             return true;
         };
@@ -449,7 +481,7 @@ impl Operandi {
         // VX-CR02: a placed point snaps (after Coordinate Rounding); the
         // points placed so far are targets too.
         self.snap_session = Default::default();
-        let point = self.snap_placement(point, &params.sketch_path, None, r);
+        let point = self.snap_shape_point(point, &params.sketch_path, r);
         params.sketch_path.push(point);
         let succeeded = self.run_ok(Command::Preview(params));
         self.clear_fields();
@@ -602,7 +634,7 @@ fn vertex_help(verb: &str, shortcut: impl Fn(&str) -> String) -> String {
             "Vertex Collapse",
         ),
         "vert.remove" => (
-            "vert.remove deletes the selected points and every polygon using them",
+            "vert.remove takes the selected points out of their polygons; a polygon left under three corners goes, other points stay",
             "Vertex Remove",
         ),
         "vert.removeedge" => (
@@ -648,7 +680,8 @@ pub(crate) fn vertex_tool_form(tool: Tool, p: &Parameters, f: &mut ToolForm<Para
             if p.sketch_path.is_empty() {
                 f.heading("Click on the work plane to add a point.");
             } else {
-                // Create's X/Y/Z fields edit the last clicked point (world).
+                // Create's X/Y/Z fields edit the last clicked point, along the
+                // work plane's axes (WPT-10).
                 vec3(
                     f,
                     "create_point",

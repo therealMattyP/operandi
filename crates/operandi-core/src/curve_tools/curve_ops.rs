@@ -1,7 +1,7 @@
 //! Curve ops in the Mesh Stack (modelling-parity specs, CURVE-COMMANDS-2D-SHAPES v1
 //! CC-70..75; CURVE-EXTRUDE-PEN-CLONE v1; Mesh Stack TYPE-IDS):
 //!
-//! - The six 2D curve shapes (Create › Curves): Circle, Ellipse,
+//! - The six 2D curve shapes (Create/Curves): Circle, Ellipse,
 //!   Rectangle, Diamond, N-Sided and Star, each one closed curve in a
 //!   plane, with the reference's channels and defaults.
 //! - The path tools as ops: Curve Extrude, Curve Clone and Pen Clone, with
@@ -14,7 +14,7 @@
 use crate::curves::{CurveKind, bezier_points};
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, OpNote, Typed, TypedOp};
 use crate::meshops::meshop_clone_effector::{EffectorRows, PivotRow, SCALE_PIVOTS};
-use crate::path_tools::{self, PathKind, PathStretch, PathTool, Piece, ScalePivot};
+use crate::path_tools::{self, PathKind, PathStretch, PathTool, ScalePivot};
 use crate::{Face, Mesh, PolygonRepresentation, Result};
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -344,6 +344,10 @@ pub struct PathOp {
     /// (measured).
     #[serde(default)]
     pub angle: f64,
+    /// Curve Extrude's Curve Cage (ESR-08): a swept B-Spline or Bezier
+    /// curve sweeps the lines between its points. Older scenes read off.
+    #[serde(default)]
+    pub cage: bool,
 }
 fn on() -> bool {
     true
@@ -408,6 +412,7 @@ impl PathOp {
             corner: true,
             uvs: NEW_SWEEP_UVS,
             angle: 0.,
+            cage: false,
         }
     }
     /// Vertex Only, applied as the other clone ops do.
@@ -460,6 +465,7 @@ impl PathOp {
             .copied()
             .unwrap_or_default();
         t.sweep.angle = self.angle.to_degrees();
+        t.sweep.cage = self.cage;
         t.corner_scale = self.corner;
         // The live op's Invert doesn't depend on the source's facing
         // (EC-30b).
@@ -568,18 +574,8 @@ impl TypedOp for CurveExtrudeOp {
         let faces = ctx.chosen_or_all()?;
         let r = crate::path_tools::sweep_geometry(ctx.input, &faces, first)?;
         let mut out = r.mesh;
-        let n = ctx.input.faces.len() as u32;
         let mut caps: Vec<u32> = r.end_caps.clone();
-        // New polygons follow the input's (less the originals without a
-        // start cap: Cap Start off, or a ring, EC-27).
-        let ring =
-            first.curve.closed && !matches!(first.curve.stretch.piece(true)?, Piece::Part { .. });
-        let removed = if first.sweep.cap_start && !ring {
-            0
-        } else {
-            faces.len() as u32
-        };
-        let mut sides: Vec<u32> = (n.saturating_sub(removed)..out.faces.len() as u32)
+        let mut sides: Vec<u32> = (r.first_new..out.faces.len() as u32)
             .filter(|f| !caps.contains(f))
             .filter(|&f| !out.is_polyline(f as usize))
             .collect();
@@ -604,15 +600,17 @@ impl TypedOp for CurveExtrudeOp {
     }
 }
 
-/// A mesh of just `faces` of `mesh` (their polygons, not curves), and
-/// its polygon numbers: a free-standing copy of the source to sweep along
-/// a further curve.
+/// A mesh of just `faces` of `mesh` (their polygons, or their curves when
+/// there are only curves), and its polygon numbers: a free-standing copy of
+/// the source to sweep along a further curve.
 fn source_copy(mesh: &Mesh, faces: &[u32]) -> Result<(Mesh, Vec<u32>)> {
     use crate::clipboard::KeptFace;
+    let is_polygon = |f: usize| f < mesh.faces.len() && !mesh.is_polyline(f);
+    let only_curves = !faces.iter().any(|&f| is_polygon(f as usize));
     let kept: Vec<KeptFace> = faces
         .iter()
         .map(|&f| f as usize)
-        .filter(|&f| f < mesh.faces.len() && !mesh.is_polyline(f))
+        .filter(|&f| only_curves || is_polygon(f))
         .map(|f| KeptFace {
             source: f,
             corners: (0..mesh.faces[f].vertices.len()).collect(),
@@ -790,6 +788,7 @@ fn path_fields(sweep: bool, pen: bool) -> Vec<Field> {
             ),
         ),
         shown(sweep, field("angle", "Angle", FieldKind::Angle)),
+        shown(sweep, field("cage", "Curve Cage", FieldKind::Check)),
         // Corner Scale: Pen Clone, and Curve Extrude on a Pen path.
         shown(
             sweep || pen,
@@ -815,7 +814,7 @@ const CLONE_GROUP: &[(&str, &str)] = &[("clone", "Cloned Polygons")];
 
 /// The curve ops, for the MeshOp type table.
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    const CURVES: &str = "Create › Curves";
+    const CURVES: &str = "Create/Curves";
     let size = |_: f64| {
         vec![
             field("size.X", "Size X", FieldKind::Distance),

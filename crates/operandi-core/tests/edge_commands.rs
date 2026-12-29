@@ -141,6 +141,49 @@ fn join_moves_the_first_edge_onto_the_second_or_averages() {
     assert!(edge_command_geometry(&m, &[(1, 2)], EdgeCommand::Join).is_err());
 }
 
+/// KC-05: four picked edges join as two pairs, and an odd first edge is left
+/// alone, as is a point between two joined ones, even where that folds a
+/// polygon flat.
+#[test]
+fn join_takes_more_than_two_edges() {
+    // Four separate quads, 0.2 apart along X.
+    let points: Vec<[f64; 3]> = (0..4)
+        .flat_map(|q| {
+            let x = 1.2 * f64::from(q);
+            [[x, 0., 0.], [x + 1., 0., 0.], [x + 1., 1., 0.], [x, 1., 0.]]
+        })
+        .collect();
+    let quads: Vec<[u32; 4]> = (0..4)
+        .map(|q| [4 * q, 4 * q + 1, 4 * q + 2, 4 * q + 3])
+        .collect();
+    let faces: Vec<&[u32]> = quads.iter().map(|q| &q[..]).collect();
+    let m = mesh(&points, &faces);
+    let picked = [(1, 2), (4, 7), (9, 10), (12, 15)];
+    let (out, sel) = run(&m, &picked, EdgeCommand::Join);
+    assert_eq!((out.vertices.len(), out.faces.len()), (12, 4));
+    assert_eq!(sel.len(), 2);
+    let (out, _) = run(&m, &picked[1..], EdgeCommand::Join);
+    assert_eq!(out.vertices.len(), 14, "the odd first edge is left alone");
+
+    // Two edges in line on a regular strip: the ends meet, the polygon at
+    // the joined end has no area and stays, marked.
+    let points: Vec<[f64; 3]> = (0..8)
+        .map(|i| [f64::from(i % 4), f64::from(i / 4), 0.])
+        .collect();
+    let strip = mesh(&points, &[&[0, 1, 5, 4], &[1, 2, 6, 5], &[2, 3, 7, 6]]);
+    let (out, _) = run(&strip, &[(0, 1), (1, 2)], EdgeCommand::Join);
+    assert_eq!((out.vertices.len(), out.faces.len()), (7, 3));
+    assert_eq!(out.attributes.degenerate_faces.len(), 1);
+}
+
+/// Where a closed ring starts isn't measured (EJ-Q02): Join refuses it.
+#[test]
+fn join_refuses_a_closed_ring() {
+    let ring = [(0, 1), (1, 4), (4, 3), (3, 0)];
+    let error = edge_command_geometry(&strip(), &ring, EdgeCommand::Join).unwrap_err();
+    assert!(error.contains("closed ring"), "{error}");
+}
+
 #[test]
 fn grow_quads_matches_the_preceding_row() {
     let m = mesh(

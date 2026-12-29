@@ -15,10 +15,20 @@
 //! Unlike the Modo kit, the ray stops at the scene's depth, so meshes in
 //! front of or inside the smoke cover the right part of it.
 //!
+//! Every volume has a budget of samples per frame (`budget`): what its
+//! box covers of the view, times its steps, times one plus its shadow
+//! steps. Past it the shadow rays take fewer steps first, then the view
+//! ray (its steps grow longer, the opacity follows). A smoke that fills
+//! the view at full size cost seconds of the graphics card per frame,
+//! which froze the window and, held that long, garbled the whole UI
+//! (#1892, #1893). While the view moves the budget is smaller still; the
+//! first frame after it stops draws at the full budget again.
+//!
 //! A deformed volume (volume_stack.rs in the core) draws its deformation
 //! field's box instead, and each sample first reads the field (8 texel
 //! loads, trilinear) for the texel it came from, then the bricks there.
 //! The voxels stay as read; only the field is new on the card.
+use crate::graphics::volume_light::{LightGrids, Made, Sources};
 use crate::item_kinds_gpu::{Frame, KindRenderer, Targets};
 use egui_wgpu::wgpu::{self, util::DeviceExt};
 use operandi_core::volume::Volume;
@@ -51,6 +61,9 @@ struct Resident {
 
 struct Prepared {
     groups: Vec<wgpu::BindGroup>,
+    /// The view's camera when they were made: a view whose camera moved
+    /// since draws with the moving budget.
+    camera: [f32; 24],
 }
 
 pub struct Renderer {
@@ -66,6 +79,95 @@ pub struct Renderer {
     no_field: wgpu::TextureView,
     prepared: HashMap<u32, Prepared>,
     frame: u64,
+    /// Each drawn volume's light grid (volume_light.rs).
+    light: LightGrids,
+}
+
+/// Samples one volume may take in a frame while the view stands still
+/// (`budget`): a few tenths of a second on a laptop's graphics card.
+const STILL_SAMPLES: f64 = 3.0e8;
+/// The same while the view moves, so orbiting stays smooth.
+const MOVING_SAMPLES: f64 = 4.0e7;
+/// Fewest view-ray steps a budget leaves.
+const FEWEST_STEPS: f64 = 24.0;
+
+/// The window is busy (playback, scrubbing, a running Simulate, the
+/// pointer held down, the view being turned): volumes draw with the
+/// moving budget, so each redraw is quick and the window answers at once.
+static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set before each viewport frame (view_world.rs).
+pub(crate) fn set_busy(busy: bool) {
+    BUSY.store(busy, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A volume's steps and shadow steps for this frame: its own, or fewer
+/// when they would take more than `samples`. `covered` is how many pixels
+/// its box covers, `deepest` how many steps a ray through it takes at
+/// most at its own step length.
+fn budget(
+    steps: u32,
+    shadow_steps: u32,
+    shadowed: bool,
+    covered: f64,
+    deepest: f64,
+    samples: f64,
+) -> (u32, u32) {
+    let along = f64::from(steps).min(deepest.max(1.0));
+    let cost = |along: f64, shadow: u32| {
+        let per_sample = 1.0 + if shadowed { f64::from(shadow) } else { 0.0 };
+        covered * along * per_sample
+    };
+    let mut shadow = shadow_steps;
+    while shadowed && shadow > 1 && cost(along, shadow) > samples {
+        shadow -= 1;
+    }
+    if cost(along, shadow) <= samples {
+        return (steps, shadow);
+    }
+    let fit = samples / cost(1.0, shadow);
+    let fewer = fit.clamp(FEWEST_STEPS, along).floor();
+    (fewer as u32, shadow)
+}
+
+/// How many pixels of a `size` view the box `box_to_world` (texel box of
+/// `dims`) covers: its corners' screen rectangle, or the whole view when
+/// one is behind a perspective eye.
+fn covered_pixels(
+    camera: &[f32; 24],
+    size: [u32; 2],
+    box_to_world: glam::DMat4,
+    dims: glam::DVec3,
+) -> f64 {
+    let v =
+        |i: usize| glam::DVec3::new(camera[i].into(), camera[i + 1].into(), camera[i + 2].into());
+    let (eye, right, up, forward) = (v(0), v(4), v(8), v(12));
+    let (sx, sy, perspective) = (
+        f64::from(camera[16]),
+        f64::from(camera[17]),
+        camera[18] > 0.5,
+    );
+    let whole = f64::from(size[0]) * f64::from(size[1]);
+    let (mut lo, mut hi) = (glam::DVec2::splat(f64::MAX), glam::DVec2::splat(f64::MIN));
+    for corner in 0..8 {
+        let at = glam::DVec3::new(
+            if corner & 1 == 0 { 0.0 } else { dims.x },
+            if corner & 2 == 0 { 0.0 } else { dims.y },
+            if corner & 4 == 0 { 0.0 } else { dims.z },
+        );
+        let rel = box_to_world.transform_point3(at) - eye;
+        let depth = if perspective { rel.dot(forward) } else { 1.0 };
+        if depth <= 1e-6 {
+            return whole;
+        }
+        let ndc = glam::DVec2::new(sx * rel.dot(right) / depth, sy * rel.dot(up) / depth);
+        lo = lo.min(ndc);
+        hi = hi.max(ndc);
+    }
+    let lo = lo.clamp(glam::DVec2::splat(-1.0), glam::DVec2::splat(1.0));
+    let hi = hi.clamp(glam::DVec2::splat(-1.0), glam::DVec2::splat(1.0));
+    let share = ((hi.x - lo.x) * (hi.y - lo.y) / 4.0).clamp(0.0, 1.0);
+    share * whole
 }
 
 const SHADER: &str = r#"
@@ -93,6 +195,10 @@ struct Volume {
   rest_dims: vec4<f32>,
   // The field's cells per axis; w how much it squeezes (empty jumps).
   field: vec4<f32>,
+  // Flame Core: (colour, 1 when on) and the temperature values it fades
+  // in between (from, to; the file's whole hot range, not Temp Min/Max).
+  core: vec4<f32>,
+  core_range: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> cam: Camera;
 @group(0) @binding(1) var<uniform> vol: Volume;
@@ -101,9 +207,15 @@ struct Volume {
 @group(0) @binding(4) var ramp: texture_2d<f32>;
 @group(0) @binding(5) var smooth_sampler: sampler;
 @group(0) @binding(7) var field_texture: texture_3d<f32>;
+// The light reaching each cell (volume_light.rs): read while marching,
+// written by `light_grid`.
+@group(0) @binding(8) var light_tex: texture_3d<f32>;
+@group(0) @binding(9) var light_out: texture_storage_3d<rgba16float, write>;
 //{depth_binding}
 
 const BRICK: f32 = 8.0;
+// Most samples along one light grid cell's march toward the light.
+const LIGHT_STEPS: i32 = 256;
 const EMPTY: u32 = 0xffffffffu;
 
 fn project(p: vec3<f32>) -> vec4<f32> {
@@ -234,23 +346,34 @@ fn inside(p: vec3<f32>) -> bool {
   return all(p >= vec3<f32>(0.0)) && all(p <= vol.dims.xyz);
 }
 
-// Light reaching box-space point `p` through the volume toward the light.
-// `offset` (0-1) staggers the first sample like the view ray's, so the
-// shadow's few steps don't show as bands.
-fn shadow_at(p: vec3<f32>, offset: f32) -> f32 {
+// Light reaching box-space point `p` from the light grid.
+fn light_at(p: vec3<f32>) -> f32 {
   if (vol.shadow.x <= 0.001) { return 1.0; }
-  let n = max(i32(vol.shadow.y), 1);
-  let dv = vol.shadow.z / f32(n);
+  return textureSampleLevel(light_tex, smooth_sampler, p / vol.dims.xyz, 0.0).r;
+}
+
+// One cell of the light grid: the light left after marching from the
+// cell's centre toward the light, through Shadow Reach voxels of smoke.
+// Shadow Steps sets how finely: 6 puts samples half a cell apart.
+@compute @workgroup_size(4, 4, 4) fn light_grid(@builtin(global_invocation_id) id: vec3<u32>) {
+  let size = textureDimensions(light_out);
+  if (any(id >= size)) { return; }
+  let p = (vec3<f32>(id) + 0.5) / vec3<f32>(size) * vol.dims.xyz;
+  let cell = max(max(vol.dims.x / f32(size.x), vol.dims.y / f32(size.y)), vol.dims.z / f32(size.z));
+  let reach = vol.shadow.z;
+  let spacing = cell * 3.0 / max(vol.shadow.y, 1.0);
+  let n = clamp(i32(ceil(reach / max(spacing, 0.5))), 1, LIGHT_STEPS);
+  let dv = reach / f32(n);
   let step = vol.light_dir.xyz * dv;
-  var q = p + step * offset;
+  var q = p + step * 0.5;
   var tau = 0.0;
-  for (var i = 0; i < 32; i = i + 1) {
+  for (var i = 0; i < LIGHT_STEPS; i = i + 1) {
     if (i >= n || !inside(q)) { break; }
     let s = sample_at(q);
     if (s.x > 0.0) { tau = tau + s.x * vol.march.y * dv; }
     q = q + step;
   }
-  return exp(-tau * vol.shadow.x);
+  textureStore(light_out, id, vec4<f32>(exp(-tau * vol.shadow.x), 0.0, 0.0, 1.0));
 }
 
 fn srgb(c: vec3<f32>) -> vec3<f32> {
@@ -344,7 +467,7 @@ fn scene_distance(pixel: vec2<i32>, dir: vec3<f32>) -> f32 {
     let sigma = s.x * vol.march.y;
     if (sigma > 1e-7) {
       let a = 1.0 - exp(-sigma * step_vox);
-      let sh = shadow_at(p, offset);
+      let sh = light_at(p);
       let lit = vol.smoke.rgb * (vol.shadow.w + (1.0 - vol.shadow.w) * sh) * vol.light_color.rgb;
       acc = acc + trans * lit * a;
       trans = trans * (1.0 - a);
@@ -357,7 +480,11 @@ fn scene_distance(pixel: vec2<i32>, dir: vec3<f32>) -> f32 {
         let bb = textureSampleLevel(ramp, smooth_sampler, vec2<f32>(k, 0.5), 0.0).rgb;
         let flat_flame = vec3<f32>(1.0, 0.45, 0.12);
         // Squared falloff keeps the core hot and the fringes dim.
-        let fire = mix(flat_flame, bb, vol.fire.w) * k * k;
+        var tint = mix(flat_flame, bb, vol.fire.w);
+        if (vol.core.w > 0.0) {
+          tint = mix(tint, vol.core.rgb, smoothstep(vol.core_range.x, vol.core_range.y, s.y));
+        }
+        let fire = tint * k * k;
         acc = acc + trans * fire * vol.fire.x * step_vox;
       }
     }
@@ -369,8 +496,13 @@ fn scene_distance(pixel: vec2<i32>, dir: vec3<f32>) -> f32 {
     light = pow(max(light, vec3<f32>(0.0)), vec3<f32>(1.0 / max(0.1, vol.smoke.w)));
   }
   if (alpha < 0.002 && max(light.r, max(light.g, light.b)) < 0.002) { discard; }
-  // The target holds gamma-encoded colour; premultiplied alpha.
-  return vec4<f32>(srgb(light), clamp(alpha, 0.0, 1.0));
+  // The target holds gamma-encoded colour; premultiplied alpha. The
+  // colour is encoded before it is multiplied by its coverage: encoding
+  // the premultiplied light lifted thin smoke many times over, so over a
+  // bright surface it summed to a flat white. Fire may give more light
+  // than the smoke covers; it is then encoded against its own brightness.
+  let a = clamp(max(alpha, max(light.r, max(light.g, light.b))), 1e-4, 1.0);
+  return vec4<f32>(srgb(light / a) * a, clamp(alpha, 0.0, 1.0));
 }
 "#;
 
@@ -383,8 +515,32 @@ const DEPTH_MULTI: &str = r#"
 fn scene_depth(p: vec2<i32>) -> f32 { return textureLoad(depth_texture, p, 0); }
 "#;
 
+/// What volume `p`'s light grid is made from, read off its settings rows
+/// (`uniform`), with the grid's size.
+fn light_made(rows: &[u8], p: &Payload) -> Made {
+    let word = |i: usize| u32::from_le_bytes(rows[i * 4..i * 4 + 4].try_into().unwrap());
+    let float = |i: usize| f32::from_bits(word(i));
+    // dims, density, shadow strength, steps and reach, light, rest box,
+    // field.
+    let used = (32..35).chain([45, 48, 49, 50]).chain(52..55).chain(68..76);
+    let dims = glam::DVec3::new(float(32).into(), float(33).into(), float(34).into());
+    Made {
+        sources: [
+            Arc::as_ptr(&p.bricks) as usize,
+            p.field.as_ref().map_or(0, |f| Arc::as_ptr(f) as usize),
+        ],
+        size: crate::graphics::volume_light::grid_size(dims),
+        settings: used.map(word).collect(),
+    }
+}
+
 /// Uniform bytes for one volume.
-fn uniform(frame: &Frame<'_>, draw: &crate::item_kinds_gpu::KindDraw, p: &Payload) -> Vec<u8> {
+fn uniform(
+    frame: &Frame<'_>,
+    draw: &crate::item_kinds_gpu::KindDraw,
+    p: &Payload,
+    samples: f64,
+) -> Vec<u8> {
     let b = &p.bricks;
     let v = &p.volume;
     let rest_dims = b.texel_dims();
@@ -408,6 +564,17 @@ fn uniform(frame: &Frame<'_>, draw: &crate::item_kinds_gpu::KindDraw, p: &Payloa
     let light = item_to_box
         .transform_vector3(glam::DVec3::from_array(v.light_dir))
         .normalize_or(glam::DVec3::Y);
+    let deepest = dims.length() / v.step_scale.max(0.05);
+    let covered = covered_pixels(frame.camera, frame.size, box_to_world, dims);
+    let (steps, shadow_steps) = budget(
+        v.steps,
+        v.shadow_steps,
+        // Shadows come from the light grid: one lookup per sample.
+        false,
+        covered,
+        deepest,
+        samples,
+    );
     let [t_lo, t_hi] = p.hot_range.unwrap_or(b.temperature_range);
     let span = (t_hi - t_lo).max(1e-5);
     let rows: Vec<f32> = [
@@ -424,7 +591,7 @@ fn uniform(frame: &Frame<'_>, draw: &crate::item_kinds_gpu::KindDraw, p: &Payloa
             frame.size[0] as f32,
             frame.size[1] as f32,
             if v.jitter { 1.0 } else { 0.0 },
-            v.steps as f32,
+            steps as f32,
         ],
         vec![
             v.step_scale.max(0.05) as f32,
@@ -436,7 +603,7 @@ fn uniform(frame: &Frame<'_>, draw: &crate::item_kinds_gpu::KindDraw, p: &Payloa
         ],
         vec![
             v.shadow as f32,
-            v.shadow_steps as f32,
+            shadow_steps as f32,
             (v.shadow_reach / stride).max(1.0) as f32,
             v.ambient.clamp(0.0, 1.0) as f32,
         ],
@@ -474,6 +641,16 @@ fn uniform(frame: &Frame<'_>, draw: &crate::item_kinds_gpu::KindDraw, p: &Payloa
                 f.shrink.clamp(0.0, 1.0),
             ],
             None => vec![1.0, 1.0, 1.0, 1.0],
+        },
+        vec![
+            v.core_color[0] as f32,
+            v.core_color[1] as f32,
+            v.core_color[2] as f32,
+            if v.core > 0.0 { 1.0 } else { 0.0 },
+        ],
+        {
+            let [from, to] = v.core_range([t_lo, t_hi]);
+            vec![from, to, 0.0, 0.0]
         },
     ]
     .concat();
@@ -541,6 +718,7 @@ impl Renderer {
         self.fields = std::mem::take(&mut previous.fields);
         self.prepared = std::mem::take(&mut previous.prepared);
         self.frame = std::mem::take(&mut previous.frame);
+        std::mem::swap(&mut self.light, &mut previous.light);
     }
 
     pub(crate) fn forget_view(&mut self, view: u32) {
@@ -557,6 +735,30 @@ impl Renderer {
             label: Some("Operandi VDB volume shader"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
+        let layout = Self::bind_layout(device, multi);
+        let pipeline = Self::pipeline(device, &shader, &layout, targets);
+        let sampler = Self::sampler(device);
+        let ramp = Self::ramp(device, queue);
+        let no_field = Self::no_field(device, queue);
+        let light = LightGrids::new(device, &shader);
+        Self {
+            pipeline,
+            layout,
+            sampler,
+            ramp,
+            fields: HashMap::new(),
+            no_field,
+            resident: HashMap::new(),
+            prepared: HashMap::new(),
+            frame: 0,
+            light,
+        }
+    }
+
+    /// The bindings of the ray marcher: camera, volume settings, brick
+    /// atlas, indirection, blackbody ramp, sampler, scene depth and
+    /// deformation field.
+    fn bind_layout(device: &wgpu::Device, multi: bool) -> wgpu::BindGroupLayout {
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let uniform = |binding, visibility| wgpu::BindGroupLayoutEntry {
             binding,
@@ -580,7 +782,7 @@ impl Renderer {
                 count: None,
             };
         let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Operandi VDB volume"),
             entries: &[
                 uniform(0, both),
@@ -621,24 +823,40 @@ impl Renderer {
                     wgpu::TextureViewDimension::D3,
                     false,
                 ),
+                texture(
+                    8,
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D3,
+                    false,
+                ),
             ],
-        });
+        })
+    }
+
+    /// The ray marcher's pipeline: the box's faces, blended premultiplied
+    /// over the view.
+    fn pipeline(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::BindGroupLayout,
+        targets: Targets,
+    ) -> wgpu::RenderPipeline {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Operandi VDB volume"),
-            bind_group_layouts: &[&layout],
+            bind_group_layouts: &[layout],
             push_constant_ranges: &[],
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Operandi VDB volume"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("vs"),
                 buffers: &[],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("fs"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: targets.color,
@@ -656,8 +874,11 @@ impl Renderer {
             },
             multiview: None,
             cache: None,
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        })
+    }
+
+    fn sampler(device: &wgpu::Device) -> wgpu::Sampler {
+        device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Operandi VDB volume"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -665,9 +886,13 @@ impl Renderer {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
-        });
+        })
+    }
+
+    /// The blackbody colours fire is drawn with.
+    fn ramp(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
         const RAMP: usize = 256;
-        let ramp = device
+        device
             .create_texture_with_data(
                 queue,
                 &wgpu::TextureDescriptor {
@@ -687,8 +912,12 @@ impl Renderer {
                 wgpu::util::TextureDataOrder::LayerMajor,
                 &blackbody_ramp(RAMP),
             )
-            .create_view(&Default::default());
-        let no_field = field_texture(
+            .create_view(&Default::default())
+    }
+
+    /// The field bound for an undeformed volume (never read).
+    fn no_field(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+        field_texture(
             device,
             queue,
             &DeformField {
@@ -698,18 +927,7 @@ impl Renderer {
                 rest: vec![[0.0; 4]; 8],
                 shrink: 1.0,
             },
-        );
-        Self {
-            pipeline,
-            layout,
-            sampler,
-            ramp,
-            fields: HashMap::new(),
-            no_field,
-            resident: HashMap::new(),
-            prepared: HashMap::new(),
-            frame: 0,
-        }
+        )
     }
 
     fn upload(device: &wgpu::Device, queue: &wgpu::Queue, b: &Bricks) -> Resident {
@@ -737,13 +955,17 @@ impl Renderer {
                 )
                 .create_view(&Default::default())
         };
-        let atlas_bytes: Vec<u8> = b
-            .atlas
-            .iter()
-            .flat_map(|[d, t]| [d.to_le_bytes(), t.to_le_bytes()].concat())
-            .collect();
-        let indirection_bytes: Vec<u8> =
-            b.indirection.iter().flat_map(|s| s.to_le_bytes()).collect();
+        // Written straight into one buffer: a small Vec per voxel made a
+        // new smoke frame cost the window about half its time in playback.
+        let mut atlas_bytes = Vec::with_capacity(b.atlas.len() * 4);
+        for [d, t] in &b.atlas {
+            atlas_bytes.extend_from_slice(&d.to_le_bytes());
+            atlas_bytes.extend_from_slice(&t.to_le_bytes());
+        }
+        let mut indirection_bytes = Vec::with_capacity(b.indirection.len() * 4);
+        for slot in &b.indirection {
+            indirection_bytes.extend_from_slice(&slot.to_le_bytes());
+        }
         Resident {
             atlas: texture(
                 "Operandi VDB brick atlas",
@@ -767,8 +989,15 @@ impl KindRenderer for Renderer {
         KIND
     }
 
-    fn prepare(&mut self, frame: &Frame<'_>, _encoder: &mut wgpu::CommandEncoder) {
+    fn prepare(&mut self, frame: &Frame<'_>, encoder: &mut wgpu::CommandEncoder) {
         self.frame += 1;
+        let moving = BUSY.load(std::sync::atomic::Ordering::Relaxed)
+            || (self.prepared.get(&frame.view)).is_some_and(|p| p.camera != *frame.camera);
+        let samples = if moving {
+            MOVING_SAMPLES
+        } else {
+            STILL_SAMPLES
+        };
         let camera = frame
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -805,13 +1034,30 @@ impl KindRenderer for Renderer {
                 entry.2 = self.frame;
                 &entry.1
             });
+            let rows = uniform(frame, draw, p, samples);
             let settings = frame
                 .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Operandi VDB volume settings"),
-                    contents: &uniform(frame, draw, p),
+                    contents: &rows,
                     usage: wgpu::BufferUsages::UNIFORM,
                 });
+            let field = field.unwrap_or(&self.no_field);
+            let made = light_made(&rows, p);
+            let light = self.light.grid(
+                frame.device,
+                encoder,
+                draw.item,
+                made,
+                Sources {
+                    settings: &settings,
+                    atlas: &resident.atlas,
+                    indirection: &resident.indirection,
+                    sampler: &self.sampler,
+                    field,
+                },
+                self.frame,
+            );
             groups.push(frame.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Operandi VDB volume"),
                 layout: &self.layout,
@@ -846,14 +1092,18 @@ impl KindRenderer for Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 7,
-                        resource: wgpu::BindingResource::TextureView(
-                            field.unwrap_or(&self.no_field),
-                        ),
+                        resource: wgpu::BindingResource::TextureView(field),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(light),
                     },
                 ],
             }));
         }
-        self.prepared.insert(frame.view, Prepared { groups });
+        let camera = *frame.camera;
+        self.prepared
+            .insert(frame.view, Prepared { groups, camera });
         // Volumes not drawn in any view for a while leave the card.
         let now = self.frame;
         self.resident
@@ -861,6 +1111,7 @@ impl KindRenderer for Renderer {
         // A field is replaced on every deformer change: drop old ones soon.
         self.fields
             .retain(|_, (_, _, used)| now.saturating_sub(*used) < 8);
+        self.light.forget_unused(now);
     }
 
     fn blends(&self, view: u32) -> bool {
@@ -916,6 +1167,62 @@ fn field_texture(device: &wgpu::Device, queue: &wgpu::Queue, f: &DeformField) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_volume_keeps_its_steps_and_a_view_filling_one_gets_fewer() {
+        // A quarter of a 1080p view: within the still budget as set.
+        let small = budget(
+            192,
+            6,
+            true,
+            0.25 * 1920.0 * 1080.0 / 4.0,
+            400.0,
+            STILL_SAMPLES,
+        );
+        assert_eq!(small, (192, 6));
+        // The whole view: the shadow rays go down first, then the view ray,
+        // and the cost ends within the budget.
+        let whole = 1920.0 * 1080.0;
+        let (steps, shadow) = budget(192, 6, true, whole, 400.0, STILL_SAMPLES);
+        assert!(shadow < 6 && steps < 192, "{steps} {shadow}");
+        let cost = whole * f64::from(steps) * (1.0 + f64::from(shadow));
+        assert!(cost <= STILL_SAMPLES * 1.01, "{cost}");
+        // Moving takes fewer still, never below the floor.
+        let (moving, _) = budget(192, 6, true, whole, 400.0, MOVING_SAMPLES);
+        assert!(
+            moving < steps && f64::from(moving) >= FEWEST_STEPS,
+            "{moving}"
+        );
+        // Without shadow rays their steps cost nothing and stay.
+        assert_eq!(
+            budget(192, 6, false, 1000.0, 400.0, STILL_SAMPLES),
+            (192, 6)
+        );
+    }
+
+    #[test]
+    fn a_box_covers_its_screen_rectangle_or_the_whole_view_behind_the_eye() {
+        use glam::{DMat4, DVec3};
+        // Eye at z = 5 looking down -z, 90° wide: x/z and y/z are the NDC.
+        let mut camera = [0f32; 24];
+        camera[0..3].copy_from_slice(&[0.0, 0.0, 5.0]);
+        camera[4..7].copy_from_slice(&[1.0, 0.0, 0.0]);
+        camera[8..11].copy_from_slice(&[0.0, 1.0, 0.0]);
+        camera[12..15].copy_from_slice(&[0.0, 0.0, -1.0]);
+        camera[16..19].copy_from_slice(&[1.0, 1.0, 1.0]);
+        let size = [1000, 1000];
+        // A unit box 4 to 5 units away, centred: its near face spans an
+        // eighth of each axis, 1/64 of the view.
+        let at = DMat4::from_translation(DVec3::new(-0.5, -0.5, 0.0));
+        let covered = covered_pixels(&camera, size, at, DVec3::ONE);
+        assert!((covered - 1.0e6 / 64.0).abs() < 1.0, "{covered}");
+        // The eye inside the box: all of it.
+        let around = DMat4::from_translation(DVec3::new(-1.0, -1.0, 4.0));
+        assert_eq!(
+            covered_pixels(&camera, size, around, DVec3::splat(2.0)),
+            1.0e6
+        );
+    }
 
     #[test]
     fn the_blackbody_ramp_runs_from_dark_red_to_white() {
@@ -974,7 +1281,7 @@ mod tests {
             compilation_options: Default::default(),
             cache: None,
         });
-        let mut uniform = [0.0f32; 76];
+        let mut uniform = [0.0f32; 84];
         uniform[36..39].copy_from_slice(&[1.0, 1.0, 1.0]); // atlas
         uniform[68..71].copy_from_slice(&[24.0, 8.0, 8.0]); // rest_dims
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -5,8 +5,8 @@
 //!    scene root whatever is selected, alone selected; one undo step.
 //! 2. `item.create` with `parent:<id>` makes it that item's last child,
 //!    after the parent's descendants in the list, at the parent's origin.
-//! 3. Without `parent`, `item.create` still places it as the Add menu
-//!    does (IL-03): after the selected item, as its sibling.
+//! 3. Without `parent`, `item.create` puts it at the top level, at the
+//!    origin, whatever is selected (NI-02, NI-03).
 //! 4. A missing parent, or an environment under a parent, is an error
 //!    and leaves the scene as it was.
 //! 5. `item.delete item:<id>` deletes that item, not the selection; the
@@ -109,21 +109,32 @@ fn create_under_a_parent_is_its_last_child() {
 }
 
 #[test]
-fn create_without_parent_still_follows_the_selection() {
+fn create_without_parent_goes_to_the_top_level() {
     let mut e = Editor::default();
     let (group, child) = group_with_child(&mut e);
-    run(&mut e, "item.create", json!({"type": "mesh"})).unwrap();
-    let new = e.scene.selection.item.unwrap();
-    assert_eq!(
-        parent_of(&e, new),
-        Some(group),
-        "IL-03: the selection's sibling"
-    );
-    let ids = order(&e);
-    assert_eq!(
-        ids.iter().position(|i| *i == new),
-        ids.iter().position(|i| *i == child).map(|i| i + 1)
-    );
+    let grandchild = {
+        run(
+            &mut e,
+            "item.create",
+            json!({"type": "locator", "parent": child}),
+        )
+        .unwrap();
+        e.scene.selection.item.unwrap()
+    };
+    for picked in [None, Some(group), Some(child), Some(grandchild)] {
+        for kind in ["locator", "mesh", "camera", "light.point"] {
+            e.scene.select_item(picked);
+            let before = e.scene.items.clone();
+            run(&mut e, "item.create", json!({"type": kind})).unwrap();
+            let new = e.scene.selection.item.unwrap();
+            assert_eq!(parent_of(&e, new), None, "{kind}, {picked:?} selected");
+            assert_eq!(e.scene.selected_items(), [new]);
+            let world = e.scene.world_matrix(new).unwrap();
+            assert_eq!(world, glam::DMat4::IDENTITY, "{kind}, {picked:?} selected");
+            e.dispatch(Command::Undo).unwrap();
+            assert!(e.scene.items == before, "one undo step");
+        }
+    }
 }
 
 #[test]

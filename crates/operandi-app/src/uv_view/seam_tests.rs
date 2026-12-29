@@ -86,6 +86,87 @@ fn move_and_sew_respects_the_picked_uv_edge_side() {
 }
 
 #[test]
+fn move_and_sew_keeps_the_destination_island_fixed() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+    let uv = UvView::default();
+    for (picked, target, args) in [
+        (0.4, 0, "connect:selected"),
+        (0.5, 1, "connect:selected"),
+        (0.4, 0, "connect:selected scale:false"),
+        (0.4, 1, "connect:unselected scale:false"),
+    ] {
+        let mut app = strip(false);
+        // Different seam lengths leave a gap after fitting without scale.
+        let mesh = &mut app.editor.scene.active_mut().unwrap().mesh;
+        for point in mesh.uv_maps.get_mut(MAP).unwrap()[1].iter_mut().flatten() {
+            point.y *= 2.;
+        }
+        let before = mesh.uv_maps[MAP].clone();
+        app.run(Command::Mode(Mode::Edge));
+        app.uv_view_click(
+            rect,
+            &uv,
+            uv.to_screen(rect, DVec2::new(picked, 0.2)),
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(app.editor.scene.selection.edges.as_slice(), &[(1, 4)]);
+
+        app.execute(&format!("operandi.uv.moveSew {args}"));
+        let after = &app.editor.scene.active().unwrap().mesh.uv_maps[MAP];
+        assert_eq!(after[target], before[target], "picked {picked}, {args}");
+        assert_eq!(after[0][1], after[1][0], "first seam endpoint");
+        assert_eq!(after[0][2], after[1][3], "second seam endpoint");
+        assert_ne!(after[1 - target], before[1 - target]);
+    }
+}
+
+#[test]
+fn uv_tear_off_313_move_respects_picked_seam() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+    let uv = UvView::default();
+    for (joined, picked, moved_corners) in [
+        (false, 0.4, vec![(0, 1), (0, 2)]),
+        (false, 0.5, vec![(1, 0), (1, 3)]),
+        (true, 0.4, vec![(0, 1), (0, 2), (1, 0), (1, 3)]),
+    ] {
+        let mut app = strip(joined);
+        app.run(Command::Mode(Mode::Edge));
+        app.uv_view_click(
+            rect,
+            &uv,
+            uv.to_screen(rect, DVec2::new(picked, 0.2)),
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(app.editor.scene.selection.edges.as_slice(), &[(1, 4)]);
+        let before = app.editor.scene.active().unwrap().mesh.uv_maps[MAP].clone();
+        app.editor.dispatch(Command::Activate(Tool::Move)).unwrap();
+        app.editor
+            .dispatch(Command::UvToolSpace(Some(None)))
+            .unwrap();
+        let mut params = app.editor.session.live.as_ref().unwrap().params.clone();
+        params.delta.x = 0.25;
+        app.editor.dispatch(Command::Preview(params)).unwrap();
+        let after = &app.editor.scene.active().unwrap().mesh.uv_maps[MAP];
+        for (f, row) in before.iter().enumerate() {
+            for (c, original) in row.iter().enumerate() {
+                let delta = if moved_corners.contains(&(f, c)) {
+                    0.25
+                } else {
+                    0.
+                };
+                assert!(
+                    (after[f][c].unwrap() - original.unwrap() - DVec2::new(delta, 0.)).length()
+                        < 1e-9,
+                    "joined={joined}, picked={picked}, face={f}, corner={c}"
+                );
+            }
+        }
+        app.editor.dispatch(Command::Cancel).unwrap();
+        assert_eq!(app.editor.scene.active().unwrap().mesh.uv_maps[MAP], before);
+    }
+}
+
+#[test]
 fn uv_seam_partners_follow_the_picked_edge_and_point_copy() {
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
     let uv = UvView::default();

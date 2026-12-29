@@ -28,10 +28,10 @@ impl Look {
         let face = &mesh.faces[f];
         let three = |c: &[Option<DVec2>]| [0, 1, 2].map(|k| c.get(k).copied().flatten());
         Look {
-            material: face.material.clone(),
+            material: face.material.to_string(),
             smooth: face.smooth,
-            part: face.part.clone(),
-            material_label: face.material_label.clone(),
+            part: face.part.map(Into::into),
+            material_label: face.material_label.map(Into::into),
             uv: face
                 .uv
                 .as_ref()
@@ -114,10 +114,10 @@ pub(crate) fn faces_of(tris: &[([u32; 3], Look)]) -> (Vec<Face>, UvMaps) {
             Face {
                 vertices: t.to_vec(),
                 uv: look.uv.map(|uv| uv.to_vec()),
-                material: look.material.clone(),
+                material: look.material.as_str().into(),
                 smooth: look.smooth,
-                part: look.part.clone(),
-                material_label: look.material_label.clone(),
+                part: look.part.as_deref().map(Into::into),
+                material_label: look.material_label.as_deref().map(Into::into),
             }
         })
         .collect();

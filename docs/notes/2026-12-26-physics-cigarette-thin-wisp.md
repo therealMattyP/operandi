@@ -1,0 +1,3 @@
+## Build log
+
+- Physics test scene `a_cigarette_burns_down_to_ash` (`crates/operandi-core/tests/physics_test_scenes.rs`): the smoke domain now uses 3 mm voxels (was 1 cm) and the tip's smoke source a 3 mm shell, 80 K and density 4 (was the defaults: 10 cm shell, 300 K, 1). Before, the smoke was a straight column about 18 cm wide with a 10 cm ball in the first frame; now it is 1 to 1.5 cm wide near the tip and curls as it rises (measured headless on the same setup). Only scene settings changed, no solver code. The test passes in about 3 minutes in release. Not looked at in the app or in Cycles.

@@ -64,12 +64,7 @@ fn a_mesh_with_selections_gets_a_closed_stack_helpers_row() {
     assert_eq!(rows[helpers].name, STACK_HELPERS);
     assert_eq!(rows[helpers].depth, rows[mesh].depth + 1);
     assert_eq!(rows[helpers].disclosure, Some(false));
-    assert!(
-        rows[mesh + 1..helpers]
-            .iter()
-            .all(|r| matches!(r.key, ItemKey::MeshOp(..))),
-        "after the ops"
-    );
+    assert_eq!(helpers, mesh + 1, "right under its mesh (no op rows)");
     assert!(helper_ids(&a).is_empty(), "closed by default");
     a.toggle_stack_helpers(item);
     assert_eq!(

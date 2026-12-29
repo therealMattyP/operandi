@@ -1,4 +1,4 @@
-//! Dicer… (EDIT.md v0, provisional): the Edit tab's row opens
+//! Split… (Edge tab; MTS-04) and Dicer… (EDIT.md v0, provisional): the Edit tab's row opens
 //! a dialog (UIC-80..99, UIC-03), and OK runs the cut once
 //! (`operandi_core::dicer`). Values are remembered for next time
 //! (UIC-95).
@@ -9,11 +9,58 @@ use operandi_core::dicer::DicerOptions;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CutKind {
     Dicer,
+    /// Edge Split's Cap Sections and Gap.
+    EdgeSplit,
+}
+
+impl CutKind {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Dicer => "Dicer",
+            Self::EdgeSplit => "Split",
+        }
+    }
+
+    /// What a refusal calls the open dialog.
+    pub(crate) fn dialog_name(self) -> &'static str {
+        match self {
+            Self::Dicer => "Dicer dialog",
+            Self::EdgeSplit => "Split dialog",
+        }
+    }
+
+    fn rows(self) -> Vec<form::Row> {
+        match self {
+            Self::Dicer => dicer_rows(),
+            Self::EdgeSplit => edge_split_rows(),
+        }
+    }
 }
 
 pub(crate) struct CutDialog {
     pub(crate) kind: CutKind,
     pub(crate) form: form::Dialog,
+}
+
+fn edge_split_rows() -> Vec<form::Row> {
+    use form::{Row, Unit};
+    vec![
+        Row::check("caps", "Cap Sections", false)
+            .tip("Close both sides of the cut with a polygon, when the edges make a closed loop"),
+        Row::number("gap", "Gap", Unit::Distance, 0.)
+            .tip("The distance between the two sides; each moves back by half"),
+    ]
+}
+
+/// The line the Split dialog's values run, so the record replays them
+/// (UIC-224).
+fn edge_split_line(values: &form::Values) -> String {
+    format!(
+        "{} caps:{} gap:{}m",
+        EdgeCommand::Split.verb(),
+        values.bool("caps"),
+        values.number("gap")
+    )
 }
 
 fn dicer_rows() -> Vec<form::Row> {
@@ -45,19 +92,14 @@ impl Operandi {
         if self.cut_dialog.is_some() {
             return;
         }
-        let title = match kind {
-            CutKind::Dicer => "Dicer",
-        };
+        let title = kind.title();
         if self.has_modal() {
             self.status = format!("Close the open dialog before {title}");
             return;
         }
-        let rows = match kind {
-            CutKind::Dicer => dicer_rows(),
-        };
         self.cut_dialog = Some(CutDialog {
             kind,
-            form: self.form_dialog(title, rows),
+            form: self.form_dialog(title, kind.rows()),
         });
     }
 
@@ -69,8 +111,9 @@ impl Operandi {
             form::Outcome::Cancel => self.status = "Canceled; nothing changed".into(),
             form::Outcome::Ok => {
                 let v = &dialog.form.values;
-                let command = match dialog.kind {
-                    CutKind::Dicer => Command::Dicer(DicerOptions {
+                let ok = match dialog.kind {
+                    CutKind::EdgeSplit => self.execute_dialog_line(&edge_split_line(v)).is_ok(),
+                    CutKind::Dicer => self.run_ok(Command::Dicer(DicerOptions {
                         seed: v.number("seed").round() as u32,
                         planes: v.number("planes").round() as u32,
                         gap: v.number("gap"),
@@ -80,15 +123,13 @@ impl Operandi {
                             v.number("scale_y"),
                             v.number("scale_z"),
                         ),
-                    }),
+                    })),
                 };
                 let title = dialog.form.title.clone();
-                let rows = match dialog.kind {
-                    CutKind::Dicer => dicer_rows(),
-                };
+                let rows = dialog.kind.rows();
                 self.dialog_memory
                     .remember(&title, &rows, &dialog.form.values);
-                if !self.run_ok(command) {
+                if !ok {
                     // The status line says why; the dialog stays for a fix.
                     dialog.form.error = Some(self.status.clone());
                     self.cut_dialog = Some(dialog);

@@ -57,6 +57,8 @@ fn the_list_shows_ops_top_down_with_the_base_mesh_last() {
     assert_eq!(
         keys,
         vec![
+            // MOL-01: the mesh on top, its ops one level in.
+            OpKey::Mesh(id),
             OpKey::Op(id, stack.ops[1].id),
             OpKey::Op(id, stack.ops[0].id),
             OpKey::Base(id)
@@ -126,7 +128,8 @@ fn freeze_from_the_row_menu_command_bakes_the_stack() {
 #[test]
 fn a_selected_op_shows_its_values_in_the_properties_panel() {
     let (mut a, ctx, _) = stacked();
-    let top = a.mesh_stack_tree.rects[0].1.center();
+    // Row 0 is the mesh (MOL-01); the top op is under it.
+    let top = a.mesh_stack_tree.rects[1].1.center();
     click(&mut a, &ctx, top);
     assert_eq!(a.property_tabs(), [crate::mesh_stack_ui::MESH_OP_TAB]);
     // Select the Bevel instead and check its rows are drawn there.
@@ -197,11 +200,33 @@ fn ab_5_add_operator_files_ops_in_the_mesh_operations_tree() {
         ("Flip Polygons", "Mesh Operations/Polygon"),
         ("UV Unwrap", "Mesh Operations/UV"),
         ("Vertex Bevel", "Mesh Operations/Vertex"),
+        ("Circle", "Mesh Operations/Create/Curves"),
+        ("UV Fit", "Mesh Operations/UV"),
+        ("UV Rectangle", "Mesh Operations/UV"),
+        ("Transfer Vertex Map", "Mesh Operations/Vertex Map"),
+        ("Edges to Curves", "Mesh Operations/Edge"),
+        ("UV Transform", "Mesh Operations/Deform"),
+        ("Bend", "Deformers"),
+        ("Lattice", "Deformers"),
     ] {
         assert_eq!(folder_of(label), folder, "{label}");
     }
-    // Empty roots (Deformers, Assemblies) don't show (AB-41).
-    assert!(c.folders().iter().all(|f| f[0] == "Mesh Operations"));
+    // The roots in order (AB-01); empty ones (Assemblies) don't show
+    // (AB-41).
+    let folders = c.folders();
+    let roots: Vec<_> = folders.iter().filter(|f| f.len() == 1).collect();
+    assert_eq!(roots, [&["Mesh Operations"], &["Deformers"]]);
+}
+
+/// A step's folder path is split by a plain `/`. A " / " or a "›" made a
+/// second UV folder and a "Create › Curves" folder beside Create.
+#[test]
+fn add_operator_folder_names_are_clean() {
+    let c = crate::mesh_stack_ui::operator_catalog();
+    for name in c.folders().iter().flatten() {
+        assert_eq!(name, name.trim(), "spaces around a folder's name");
+        assert!(!name.is_empty() && !name.contains('›'), "{name:?}");
+    }
 }
 
 #[test]
@@ -347,6 +372,9 @@ fn every_op_icon_name_is_a_generator_icon() {
         "prim.teapot.item",
         // Relax Mesh is a small text button with no icon (DEFORM §1).
         "sculpt.relaxMesh.item",
+        // Stash (NG-288a) is Operandi's own step with no tool to borrow
+        // an icon from; the cube stands in until the icon studio makes one.
+        "operandi.stash.meshop",
     ];
     for d in operandi_core::mesh_stack::op_defs() {
         if d.id().starts_with("test.") || generic.contains(&d.id()) {
@@ -751,7 +779,7 @@ fn the_base_mesh_row_edits_the_base_mesh() {
     let base = a.mesh_stack_tree.rects.last().unwrap().1.center();
     click(&mut a, &ctx, base);
     assert_eq!(a.editor.base_edit, Some(id));
-    let top = a.mesh_stack_tree.rects[0].1.center();
+    let top = a.mesh_stack_tree.rects[1].1.center();
     click(&mut a, &ctx, top);
     assert_eq!(a.editor.base_edit, None);
 }

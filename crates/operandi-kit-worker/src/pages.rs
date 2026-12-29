@@ -1,7 +1,7 @@
 //! Copy-backed transfer pages. Retained output can outlive a worker generation.
 
 use operandi_kit_api::identity::KitGeneration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Bounds the bookkeeping cost even for one-byte transfers.
@@ -24,6 +24,8 @@ pub struct Pages {
     active: bool,
     pages: BTreeMap<u64, Arc<[u8]>>,
     retired: Vec<(usize, std::sync::Weak<[u8]>)>,
+    /// The pages that don't count towards `limit`.
+    unmetered: BTreeSet<u64>,
 }
 
 impl Pages {
@@ -35,6 +37,7 @@ impl Pages {
             active: true,
             pages: BTreeMap::new(),
             retired: Vec::new(),
+            unmetered: BTreeSet::new(),
         }
     }
 
@@ -47,12 +50,32 @@ impl Pages {
         self.insert(source.len(), || source)
     }
 
+    /// [`Self::publish_owned`] for a whole mesh, which is as big as it is:
+    /// it neither meets the limit nor uses any of it.
+    pub fn publish_unmetered(&mut self, source: Arc<[u8]>) -> Option<PageRange> {
+        if !self.active || source.is_empty() {
+            return None;
+        }
+        let length = source.len();
+        let id = self.next;
+        self.next = self.next.checked_add(1)?;
+        self.unmetered.insert(id);
+        self.pages.insert(id, source);
+        Some(PageRange {
+            generation: self.generation,
+            page: id,
+            offset: 0,
+            length: length as u64,
+        })
+    }
+
     fn insert(&mut self, length: usize, bytes: impl FnOnce() -> Arc<[u8]>) -> Option<PageRange> {
         self.retired.retain(|(_, page)| page.strong_count() != 0);
         let used: usize = self
             .pages
-            .values()
-            .map(|p| p.len())
+            .iter()
+            .filter(|(id, _)| !self.unmetered.contains(id))
+            .map(|(_, page)| page.len())
             .chain(self.retired.iter().map(|(bytes, _)| *bytes))
             .sum();
         if !self.active
@@ -91,6 +114,7 @@ impl Pages {
     pub fn release(&mut self, page: PageRange) {
         if page.generation == self.generation
             && let Some(bytes) = self.pages.remove(&page.page)
+            && !self.unmetered.remove(&page.page)
         {
             self.retired.push((bytes.len(), Arc::downgrade(&bytes)));
         }
@@ -100,6 +124,7 @@ impl Pages {
         self.active = false;
         self.pages.clear();
         self.retired.clear();
+        self.unmetered.clear();
     }
 }
 

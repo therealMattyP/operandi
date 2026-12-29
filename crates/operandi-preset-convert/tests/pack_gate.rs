@@ -85,6 +85,7 @@ fn pack_sizes_reads_scaled_maps_and_keeps_paths_relative() {
         width: 1024,
         height: 1024,
         colorspace: Default::default(),
+        sequence: None,
     });
     let file = dir.join("Wall.oppreset");
     operandi_core::persistence::save_preset(&file, &p).unwrap();

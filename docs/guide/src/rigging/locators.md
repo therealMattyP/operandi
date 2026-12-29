@@ -7,7 +7,7 @@ By default a Locator draws as a small three-axis cross. Its **Shape** settings c
 
 ## How to use
 
-1. Choose **Item > Create Locator**, press **L** (in Items mode, or anywhere with the pointer over the Items list), or pick **Add Item > Locators > Locator** in the Items list. The new Locator sits at the origin, named **Locator** (then **Locator (2)** and so on).
+1. Choose **Item > Create Locator**, press **L** (in Items mode, or anywhere with the pointer over the Items list), or pick **Add Item > Locators > Locator** in the Items list. The new Locator sits at the origin, named **Locator** (then **Locator (2)** and so on). **Create Locator** and **L** put it at the top level, whatever is selected, so it never follows another item until you parent it.
 2. Move, rotate, scale and parent it like any item.
 3. In Properties, on the **Locator** tab (the **Group Locator** tab for a Group Locator), set **Shape** to **Custom** and pick a **Custom Shape**.
 4. Set its **Size**, **Radius**, **Axis** and **Offset**. Settings that don't apply to the chosen shape are greyed out.

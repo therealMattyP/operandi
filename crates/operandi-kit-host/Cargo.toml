@@ -1,0 +1,13 @@
+[package]
+name = "operandi-kit-host"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Starts approved kits in their own processes and calls them; no interface"
+
+[dependencies]
+operandi-core = { path = "../operandi-core" }
+operandi-kit-api = { path = "../operandi-kit-api" }
+operandi-kit-worker = { path = "../operandi-kit-worker" }
+operandi-python = { path = "../operandi-python" }
+serde_json.workspace = true

@@ -113,6 +113,18 @@ Blender-derived files described below, keep it. In practice:
 - Nobody, the maintainer included, can take your work closed-source.
   Everyone gets it on the same terms.
 
+Two additions apply to every contribution:
+
+- **The kit SDK is MIT.** Changes to the paths listed in
+  [LICENSE-SDK](LICENSE-SDK) (the Kit API headers and crate, the Python
+  `operandi` module's `operandi.py`, example kits, kit fixtures and the
+  kit and scripting docs) come in under the MIT licence, so kit authors
+  can copy them into kits under any licence.
+- **The Kit Exception.** Your GPL contribution also carries the
+  [Operandi Kit Exception](KIT-EXCEPTION): a kit that talks to Operandi
+  only through the public kit interface may use any licence, closed
+  source included. Operandi itself, and any change to it, stays GPL.
+
 If you can't agree to this, please open an issue describing your idea
 instead of sending code.
 
@@ -152,6 +164,12 @@ Signed-off-by: Your Name <you@example.com>
 
 `git commit -s` adds it for you. A check on every pull request makes sure
 each commit has one.
+
+Use a real email address for your commits: your own, or your GitHub
+noreply address (`12345+name@users.noreply.github.com`, shown in your
+GitHub email settings). GitHub credits each commit to whichever account has
+that email, so a made-up address such as `x@x` credits a stranger. A second
+check refuses commits with placeholder emails.
 
 By signing off, you certify the
 [Developer Certificate of Origin 1.1](https://developercertificate.org).
@@ -209,6 +227,9 @@ A few things that trip up a first pull request from Windows:
    your change makes or breaks one. A departure needs the maintainer's
    OK, but that OK comes in review: build it, say in the pull request
    which rule you departed from and why, and carry on.
+   A new kind of saved data doesn't pick a scene file version: add a small
+   file for it, and it gets its number when it lands
+   ([scene-features/README.md](crates/operandi-core/scene-features/README.md)).
    Anything a user can see or do needs its User Guide page in the same
    pull request (UIC-300; [docs/guide/RULES.md](docs/guide/RULES.md)).
 6. Run the checks with the pinned toolchain:
@@ -251,7 +272,7 @@ A few things that trip up a first pull request from Windows:
    Cycles, so the set keeps one look (same camera, lights and materials).
    Final icons are never hand-drawn, hand-edited or imported. The old flat generator in
    `tools/operandi-icons` is deprecated; don't add icons to it. The "Icons"
-   section of [AGENTS.md](AGENTS.md) has the steps; Jason approves the
+   section of [docs/agents/CODE.md](docs/agents/CODE.md) has the steps; Jason approves the
    contact sheet before an icon goes into the app.
    **Any icon you make yourself is a placeholder.** That's fine to include
    so your feature has a button, but say so in the pull request ("placeholder
@@ -267,12 +288,17 @@ A few things that trip up a first pull request from Windows:
    their changes don't clash. Tests check the sorted lists and name any
    entry that's out of place; [AGENTS.md](AGENTS.md) ("Code") lists which
    lists are sorted and which keep a user-visible order.
-9. If an AI coding tool helped, end each commit message with a
+9. Say what changed in one new file in `docs/notes/`
+   ([how to write it](docs/notes/README.md)). Leave `CHANGELOG.md` and
+   `docs/PROGRESS.md` alone: everyone used to edit the same lines there, so
+   pull requests kept clashing.
+10. If an AI coding tool helped, end each commit message with a
    `Co-Authored-By` line for it (for example
    `Co-Authored-By: Claude <noreply@anthropic.com>`) and name the tool in
    the pull request.
-10. Open a pull request and fill in its checklist. Jason reviews and merges;
-   `main` only changes through reviewed pull requests.
+11. Open a pull request and fill in its checklist. Jason reviews and merges;
+   `main` only changes through pull requests. Pull requests by the
+   area owners (below) in their own area don't wait for Jason's review.
 
 ### What you don't need to wait for
 
@@ -286,12 +312,36 @@ Make the call yourself, note it in the pull request, and keep going:
 - placeholder icons (see step 7);
 - pushing your branch to your own fork.
 
-What does need the maintainer: merging into `main` (only the maintainer
-can push there), adding a dependency or code whose licence isn't clearly
+What does need the maintainer: merging into `main` (see the area
+owners below for the one exception), adding a dependency or code whose licence isn't clearly
 GPL-3.0-compatible, and anything touching the Modo rules above. Those
 limits don't bend: GPL-3.0-or-later with a DCO sign-off on every commit,
 nothing from reverse engineering Modo or copied from it, and no Foundry
 material.
+
+### Area owners
+
+Two contributors own an area:
+
+- **Leo** (`@Hesekiel2517`): physics and kits.
+- **Sylvain** (`@SylvainBergeon`): the Schematic view.
+
+Their job ends at the pull request. For one that stays in its owner's area,
+the maintainer's side brings it up to date with `main`, fixes the clashes,
+runs the cloud checks and the Mac merge check, and merges it, without
+waiting for Jason's review. You don't need to keep it up to date yourself.
+Clashes are fixed on a separate branch, not on yours, and a note on the
+pull request says what was changed. If a fix means choosing how your code
+should behave, you're asked first. Mark a pull request as a draft to keep
+it out.
+
+The folders are listed in [.github/CODEOWNERS](.github/CODEOWNERS), and
+reviews for them go to the owner. Lines that only add your feature to a
+shared list (a command, an item, a menu entry) count as part of the area,
+up to 50 lines in total, and so do your feature's docs, guide pages and
+tests. Changes to the scene file format version, how other tools behave or
+look, rendering, layouts, dependencies or licences, and anything touching
+the Modo rules still go to Jason.
 
 **Making a kit** (an optional add-on, such as an importer for a new file
 type, a renderer, a new kind of item or a renderer's own material) doesn't need a change to Operandi at all: a kit lives in its own

@@ -27,7 +27,7 @@ extern "C" {
  * or function signature below changes, and bump OU_ABI_VERSION in
  * src/ffi.rs to match. The Rust side compares it, and every struct's size,
  * with the library it loaded before the first call. */
-#define OU_ABI_VERSION 12
+#define OU_ABI_VERSION 13
 
 /* Rotation orders, named like USD's rotate ops: OU_ROTATE_ZYX turns about
  * Z first, then Y, then X. */
@@ -184,10 +184,12 @@ typedef struct OuTexture {
   uint32_t wrap;
   /* Non-zero: sourceColorSpace "raw" (data), else "sRGB". */
   uint32_t raw;
-  /* Non-zero: a UsdTransform2d with this scale and rotation (degrees). */
+  /* Non-zero: a UsdTransform2d with this scale, rotation (degrees) and
+   * translation (ABI 13). */
   uint32_t has_transform;
   float uv_scale[2];
   float uv_rotation;
+  float uv_translation[2];
 } OuTexture;
 
 typedef struct OuSurfaceInput {

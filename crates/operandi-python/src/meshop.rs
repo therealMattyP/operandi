@@ -11,6 +11,7 @@
 //! and the op fails with "ran too long". A run stuck inside a C call that
 //! ignores it is abandoned (its answer is dropped) and later runs wait for
 //! the thread or fail the same way.
+use operandi_core::frame_state::{FrameSlot, FrameStore};
 use operandi_core::meshop_python::{
     CheckReport, Issue, ScriptEngine, ScriptInput, ScriptMesh, ScriptRun,
 };
@@ -18,7 +19,7 @@ use pyo3::prelude::*;
 use std::ffi::{CString, c_long};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 /// The runtime module (sandbox, `Mesh`, checks).
@@ -148,7 +149,25 @@ type Answer = (
     Option<String>,
     String,
     Option<String>,
+    Option<Py<PyAny>>,
+    usize,
 );
+
+/// About how much memory the kept `state` snapshots of every op may take
+/// together; past it the least recently used go (frame_state.rs).
+pub(crate) const STATE_BUDGET: usize = 256 * 1024 * 1024;
+
+/// Every op's `state` after each frame, as the script left it (live
+/// Python objects: nothing is converted between frames). Only the mesh op
+/// thread touches it, with the interpreter held.
+static STATES: LazyLock<Mutex<FrameStore<Py<PyAny>>>> =
+    LazyLock::new(|| Mutex::new(FrameStore::new(STATE_BUDGET)));
+
+/// (snapshots, estimated bytes) kept now, for tests.
+#[cfg(test)]
+pub(crate) fn state_stats() -> (usize, usize) {
+    STATES.lock().unwrap_or_else(|e| e.into_inner()).stats()
+}
 
 fn run_in(m: &Bound<'_, PyModule>, code: &str, input: &ScriptInput) -> ScriptRun {
     let failed = |e: String| ScriptRun {
@@ -157,6 +176,12 @@ fn run_in(m: &Bound<'_, PyModule>, code: &str, input: &ScriptInput) -> ScriptRun
     };
     let points: Vec<(f64, f64, f64)> = input.points.iter().map(|p| (p[0], p[1], p[2])).collect();
     let channels = serde_json::Value::Object(input.channels.clone()).to_string();
+    let py = m.py();
+    let slot = FrameSlot::from_json(&input.extra["state"]);
+    let start: Option<Py<PyAny>> = slot.as_ref().and_then(|slot| {
+        let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+        states.start(slot).map(|s| s.clone_ref(py))
+    });
     let answer = m
         .call_method1(
             "run",
@@ -168,22 +193,41 @@ fn run_in(m: &Bound<'_, PyModule>, code: &str, input: &ScriptInput) -> ScriptRun
                 channels,
                 input.time,
                 input.extra.to_string(),
+                start,
             ),
         )
         .and_then(|r| r.extract::<Answer>());
     match answer {
-        Ok((true, Some(points), Some(polygons), Some(materials), extra, printed, _)) => ScriptRun {
-            result: Ok(ScriptMesh {
-                points: points.into_iter().map(|(x, y, z)| [x, y, z]).collect(),
-                polygons,
-                materials,
-                extra: extra
-                    .and_then(|e| serde_json::from_str(&e).ok())
-                    .unwrap_or_default(),
-            }),
+        Ok((
+            true,
+            Some(points),
+            Some(polygons),
+            Some(materials),
+            extra,
             printed,
-        },
-        Ok((_, _, _, _, _, printed, error)) => ScriptRun {
+            _,
+            kept,
+            bytes,
+        )) => {
+            if let (Some(slot), Some(kept)) = (slot, kept) {
+                STATES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .keep(&slot, kept, bytes);
+            }
+            ScriptRun {
+                result: Ok(ScriptMesh {
+                    points: points.into_iter().map(|(x, y, z)| [x, y, z]).collect(),
+                    polygons,
+                    materials,
+                    extra: extra
+                        .and_then(|e| serde_json::from_str(&e).ok())
+                        .unwrap_or_default(),
+                }),
+                printed,
+            }
+        }
+        Ok((_, _, _, _, _, printed, error, _, _)) => ScriptRun {
             result: Err(error.unwrap_or_else(|| "the script failed".into())),
             printed,
         },

@@ -10,8 +10,9 @@
 //! redo carry it like any selection, and it remembers its level and the
 //! element counts there (MSS-32).
 //!
-//! - In a component mode the viewport shows the current level and picks
-//!   on it ([`Editor::stack_view_on`], read by `Editor::evaluated`).
+//! - In a component mode or while a selection row is picked the viewport
+//!   shows the current level and picks on it ([`Editor::stack_view_on`],
+//!   read by `Editor::evaluated`).
 //! - Selection commands aimed at that mesh run on a scratch copy whose
 //!   mesh is the level's, and only the selection comes back
 //!   ([`Editor::stack_select`]). Direct tools still never run on the
@@ -99,7 +100,8 @@ pub const CLEARED_NOTE: &str = "Selection cleared: the stack below changed";
 pub const OTHER_LEVEL_NOTE: &str = "No Select by Index made: the selection was made on another row \
      of the stack (select at the row the new operation goes above)";
 
-fn counts(mesh: &Mesh) -> [usize; 3] {
+/// The points, edges and polygons of `mesh`, as [`StackSelection::counts`].
+pub(crate) fn element_counts(mesh: &Mesh) -> [usize; 3] {
     [mesh.vertices.len(), mesh.edges().len(), mesh.faces.len()]
 }
 
@@ -249,26 +251,31 @@ impl Editor {
             return None;
         }
         let (mesh, _) = self.stack_level_mesh(s.item, s.level)?;
-        (counts(&mesh) == s.counts).then_some(s)
+        (element_counts(&mesh) == s.counts).then_some(s)
     }
 
     /// The viewport's view of the scene (Display and Pick, AR-01): in a
-    /// component mode the active mesh with a stack shows, and is picked
-    /// on, its geometry at the current row, with the selection made
-    /// there (MSS-31). `None` when nothing changes. `base` is the scene
+    /// component mode or with a selection row picked, the active mesh
+    /// with a stack shows, and is picked on, its geometry at the current
+    /// row, with the selection made there (MSS-31). `None` when nothing
+    /// changes. `base` is the scene
     /// the stacks evaluate on ([`Editor::stack_scene`]), so the level is
     /// read from the view's cached results, once ([`Self::stack_view`]
     /// and [`Self::stack_selection`] in one).
     /// `base_edit` is an item the caller shows as its Base Mesh.
     pub(crate) fn stack_view_on(&self, base: &Scene, base_edit: Option<u64>) -> Option<StackView> {
-        if self.scene.selection.mode == Mode::Item {
-            return None;
-        }
         let item = self
             .scene
             .selection
             .item
             .filter(|i| Some(*i) != base_edit)?;
+        // Selection operation highlights number the op's input in every
+        // mode (#1920, MSS-90), including Item mode.
+        if self.scene.selection.mode == Mode::Item
+            && !self.picked_sel_row().is_some_and(|(r, _)| r.item == item)
+        {
+            return None;
+        }
         let level = self.stack_level(item)?;
         let (mesh, _) = self.level_mesh_on(base, item, level)?;
         let shown = self
@@ -276,7 +283,7 @@ impl Editor {
             .selection
             .on_stack
             .as_deref()
-            .filter(|s| s.item == item && s.level == level && counts(&mesh) == s.counts)
+            .filter(|s| s.item == item && s.level == level && element_counts(&mesh) == s.counts)
             .cloned();
         Some(StackView { item, mesh, shown })
     }
@@ -289,6 +296,7 @@ impl Editor {
         let (item, level, mesh) = self.stack_view()?;
         let aimed = match cmd {
             Command::Select { item: i, .. }
+            | Command::SelectBetweenClick { item: i, .. }
             | Command::SelectionFill { item: i, .. }
             | Command::SelectEdgeLoop { item: i, .. }
             | Command::SelectConnectedPolygons { item: i, .. } => *i == item,
@@ -339,7 +347,7 @@ impl Editor {
             let picked = StackSelection {
                 item,
                 level,
-                counts: counts(&mesh),
+                counts: element_counts(&mesh),
                 vertices: std::mem::take(&mut selection.vertices),
                 edges: std::mem::take(&mut selection.edges),
                 faces: std::mem::take(&mut selection.faces),
@@ -372,7 +380,7 @@ impl Editor {
                 None => Some(true),
                 Some(stack) if ops_below(stack, s.level).is_none() => Some(true),
                 Some(_) => match self.stack_level_mesh(s.item, s.level) {
-                    Some((mesh, true)) => (counts(&mesh) != s.counts).then_some(true),
+                    Some((mesh, true)) => (element_counts(&mesh) != s.counts).then_some(true),
                     // Still evaluating: look again later.
                     _ => None,
                 },
@@ -411,7 +419,7 @@ impl Editor {
         let Some((mesh, _)) = self.stack_level_mesh(item, s.level) else {
             return Ok(None);
         };
-        if counts(&mesh) != s.counts {
+        if element_counts(&mesh) != s.counts {
             return Ok(None);
         }
         let mut picked: Vec<u32> = match (element, self.scene.selection.mode) {

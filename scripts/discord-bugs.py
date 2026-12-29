@@ -752,7 +752,7 @@ def intake():
         names = {tags.get(t, "") for t in post.get("applied_tags", [])}
         if TAG_QUESTION in names or TAG_FILED in names or snowflake_time(post["id"]) < cutoff:
             continue
-        if post.get("owner_id") == me or post["name"] in (LEADERBOARD_TITLE, GUIDE_TITLE):
+        if post.get("owner_id") == me or (is_board_title(post["name"]) or post["name"] == GUIDE_TITLE):
             continue
         ready, theirs, asked = post_state(post, me)
         if not ready or not theirs:
@@ -909,15 +909,49 @@ def pinned_post(title, text, tag):
     return post
 
 
+def board_title(day):
+    """A fresh post each Monday (Jason, 2026-12-29): "Bug Hunter leaderboard: Dec 28, 2026"."""
+    return f"{LEADERBOARD_TITLE}: {day:%b} {day.day}, {day.year}"
+
+
+def is_board_title(name):
+    """The old single post and every weekly one."""
+    return name == LEADERBOARD_TITLE or name.startswith(LEADERBOARD_TITLE + ": ")
+
+
+def set_pinned(post, pinned):
+    """Pin or unpin a forum post, best effort (an archived post can't be edited)."""
+    try:
+        dc(f"/channels/{post}", "PATCH", {"archived": False, "flags": 2 if pinned else 0})
+    except urllib.error.HTTPError as e:
+        log("could not", "pin" if pinned else "unpin", post, e.code)
+
+
 def leaderboard():
-    since = datetime.now(timezone.utc) - timedelta(days=BOARD_DAYS)
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=BOARD_DAYS)
     aliases = load_bug_hunters(BUG_HUNTERS_PATH)
     text = board_text(board(closed_bugs(since), aliases), since)
     if DRY_RUN or os.environ.get("LEADERBOARD_POST", "").lower() != "on":
         log("Not posting (LEADERBOARD_POST isn't 'on'). The board would be:\n" + text)
         return
-    post = pinned_post(LEADERBOARD_TITLE, text, TAG_BOARD)
-    say(post, f"This week's board is up: {post_link(post)}")
+    title = board_title(now)
+    posts = [p for p in forum_posts() if is_board_title(p["name"])]
+    this_week = next((p["id"] for p in posts if p["name"] == title), None)
+    # Older boards stay up as history; only the newest one is pinned.
+    for p in posts:
+        if p["id"] != this_week and p.get("flags", 0) & 2:
+            set_pinned(p["id"], False)
+    if this_week:   # a rerun the same day updates its post instead of making a second one
+        dc(f"/channels/{this_week}", "PATCH", {"archived": False})
+        dc(f"/channels/{this_week}/messages/{this_week}", "PATCH", {"content": text[:MESSAGE_MAX]})
+        return
+    forum = os.environ["DISCORD_BUG_FORUM_ID"]
+    post = dc(f"/channels/{forum}/threads", "POST", {
+        "name": title, "applied_tags": choose_post_tags(*forum_tags(), TAG_BOARD),
+        "message": {"content": text[:MESSAGE_MAX], "allowed_mentions": {"parse": []}}})["id"]
+    set_pinned(post, True)
+    log("posted", title, post_link(post))
 
 
 GUIDE = """**How to report a bug**
@@ -1075,6 +1109,9 @@ def self_test():
     assert choose_post_tags(tags, True, "missing") == ["1"]
     assert choose_post_tags(tags, False, "missing") == []
     assert choose_post_tags({}, True, TAG_BOARD) == []
+    assert board_title(datetime(2027, 1, 4, tzinfo=timezone.utc)) == "Bug Hunter leaderboard: Jan 4, 2027"
+    assert is_board_title(LEADERBOARD_TITLE) and is_board_title(board_title(datetime(2027, 1, 4)))
+    assert not is_board_title("Bug Hunter leaderboard is wrong")
     self_test_attachments()
     self_test_sorting()
     log("self-test passed")

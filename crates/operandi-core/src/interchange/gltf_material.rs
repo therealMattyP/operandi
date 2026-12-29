@@ -28,6 +28,8 @@ pub(super) struct Read {
     pub repeat: [f64; 2],
     /// Degrees, as the locator stores it.
     pub rotation: f64,
+    /// Added after both.
+    pub offset: [f64; 2],
     pub wrap: Tiling,
     /// The alpha channel.
     pub alpha: bool,
@@ -42,6 +44,7 @@ impl Read {
         self.uv == other.uv
             && self.repeat == other.repeat
             && self.rotation == other.rotation
+            && self.offset == other.offset
             && self.wrap == other.wrap
     }
     /// The channel a one-value read takes (0..3 = R, G, B, A).
@@ -80,23 +83,17 @@ fn lookup_of(e: &Expr) -> Option<&ImageLookup> {
 }
 
 fn read_of(l: &ImageLookup, alpha: bool) -> Option<Read> {
-    let inner = match &l.vector {
-        Expr::Tile(inner, _) => &**inner,
-        other => other,
-    };
-    let Expr::MeshUv {
-        map,
-        repeat,
-        rotation,
-    } = inner
-    else {
+    let read = l.vector.uv_read()?;
+    // KHR_texture_transform has no second repeat after the turn.
+    if read.stretch != [1.; 2] {
         return None;
-    };
+    }
     Some(Read {
         image: l.image,
-        uv: map.clone(),
-        repeat: *repeat,
-        rotation: *rotation,
+        uv: read.map,
+        repeat: read.repeat,
+        rotation: read.rotation,
+        offset: read.offset,
         wrap: l.extension,
         alpha,
         component: None,
@@ -280,7 +277,8 @@ fn value_of(e: Option<&Expr>, default: [f64; 3], name: &str, notes: &mut Notes) 
     }
 }
 
-fn average(e: &Expr) -> [f64; 3] {
+/// An input that is no constant or picture, with every picture mid grey.
+pub(super) fn average(e: &Expr) -> [f64; 3] {
     let [r, g, b, _] = {
         let v = e.eval(&|_, _| [0.5; 4]);
         [v[0], v[1], v[2], 1.]
@@ -295,22 +293,23 @@ fn info(t: usize, place: &Read, textures: &dyn Textures) -> Value {
     if set > 0 {
         i["texCoord"] = json!(set);
     }
-    if let Some(tt) = texture_transform(place.repeat, place.rotation) {
+    if let Some(tt) = texture_transform(place.repeat, place.rotation, place.offset) {
         i["extensions"] = json!({ "KHR_texture_transform": tt });
     }
     i
 }
 
-/// Repeat and Rotation (degrees) as KHR_texture_transform, the inverse of
-/// the import's reading (`gltf_scene::uv_transform`) with no Tile Offset.
-pub(super) fn texture_transform(repeat: [f64; 2], degrees: f64) -> Option<Value> {
-    if repeat == [1., 1.] && degrees == 0. {
+/// Repeat, Rotation (degrees) and what is added after them as
+/// KHR_texture_transform, the inverse of the import's reading
+/// (`gltf_scene::uv_transform`).
+pub(super) fn texture_transform(repeat: [f64; 2], degrees: f64, moved: [f64; 2]) -> Option<Value> {
+    if repeat == [1., 1.] && degrees == 0. && moved == [0., 0.] {
         return None;
     }
     let rotation = -degrees.to_radians();
     let (s, c) = rotation.sin_cos();
-    // Import: u = ou − s·sv, v = 1 − (ov + c·sv); both 0 here.
-    let offset = [s * repeat[1], 1. - c * repeat[1]];
+    // Import: u = ou − s·sv, v = 1 − (ov + c·sv); both `moved` here.
+    let offset = [moved[0] + s * repeat[1], 1. - c * repeat[1] - moved[1]];
     let clean = |x: f64| if x.abs() < 1e-12 { 0. } else { x };
     let mut t = json!({"scale": repeat});
     if rotation != 0. {

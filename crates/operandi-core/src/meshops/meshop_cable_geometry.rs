@@ -333,7 +333,7 @@ impl CableGeometryOp {
         Template {
             points,
             polys,
-            material: input.faces[faces[0]].material.clone(),
+            material: input.faces[faces[0]].material.to_string(),
             wrap: None,
         }
     }
@@ -483,6 +483,31 @@ fn say(ctx: &OpContext, seen: &mut BTreeSet<String>, text: String) {
     }
 }
 
+/// The tags a drawn path hands to its cable.
+fn tags_of(face: &Face) -> PathTags {
+    PathTags {
+        material: face.material.to_string(),
+        part: face.part.map(Into::into),
+    }
+}
+
+/// One cable polygon over `points`, tagged as its path was (an untagged
+/// path's cable takes the default material).
+fn cable_face(points: &[u32], tags: PathTags) -> Face {
+    Face {
+        vertices: points.to_vec(),
+        uv: None,
+        material: if tags.material.is_empty() {
+            crate::material::DEFAULT_MATERIAL.into()
+        } else {
+            tags.material.into()
+        },
+        smooth: true,
+        part: tags.part.map(Into::into),
+        material_label: None,
+    }
+}
+
 impl TypedOp for CableGeometryOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         self.check_values()?;
@@ -511,10 +536,7 @@ impl TypedOp for CableGeometryOp {
             }
             entries.push(Entry {
                 face: f,
-                tags: PathTags {
-                    material: face.material.clone(),
-                    part: face.part.clone(),
-                },
+                tags: tags_of(face),
                 line: kind_of(input, f).0 == CurveKind::Line,
             });
         }
@@ -818,21 +840,7 @@ impl TypedOp for CableGeometryOp {
             .polys
             .iter()
             .zip(&poly_path)
-            .map(|(p, &path)| {
-                let t = tags.get(path).cloned().unwrap_or_default();
-                Face {
-                    vertices: p.clone(),
-                    uv: None,
-                    material: if t.material.is_empty() {
-                        crate::material::DEFAULT_MATERIAL.to_owned()
-                    } else {
-                        t.material
-                    },
-                    smooth: true,
-                    part: t.part,
-                    material_label: None,
-                }
-            })
+            .map(|(p, &path)| cable_face(p, tags.get(path).cloned().unwrap_or_default()))
             .collect();
         let n_faces = faces.len();
         let mut cables = Mesh {

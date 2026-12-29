@@ -25,7 +25,7 @@ fn library() -> &'static Vec<Document> {
 }
 
 /// A bundled node definition by its name.
-pub(super) fn nodedef_named(name: &str) -> Option<&'static Element> {
+pub(crate) fn nodedef_named(name: &str) -> Option<&'static Element> {
     nodedef_by_name(name)
 }
 
@@ -70,12 +70,25 @@ pub fn defaults(category: &str) -> BTreeMap<String, Port> {
     out
 }
 
-/// MaterialX 1.39.4's standard library definitions (`stdlib_defs.mtlx`).
+/// Every bundled node definition: the shaders' and the standard library's.
+pub(super) fn all_defs() -> impl Iterator<Item = &'static Element> {
+    library()
+        .iter()
+        .chain(std::iter::once(standard_defs()))
+        .flat_map(|d| d.all("nodedef"))
+}
+
+/// MaterialX 1.39.4's standard library definitions (`stdlib_defs.mtlx`)
+/// and the view-dependent nodes' (`nprlib_defs.mtlx`: `viewdirection`).
 fn standard_defs() -> &'static Document {
     static DEFS: OnceLock<Document> = OnceLock::new();
     DEFS.get_or_init(|| {
-        doc::parse(include_str!("../../materialx/stdlib_defs.mtlx"))
-            .expect("bundled MaterialX standard library parses")
+        let mut d = doc::parse(include_str!("../../materialx/stdlib_defs.mtlx"))
+            .expect("bundled MaterialX standard library parses");
+        let npr = doc::parse(include_str!("../../materialx/nprlib_defs.mtlx"))
+            .expect("bundled MaterialX view library parses");
+        d.elements.extend(npr.elements);
+        d
     })
 }
 

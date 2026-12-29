@@ -27,8 +27,15 @@ thread_local! {
     pub(crate) static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether a test turned instancing off.
+pub(crate) fn off() -> bool {
+    OFF.with(std::cell::Cell::get)
+}
+
 /// One batch: the item standing for its prototype and its copies.
 pub(crate) struct Batch {
+    /// The Instancer whose copies these are.
+    pub rep: u64,
     /// The prototype's geometry: the first copy at the origin, with the
     /// batch's id.
     pub item: Item,
@@ -69,7 +76,7 @@ pub(crate) struct InstanceBatches {
 impl InstanceBatches {
     /// The batches of `scene`'s copies that `draws` lets through.
     pub(crate) fn gather(&mut self, scene: &Scene, draws: impl Fn(&Item) -> bool) -> Gathered {
-        if OFF.with(std::cell::Cell::get) {
+        if off() {
             return Gathered::default();
         }
         let stamp = scene.items.stamp();
@@ -107,10 +114,10 @@ impl InstanceBatches {
             let mut item = scene.items[members[0]].clone();
             item.id = id;
             item.parent = None;
-            item.transform = Default::default();
+            item.place_whole(Default::default());
             out.members
                 .extend(members.iter().map(|&n| scene.items[n].id));
-            out.batches.push(Batch { item, list });
+            out.batches.push(Batch { rep, item, list });
         }
         out
     }
@@ -133,6 +140,7 @@ type Candidate = (usize, u64, u64);
 /// `scene`'s copies that could be batched (plain meshes with polygons,
 /// shown, no subdivision surface): their indexes, Instancers and batches.
 fn candidates(scene: &Scene) -> Vec<Candidate> {
+    crate::view::copy_walks::note(scene.items.len());
     let mut out = Vec::new();
     for (n, item) in scene.items.iter().enumerate() {
         let Some(rep) = operandi_core::replicator::copy_replicator(item.id) else {
@@ -172,7 +180,8 @@ fn placements(scene: &Scene, id: u64, key: u64, members: &[usize]) -> InstanceLi
     let mut bounds: Option<([f32; 3], [f32; 3])> = None;
     for &n in members {
         let item = &scene.items[n];
-        let Ok(m) = scene.world_matrix(item.id) else {
+        // Without what a drag carries the copies by: the draw adds that.
+        let Ok(m) = scene.kept_world_matrix(item.id) else {
             continue;
         };
         if let Some(b) = item.mesh.bounds().and_then(|b| moved(b, m)) {

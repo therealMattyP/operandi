@@ -213,7 +213,7 @@ impl Operandi {
                                 rows.iter().find(|r| r.pick == pixels::psd::Pick::Layer(i))
                             })
                             .map_or("Composite".to_owned(), |r| r.name.clone());
-                        egui::ComboBox::from_id_salt("paint-viewer-layer")
+                        ComboBox::from_id_salt("paint-viewer-layer")
                             .selected_text(shown)
                             .show_ui(ui, |ui| {
                                 for r in rows {

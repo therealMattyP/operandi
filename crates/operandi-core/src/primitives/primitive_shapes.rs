@@ -211,17 +211,38 @@ impl SphereShape {
     /// a sphere's V range halves).
     fn uv_extent(&self) -> glam::DVec2 {
         use crate::primitives::primitive_common::ellipse_perimeter;
-        let pole = self.radius[self.axis];
-        let (a, b) = (
-            self.radius[(self.axis + 1) % 3],
-            self.radius[(self.axis + 2) % 3],
-        );
+        let radius = self.radius.abs();
+        let pole = radius[self.axis];
+        let (a, b) = (radius[(self.axis + 1) % 3], radius[(self.axis + 2) % 3]);
         glam::DVec2::new(
             ellipse_perimeter(a, b),
             ellipse_perimeter(pole, 0.5 * (a + b)) / 2.,
         )
     }
+    /// Negative radii mirror the shape (`signed_radius`); every radius 0
+    /// makes nothing.
     fn plain(&self) -> Result<Mesh> {
+        use crate::primitives::signed_radius::{self, Facing};
+        if self.radius == DVec3::ZERO {
+            return Ok(Mesh::default());
+        }
+        let facing = match self.level {
+            Some(_) if !self.quad_ball => Facing::Mirror,
+            _ => Facing::InwardWhenAllNegative,
+        };
+        let positive = Self {
+            radius: self.radius.abs(),
+            ..self.clone()
+        };
+        let mesh = positive.plain_positive()?;
+        Ok(signed_radius::apply(
+            mesh,
+            self.position,
+            self.radius,
+            facing,
+        ))
+    }
+    fn plain_positive(&self) -> Result<Mesh> {
         if let Some(disc) = flat_disc(self.position, self.radial())? {
             return Ok(disc);
         }
@@ -293,7 +314,27 @@ impl CylinderShape {
         }
         shaped(mesh, &self.falloff, self.position, self.axis, true, weight)
     }
+    /// Negative radii mirror the shape (`signed_radius`); every radius 0
+    /// makes nothing.
     fn plain(&self) -> Result<Mesh> {
+        use crate::primitives::signed_radius::{self, Facing};
+        if self.radius == DVec3::ZERO {
+            return Ok(Mesh::default());
+        }
+        let positive = Self {
+            radius: self.radius.abs(),
+            ..self.clone()
+        };
+        let mesh = positive.plain_positive()?;
+        let facing = Facing::Cylinder { axis: self.axis };
+        Ok(signed_radius::apply(
+            mesh,
+            self.position,
+            self.radius,
+            facing,
+        ))
+    }
+    fn plain_positive(&self) -> Result<Mesh> {
         let radial = RadialParameters {
             radius: self.radius,
             sides: self.sides,
@@ -315,6 +356,12 @@ impl CylinderShape {
             style,
         )
     }
+}
+
+/// Whether Sphere/Cylinder radii have a preview: anything but a line
+/// (exactly two radii 0); all three 0 previews as nothing.
+pub fn radii_show(radius: DVec3) -> bool {
+    crate::primitives::signed_radius::shows(radius)
 }
 
 /// A falloff weight per position, for the `mesh_weighted` generators.

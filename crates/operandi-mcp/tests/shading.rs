@@ -123,13 +123,15 @@ fn bad_material_edits_are_refused_and_change_nothing() {
     )
     .unwrap_err();
     assert!(e.contains("roughness must be 0 to 1"), "{e}");
+    // A missing material tag is made (#1960); a layer id that isn't a
+    // Material is still refused.
     let e = call(
         &mut b,
         "material_set",
-        json!({"material": "Blue", "roughness": 0.1}),
+        json!({"layer": 999_999, "roughness": 0.1}),
     )
     .unwrap_err();
-    assert!(e.contains("No material \"Blue\""), "{e}");
+    assert!(e.contains("Layer 999999 is not a Material"), "{e}");
     let e = call(&mut b, "material_set", json!({"material": "Red"})).unwrap_err();
     assert!(e.contains("at least one channel"), "{e}");
     assert_eq!(call(&mut b, "scene_info", json!({})).unwrap(), info);

@@ -338,7 +338,7 @@ fn rename_row(ui: &mut Ui) {
     let mut done = false;
     ui.horizontal(|ui| {
         ui.label("Rename");
-        let edit = ui.text_edit_singleline(&mut name);
+        let edit = crate::controls::field_edit::add_singleline(ui, &mut name);
         edit.request_focus();
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             done = true;

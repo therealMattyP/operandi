@@ -18,7 +18,7 @@ own data folder.
 5. Activate Bevel (polygon) and Extrude: every number field in Tool
    Properties has the arrows at its right end, value read from the left.
    Checkboxes have no left label; the box sits where fields start.
-6. Edge Bevel: Sharp, Mitering, Coplanar… still show greyed (Jason's
+6. Edge Bevel: Sharp, Coplanar… still show greyed (Jason's
    call). Tweak: Always Raycast / Mix Mode / Slip UVs are gone (UIC-117).
 7. Preferences (Cmd+,): each page is darker section bars and rows. UI page:
    Popup Transparency is a number field with "%" and arrows, no slider;

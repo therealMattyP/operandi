@@ -6,7 +6,10 @@
 #![cfg(feature = "physics")]
 use glam::{DVec3, dvec3};
 use operandi_core::evaluate::Purpose;
-use operandi_core::physics_continua::{CONTINUUM_PRESETS, ContinuumKind, ContinuumSettings};
+use operandi_core::physics_continua::{
+    CONTINUUM_PRESETS, ContinuumKind, ContinuumSettings, NEW_SNOW_HARDENING,
+};
+use operandi_core::physics_smoke::{OLD_CFL, OLD_MAX_SUBSTEPS};
 use operandi_core::*;
 use serde_json::Value;
 
@@ -46,6 +49,19 @@ fn body(kind: &str) -> (Editor, u64) {
             "operandi.physics.continuum.set item:{id} attr:domain value:[-0.6,0,-0.6,0.6,1.4,0.6]"
         ),
     );
+    // Pushing bodies and a liquid's capped steps would need a newer file;
+    // the coarse grains keep the run short.
+    for old in [
+        "resolution value:0.05",
+        "pushBodies value:off",
+        "cfl value:2",
+        "maxSubsteps value:64",
+    ] {
+        ok(
+            &mut e,
+            &format!("operandi.physics.continuum.set item:{id} attr:{old}"),
+        );
+    }
     (e, id)
 }
 
@@ -72,8 +88,13 @@ fn a_body_without_the_new_values_saves_as_before() {
     for kind in ["sand", "snow", "soil", "slurry", "liquid"] {
         let (e, id) = body(kind);
         let c = settings(&e, id);
-        assert!(!c.has_fine_material_settings(), "{kind}");
-        assert_eq!(version(&e), 106, "{kind}: no reason for a newer file");
+        // New snow is made with its hardening written (NEW_SNOW_HARDENING),
+        // so it writes that one value, and the
+        // file needs the version that holds material values.
+        let snow = kind == "snow";
+        assert_eq!(c.has_fine_material_settings(), snow, "{kind}");
+        let expected = if snow { 116 } else { 106 };
+        assert_eq!(version(&e), expected, "{kind}: no reason for a newer file");
         let text = serde_json::to_string(&c).unwrap();
         for name in [
             "poissonRatio",
@@ -82,14 +103,21 @@ fn a_body_without_the_new_values_saves_as_before() {
             "hardening",
             "bulkModulus",
         ] {
-            assert!(!text.contains(name), "{kind} wrote {name}: {text}");
+            let written = snow && name == "hardening";
+            assert_eq!(text.contains(name), written, "{kind} and {name}: {text}");
         }
-        // The solver gets the type's own numbers.
+        // The solver gets the type's own numbers, new snow's hardening
+        // aside.
         let own = c.kind.own_values();
         let v = c.material_values();
+        let hardening = if snow {
+            NEW_SNOW_HARDENING
+        } else {
+            own.hardening
+        };
         assert_eq!(
             (v.poisson_ratio, v.hardening, v.bulk_modulus),
-            (own.poisson_ratio, own.hardening, own.bulk_modulus)
+            (own.poisson_ratio, hardening, own.bulk_modulus)
         );
     }
 }
@@ -102,7 +130,18 @@ fn an_old_material_body_reads_unchanged() {
         "frictionAngle":30.0,"cohesion":2000.0,"stiffness":0.0,"density":0.0,
         "viscosity":1.0,"flipRatio":0.95,"noSlip":false,"openTop":false}"#;
     let c: ContinuumSettings = serde_json::from_str(old).unwrap();
-    assert_eq!(c, ContinuumSettings::of(ContinuumKind::Snow));
+    // It keeps its box and its steps and leaves bodies alone: all came
+    // later.
+    let held = ContinuumSettings {
+        grow: false,
+        push_bodies: false,
+        cfl: OLD_CFL,
+        max_substeps: OLD_MAX_SUBSTEPS,
+        // and the type's own hardening, not new snow's softer one.
+        hardening: None,
+        ..ContinuumSettings::of(ContinuumKind::Snow)
+    };
+    assert_eq!(c, held);
     let v = c.material_values();
     assert_eq!(
         (v.youngs_modulus, v.density, v.critical_compression),
@@ -183,7 +222,7 @@ fn every_preset_applies_and_its_type_presets_are_the_types_own() {
     }
     let refused = err(
         &mut e,
-        "operandi.physics.continuum.set attr:preset value:jelly",
+        "operandi.physics.continuum.set attr:preset value:lava",
     );
     assert!(refused.contains("drySand"), "{refused}");
 }
@@ -287,4 +326,107 @@ fn query_lists_the_values_in_use() {
     let material = &doc["continua"][0]["material"];
     assert_eq!(material["bulkModulus"], 5e4);
     assert_eq!(material["density"], 1000.0);
+}
+
+#[test]
+fn pushing_bodies_saves_undoes_and_needs_a_newer_file() {
+    let (mut e, id) = body("sand");
+    ok(
+        &mut e,
+        "operandi.physics.continuum.set attr:pushBodies value:on",
+    );
+    assert!(settings(&e, id).push_bodies);
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 156);
+    let back = persistence::decode(&bytes).unwrap();
+    assert!(back.item(id).unwrap().continuum().unwrap().push_bodies);
+    doc["version"] = 155.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    assert!(persistence::decode(&older).unwrap_err().contains("156"));
+    e.dispatch(Command::Undo).unwrap();
+    assert!(!settings(&e, id).push_bodies);
+}
+
+/// A liquid's CFL Number and Max Substeps: checked, one undo each, in
+/// the query, and a file with them is version 158.
+#[test]
+fn a_liquids_steps_save_undo_and_need_a_newer_file() {
+    let (mut e, id) = body("liquid");
+    let c = settings(&e, id);
+    assert_eq!((c.cfl, c.max_substeps), (OLD_CFL, OLD_MAX_SUBSTEPS));
+    assert_eq!(version(&e), 106);
+    let set = |attr: &str| format!("operandi.physics.continuum.set item:{id} attr:{attr}");
+    assert!(err(&mut e, &set("cfl value:0.1")).contains("CFL Number"));
+    assert!(err(&mut e, &set("cfl value:17")).contains("CFL Number"));
+    assert!(err(&mut e, &set("maxSubsteps value:0")).contains("Max Substeps"));
+    assert!(err(&mut e, &set("maxSubsteps value:65")).contains("Max Substeps"));
+    ok(&mut e, &set("cfl value:4"));
+    ok(&mut e, &set("maxSubsteps value:4"));
+    let c = settings(&e, id);
+    assert_eq!((c.cfl, c.max_substeps), (4.0, 4));
+    let answer = command_line::run_line(&mut e, "operandi.physics.query")
+        .expect("headless")
+        .expect("answers")
+        .expect("json");
+    let doc: Value = serde_json::from_str(&answer).unwrap();
+    let listed = &doc["continua"][0];
+    assert_eq!(
+        (listed["cfl"].as_f64(), listed["maxSubsteps"].as_u64()),
+        (Some(4.0), Some(4))
+    );
+
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 158);
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(back.item(id).unwrap().continuum(), Some(&c));
+    doc["version"] = 156.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    assert!(persistence::decode(&older).unwrap_err().contains("158"));
+
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(settings(&e, id).max_substeps, OLD_MAX_SUBSTEPS);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(settings(&e, id).cfl, OLD_CFL);
+    // A new liquid takes the faster steps; sand has no use for them and
+    // needs no newer file.
+    assert_eq!(
+        {
+            let c = ContinuumSettings::of(ContinuumKind::Liquid);
+            (c.cfl, c.max_substeps)
+        },
+        (4.0, 4)
+    );
+    let (mut sand, grains) = body("sand");
+    ok(
+        &mut sand,
+        &format!("operandi.physics.continuum.set item:{grains} attr:cfl value:4"),
+    );
+    assert_eq!(version(&sand), 106);
+}
+
+/// A liquid that pushes bodies is version 159. Builds from 156 on wrote
+/// the setting for liquids without using it, so an older file is read
+/// with it off instead of being refused.
+#[test]
+fn a_liquid_pushing_bodies_needs_a_newer_file_and_an_older_one_keeps_it_off() {
+    let (mut e, id) = body("liquid");
+    assert!(!settings(&e, id).push_bodies);
+    ok(
+        &mut e,
+        &format!("operandi.physics.continuum.set item:{id} attr:pushBodies value:on"),
+    );
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 159);
+    let back = persistence::decode(&bytes).unwrap();
+    assert!(back.item(id).unwrap().continuum().unwrap().push_bodies);
+    doc["version"] = 156.into();
+    let older = serde_json::to_vec(&doc).unwrap();
+    let back = persistence::decode(&older).unwrap();
+    assert!(!back.item(id).unwrap().continuum().unwrap().push_bodies);
+    e.dispatch(Command::Undo).unwrap();
+    assert!(!settings(&e, id).push_bodies);
+    assert_eq!(version(&e), 106);
 }

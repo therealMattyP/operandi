@@ -139,9 +139,6 @@
       }
     },
     {
-      "space": 6
-    },
-    {
       "heading": "Multiresolution",
       "look": "weak"
     },
@@ -186,9 +183,6 @@
       "label": "Apply Multiresolution",
       "icon": "multires-apply",
       "tooltip": "Apply Multiresolution · operandi.multires.apply\nKeeps the mesh as it is at this level, as a plain mesh."
-    },
-    {
-      "space": 6
     },
     {
       "heading": "Vertex Map Tools",
@@ -249,9 +243,6 @@
       "shortcut": "Remesh",
       "tooltip": "Remesh...{binding} · Rebuild the mesh as an even quad skin to sculpt on; overlaps join and holes close · sculpt.remesh",
       "icon": "remesh"
-    },
-    {
-      "space": 4
     },
     {
       "heading": "Tips",

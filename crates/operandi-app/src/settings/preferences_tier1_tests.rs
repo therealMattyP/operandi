@@ -325,13 +325,72 @@ fn preferred_plane_bias_lock_offset_and_increments() {
     // A fixed work plane ignores the preference.
     a.editor.scene.workplane.fixed = true;
     assert_eq!(a.workplane_center(), DVec3::ZERO);
-    use crate::grid::Increments;
-    assert_eq!(Increments::OneTwoFive.step(0.3), 0.5);
-    assert_eq!(Increments::OneFive.step(0.3), 0.5);
-    assert_eq!(Increments::OneFive.step(0.6), 1.);
-    assert_eq!(Increments::Tens.step(0.3), 1.);
-    assert_eq!(Increments::Twos.step(0.3), 0.5);
-    assert_eq!(Increments::Twos.step(3.), 4.);
+}
+
+/// GS-33's measured points: pixels per metre, the choice and the square's
+/// size, with squares at least 18 pixels wide. Old saved names load as the
+/// same series (GS-12).
+#[test]
+fn grid_increments_follow_the_measured_series() {
+    use crate::grid::Increments::{self, *};
+    const NARROWEST: f64 = 18.;
+    for (pixels_per_metre, choice, size) in [
+        (151., Ten, 1.),
+        (151., TenTwenty, 0.2),
+        (151., TenTwentyFive, 0.25),
+        (151., TenFifty, 0.5),
+        (75., TenTwenty, 1.),
+        (75., TenTwentyAndTwentyFive, 0.25),
+        (37., TenTwentyFifty, 0.5),
+    ] {
+        let step = choice.step(NARROWEST / pixels_per_metre);
+        assert!((step - size).abs() < 1e-9, "{choice:?}: {step}");
+    }
+    for choice in Increments::ALL {
+        assert_eq!(choice.step(NARROWEST / 26.), 1., "{choice:?}");
+    }
+    let labels = Increments::ALL.map(Increments::label);
+    let listed = [
+        "10",
+        "10, 20",
+        "10, 25",
+        "10, 20, 25",
+        "10, 50",
+        "10, 20, 50",
+        "10, 25, 50",
+    ];
+    assert_eq!(labels, listed);
+    assert_eq!(Increments::default(), TenTwentyFifty);
+    for (old, now) in [
+        ("OneTwoFive", TenTwentyFifty),
+        ("OneFive", TenFifty),
+        ("Tens", Ten),
+        ("Twos", TenTwentyFifty),
+    ] {
+        assert_eq!(
+            serde_json::from_value::<Increments>(old.into()).unwrap(),
+            now
+        );
+    }
+}
+
+/// GS-24: Viewport Fit Factor resets with Display, where its row is; the
+/// Grid page resets only its own rows.
+#[test]
+fn fit_factor_resets_with_the_display_page() {
+    use crate::preferences::Page;
+    let mut a = Operandi::empty();
+    a.execute("pref.value units.fit_factor 3");
+    a.units_preferences.color_display_space = false;
+    a.units_preferences.preferred_bias = 40;
+    a.reset_page(Page::Grid);
+    assert_eq!(a.units_preferences.preferred_bias, 0);
+    assert_eq!(a.units_preferences.fit_factor, 3.);
+    assert!(!a.units_preferences.color_display_space);
+    a.reset_page(Page::Display);
+    assert_eq!(a.units_preferences.fit_factor, 1.5);
+    a.reset_page(Page::DistanceUnits);
+    assert!(a.units_preferences.color_display_space);
 }
 
 #[test]
@@ -348,9 +407,10 @@ fn rollover_colours_by_polygon_kind() {
     assert_eq!(viewport::polygon_rollover(&cube, 2), red);
     assert_eq!(viewport::polygon_rollover(&cube, 0), viewport::ROLLOVER);
     assert_eq!(viewport::polygon_rollover(&cube, 1), viewport::ROLLOVER);
-    // Falloff weights run from Cool to Warm.
-    assert_eq!(viewport::falloff_weight(0.), viewport::FALLOFF_COOL);
-    assert_eq!(viewport::falloff_weight(1.), viewport::FALLOFF_WARM);
+    // Falloff weights run from Cool to Warm: the mesh and selection
+    // colours until set.
+    assert_eq!(viewport::falloff_weight(0.), viewport::solid());
+    assert_eq!(viewport::falloff_weight(1.), viewport::selection());
     theme::set_overrides(&Default::default());
 }
 

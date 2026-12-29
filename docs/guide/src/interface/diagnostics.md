@@ -26,6 +26,14 @@ If you still want the console, for example to watch the log while you reproduce 
 
 A shortcut works too: add `--console` after the program path in the shortcut's **Target** box. Operandi then opens a console window of its own. That window has no close button, because closing a console window would quit Operandi without asking to save; it goes away when you quit Operandi.
 
+### Log files
+
+While the console is hidden, what it would have shown is also written to a log file, one per launch. They're in the **logs** folder inside Operandi's data folder (`%LOCALAPPDATA%\Operandi-milestone1\logs` for a downloaded build), named by the date and time Operandi started. The newest five are kept.
+
+### When Operandi won't start
+
+If Operandi stops before its window opens, Windows shows an **Operandi couldn't start** box with the reason and where the crash report and log file were saved. Attach both to your bug report.
+
 On macOS and Linux, the log prints to the terminal when you start Operandi from one, as before.
 
 ## Related

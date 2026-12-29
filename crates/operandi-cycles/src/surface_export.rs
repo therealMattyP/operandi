@@ -26,6 +26,10 @@ pub(crate) struct SurfaceExport<'a> {
     /// surfaces that read images.
     pub uv_output: bool,
     pub render_level: bool,
+    /// The meshes and UV map a texture bake goes into.
+    pub bake: Option<&'a crate::bake::BakeSetup>,
+    /// The scene has Section Cuts, which some materials may opt out of.
+    pub section_cuts: bool,
 }
 
 /// One item's polygons as the export reads them.
@@ -42,6 +46,9 @@ struct ItemCage<'a> {
     /// Per vertex map attribute, made on first use: its values on every
     /// surface polygon's corners, carried through subdivision (#446).
     carried: std::cell::RefCell<HashMap<String, Option<CornerValues>>>,
+    /// The offsets of the morph map a bake uses as its cage, made on first
+    /// use: xyz per surface polygon corner, in world space.
+    reaches: std::cell::OnceCell<Option<CornerValues>>,
 }
 
 impl ItemCage<'_> {
@@ -79,15 +86,43 @@ impl ItemCage<'_> {
         )
     }
 
+    /// How far morph map `morph` moves `corner` of surface polygon `index`
+    /// in the world; `None` when the mesh has no such map. Subdivided
+    /// pieces read it as they read every vertex map.
+    fn reach(&self, morph: Option<&str>, index: usize, corner: usize) -> Option<glam::Vec3> {
+        let mesh = &self.item.mesh;
+        let offsets = mesh.attributes.relative_morphs.get(morph?)?;
+        let cage_reach = |face: usize, corner: usize| {
+            let point = mesh.faces[face].vertices[corner];
+            let offset = offsets.get(&point).copied().unwrap_or_default();
+            self.world.transform_vector3(offset)
+        };
+        let surface = &self.surface;
+        if !surface.subdivided[index] {
+            let face = surface.source(index).unwrap_or(index);
+            return Some(cage_reach(face, corner).as_vec3());
+        }
+        let carried = self
+            .reaches
+            .get_or_init(|| self.carry_corners(|f, c| cage_reach(f, c).extend(0.0)));
+        let value = carried.as_ref()?.get(index)?.get(corner)?;
+        Some(glam::Vec4::from_array(*value).truncate())
+    }
+
     /// Attribute `name` on every surface polygon's corners.
     fn carry(&self, name: &str) -> Option<CornerValues> {
+        self.carry_corners(|f, c| glam::DVec4::from_array(self.cage_value(name, f, c)))
+    }
+
+    /// `value` of each cage polygon's corners, on every surface polygon's.
+    fn carry_corners(&self, value: impl Fn(usize, usize) -> glam::DVec4) -> Option<CornerValues> {
         let surface = &self.surface;
         let (settings, sources) = (surface.settings.as_ref()?, surface.sources.as_ref()?);
         let cage = &self.item.mesh;
         let values =
             operandi_core::subdivision::carry_corner_values(cage, settings, sources, |f| {
                 (0..cage.faces[f].vertices.len())
-                    .map(|c| glam::DVec4::from_array(self.cage_value(name, f, c)))
+                    .map(|c| value(f, c))
                     .collect()
             })?;
         Some(
@@ -141,6 +176,7 @@ impl SurfaceExport<'_> {
             asset_name,
             surface,
             carried: Default::default(),
+            reaches: Default::default(),
         };
         // Selection sets per cage polygon (G-01); a subdivided piece takes
         // its cage polygon's sets.
@@ -153,8 +189,20 @@ impl SurfaceExport<'_> {
             }
         }
         let mut groups: Vec<SurfaceGroup> = Vec::new();
-        type Key<'k> = (&'k str, Option<&'k str>, &'k [&'k str]);
+        // The last part: strands, which go to meshes of their own.
+        type Key<'k> = (&'k str, Option<&'k str>, &'k [&'k str], bool);
         let mut contexts: HashMap<Key, usize> = HashMap::new();
+        let group_of = |key: Key, groups: &mut Vec<SurfaceGroup>| {
+            let ctx = Context {
+                item: shade_id,
+                ancestors: &ancestors,
+                material: key.0,
+                part: key.1,
+                sets: key.2,
+                locators: &locators,
+            };
+            self.group_for(&ctx, &cage, groups, key.3)
+        };
         // Per group: render point of each item point it uses.
         let mut splits: Vec<HashMap<u32, u32>> = Vec::new();
         let mesh = &cage.surface.mesh;
@@ -167,45 +215,53 @@ impl SurfaceExport<'_> {
                 .source(index)
                 .and_then(|f| cage_sets.get(f))
                 .map_or(&[], Vec::as_slice);
-            let key = (face.material.as_str(), face.part.as_deref(), sets);
-            let g = match contexts.get(&key) {
-                Some(&g) => g,
-                None => {
-                    let ctx = Context {
-                        item: shade_id,
-                        ancestors: &ancestors,
-                        material: key.0,
-                        part: key.1,
-                        sets: key.2,
-                        locators: &locators,
-                    };
-                    let g = self.group_for(&ctx, &cage, &mut groups);
-                    if g == splits.len() {
-                        splits.push(Default::default());
-                    }
-                    contexts.insert(key, g);
-                    g
-                }
-            };
+            let key = (face.material.as_str(), face.part.as_deref(), sets, false);
+            let g = *contexts
+                .entry(key)
+                .or_insert_with(|| group_of(key, &mut groups));
+            splits.resize_with(groups.len(), Default::default);
+            let several = groups.len() > 1;
             let (_, r) = &mut groups[g];
+            if several {
+                r.polygon_order.resize(r.triangles.len(), 0);
+                let count = r.triangles.len() + tris.len();
+                r.polygon_order.resize(count, index as u32 + 1);
+            }
             self.push_face(&cage, index, &tris, r, &mut splits[g]);
+        }
+        // Strands come from the cage: a subdivided surface has no lines.
+        for (index, face) in item.mesh.faces.iter().enumerate() {
+            let Some(keys) = crate::strand_export::strand_keys(&item.mesh, index) else {
+                continue;
+            };
+            let sets = cage_sets[index].as_slice();
+            let key = (face.material.as_str(), face.part.as_deref(), sets, true);
+            let g = *contexts
+                .entry(key)
+                .or_insert_with(|| group_of(key, &mut groups));
+            crate::strand_export::push_strand(&mut groups[g].1, &keys);
         }
         groups
     }
 
     /// The group polygons of `ctx` go into: an existing one with the same
     /// surface and grouped outputs, or a new one at the end of `groups`.
-    fn group_for(&self, ctx: &Context, cage: &ItemCage, groups: &mut Vec<SurfaceGroup>) -> usize {
+    fn group_for(
+        &self,
+        ctx: &Context,
+        cage: &ItemCage,
+        groups: &mut Vec<SurfaceGroup>,
+        strands: bool,
+    ) -> usize {
         let scene = self.scene;
         let item = cage.item;
-        // The saved graph where one is pinned (materials stage 4).
-        let mut surface = operandi_core::materialx::saved::surface(
-            scene,
-            ctx,
-            self.tree
-                .evaluate(ctx)
-                .principled_with_values(&self.material_values),
-        );
+        // Only a bake asks: nothing else splits meshes by it.
+        let double_sided = self.bake.is_some() && self.tree.double_sided(ctx);
+        let uncut = self.section_cuts && !self.tree.clip_enable(ctx);
+        let mut surface = self
+            .tree
+            .evaluate(ctx)
+            .principled_with_values(&self.material_values);
         if !cage.has_uvs {
             surface = surface.without_uvs();
         }
@@ -218,7 +274,11 @@ impl SurfaceExport<'_> {
             || !self.wanted_values.is_empty())
         .then_some(surface);
         if let Some(g) = groups.iter().position(|(p, r)| {
-            *p == principled && r.shader.as_ref().map_or(0, |s| s.output_groups) == bits
+            *p == principled
+                && r.shader.as_ref().map_or(0, |s| s.output_groups) == bits
+                && r.bake.double_sided == double_sided
+                && r.curve_firsts.is_empty() != strands
+                && r.uncut == uncut
         }) {
             return g;
         }
@@ -239,6 +299,12 @@ impl SurfaceExport<'_> {
                 asset_name: cage.asset_name.clone(),
                 material_name: ctx.material.to_owned(),
                 segment_color: operandi_core::render_outputs::segment_color(item.id, ctx.material),
+                bake: crate::bake::BakeFaces {
+                    double_sided,
+                    ..Default::default()
+                },
+                curve_firsts: if strands { vec![0] } else { Vec::new() },
+                uncut,
                 ..Default::default()
             },
         ));
@@ -282,10 +348,16 @@ impl SurfaceExport<'_> {
             Some(_) if implicit => None,
             Some(name) => mesh.uv_maps.get(name),
             None if legacy => None,
-            None => mesh.uv_maps.values().next(),
+            None => operandi_core::vertex_map_order::first_uv_map_name(mesh)
+                .and_then(|n| mesh.uv_maps.get(n)),
         }
         .and_then(|faces| faces.get(index));
         let face_smooth = smooth && stored.is_none_or(|m| m.smoothing);
+        if let Some(bake) = self.bake.filter(|b| b.targets.contains(&cage.item.id)) {
+            let reach = |corner| cage.reach(bake.cage(), index, corner);
+            let places = bake.triangles(mesh, index, tris, reach);
+            r.bake.targets.extend(places);
+        }
         for &t in tris {
             let corners = t.map(|corner| {
                 let point = face.vertices[corner];

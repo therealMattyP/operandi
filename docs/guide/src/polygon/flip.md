@@ -10,7 +10,7 @@ Commands that turn polygons to face the other way, or the same way.
 | **Flip** | **F** | Reverses the selected polygons, so they face the other way. |
 | **Flip It...** |  | Mirrors the selected polygons across an axis through the selection's centre, facing out. |
 | **Flip It Origin...** |  | The same, across an axis through the world origin. |
-| **Align** |  | Turns two selected neighbouring polygons to face the same way. |
+| **Align** |  | Makes neighbouring polygons face the same way. With nothing selected, aligns all ordinary surface polygons of the active mesh. |
 
 ## Related
 

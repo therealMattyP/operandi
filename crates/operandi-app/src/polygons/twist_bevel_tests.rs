@@ -156,9 +156,11 @@ fn handles_drag_their_values() {
     set(&mut a, |o| o.shift = 3.);
     let handles = a.handles(rect());
     let ids: Vec<usize> = handles.iter().map(|h| h.0).collect();
-    for id in [TB_SHIFT, TB_INSET, TB_TWIST, TB_BEND, TB_BEND_DIRECTION] {
+    for id in [TB_SHIFT, TB_INSET, TB_TWIST, TB_BEND] {
         assert!(ids.contains(&id), "{id} missing from {ids:?}");
     }
+    // #1823: no Bend, no Bend Direction ring (it would turn nothing).
+    assert!(!ids.contains(&TB_BEND_DIRECTION), "{ids:?}");
     let drag = |a: &mut Operandi, id: usize| {
         let h = a.handles(rect()).into_iter().find(|h| h.0 == id).unwrap();
         let base = live(a).params.clone();
@@ -179,6 +181,8 @@ fn handles_drag_their_values() {
     assert!(drag(&mut a, TB_INSET).inset < 0., "out grows the cap");
     assert!(drag(&mut a, TB_TWIST).rotation.abs() > 10., "{}", a.status);
     assert!(drag(&mut a, TB_BEND).bend > 1., "{}", a.status);
+    // With a Bend the ring is back.
+    assert!(a.handles(rect()).iter().any(|h| h.0 == TB_BEND_DIRECTION));
     assert!(
         drag(&mut a, TB_BEND_DIRECTION).bend_direction != 0.,
         "{}",
@@ -270,6 +274,21 @@ fn panel_rows_in_spec_order() {
             "Keep Cap UVs",
         ]
     );
+    // #1823: Bend Direction greys while Bend is 0, as Profile Bias does.
+    let greyed = |a: &Operandi| {
+        a.tool_attr_rows()
+            .into_iter()
+            .find(|r| r.key == "bendDirection")
+            .map(|r| r.when == crate::form::When::Never)
+            .unwrap()
+    };
+    assert!(greyed(&a));
+    a.execute("tool.attr poly.twistBevel bend 45");
+    assert!(!greyed(&a));
+    // Command angles are radians.
+    a.execute("tool.attr poly.twistBevel bendDirection 0.5");
+    let turned = live(&a).params.twist_bevel.bend_direction;
+    assert!((turned - 0.5f64.to_degrees()).abs() < 1e-9, "{}", a.status);
     a.execute("tool.attr poly.twistBevel stopAtFold true");
     assert!(live(&a).params.twist_bevel.stop_at_fold, "{}", a.status);
     a.execute("tool.attr poly.twistBevel profile 5");

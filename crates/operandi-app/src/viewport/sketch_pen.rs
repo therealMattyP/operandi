@@ -2,6 +2,16 @@
 //! lands on, pressing, snapping and dragging Pen points.
 use super::*;
 
+/// The plane a Pen draft lies on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PenPlane {
+    /// 0 XZ, 1 YZ, 2 XY, in the fixed work plane's own axes.
+    pub(crate) plane: u8,
+    center: DVec3,
+    /// The normal of the plane facing the view, with Align to Screen on.
+    pub(crate) facing: Option<DVec3>,
+}
+
 impl Operandi {
     pub(crate) fn sketch_plane_point(
         camera: &Camera,
@@ -115,14 +125,37 @@ impl Operandi {
             }
         }
     }
+    /// The plane a Pen draft started now would lie on.
+    pub(crate) fn pen_plane_now(&self) -> PenPlane {
+        let (plane, center) = self.shape_plane();
+        PenPlane {
+            plane,
+            center,
+            facing: self.facing_normal(),
+        }
+    }
     /// The Pen draft's construction plane: fixed by its first point, so
-    /// orbiting mid-draft cannot put points on different planes.
-    pub(super) fn pen_plane_point(&self, pos: Pos2, r: Rect) -> Option<DVec3> {
-        let (plane, center) = match (&self.editor.session.pen_draft, self.pen_plane) {
+    /// orbiting mid-draft cannot put points on different planes. A `dragged`
+    /// point off a fixed work plane keeps its height (WPT-17e).
+    pub(super) fn pen_plane_point(
+        &self,
+        pos: Pos2,
+        r: Rect,
+        dragged: Option<usize>,
+    ) -> Option<DVec3> {
+        let draft = self.editor.session.pen_draft.as_ref();
+        if self.editor.scene.workplane.fixed {
+            let own = draft.zip(dragged).and_then(|(d, i)| d.points().get(i));
+            return self.drawing_point(pos, r, *own.unwrap_or(&self.workplane_center()));
+        }
+        let plane = match (draft, self.pen_plane) {
             (Some(d), Some(fixed)) if !d.points().is_empty() => fixed,
-            _ => (self.actual_plane(), self.workplane_center()),
+            _ => self.pen_plane_now(),
         };
-        self.work_point(pos, r, plane, center)
+        match plane.facing {
+            Some(normal) => self.camera.normal_point(pos, r, normal, plane.center),
+            None => self.work_point(pos, r, plane.plane, plane.center),
+        }
     }
     /// Press with a Pen draft: pick a draft point under the pointer, else add
     /// one where the pointer meets the plane. Returns the point's index.
@@ -162,7 +195,7 @@ impl Operandi {
         let draft = self.editor.session.pen_draft.as_ref()?;
         let first = draft.points().is_empty();
         let before = draft.points().len();
-        let Some(point) = self.pen_plane_point(pos, r) else {
+        let Some(point) = self.pen_plane_point(pos, r, None) else {
             self.status = "Click below the horizon: the pointer must meet the Pen plane".into();
             return None;
         };
@@ -170,7 +203,7 @@ impl Operandi {
         self.snap_session = Default::default();
         let point = self.pen_snap(point, None, r);
         // SYM3-23: a point placed near the symmetry plane lands on it.
-        let point = self.symmetry_seam_snap(point, r);
+        let point = self.new_point_seam_snap(point, r);
         // DT-15: with Merge on, a click on or near a mesh point lands on it.
         let point = self.pen_merge_point(pos, r).unwrap_or(point);
         self.sync_pen_uv_view();
@@ -188,7 +221,7 @@ impl Operandi {
         // point (now current) is the one a drag moves.
         let index = draft.current().unwrap_or(before);
         if first {
-            self.pen_plane = Some((self.actual_plane(), self.workplane_center()));
+            self.pen_plane = Some(self.pen_plane_now());
         }
         self.sync_pen_plane();
         Some(index)
@@ -214,7 +247,13 @@ impl Operandi {
             return point;
         };
         let points = draft.points();
-        let moving = dragged.and_then(|i| points.get(i).copied());
+        // The dragged point is left out of `own` by its index. It is never
+        // a mesh point either (the draft isn't in the scene the targets are
+        // built from), so nothing else has to be skipped for it. Passing its
+        // current place as `moving` made a mesh point it had just snapped
+        // onto skip itself on the next frame, so the point flickered between
+        // the target and the pointer while dragged.
+        let moving = None;
         let own: Vec<DVec3> = points
             .iter()
             .enumerate()
@@ -232,8 +271,7 @@ impl Operandi {
             .and_then(|i| i.checked_sub(1))
             .and_then(|i| points.get(i))
             .copied();
-        let plane = self.pen_plane.map_or(self.actual_plane(), |p| p.0);
-        let normal = [DVec3::Y, DVec3::X, DVec3::Z][plane.min(2) as usize];
+        let normal = self.pen_plane_normal();
         let path = crate::snap_kinds::Path {
             from,
             before,
@@ -284,11 +322,11 @@ impl Operandi {
     }
     /// Drag of Pen point `index` to the pointer on the draft's plane.
     pub(super) fn pen_drag(&mut self, index: usize, pos: Pos2, r: Rect) {
-        let Some(point) = self.pen_plane_point(pos, r) else {
+        let Some(point) = self.pen_plane_point(pos, r, Some(index)) else {
             return;
         };
         let point = self.pen_snap(point, Some(index), r);
-        let point = self.symmetry_seam_snap(point, r);
+        let point = self.new_point_seam_snap(point, r);
         if self
             .editor
             .session

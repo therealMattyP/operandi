@@ -2,15 +2,16 @@
 //! by the path slice ops of Mesh Stack batch 5: Curve Slice, Pen Slice and
 //! Primitive Slice. Each op makes its paths and cuts them in with the
 //! direct tools' engine (`path_slice::path_cut`, PS-10..17), in the mesh's
-//! own space.
+//! own space. Union, Intersect, Subtract and Add use the outline as a solid
+//! from Negative to Positive Depth (`slice_solid`, SSF-01). Preview is kept
+//! but not shown (SB-Q7).
 //!
-//! Provisional (MOQ-63): Operation lists only the built cuts (Core, Tunnel,
-//! Stencil, Slice); the boolean types' Negative/Positive Depth and preview
-//! are kept but not shown. Select Sliced Edges adds the cut's new edges to
+//! Provisional (MOQ-63): Select Sliced Edges adds the cut's new edges to
 //! the edge selection set named Edge Selection Set.
 use crate::mesh_stack_builtin::{check, choice, distance};
 use crate::meshop_types::{Field, FieldKind, OpContext};
 use crate::path_slice::{CutPath, PathCutter, SliceAxis, SliceOperation, path_cut};
+use crate::slice_solid::{ENCLOSES_NOTHING, Sweep, slice_solid};
 use crate::{Mesh, Result};
 use glam::{DMat4, DVec3};
 
@@ -18,8 +19,17 @@ use glam::{DMat4, DVec3};
 pub(crate) const AXES: [&str; 5] = ["X", "Y", "Z", "Custom", "Action Axis"];
 /// Position of Action Axis in [`AXES`].
 pub(crate) const ACTION_AXIS: u32 = 4;
-/// The Operation choices that are built, by position.
-pub(crate) const OPERATIONS: [&str; 4] = ["Core", "Tunnel", "Stencil", "Slice"];
+/// The Operation choices, by position in [`SliceOperation::ALL`].
+pub(crate) const OPERATIONS: [&str; 8] = [
+    "Core",
+    "Tunnel",
+    "Stencil",
+    "Slice",
+    "Union",
+    "Intersect",
+    "Subtract",
+    "Add",
+];
 
 /// An op's value struct with the cutter's channels after its own. Every
 /// op keeps `deny_unknown_fields`, so the cutter's values are written out
@@ -48,9 +58,10 @@ macro_rules! cutter_op {
             pub mode: u32,
             pub material: String,
             pub front_only: bool,
-            /// Boolean types only (not built): kept, not shown.
+            /// Negative and Positive Depth, for the solid operations.
             pub depth0: f64,
             pub depth1: f64,
+            /// Kept, not shown.
             pub preview: bool,
         }
         impl Default for $name {
@@ -84,6 +95,7 @@ macro_rules! cutter_op {
                     self.select_edges,
                     &self.selection_set_name,
                 )
+                .map(|c| c.with_depths(self.depth0, self.depth1))
             }
         }
     };
@@ -110,13 +122,9 @@ impl Cutter {
         let axis = *SliceAxis::ALL
             .get(axis as usize)
             .ok_or("Axis must be 0 (X) to 4 (Action Axis)")?;
-        let operation = match mode {
-            0 => SliceOperation::Core,
-            1 => SliceOperation::Tunnel,
-            2 => SliceOperation::Stencil,
-            3 => SliceOperation::Slice,
-            _ => return Err("Operation must be 0 (Core) to 3 (Slice)".into()),
-        };
+        let operation = *SliceOperation::ALL
+            .get(mode as usize)
+            .ok_or("Operation must be 0 (Core) to 7 (Add)")?;
         let set_name = set_name.trim();
         if select_edges && set_name.is_empty() {
             return Err("Select Sliced Edges needs an Edge Selection Set name".into());
@@ -136,6 +144,13 @@ impl Cutter {
         })
     }
 
+    /// The solid operations' Negative and Positive Depth.
+    pub(crate) fn with_depths(mut self, negative: f64, positive: f64) -> Self {
+        self.cutter.negative_depth = negative;
+        self.cutter.positive_depth = positive;
+        self
+    }
+
     /// Cuts `paths` into the op's input along the cutter's direction
     /// (`action` is the op's own Action Axis). The chosen polygons are cut,
     /// or every polygon with no Selection; curves are never cut.
@@ -147,14 +162,27 @@ impl Cutter {
             .cutter
             .direction(action)
             .ok_or("The slice axis has no direction (Custom needs a Vector)")?;
-        let r = path_cut(
-            ctx.input,
-            DMat4::IDENTITY,
-            paths,
-            direction,
-            &self.cutter,
-            &ctx.chosen()?,
-        )?;
+        let chosen = ctx.chosen()?;
+        let r = if self.cutter.operation.is_boolean() {
+            let sweep = Sweep {
+                paths: paths.to_vec(),
+                direction,
+            };
+            let solid = slice_solid(ctx.input, DMat4::IDENTITY, &[sweep], &self.cutter, &chosen)?;
+            if solid.note == Some(ENCLOSES_NOTHING) {
+                return Err(ENCLOSES_NOTHING.into());
+            }
+            solid.result
+        } else {
+            path_cut(
+                ctx.input,
+                DMat4::IDENTITY,
+                paths,
+                direction,
+                &self.cutter,
+                &chosen,
+            )?
+        };
         let mut mesh = r.mesh;
         if let Some(name) = &self.edge_set {
             mesh.attributes
@@ -164,6 +192,24 @@ impl Cutter {
                 .extend(r.new_edges);
         }
         Ok(mesh)
+    }
+}
+
+/// Why the cutter's value `key` does nothing with these values (UIC-117).
+pub(crate) fn cutter_field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+    let mode = values.get("mode").and_then(serde_json::Value::as_u64)?;
+    let operation = SliceOperation::ALL.get(mode as usize)?;
+    match key {
+        "depth0" | "depth1" if !operation.is_boolean() => {
+            Some("Used by Union, Intersect, Subtract and Add".into())
+        }
+        "material" if !operation.is_boolean() && *operation != SliceOperation::Stencil => {
+            Some("Used by Stencil, Union, Intersect, Subtract and Add".into())
+        }
+        "frontOnly" if operation.is_boolean() => {
+            Some("Used by Core, Tunnel, Stencil and Slice".into())
+        }
+        _ => None,
     }
 }
 
@@ -180,8 +226,8 @@ pub(crate) fn cutter_fields() -> Vec<Field> {
         check("frontOnly", "Front Face Only"),
         check("selectEdges", "Select Sliced Edges"),
         Field::new("selectionSetName", "Edge Selection Set", FieldKind::Text),
-        hidden("depth0"),
-        hidden("depth1"),
+        distance("depth0", "Negative Depth"),
+        distance("depth1", "Positive Depth"),
         hidden("preview"),
     ]
 }

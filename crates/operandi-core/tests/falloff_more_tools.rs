@@ -93,7 +93,7 @@ fn input_mesh(c: &Value) -> Mesh {
             .map(|r| Face {
                 vertices: indices(r),
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,
@@ -328,7 +328,7 @@ fn extrude_with_only_zero_weight_polygons_changes_nothing() {
         faces: vec![Face {
             vertices: vec![0, 1, 2, 3],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,
@@ -366,7 +366,7 @@ fn weighted_extrude_undo_redo() {
     let ring = |v: Vec<u32>| Face {
         vertices: v,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

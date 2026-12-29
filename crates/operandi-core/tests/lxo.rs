@@ -24,7 +24,7 @@ fn native_v2_hierarchy_sparse_maps_labels_provenance_and_source_guard() {
     scene.active_mut().unwrap().transform.rotation = DVec3::new(0.3, 0.5, -0.2);
     let mesh = &mut scene.active_mut().unwrap().mesh;
     *mesh = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0).unwrap().into();
-    mesh.faces[0].part = Some(String::new());
+    mesh.faces[0].part = Some(Default::default());
     mesh.faces[0].material_label = Some("Mat_A".into());
     let mut values: Vec<_> = mesh
         .faces
@@ -115,7 +115,7 @@ fn concave_triangulation_keeps_original_loops_and_excludes_notch() {
         faces: vec![Face {
             vertices: vec![0, 1, 2, 3, 4],
             uv: None,
-            material: String::new(),
+            material: Default::default(),
             smooth: false,
             part: None,
             material_label: None,

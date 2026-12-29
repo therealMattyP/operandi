@@ -110,7 +110,9 @@ right = { sideways = "tor_sides", up = "tor_segments" }
 
 [[session]]
 tool = "Tube"
-right = { sideways = "tub_sides", up = "tub_segments" }
+# The Tube is the other way round: sideways for Segments, up for Sides
+# (default-hauls-2026-12-19, Tube rows).
+right = { sideways = "tub_segments", up = "tub_sides" }
 
 # Mesh Stack primitive ops (GitHub #26): with the op's row selected and
 # no tool on, the same right-drag as the tool changes the op's own values

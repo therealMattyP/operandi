@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Model Context Protocol bridge: drive operandi-core headlessly"
+# tests/*.rs build as one program, tests/all.rs (its top says why).
+autotests = false
 
 [dependencies]
 operandi-core = { path = "../operandi-core" }
@@ -11,13 +13,31 @@ operandi-core = { path = "../operandi-core" }
 operandi-cycles = { path = "../operandi-cycles" }
 # python_run (Python scripting); embeds Python with `python`.
 operandi-python = { path = "../operandi-python" }
+# Kits in their own processes, headless too (kits.rs).
+operandi-kit-host = { path = "../operandi-kit-host" }
+operandi-files = { path = "../operandi-files" }
 glam.workspace = true
 # Saving and returning rendered pictures; the version core and Cycles use.
 png = "0.18"
 serde_json.workspace = true
+
+# Window > MCP Bridge on Windows: AF_UNIX sockets (uds_windows) and an
+# owner-only access list on the socket file (windows-sys); both were already
+# in the tree (zbus, hidapi).
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1.2.1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
 
 [features]
 # python_run runs scripts (embeds CPython, operandi-python's `python`).
 python = ["operandi-python/python"]
 # render runs Cycles (liboperandi_cycles from scripts/build-cycles.sh).
 cycles = ["operandi-cycles/cycles"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "headless_render_kit"
+path = "tests/headless_render_kit.rs"

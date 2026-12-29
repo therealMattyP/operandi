@@ -36,7 +36,8 @@ pub enum Tool {
     EdgeChamfer,
     /// ME-T06 Edge Relax: Offset in `shift`.
     EdgeRelax,
-    /// MV-T01 Create: clicked world points in `sketch_path`.
+    /// MV-T01 Create: clicked points in `sketch_path`, in the work plane's
+    /// axes (WPT-10).
     VertexCreate,
     /// MV-T02 Vertex Bevel: Inset in `inset`.
     VertexBevel,
@@ -57,6 +58,9 @@ pub enum Tool {
     Push,
     /// Deform tab Smooth: `smooth` options; relaxes the selected points.
     Smooth,
+    /// Vertex Color (vertex_color.rs, CLR-20): `vertex_color` options; the
+    /// colour on the selection, in the picked colour map.
+    VertexColor,
     /// Deform finish (deform_finish.rs): `jitter` options; random offsets.
     Jitter,
     /// `quantize` options; snaps points to a world grid.
@@ -127,6 +131,8 @@ pub enum Tool {
     UvPeeler,
     /// Box Transform (UVT-43): `uv_box`; UV-only, through the UV pipe.
     UvBoxTransform,
+    /// A tool from a kit that is on (kit_tools.rs): values in `kit`.
+    Kit(crate::kit_tools::KitTool),
 }
 impl Tool {
     pub(super) fn initial_radial(self) -> Option<crate::RadialParameters> {
@@ -153,6 +159,9 @@ impl Tool {
     /// panel's values as soon as they are live; drags and fields then
     /// rework that one result.
     pub fn shows_result_at_once(self) -> bool {
+        if let Self::Kit(tool) = self {
+            return tool.starts_live();
+        }
         matches!(
             self,
             Self::Smooth
@@ -170,6 +179,55 @@ impl Tool {
     }
     pub fn is_smooth_shift(self) -> bool {
         matches!(self, Self::SmoothShift | Self::Thicken)
+    }
+    /// Its preview can put new points, edges and polygons in the mesh, so
+    /// what other tools know about the old ones no longer holds
+    /// (`identity_editor.rs`).
+    pub(crate) fn replaces_topology(self) -> bool {
+        matches!(
+            self,
+            Self::Box
+                | Self::Sphere
+                | Self::Cylinder
+                | Self::Bevel
+                | Self::TwistBevel
+                | Self::Chamfer
+                | Self::EdgeExtend
+                | Self::EdgeExtrude
+                | Self::EdgeBevel
+                | Self::EdgeChamfer
+                | Self::VertexCreate
+                | Self::VertexBevel
+                | Self::VertexExtrude
+                | Self::VertexMerge
+                | Self::VertexTear
+                | Self::PolyHaul
+                | Self::Inset
+                | Self::Shift
+                | Self::SmartInset
+                | Self::SketchExtrude
+                | Self::Kit(_)
+                | Self::SmoothShift
+                | Self::Thicken
+        )
+    }
+    /// The bevel family types its distances in the mesh's own units: on an
+    /// item scaled by 2, 0.2 looks like 0.4 in the scene (DISTANCE-UNITS,
+    /// measured 2026-12-22; Jason, 2026-12-22: match the reference tool by
+    /// tool). Their Mesh Stack steps do the same. A kit's tool gets the mesh
+    /// in its own units, so its distances are too. The other tools' distances
+    /// are world lengths.
+    pub fn types_mesh_distances(self) -> bool {
+        matches!(
+            self,
+            Self::Bevel
+                | Self::EdgeBevel
+                | Self::EdgeChamfer
+                | Self::VertexBevel
+                | Self::SmoothShift
+                | Self::Thicken
+                | Self::Kit(_)
+        )
     }
     /// The geometry creation tools whose middle press keeps the step and
     /// starts the next with the same values (middle-click repeat spec v1,
@@ -192,6 +250,9 @@ impl Tool {
                 | Self::EdgeExtend
                 | Self::VertexBevel
                 | Self::VertexExtrude
+                // A kit's function works in the mesh's own space, as its
+                // Mesh Stack step does.
+                | Self::Kit(_)
         )
     }
     pub fn is_primitive(self) -> bool {
@@ -207,9 +268,10 @@ impl Tool {
     pub fn transforms_items(self) -> bool {
         self.card().transforms_items
     }
-    /// Every tool, in toolbox order. `all_lists_every_tool` fails to compile
+    /// Every tool of Operandi's own, in toolbox order; kits' tools are
+    /// `kit_tools::on`. `all_lists_every_tool` fails to compile
     /// when a new variant is not added here too.
-    pub const ALL: [Tool; 64] = [
+    pub const ALL: [Tool; 65] = [
         Tool::Box,
         Tool::Sphere,
         Tool::Cylinder,
@@ -274,6 +336,7 @@ impl Tool {
         Tool::UvPelt,
         Tool::UvPeeler,
         Tool::UvBoxTransform,
+        Tool::VertexColor,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -311,6 +374,7 @@ impl Tool {
             Self::Push => "Push",
             Self::Smooth => "Smooth",
             Self::Jitter => "Jitter",
+            Self::VertexColor => "Vertex Color",
             Self::Quantize => "Quantize",
             // The toolbox buttons say Radial and Linear (DEFORM §1).
             Self::RadialAlign => "Radial Align",
@@ -346,6 +410,7 @@ impl Tool {
             Self::UvPelt => "Unwrap & Relax",
             Self::UvPeeler => "Peeler",
             Self::UvBoxTransform => "Box Transform",
+            Self::Kit(tool) => &tool.info().decl.label,
         }
     }
 }

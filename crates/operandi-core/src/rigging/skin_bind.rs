@@ -824,6 +824,7 @@ pub fn remove_skin(scene: &mut Scene, m: u64, keep_maps: bool) -> Result<()> {
         }
         item.mesh = mesh.into();
     }
+    crate::meshops::stack_leftovers::forget_steps(scene, m, &[op]);
     Ok(())
 }
 
@@ -890,6 +891,8 @@ pub fn insert_skin(scene: &mut Scene, m: u64, values: &SkinValues) -> Result<()>
             },
             selection: Vec::new(),
             falloffs: Vec::new(),
+            stash: None,
+            unplugged: false,
         },
     );
     Ok(())

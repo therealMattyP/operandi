@@ -313,3 +313,5 @@ AI agents are welcome, under the same rules as people:
   map of the code.
 - [STATUS.md](STATUS.md) for what's built, and `specifications/` for
   what's next.
+- [ENV_SWITCHES.md](ENV_SWITCHES.md) lists the `OPERANDI_*` environment
+  switches.

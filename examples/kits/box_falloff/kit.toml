@@ -1,0 +1,73 @@
+[kit]
+id = "box_falloff"
+name = "Box Falloff"
+version = "1.0.0"
+api_version = 4
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Example kit: a falloff shaped like a box, with handles in the view."
+
+[runtime]
+python = "box.py"
+
+[[falloff]]
+id = "box"
+label = "Box"
+hint = "Full inside a box, none outside it"
+weights = "box"
+
+[[falloff.field]]
+key = "centerX"
+label = "Center X"
+kind = "distance"
+default = 0.0
+
+[[falloff.field]]
+key = "centerY"
+label = "Center Y"
+kind = "distance"
+default = 0.0
+
+[[falloff.field]]
+key = "centerZ"
+label = "Center Z"
+kind = "distance"
+default = 0.0
+
+[[falloff.field]]
+key = "sizeX"
+label = "Size X"
+kind = "distance"
+default = 0.5
+hint = "From the center to the side of the box"
+
+[[falloff.field]]
+key = "sizeY"
+label = "Size Y"
+kind = "distance"
+default = 0.5
+hint = "From the center to the top of the box"
+
+[[falloff.field]]
+key = "sizeZ"
+label = "Size Z"
+kind = "distance"
+default = 0.5
+hint = "From the center to the front of the box"
+
+[[falloff.field]]
+key = "soft"
+label = "Soft Edge"
+kind = "percent"
+default = 0.5
+hint = "How much of the box fades out toward its sides"
+
+[[falloff.handle]]
+kind = "point"
+fields = ["centerX", "centerY", "centerZ"]
+
+[[falloff.handle]]
+kind = "size"
+from = ["centerX", "centerY", "centerZ"]
+fields = ["sizeX", "sizeY", "sizeZ"]
+outline = "box"

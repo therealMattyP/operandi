@@ -26,7 +26,7 @@ pub const SIZE: u32 = 256;
 pub const REACH: f32 = 0.97;
 
 /// The built-in matcaps: saved key, menu label and the PNG (sRGB).
-pub const BUILT_IN: [(&str, &str, &[u8]); 8] = [
+pub const BUILT_IN: [(&str, &str, &[u8]); 10] = [
     (
         "clay_studio",
         "Clay Studio",
@@ -66,6 +66,21 @@ pub const BUILT_IN: [(&str, &str, &[u8]); 8] = [
         "check_reflection_horizontal",
         "Check Reflection",
         include_bytes!("../../assets/studiolights/check_reflection_horizontal.png"),
+    ),
+    // The Gooch Tone Shading style drawn as a matcap (viewport-modes
+    // trial, 2026-12-19): Operandi's own, rendered from that style's
+    // formula and default colours by scripts/gooch-matcap.py.
+    (
+        "gooch_tone",
+        "Gooch Tone",
+        include_bytes!("../../assets/studiolights/gooch_tone.png"),
+    ),
+    // The Cel Shading style as a toon matcap, seen straight on
+    // (scripts/cel-matcap.py): its bands and outline.
+    (
+        "cel_toon",
+        "Cel Toon",
+        include_bytes!("../../assets/studiolights/cel_toon.png"),
     ),
 ];
 /// Custom images the GPU keeps at once (each its own layer). More than

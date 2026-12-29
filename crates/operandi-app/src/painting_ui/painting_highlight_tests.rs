@@ -148,7 +148,7 @@ fn the_selection_drawn_under_a_sculpt_stroke_follows_the_mesh() {
             mesh.faces.push(operandi_core::Face {
                 vertices: vec![v, v + 1, v + n + 2, v + n + 1],
                 uv: None,
-                material: String::new(),
+                material: Default::default(),
                 smooth: false,
                 part: None,
                 material_label: None,

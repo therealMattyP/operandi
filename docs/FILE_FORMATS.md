@@ -45,6 +45,10 @@ Each mesh holds at most 100 million points and 100 million polygons
   items are re-wound so normals stay outward. Hidden items are skipped and
   the status line says so. glTF is the exception (below): it keeps the
   hierarchy.
+- Smoothed (subdivision) meshes: STL and 3MF get the smooth shape at the
+  render level; OBJ, PLY, glTF, FBX, Alembic, GEO and SVG get the cage and a
+  note, unless Smooth Shape (Preferences > File I/O) or `smooth:true` says
+  otherwise (`interchange/smooth_shape.rs`).
 - glTF export (stage 1, 2026-11-28, `interchange/gltf_write.rs`) writes
   every visible mesh item, Group Locator, camera and light the File I/O
   choice covers as a node with its local transform, under the nearest
@@ -147,7 +151,10 @@ Each mesh holds at most 100 million points and 100 million polygons
   the base colour and Specular as KHR_materials_specular, no longer
   Color × Diffuse and an IOR) and Operandi's exact settings in `extras`; a
   glTF material from elsewhere imports as a shader tree group (above).
-  LXO and OBJ keep only the tag names for now (MAT-Q06, MAT-Q07).
+  LXO keeps only the tag names for now (MAT-Q06). OBJ, FBX and 3MF carry
+  one plain colour per material, read from the Shader Tree
+  (`interchange/material_colors.rs`); a picture or pattern becomes its
+  average, with a note.
 - Non-manifold or mismatched-winding edges import as protected exceptions
   (tools refuse to edit them) and zero-area polygons as recorded degenerate
   faces, instead of failing the import.
@@ -269,12 +276,13 @@ for materials (an image's alpha blend taken as opaque, procedural or
 layered inputs written as their average, one material per tag subset).
 Not in UsdPreviewSurface, so left out with a note: bump, displacement,
 subsurface, sheen, transmission. Not yet: shared
-meshes as instances (stage 4), import (stages 5–6), Windows/Linux and
-release builds (stage 7). Subdivision levels aren't written (USD has none).
+meshes as instances (stage 4), import (stages 5–6). Linux and Windows
+release builds have USD since 2026-12-19 (stage 7). Subdivision levels aren't written (USD has none).
 
 ## Simulation cache (.opsim, physics stage 0, 2026-12-05)
 
-Written by `crates/operandi-physics/src/opsim.rs` beside the scene: every
+Written by `crates/operandi-physics/src/opsim.rs` (read by
+`opsim_read.rs`) beside the scene: every
 simulated frame and the solver checkpoints of every solver of the scene,
 no undo. Core writes it as `<scene>.opsim` when the scene is saved (branch
 physics-core, behind the `physics` feature). Little-endian throughout.
@@ -289,8 +297,18 @@ physics-core, behind the `physics` feature). Little-endian throughout.
 - **Chunk**: tag (4 ASCII bytes), codec `u8` (0 stored, 1 zstd) and 3 zero
   bytes, stored length `u64`, raw length `u64`, payload. Readers skip tags
   they don't know: later domains (points, meshes, volumes) add their own.
+  The chunks that grow with the scene (`FRMS`, the lists of points, cloth
+  and voxels, `CHKP`) are packed while they are written, one frame at a
+  time, and the two lengths are filled in afterwards: such a payload is one
+  zstd frame that doesn't state its content size, so a reader unpacks it as
+  a stream and takes raw length bytes. The writer before (until 2026-12-19)
+  packed each chunk in one go and stored it unpacked when that was no
+  bigger; the bytes inside are the same, and each reads the other's files.
 - `FRMS` (one per block): frame count `u32`; per frame: frame `i32`,
-  flags `u8` (1 = stale), body count `u32`, per body id `u64`, position
+  flags `u8` (1 = stale; with it 2 = stale only in its whitewater, which
+  is then made again from the liquid the frame holds without a step; a
+  reader that doesn't know bit 2 steps the frame again), body count `u32`,
+  per body id `u64`, position
   3×`f32`, rotation 4×`f32` (x, y, z, w), linear and angular velocity
   3×`f32` each, flags `u8` (1 = asleep); contact count `u32`, per contact
   two body ids `u64`, point 3×`f32`, normal 3×`f32`, impulse `f32`.
@@ -310,18 +328,53 @@ physics-core, behind the `physics` feature). Little-endian throughout.
   position, velocity, orientation, spin, scale, age, lifetime and
   prototype, plus the emitters' carry-over and the frame's hit and death
   points. A reader skips a format it doesn't know (the frames then come
-  in without particles).
+  in without particles). The pairs are one postcard list (their count,
+  then pair after pair), which is how they are written and read: one
+  frame at a time. The same holds for the other lists of points, cloth
+  and voxels.
 - `CLTH` (stage 6, only when the solver has cloth): format `u8` (1), then
   in postcard form every frame that has cloth as `(frame i32,
   [ClothFrame])`: per cloth its id and per point its world position and
   velocity. A reader skips a format it doesn't know (the frames then come
   in without cloth).
+- `WHWT` (only when a liquid of the solver makes whitewater): format `u8`
+  (1), then in postcard form every frame that has whitewater as
+  `(frame i32, [WhitewaterFrame])`: per whitewater its id, and per
+  particle id, world position, velocity, kind (0 spray, 1 foam, 2 bubble)
+  and the seconds it still lasts as foam, plus the id the next particle
+  gets. It is the whitewater's whole state: a resume needs nothing else.
+  A reader skips a format it doesn't know (the frames then come in
+  without whitewater).
 - `CHKP` (one per checkpoint): frame `i32`, then the solver's snapshot
   (for Rapier: its whole world in postcard form; read back only by the same
-  solver with the same setup).
+  solver with the same setup). Not every checkpoint interval has one: a
+  snapshot over 32 MiB that is also bigger than the points, cloth and
+  voxels of an interval's frames is taken only every so many intervals as
+  it is times bigger (a world with a mesh collider of a million triangles
+  is 160 MB each time). Stepping resumes from the nearest one before.
+
+While a scene is open, a simulation whose frames take more memory than its
+budget (`Simulation::set_cache_budget`; the app gives all solvers together a
+quarter of the computer's memory) keeps its checkpoints, and then the
+points, cloth and voxels of the frames read longest ago, in a spill file
+(cache.rs, spill.rs): a file without a name in the system's temporary
+folder (on Linux in `/var/tmp`, since `/tmp` is often kept in memory), which
+the system removes when the simulation lets go of it or the app ends, a
+crash included. It is not a document format: each frame's lists are one
+postcard piece and each checkpoint is one piece as it is, and a piece is
+reused once its frame is simulated again. A save still writes every frame and
+checkpoint into the `.opsim`: frame by frame, each read from the spill file
+for its turn where it is there, so a save holds one frame's lists next to
+what the cache holds. A load goes the other way, frame by frame into the
+cache, which puts what is past its budget into the spill file as it comes
+(`Simulation::load_within`); a solver's block is found by the chunk headers
+alone, without unpacking the other solvers' blocks.
 
 A save writes a temporary file and renames it over the old one, and says
-when the file passes 2 GB. Size: 61 bytes per body and frame before
+when the file passes 2 GB. The app writes it on a thread of its own, from
+copies of the caches taken at the save (core `physics_save.rs`): a newer
+save of the same scene stops the one being written, opening the scene waits
+for it, and so does quitting. Size: 61 bytes per body and frame before
 compression (1000 bodies × 250 frames ≈ 15 MB, resting bodies shrink a lot),
 plus about 2.3 kB per body for each checkpoint (400 cubes: 0.9 MB).
 

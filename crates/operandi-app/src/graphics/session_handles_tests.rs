@@ -22,7 +22,7 @@ fn drawn(which: usize) -> Operandi {
     let r = rect();
     let plane = a.actual_plane();
     let from = a.camera.project(DVec3::new(2., 0., 0.), r).unwrap().0;
-    let to = a.camera.project(DVec3::new(3., 0., 1.), r).unwrap().0;
+    let to = a.camera.project(DVec3::new(3.4, 0., 0.), r).unwrap().0;
     if which < 2 {
         let cone = which == 0;
         let input::GestureKind::SolidDraw { anchor, .. } = a.begin_solid_draw(cone, from, r) else {
@@ -232,23 +232,20 @@ fn arc_and_teapot_get_move_arrows() {
     }
 }
 
-/// #42: Arc and Teapot also get size squares. Their size is one number,
-/// so a square sets it from the centre and the shape stays put.
+/// #42: the Teapot also gets size squares. Its size is one number, so a
+/// square sets it from the centre and the shape stays put.
 #[test]
-fn arc_and_teapot_squares_set_their_one_size() {
-    for kind in [ShapeKind::Arc, ShapeKind::Teapot] {
-        let mut a = drawn_single_size(kind);
-        let ids: Vec<usize> = a.handles(rect()).iter().map(|h| h.0).collect();
-        // The +X square (3 + axis 0 * 2 + 1) is there for both.
-        assert!(ids.contains(&4), "{kind:?} +X square: {ids:?}");
-        let size = single_size(&a);
-        let before = a.session_shape().unwrap();
-        drag(&mut a, 4, 60.);
-        let after = a.session_shape().unwrap();
-        assert!(single_size(&a) > size + 0.02, "{kind:?} grew: {}", a.status);
-        assert_eq!(after.position, before.position, "{kind:?} stayed put");
-        a.run(Command::Undo);
-    }
+fn teapot_squares_set_its_one_size() {
+    let mut a = drawn_single_size(ShapeKind::Teapot);
+    let ids: Vec<usize> = a.handles(rect()).iter().map(|h| h.0).collect();
+    // The +X square (3 + axis 0 * 2 + 1).
+    assert!(ids.contains(&4), "+X square: {ids:?}");
+    let size = single_size(&a);
+    let before = a.session_shape().unwrap();
+    drag(&mut a, 4, 60.);
+    let after = a.session_shape().unwrap();
+    assert!(single_size(&a) > size + 0.02, "grew: {}", a.status);
+    assert_eq!(after.position, before.position, "stayed put");
 }
 
 /// #42: the Teapot's squares sit across its up axis, never above the lid.

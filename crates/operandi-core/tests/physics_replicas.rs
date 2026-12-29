@@ -346,3 +346,71 @@ fn freeze_refuses_a_shared_cloud_and_needs_no_cache() {
     let refused = e.dispatch(Command::Physics(freeze)).unwrap_err();
     assert!(refused.contains("share a Point Source"), "{refused}");
 }
+
+/// Issue #2789: an Instancer on a Surface Generator, whose points have
+/// hashed ids past the evaluated scene's id space, simulates too. Every
+/// copy falls and rests at its own size, in the view (at half the Display
+/// Density) as in renders, and a second look at an earlier frame agrees.
+#[test]
+fn copies_on_a_surface_generator_fall_too() {
+    let (mut e, solver, rep, _, _) = pile(&[]);
+    let sheet = add_box(&mut e, "Sheet", dvec3(0., 3., 0.), dvec3(8., 0.1, 8.));
+    e.dispatch(Command::AddItem(item_list::AddItemKind::SurfaceGenerator))
+        .unwrap();
+    let source = e.scene.selection.item.unwrap();
+    e.dispatch(Command::SetGenerator {
+        item: source,
+        settings: Box::new(duplication::generator::Generator {
+            source: sheet,
+            spacing: 2.,
+            align: false,
+            ..Default::default()
+        }),
+    })
+    .unwrap();
+    {
+        let item = e.scene.item_mut(rep).unwrap();
+        let r = item.replicator.as_deref_mut().unwrap();
+        r.point_source = source;
+        r.base_scale = 50.;
+        r.display_density = 50.;
+    }
+    let start = copies(&e, rep);
+    assert!(start.len() > 20, "{} copies", start.len());
+    assert!(start.iter().any(|c| c.id >= 1 << 24), "hashed ids");
+    ok(&mut e, &format!("operandi.physics.makeDynamic item:{rep}"));
+    ok(&mut e, "operandi.physics.simulate frame:72");
+    assert!(
+        e.physics_problems(solver).is_empty(),
+        "{:?}",
+        e.physics_problems(solver)
+    );
+    go_to(&mut e, 12);
+    let falling = copies(&e, rep);
+    assert_eq!(falling.len(), start.len());
+    for (a, b) in start.iter().zip(&falling) {
+        assert_eq!(a.id, b.id);
+        assert!(height(b) < height(a) - 0.5, "copy {} fell", a.id);
+        let (scale, _, _) = b.world.to_scale_rotation_translation();
+        assert!((scale - DVec3::splat(0.5)).abs().max_element() < 1e-4);
+    }
+    // The evaluated items are where their copies are, for the view too.
+    for display in [false, true] {
+        let purpose = match display {
+            true => evaluate::Purpose::Display { base_edit: None },
+            false => evaluate::Purpose::Final,
+        };
+        let shown = e.evaluated(purpose);
+        let made = replicator::copies(&e.scene, rep, display);
+        assert!(!made.is_empty() && (made.len() < start.len()) == display);
+        for c in made {
+            let id = replicator::copy_id(rep, c.slot as usize);
+            let world = shown.world_matrix(id).unwrap();
+            assert!(world.abs_diff_eq(c.world, 1e-6), "copy {}", c.id);
+        }
+    }
+    go_to(&mut e, 72);
+    assert!(copies(&e, rep).iter().all(|c| height(c) < 1.5));
+    go_to(&mut e, 12);
+    assert_eq!(copies(&e, rep), falling);
+}

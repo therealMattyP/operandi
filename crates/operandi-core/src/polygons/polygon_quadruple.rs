@@ -90,7 +90,7 @@ impl Editor {
     /// Quadruple would change nothing: idle, Polygon mode, and every selected
     /// polygon a quad or triangle (CMD-P-02 / CMD-B3-03).
     pub(crate) fn quadruple_is_noop(&self) -> bool {
-        let Some(item) = self.scene.active().filter(|i| self.scene.shows(i)) else {
+        let Some(item) = self.scene.active().filter(|i| self.scene.shows_to_edit(i)) else {
             return false;
         };
         let faces = &self.scene.selection.faces;
@@ -140,7 +140,7 @@ impl Editor {
         let item = self
             .scene
             .active()
-            .filter(|i| self.scene.shows(i))
+            .filter(|i| self.scene.shows_to_edit(i))
             .ok_or("Select a visible mesh before Quadruple")?;
         let item_id = item.id;
         let source = &item.mesh;

@@ -61,6 +61,7 @@ impl Operandi {
 mod tests {
     use super::*;
     use crate::files::import_into::ImportKinds;
+    use operandi_core::user_defaults::{self, UserDefaults};
 
     /// A file in a folder of its own for this test run.
     fn temp(name: &str) -> PathBuf {
@@ -169,6 +170,38 @@ mod tests {
         finish(&mut a);
         assert_eq!(a.editor.scene.items.len(), count + 1, "{}", a.status);
         assert_eq!(a.editor.history.undo.len(), undo + 1);
+    }
+
+    /// A big file follows Preferences > Defaults as a small one does: they
+    /// are per thread, and the worker starts from the factory ones.
+    #[test]
+    fn a_background_import_follows_the_users_defaults() {
+        let path = temp("defaults.obj");
+        std::fs::write(&path, grid_obj(2)).unwrap();
+        user_defaults::set_current(UserDefaults {
+            subdivision_level: 4,
+            catmull_clark_level: 3,
+            auto_uv_map: true,
+            auto_item_masks: true,
+            ..Default::default()
+        });
+        let direct = interchange::import(&path).unwrap().scene;
+        let mut a = Operandi::empty();
+        a.initialize_new_document();
+        a.start_file_import(&path, Destination::NewScene);
+        finish(&mut a);
+        user_defaults::set_current(UserDefaults::default());
+
+        let mesh = |s: &operandi_core::Scene| {
+            let item = s.items.iter().find(|i| i.is_mesh()).unwrap();
+            let maps: Vec<String> = item.mesh.uv_maps.keys().cloned().collect();
+            (item.subdivision.clone(), maps)
+        };
+        let layers = |s: &operandi_core::Scene| -> Vec<String> {
+            s.shader_tree.nodes.iter().map(|n| n.name.clone()).collect()
+        };
+        assert_eq!(mesh(&a.editor.scene), mesh(&direct), "{}", a.status);
+        assert_eq!(layers(&a.editor.scene), layers(&direct));
     }
 
     /// Cancel leaves the document as it was.

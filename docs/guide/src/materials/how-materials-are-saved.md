@@ -1,32 +1,45 @@
 <!-- help-ids: ; template: concept ; since: 0.1.0 -->
 # How materials are saved
 
-Every material in a scene is saved as a **MaterialX** graph, the open
-standard for describing materials. The graph is the master copy: it is
-exactly what the renderer draws. The **Shader Tree** is how you edit it.
-Its layers are saved too, so the tree opens just as you left it, with
-its order, names, masks and hidden layers.
+A material is its layers in the **Shader Tree**. The viewport, renders and
+exports all work from those layers, and the tree opens just as you left it,
+with its order, names, masks and hidden layers.
+
+A scene also keeps a finished copy of each material as a **MaterialX**
+graph, the open standard for describing materials. Operandi makes the copy
+from the layers each time you save, and never renders from it.
 
 You don't need to do anything for this. Save as usual.
+
+## Node Material graphs
+
+A **Node Material** layer that came from a MaterialX file keeps that
+material's graph whole, including comments, slider ranges and nodes that
+aren't wired to anything. **Export Material as MaterialX…** writes the same
+graph back out, with picture paths that work from the new folder, and
+importing that file gives you the graph again.
+
+If the file has several materials, the layer keeps the one you import and the
+nodes it uses.
 
 ## Older scenes
 
 Scenes saved by earlier test builds have only their layers. They open
-the same as before, and the next save adds their graphs.
+the same as before, and the next save adds the copies.
 
-A scene saved with graphs can't be opened by builds older than the one
+A scene saved with copies can't be opened by builds older than the one
 that saved it. Keep a copy if you still need an older build.
 
-## When the layers and the graph disagree
+## If a material may look different
 
-This is rare. It can happen if a scene was saved by a build whose layers
-worked out slightly differently, or if another program changed the
-graph inside the file. Operandi then trusts the graph, so renders and
-exports look the way the scene did when it was saved.
+When you open a scene, Operandi compares each copy with what the layers
+give now. They can differ if an older build worked out the layers slightly
+differently, or if another program changed the file. The layers are always
+used, and a message names the materials that may render differently than
+when the scene was saved.
 
-As soon as you edit the layers that shade those polygons, the layers
-are the truth again and the graph is made from them. The viewport always
-draws the layers.
+Nothing in your file changes until you save. To keep the old look, adjust
+the layers, or save under a new name and keep the original file.
 
 ## Related
 

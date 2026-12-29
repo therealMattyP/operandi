@@ -4,20 +4,29 @@
 //! placeholders until the registry thread names them (docs/NAMES-NEEDED.md).
 //!
 //! Wire targets are written `<free node>.<input>` or
-//! `layer:<id>.<channel>` (channel keys as `node_view::CHANNELS`).
+//! `layer:<id>.<channel>` (channel keys as `node_view::CHANNELS`), with
+//! a part after one more dot (`Mix.fg.r`, `layer:4.diffuse_color.g`;
+//! outputs `out.x`; plan 3.3). A node
+//! may also be named by its node graph key (`free:Noise`, `level:output`;
+//! `material_graph`, #1398).
+use crate::material_graph::view_name;
 use crate::node_view::{NodeEdit, Target};
 use crate::shader_tree::ShaderTreeEdit;
 use crate::{Command, Editor, Result};
 use serde_json::{Map, Value};
 
 /// The commands, for the registry's tests and Help.
-pub const NAMES: [&str; 9] = [
+pub const NAMES: [&str; 13] = [
     "operandi.nodes.add",
+    "operandi.nodes.addToPage",
     "operandi.nodes.connect",
     "operandi.nodes.delete",
     "operandi.nodes.disconnect",
     "operandi.nodes.hide",
     "operandi.nodes.move",
+    "operandi.nodes.removeFromPage",
+    "operandi.nodes.setOperation",
+    "operandi.nodes.setSplit",
     "operandi.nodes.setValue",
     "operandi.nodes.show",
     "operandi.nodes.showAll",
@@ -40,7 +49,7 @@ fn number(a: &Map<String, Value>, k: &str) -> Result<f64> {
 fn names(a: &Map<String, Value>) -> Result<Vec<String>> {
     Ok(text(a, "node")?
         .split(',')
-        .map(|s| s.trim().to_string())
+        .map(view_name)
         .filter(|s| !s.is_empty())
         .collect())
 }
@@ -55,8 +64,9 @@ pub fn target_text(t: &Target) -> String {
 
 /// [`target_text`] read back.
 pub fn parse_target(s: &str) -> Result<Target> {
+    // Node names and layer ids have no dots; a part follows the input.
     let (node, input) = s
-        .rsplit_once('.')
+        .split_once('.')
         .ok_or_else(|| format!("'{s}' is <node>.<input> or layer:<id>.<channel>"))?;
     if let Some(id) = node.strip_prefix("layer:") {
         return Ok(Target::Layer {
@@ -65,7 +75,7 @@ pub fn parse_target(s: &str) -> Result<Target> {
         });
     }
     Ok(Target::Free {
-        node: node.to_string(),
+        node: view_name(node),
         input: input.to_string(),
     })
 }
@@ -94,7 +104,7 @@ pub fn script_command(e: &Editor, name: &str, a: &Map<String, Value>) -> Result<
             NodeEdit::Add { category, ty, at }
         }
         "operandi.nodes.connect" => NodeEdit::Connect {
-            from: text(a, "from")?.to_string(),
+            from: view_name(text(a, "from")?),
             output: a
                 .get("output")
                 .and_then(Value::as_str)
@@ -103,19 +113,54 @@ pub fn script_command(e: &Editor, name: &str, a: &Map<String, Value>) -> Result<
             to: parse_target(text(a, "to")?)?,
         },
         "operandi.nodes.delete" => NodeEdit::Delete(names(a)?),
-        "operandi.nodes.disconnect" => NodeEdit::Disconnect(parse_target(text(a, "to")?)?),
+        "operandi.nodes.disconnect" => {
+            let mut targets = text(a, "to")?
+                .split(',')
+                .map(|t| parse_target(t.trim()))
+                .collect::<Result<Vec<_>>>()?;
+            if targets.len() == 1 {
+                NodeEdit::Disconnect(targets.remove(0))
+            } else {
+                NodeEdit::Cut(targets)
+            }
+        }
         "operandi.nodes.hide" => NodeEdit::Hide(names(a)?),
         "operandi.nodes.show" => NodeEdit::Show(names(a)?),
         "operandi.nodes.showAll" => NodeEdit::ShowAll,
+        "operandi.nodes.removeFromPage" => NodeEdit::RemoveFromPage(names(a)?),
+        "operandi.nodes.addToPage" => NodeEdit::AddToPage(names(a)?),
         "operandi.nodes.move" => NodeEdit::Move {
             places: vec![(
-                text(a, "node")?.to_string(),
+                view_name(text(a, "node")?),
                 [number(a, "x")?, number(a, "y")?],
             )],
             continuing: false,
         },
+        "operandi.nodes.setOperation" => NodeEdit::SetOperation {
+            node: view_name(text(a, "node")?),
+            op: text(a, "op")?.to_string(),
+        },
+        "operandi.nodes.setSplit" => {
+            let port = text(a, "port")?;
+            let (owner, name) = port
+                .split_once('.')
+                .ok_or_else(|| format!("'{port}' is <node>.<port>"))?;
+            let split = match a.get("split") {
+                Some(Value::Bool(b)) => *b,
+                Some(Value::String(s)) => match s.trim() {
+                    "true" | "1" | "on" => true,
+                    "false" | "0" | "off" => false,
+                    _ => return Err("split is true or false".into()),
+                },
+                _ => return Err("split is required (true or false)".into()),
+            };
+            NodeEdit::SetSplit {
+                port: format!("{}.{name}", view_name(owner)),
+                split,
+            }
+        }
         "operandi.nodes.setValue" => NodeEdit::SetValue {
-            node: text(a, "node")?.to_string(),
+            node: view_name(text(a, "node")?),
             input: text(a, "input")?.to_string(),
             value: match a.get("value") {
                 Some(Value::Number(n)) => n.to_string(),

@@ -13,7 +13,7 @@ fn floor(y: f64) -> operandi_core::Mesh {
     mesh.faces.push(Face {
         vertices: vec![0, 3, 2, 1],
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
@@ -32,7 +32,7 @@ fn picture(view: View, y: Option<f64>, grid: bool) -> Option<Vec<u8>> {
         a.run(Command::NewMesh);
         a.editor.scene.active_mut().unwrap().mesh = floor(y).into();
     }
-    a.viewport_preferences.workplane_display = false;
+    a.display.settings.drawing.work_plane = crate::view::view_display::WorkPlaneShow::Never;
     a.display.settings.drawing.grid = grid;
     a.display.settings.drawing.grid_axes = grid;
     a.camera.view = view;

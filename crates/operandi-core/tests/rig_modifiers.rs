@@ -206,6 +206,71 @@ fn rg63_world_and_local_outputs_follow_an_item() {
     assert_eq!(shown(&e, follower, "pos.Y"), 4.);
 }
 
+/// A link on `world.*` or `local.*` shows the item where the other links put
+/// it, whichever link was added first.
+#[test]
+fn rg63_matrix_outputs_dont_depend_on_the_order_links_were_added() {
+    for reader_first in [false, true] {
+        let mut e = Editor::default();
+        let control = item(&mut e);
+        let parent = item(&mut e);
+        let child = item(&mut e);
+        let on_world = item(&mut e);
+        let on_local = item(&mut e);
+        ok(
+            &mut e,
+            &format!("operandi.rig.parent items:{child} parent:{parent} compensate:false"),
+        );
+        set(&mut e, control, 0, 5.);
+        let mut links = [
+            format!("operandi.rig.linkAdd driven:{parent}:pos.X driver:{control}:pos.X"),
+            format!("operandi.rig.linkAdd driven:{on_world}:pos.X driver:{child}:world.pos.X"),
+            format!("operandi.rig.linkAdd driven:{on_local}:pos.X driver:{parent}:local.pos.X"),
+        ];
+        if reader_first {
+            links.reverse();
+        }
+        for link in &links {
+            ok(&mut e, link);
+        }
+        assert_eq!(shown(&e, on_world, "pos.X"), 5., "{reader_first}");
+        assert_eq!(shown(&e, on_local, "pos.X"), 5., "{reader_first}");
+    }
+}
+
+/// The same for an item that aims at a target another link moves.
+#[test]
+fn rg63_a_world_turn_waits_for_the_link_that_moves_its_target() {
+    let mut turns = Vec::new();
+    for reader_first in [false, true] {
+        let mut e = Editor::default();
+        let control = item(&mut e);
+        let target = item(&mut e);
+        let aimed = item(&mut e);
+        let follower = item(&mut e);
+        e.scene.item_mut(aimed).unwrap().common.target = Some(item_target::ItemTarget {
+            item: target,
+            enable: true,
+            roll: 0.,
+        });
+        set(&mut e, target, 2, -4.);
+        set(&mut e, control, 0, 3.);
+        let mut links = [
+            format!("operandi.rig.linkAdd driven:{target}:pos.X driver:{control}:pos.X"),
+            format!("operandi.rig.linkAdd driven:{follower}:rot.Y driver:{aimed}:world.rot.Y"),
+        ];
+        if reader_first {
+            links.reverse();
+        }
+        for link in &links {
+            ok(&mut e, link);
+        }
+        turns.push(shown(&e, follower, "rot.Y"));
+    }
+    assert!(turns[0].abs() > 0.1, "it turns: {turns:?}");
+    assert_eq!(turns[0], turns[1]);
+}
+
 #[test]
 fn modifiers_added_without_wires_only_exist_and_loops_are_refused() {
     let mut e = Editor::default();
@@ -221,4 +286,38 @@ fn modifiers_added_without_wires_only_exist_and_loops_are_refused() {
     )
     .unwrap_err();
     assert!(err.contains("depend on itself"), "{err}");
+}
+
+#[test]
+fn schematic_add_modifier_without_selected_item_can_be_wired_after_reopen() {
+    let mut e = Editor::default();
+    let source = item(&mut e);
+    let target = item(&mut e);
+    e.scene.select_item(None);
+    set(&mut e, source, 1, 3.);
+
+    ok(&mut e, "operandi.rig.modifierAdd kind:math");
+    let m = e.scene.animation.rig.pieces[0].id;
+    let view = rig_schematic::build(&e.scene);
+    assert_eq!(view.nodes.len(), 1, "only the new Math node");
+    assert_eq!(view.nodes[0].key, format!("piece:{m}"));
+    assert!(view.wires.is_empty());
+
+    e.dispatch(Command::Undo).unwrap();
+    assert!(e.scene.animation.rig.pieces.is_empty());
+    e.dispatch(Command::Redo).unwrap();
+    let back = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+    assert_eq!(back.animation.rig, e.scene.animation.rig);
+    e.scene = back;
+
+    ok(
+        &mut e,
+        &format!("operandi.rig.modifierSet piece:{m} inputs:A={source}:pos.Y"),
+    );
+    assert_eq!(rig_schematic::build(&e.scene).wires.len(), 1);
+    ok(
+        &mut e,
+        &format!("operandi.rig.modifierSet piece:{m} output:{target}:pos.X"),
+    );
+    assert_eq!(shown(&e, target, "pos.X"), 3.);
 }

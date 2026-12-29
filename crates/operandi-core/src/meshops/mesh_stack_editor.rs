@@ -6,6 +6,7 @@ use crate::mesh_stack::{MeshOp, MeshStack, OpKind, OpStatus, SelectByIndex};
 use crate::meshop_selection::{SelKind, SelOp};
 use crate::meshop_selection_items::SelLink;
 use crate::meshop_types::SelElement;
+use crate::meshops::stack_leftovers::forget_steps;
 use crate::{Editor, Mode, Result};
 
 /// An op in a stack: its mesh item and its id there. Scripts write it
@@ -99,6 +100,25 @@ pub enum SelOpEdit {
     },
 }
 
+/// #2831: a new step that names the UV map "Texture" takes the user's
+/// Default Texture Map instead when the mesh has that one and no "Texture".
+/// The name is saved in the step, so it stays the same on every computer.
+fn use_default_uv_map(values: &mut serde_json::Value, mesh: &crate::Mesh) {
+    let name = crate::user_defaults::texture_map();
+    if mesh.uv_maps.contains_key(crate::PRIMITIVE_UV_MAP) || !mesh.uv_maps.contains_key(&name) {
+        return;
+    }
+    for value in values
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|v| v.values_mut())
+    {
+        if value == crate::PRIMITIVE_UV_MAP {
+            *value = name.as_str().into();
+        }
+    }
+}
+
 impl Editor {
     /// The elements of kind `element` selected on mesh `item` (its Base
     /// Mesh), numbered as the op's Selection input numbers them (edges as
@@ -146,7 +166,7 @@ impl Editor {
     }
     /// MO-23, SAFE-07: an edit whose op links would make a loop is undone
     /// (the scene goes back to `before`) and refused.
-    fn refuse_loop(&mut self, before: &crate::Scene) -> Result<()> {
+    pub(crate) fn refuse_loop(&mut self, before: &crate::Scene) -> Result<()> {
         let Some((item, _)) = crate::mesh_stack::find_loop(&self.scene) else {
             return Ok(());
         };
@@ -245,6 +265,15 @@ impl Editor {
                     .collect();
                 let mut values = values.clone();
                 def.created_in(&mut values, &picked, &self.scene, id);
+                if let Some(item) = self.scene.item(id) {
+                    use_default_uv_map(&mut values, &item.mesh);
+                }
+                // MIF-01: a Morph Influence uses the picked morph.
+                crate::meshop_morph_influence::use_picked(
+                    type_id,
+                    &mut values,
+                    &self.picked_morphs,
+                );
                 // MSF-01: falloffs go in an op's own Tool Chain now.
                 if type_id == crate::meshop_tool_pipe::FALLOFF_ID {
                     return Err(
@@ -274,6 +303,9 @@ impl Editor {
         let stack = self.stack_mut(id);
         let op = stack.next_id;
         stack.next_id += 1;
+        // Files from before deleting a step cleared these can hold some.
+        forget_steps(&mut self.scene, id, &[op]);
+        let stack = self.stack_mut(id);
         stack.ops.insert(
             at,
             MeshOp {
@@ -283,6 +315,8 @@ impl Editor {
                 kind,
                 selection,
                 falloffs: Vec::new(),
+                stash: None,
+                unplugged: false,
             },
         );
         // A kit op's defaults could already name items (SAFE-07).
@@ -310,6 +344,7 @@ impl Editor {
             let stack = self.stack_mut(r.item);
             stack.ops.retain(|o| o.id != r.op);
             self.drop_empty_stack(r.item);
+            forget_steps(&mut self.scene, r.item, &[r.op]);
             if self.meshop_row
                 == Some(OpRow {
                     item: r.item,
@@ -397,7 +432,12 @@ impl Editor {
         let label = format!("{} Values", next.label());
         let was = std::mem::replace(&mut stack.ops[i].kind, next);
         // MFP-05: new Lattice Divisions make its control locators over.
-        if let Err(e) = crate::meshop_lattice::refit_controls(&mut self.scene, r.item, r.op, &was) {
+        if let Err(e) = crate::meshop_lattice::refit_controls(&mut self.scene, r.item, r.op, &was)
+            .and_then(|_| {
+                // EFX-01: settings set by their names move to the effector.
+                crate::meshops::meshop_effector_settings::flush(&mut self.scene, r.item, r.op)
+            })
+        {
             self.scene = before;
             return Err(e);
         }
@@ -483,18 +523,19 @@ impl Editor {
             .kind
             .def()
             .map_or(SelElement::Polygon, |d| d.selection_element());
-        let rows: Vec<SelOp> = op.selection_rows(&self.scene.selection_items)[..=n]
+        let mut rows: Vec<SelOp> = op.selection_rows(&self.scene.selection_items)[..=n]
             .iter()
             .flatten()
             .cloned()
             .collect();
+        crate::meshop_selection::set_time(&mut rows, self.scene.time.current.seconds());
         let level = self.stack_level(r.item)?;
         // #731: with the lower ops' named groups, as the stack resolves
         // the rows, or Select by Previous Operation finds none.
         let mesh = self.stack_level_mesh_with_groups(r.item, level)?;
         let scene = self.stack_scene();
         let world = scene.world_matrix(r.item).ok()?;
-        let picked = crate::meshop_selection::resolve_in(&rows, &mesh, element, world).ok()?;
+        let picked = crate::meshop_selection::resolve_known(&rows, &mesh, element, world).ok()?;
         Some((r.item, element, picked.unwrap_or_default()))
     }
 
@@ -768,6 +809,8 @@ impl Editor {
         let item = self.stack_item(r.item)?.clone();
         let stack = item.mesh_stack.as_ref().expect("checked");
         let below = MeshStack {
+            layout: Default::default(),
+            elbows: Vec::new(),
             ops: stack.ops[..=i].to_vec(),
             next_id: stack.next_id,
         };
@@ -794,9 +837,12 @@ impl Editor {
                 stack.ops[n].kind.label()
             ));
         }
+        let frozen: Vec<u64> = stack.ops[..=i].iter().map(|o| o.id).collect();
         let above: Vec<MeshOp> = stack.ops[i + 1..].to_vec();
         let next_id = stack.next_id;
         let rest = (!above.is_empty()).then_some(MeshStack {
+            layout: Default::default(),
+            elbows: Vec::new(),
             ops: above,
             next_id,
         });
@@ -839,6 +885,7 @@ impl Editor {
             // The frozen mesh is new topology; lock and hide sets numbered
             // the old Base Mesh.
             target.elements = Default::default();
+            forget_steps(&mut self.scene, r.item, &frozen);
             if self.scene.selection.item == Some(r.item) {
                 self.scene.selection.vertices.clear();
                 self.scene.selection.edges.clear();
@@ -1097,6 +1144,18 @@ pub(crate) fn script_command(
             op: op_or_selected("deformer")?,
             duplicate: opt_bool(a, "duplicate")?.unwrap_or(false),
         },
+        // Node graph plan 4.6 (NG-459, NG-462): the stack graph's layout
+        // and its unplugged steps.
+        "operandi.meshStack.place" => crate::meshops::stack_layout::place_command(e, a)?,
+        "operandi.meshStack.unplug" => Command::MeshStackUnplug {
+            op: op_or_selected("deformer")?,
+            on: opt_bool(a, "unplugged")?.unwrap_or(true),
+        },
+        "deformer.stash" => crate::meshop_stash::stash_command(
+            e,
+            op_or_selected("deformer")?,
+            opt_bool(a, "clear")?.unwrap_or(false),
+        )?,
         "deformer.rebind" => {
             let op = op_or_selected("deformer")?;
             let stack = e

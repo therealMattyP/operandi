@@ -27,7 +27,7 @@ fn chips_let_through_exactly_their_modifiers() {
 #[test]
 fn by_key_groups_every_command_of_a_key_and_lists_unmapped_keys() {
     let keymap = KeyMap::factory();
-    let rows = input_map_views::key_rows(&keymap, "", None, Chips::default(), false);
+    let rows = input_map_views::key_rows(&keymap, "", None, Chips::default(), false, str::to_owned);
     let l = rows.iter().find(|r| r.chord == "L").expect("L is bound");
     let commands: Vec<&str> = l.bindings.iter().map(|b| b.command.as_str()).collect();
     assert!(commands.contains(&"Loop"), "{commands:?}");
@@ -44,7 +44,14 @@ fn by_key_groups_every_command_of_a_key_and_lists_unmapped_keys() {
         );
     }
     // A search for a command keeps only its keys.
-    let found = input_map_views::key_rows(&keymap, "add locator", None, Chips::default(), false);
+    let found = input_map_views::key_rows(
+        &keymap,
+        "add locator",
+        None,
+        Chips::default(),
+        false,
+        str::to_owned,
+    );
     assert!(
         found
             .iter()
@@ -57,7 +64,8 @@ fn by_key_groups_every_command_of_a_key_and_lists_unmapped_keys() {
         shift: true,
         ..Chips::default()
     };
-    let unmapped = input_map_views::key_rows(&keymap, "", None, ctrl_alt_shift, true);
+    let unmapped =
+        input_map_views::key_rows(&keymap, "", None, ctrl_alt_shift, true, str::to_owned);
     assert!(
         unmapped
             .iter()
@@ -76,6 +84,7 @@ fn the_mode_filter_keeps_keys_that_work_in_that_mode() {
         Some(operandi_core::Mode::Item),
         Chips::default(),
         false,
+        str::to_owned,
     );
     assert!(
         items.iter().flat_map(|r| &r.bindings).all(|b| b

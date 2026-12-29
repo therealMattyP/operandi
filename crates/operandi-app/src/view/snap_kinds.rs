@@ -71,7 +71,9 @@ impl Kind {
             Kind::Intersection => "Snap to where an edge passes through a polygon",
             Kind::Box => "Snap to the corners of each item's box and of one box around them all",
             Kind::Pivot => "Snap to an item's pivot",
-            Kind::WorldAxis => "Pen: a new segment locks to the nearest world axis",
+            Kind::WorldAxis => {
+                "Pen: a new segment locks to the nearest world axis. Mirror: the Center handle snaps to the work plane's axes"
+            }
             Kind::StraightLine => "Pen: a new segment locks onto the line of the one before",
             Kind::RightAngle => "Pen: a new segment locks at a right angle to the one before",
         }
@@ -161,6 +163,25 @@ pub fn lock_lines(
     lines
 }
 
+/// How far `at` is, in screen points, from the endless line through `from`
+/// along `dir`. `None` when it is behind the view or runs into the screen:
+/// no line to be near.
+pub fn line_distance(
+    from: DVec3,
+    dir: DVec3,
+    at: Pos2,
+    project: impl Fn(DVec3) -> Option<Pos2>,
+) -> Option<f32> {
+    let origin = project(from)?;
+    let screen = project(from + dir)? - origin;
+    if screen.length() < 1e-3 {
+        return None;
+    }
+    let u = screen.normalized();
+    let off = at - origin;
+    Some((off.x * u.y - off.y * u.x).abs())
+}
+
 /// SN2-34..36 (SNH-Q01 answered): a dragged path point locks onto the
 /// nearest lock line through `path.from` when it is within `radius` screen
 /// points of that line (Inner Range), whatever the segment's length; Snap
@@ -182,22 +203,11 @@ pub fn lock_segment(
     let Some(at) = project(point) else {
         return point;
     };
-    let Some(origin) = project(from) else {
-        return point;
-    };
     let mut best: Option<(f32, DVec3)> = None;
     for dir in lock_lines(world_axis, straight_line, right_angle, path) {
-        let Some(along) = project(from + dir) else {
+        let Some(distance) = line_distance(from, dir, at, &project) else {
             continue;
         };
-        let screen = along - origin;
-        if screen.length() < 1e-3 {
-            // The line runs into the screen: no line to be near.
-            continue;
-        }
-        let u = screen.normalized();
-        let off = at - origin;
-        let distance = (off.x * u.y - off.y * u.x).abs();
         if distance <= radius && best.is_none_or(|(d, _)| distance < d) {
             best = Some((distance, dir));
         }

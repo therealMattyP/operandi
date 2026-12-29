@@ -53,6 +53,9 @@ pub const MARGIN_RANGE: std::ops::RangeInclusive<f64> = 0.0..=1.0;
 pub const SPEED_LIMIT: f64 = 1.0e4;
 /// m/s², per axis.
 pub const GRAVITY_LIMIT: f64 = 1.0e4;
+/// Time Scale's range: a thousandth of real time (slow motion) to a
+/// hundred times it. Operandi's own and *provisional* (PHYS-Q01).
+pub const TIME_SCALE_RANGE: std::ops::RangeInclusive<f64> = 0.001..=100.0;
 /// Metres, a locator body's collider size.
 pub const SIZE_RANGE: std::ops::RangeInclusive<f64> = 1.0e-4..=1.0e4;
 
@@ -194,6 +197,25 @@ pub struct PhysicsBody {
     /// version 106.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub start_asleep: bool,
+    /// Reshape Each Frame: the item's Mesh Stack runs after every frame
+    /// on the shape the body had in it, with a weight map `hit` on the
+    /// polygons that touched something, and the body takes the result as
+    /// its shape
+    /// (operandi-physics reshape.rs). Native version 170.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reshape: bool,
+    /// How fast its motion and spin die away as in still air, per second
+    /// (0, none): each solver step divides its velocity by 1 + step
+    /// length × damping (scene feature `body_damping`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub linear_damping: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub angular_damping: f64,
+    /// How much of the solver's gravity pulls it: 1 all, 0 none (it
+    /// floats until something pushes it), scene feature
+    /// `body_gravity_scale`.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub gravity_scale: f64,
     /// The collision groups it is in (bits) and those it hits.
     pub group: u32,
     pub filter: u32,
@@ -215,7 +237,31 @@ pub struct PhysicsBody {
     /// Whether the goal turns the body too.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub goal_turn: bool,
+    /// An Instancer's copies joined one to the next (scene feature `replica_links`;
+    /// physics_replica_links.rs): the Dynamics Constraint item whose
+    /// settings every link takes. A chain, a track, a bead string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<u64>,
+    /// The last copy is joined back to the first: a closed loop (a
+    /// tank's track, a necklace).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_closed: bool,
+    /// Kelvin above the air, as smoke's temperature: melting material
+    /// that touches the body takes on this temperature (a hot plate, an
+    /// iron, a cold mould). 0 is the air's own (scene feature
+    /// `body_temperature`, PHYS-Q63).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub temperature: f64,
 }
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Kelvin a body's temperature stays within, either way from the air's.
+pub const BODY_TEMPERATURE_RANGE: std::ops::RangeInclusive<f64> =
+    -crate::physics_continua_melting::MAX_MELTING_POINT
+        ..=crate::physics_continua_melting::MAX_MELTING_POINT;
 
 /// A goal's pull until it is set, 1/s² (about a 1.6 Hz spring).
 pub const DEFAULT_GOAL_STIFFNESS: f64 = 100.0;
@@ -227,6 +273,20 @@ pub const GOAL_RANGE: std::ops::RangeInclusive<f64> = 0.0..=1.0e6;
 fn is_default_goal_stiffness(v: &f64) -> bool {
     *v == DEFAULT_GOAL_STIFFNESS
 }
+fn one() -> f64 {
+    1.0
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
+/// A body's share of gravity (negative pulls it up).
+pub const GRAVITY_SCALE_RANGE: std::ops::RangeInclusive<f64> = -100.0..=100.0;
+
+/// Linear and angular damping, per second.
+pub const DAMPING_RANGE: std::ops::RangeInclusive<f64> = 0.0..=1.0e3;
+
 fn is_default_goal_damping(v: &f64) -> bool {
     *v == DEFAULT_GOAL_DAMPING
 }
@@ -256,6 +316,10 @@ impl Default for PhysicsBody {
             spin: DVec3::ZERO,
             may_sleep: true,
             start_asleep: false,
+            reshape: false,
+            linear_damping: 0.0,
+            angular_damping: 0.0,
+            gravity_scale: 1.0,
             group: u32::MAX,
             filter: u32::MAX,
             size: DEFAULT_LOCATOR_SIZE,
@@ -264,6 +328,9 @@ impl Default for PhysicsBody {
             goal_stiffness: DEFAULT_GOAL_STIFFNESS,
             goal_damping: DEFAULT_GOAL_DAMPING,
             goal_turn: false,
+            link: None,
+            link_closed: false,
+            temperature: 0.0,
         }
     }
 }
@@ -364,6 +431,20 @@ pub struct DynamicsSolver {
     /// Left out of the scene file while it is the CPU.
     #[serde(skip_serializing_if = "SolverCompute::is_default")]
     pub compute: SolverCompute,
+    /// Rules run on its particles and material points once a frame
+    /// (physics_rules.rs, native version 163).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<crate::physics_rules::SimRule>,
+    /// Slow motion: the simulated seconds of each frame as a share of the
+    /// frame (1 real time, 0.1 ten times slower). A keyed channel is read
+    /// on every frame (physics_adapter.rs). Left out of the scene file at
+    /// 1 (native version 203).
+    #[serde(skip_serializing_if = "is_real_time")]
+    pub time_scale: f64,
+}
+
+fn is_real_time(v: &f64) -> bool {
+    *v == 1.0
 }
 
 impl Default for DynamicsSolver {
@@ -379,6 +460,8 @@ impl Default for DynamicsSolver {
             checkpoint_interval: DEFAULT_CHECKPOINT_INTERVAL,
             method: SolverMethod::Rapier,
             compute: SolverCompute::Cpu,
+            rules: Vec::new(),
+            time_scale: 1.0,
         }
     }
 }
@@ -398,6 +481,10 @@ pub enum BodyEdit {
     Spin(DVec3),
     MaySleep(bool),
     StartAsleep(bool),
+    Reshape(bool),
+    LinearDamping(f64),
+    AngularDamping(f64),
+    GravityScale(f64),
     Group(u32),
     Filter(u32),
     Size(f64),
@@ -406,6 +493,11 @@ pub enum BodyEdit {
     GoalStiffness(f64),
     GoalDamping(f64),
     GoalTurn(bool),
+    /// The constraint item that joins an Instancer's copies, or none.
+    Link(Option<u64>),
+    LinkClosed(bool),
+    /// Kelvin above the air that melting material touching it takes on.
+    Temperature(f64),
 }
 
 impl BodyEdit {
@@ -424,6 +516,10 @@ impl BodyEdit {
             BodyEdit::Spin(_) => "Start Spin",
             BodyEdit::MaySleep(_) => "Allow Sleep",
             BodyEdit::StartAsleep(_) => "Start Asleep",
+            BodyEdit::Reshape(_) => "Reshape Each Frame",
+            BodyEdit::LinearDamping(_) => "Linear Damping",
+            BodyEdit::AngularDamping(_) => "Angular Damping",
+            BodyEdit::GravityScale(_) => "Gravity Scale",
             BodyEdit::Group(_) => "Collision Group",
             BodyEdit::Filter(_) => "Collides With",
             BodyEdit::Size(_) => "Collider Size",
@@ -432,6 +528,9 @@ impl BodyEdit {
             BodyEdit::GoalStiffness(_) => "Goal Strength",
             BodyEdit::GoalDamping(_) => "Goal Damping",
             BodyEdit::GoalTurn(_) => "Goal Turns",
+            BodyEdit::Link(_) => "Link Copies",
+            BodyEdit::LinkClosed(_) => "Close the Loop",
+            BodyEdit::Temperature(_) => "Body Temperature",
         }
     }
 
@@ -464,10 +563,14 @@ impl BodyEdit {
             BodyEdit::Restitution(v) => range("Bounce", *v, &RESTITUTION_RANGE),
             BodyEdit::Margin(v) => range("Collision Margin", *v, &MARGIN_RANGE),
             BodyEdit::Size(v) => range("Collider Size", *v, &SIZE_RANGE),
+            BodyEdit::LinearDamping(v) => range("Linear Damping", *v, &DAMPING_RANGE),
+            BodyEdit::AngularDamping(v) => range("Angular Damping", *v, &DAMPING_RANGE),
+            BodyEdit::GravityScale(v) => range("Gravity Scale", *v, &GRAVITY_SCALE_RANGE),
             BodyEdit::Velocity(v) => speed("Start Velocity", *v),
             BodyEdit::Spin(v) => speed("Start Spin", *v),
             BodyEdit::GoalStiffness(v) => range("Goal Strength", *v, &GOAL_RANGE),
             BodyEdit::GoalDamping(v) => range("Goal Damping", *v, &GOAL_RANGE),
+            BodyEdit::Temperature(v) => range("Temperature", *v, &BODY_TEMPERATURE_RANGE),
             _ => Ok(()),
         }
     }
@@ -486,6 +589,10 @@ impl BodyEdit {
             BodyEdit::Spin(v) => body.spin = v,
             BodyEdit::MaySleep(v) => body.may_sleep = v,
             BodyEdit::StartAsleep(v) => body.start_asleep = v,
+            BodyEdit::Reshape(v) => body.reshape = v,
+            BodyEdit::LinearDamping(v) => body.linear_damping = v,
+            BodyEdit::AngularDamping(v) => body.angular_damping = v,
+            BodyEdit::GravityScale(v) => body.gravity_scale = v,
             BodyEdit::Group(v) => body.group = v,
             BodyEdit::Filter(v) => body.filter = v,
             BodyEdit::Size(v) => body.size = v,
@@ -494,6 +601,9 @@ impl BodyEdit {
             BodyEdit::GoalStiffness(v) => body.goal_stiffness = v,
             BodyEdit::GoalDamping(v) => body.goal_damping = v,
             BodyEdit::GoalTurn(v) => body.goal_turn = v,
+            BodyEdit::Link(v) => body.link = v,
+            BodyEdit::LinkClosed(v) => body.link_closed = v,
+            BodyEdit::Temperature(v) => body.temperature = v,
         }
     }
 }
@@ -511,6 +621,9 @@ pub enum SolverEdit {
     CheckpointInterval(u32),
     Method(SolverMethod),
     Compute(SolverCompute),
+    TimeScale(f64),
+    /// The whole list of rules.
+    Rules(Vec<crate::physics_rules::SimRule>),
 }
 
 impl SolverEdit {
@@ -526,6 +639,8 @@ impl SolverEdit {
             SolverEdit::CheckpointInterval(_) => "Checkpoint Interval",
             SolverEdit::Method(_) => "Solver Method",
             SolverEdit::Compute(_) => "Solver Compute",
+            SolverEdit::TimeScale(_) => "Time Scale",
+            SolverEdit::Rules(_) => "Simulation Rules",
         }
     }
 
@@ -557,11 +672,21 @@ impl SolverEdit {
             {
                 Err("That frame is out of range".into())
             }
+            SolverEdit::TimeScale(v) if !TIME_SCALE_RANGE.contains(v) => Err(format!(
+                "Time Scale must be between {} and {}",
+                TIME_SCALE_RANGE.start(),
+                TIME_SCALE_RANGE.end()
+            )),
+            SolverEdit::Rules(rules) => crate::physics_rules::check(rules),
             _ => Ok(()),
         }
     }
 
     pub fn apply(&self, solver: &mut DynamicsSolver) {
+        if let SolverEdit::Rules(rules) = self {
+            solver.rules = rules.clone();
+            return;
+        }
         match *self {
             SolverEdit::Enabled(v) => solver.enabled = v,
             SolverEdit::Start(v) => solver.start = v,
@@ -573,6 +698,8 @@ impl SolverEdit {
             SolverEdit::CheckpointInterval(v) => solver.checkpoint_interval = v,
             SolverEdit::Method(v) => solver.method = v,
             SolverEdit::Compute(v) => solver.compute = v,
+            SolverEdit::TimeScale(v) => solver.time_scale = v,
+            SolverEdit::Rules(_) => {}
         }
     }
 }
@@ -612,6 +739,9 @@ pub enum PhysicsData {
     /// A Particle Surface's settings (a mesh item, physics_surface.rs).
     /// Native version 113.
     ParticleSurface(crate::physics::physics_surface::ParticleSurface),
+    /// A Whitewater's settings (a mesh item, physics_whitewater.rs).
+    /// Native version 155.
+    Whitewater(crate::physics::physics_whitewater::Whitewater),
 }
 
 impl Item {
@@ -772,4 +902,35 @@ impl Scene {
         item.transform = Transform::default();
         Ok(id)
     }
+}
+
+/// Whether a body in `scene` is damped
+/// (`scene-features/body_damping.feature`).
+pub(crate) fn has_body_damping(scene: &crate::Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|i| i.physics_body())
+        .any(|b| b.linear_damping != 0.0 || b.angular_damping != 0.0)
+}
+
+/// Whether a body in `scene` feels other than all of gravity
+/// (`scene-features/body_gravity_scale.feature`).
+pub(crate) fn has_body_gravity_scale(scene: &crate::Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|i| i.physics_body())
+        .any(|b| b.gravity_scale != 1.0)
+}
+
+/// Whether an Instancer in `scene` links its copies
+/// (`scene-features/replica_links.feature`).
+pub(crate) fn has_replica_links(scene: &crate::Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|i| i.physics_body())
+        .any(|b| b.link.is_some() || b.link_closed)
+}
+
+/// Whether a body has a temperature (scene feature `body_temperature`).
+pub(crate) fn has_body_temperature(scene: &crate::Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|i| i.physics_body())
+        .any(|b| b.temperature != 0.0)
 }

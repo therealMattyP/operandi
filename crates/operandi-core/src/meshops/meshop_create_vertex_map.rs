@@ -45,6 +45,9 @@ impl TypedOp for CreateVertexMapOp {
                 out.attributes.relative_morphs.entry(name).or_default();
             }
             _ => {
+                if !crate::color_maps::exists(&out, &name) && self.map_type == 4 {
+                    out.attributes.rgba_colors.insert(name.clone());
+                }
                 out.attributes.point_colors.entry(name).or_default();
             }
         }

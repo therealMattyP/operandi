@@ -111,24 +111,59 @@ impl DeformationMode {
 }
 
 /// One change to an effector item ([`crate::Command::EditEffector`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EffectorEdit {
     /// Its rest pose becomes where it is now (EFI-Q1).
     SetRest,
     Mode(DeformationMode),
+    /// Its Enable and shaping settings (EFX-03): these values merged in,
+    /// by their saved names (`enable` for Enable). Checked as its
+    /// deformer type checks them (meshop_effector_settings.rs).
+    Set(serde_json::Map<String, serde_json::Value>),
 }
 
 /// An effector item's own settings (`ItemCommon::effector`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Effector {
     /// The local transform it deforms nothing at (DVM-03, EFI-Q1).
     pub rest: Transform,
     #[serde(default, skip_serializing_if = "is_world")]
     pub mode: DeformationMode,
+    /// EFX-01/03: the deformer type it is (its step's type id), which
+    /// names its section ("Bend Effector") and lists its settings. Empty
+    /// on one saved before its settings moved here: it takes the type of
+    /// the first step that links it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// EFX-03: its own Enable; it and its operator's must both be on.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub enabled: bool,
+    /// EFX-03: the settings that shape the deformation (Bend's Axis,
+    /// Angle ...), by their saved names; one left out is at its default.
+    /// Native version 141 (meshop_effector_settings.rs).
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+}
+impl Default for Effector {
+    fn default() -> Self {
+        Self {
+            rest: Transform::default(),
+            mode: DeformationMode::World,
+            kind: String::new(),
+            enabled: true,
+            settings: serde_json::Map::new(),
+        }
+    }
 }
 fn is_world(m: &DeformationMode) -> bool {
     *m == DeformationMode::World
+}
+fn yes() -> bool {
+    true
+}
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 impl crate::ItemData {
@@ -218,13 +253,24 @@ const FOUND: f64 = 1.;
 /// 4x4 matrices.
 const FOUND_LEN: usize = 2 + 32;
 
-/// How many of reads `r` are the effector's own ([`scene_reads`]); the
-/// rest belong to the step (its control places).
-pub fn reads_len(r: &[f64]) -> usize {
+/// How many of reads `r` are the effector's place ([`scene_reads`]); its
+/// settings follow when it was found (meshop_effector_settings.rs).
+pub fn found_len(r: &[f64]) -> usize {
     match r.first() {
         Some(&s) if s == FOUND => FOUND_LEN,
         Some(_) => 1,
         None => 0,
+    }
+}
+
+/// How many of reads `r` are the effector's own (its place and, when
+/// found, its settings); the rest belong to the step (its control places).
+pub fn reads_len(r: &[f64]) -> usize {
+    let n = found_len(r);
+    if n == FOUND_LEN {
+        n + crate::meshops::meshop_effector_settings::reads_len(r.get(n..).unwrap_or(&[]))
+    } else {
+        n
     }
 }
 
@@ -354,28 +400,31 @@ impl Scene {
         item.transform = now;
         item.common.effector = Some(Box::new(Effector {
             rest,
-            mode: DeformationMode::World,
+            ..Effector::default()
         }));
         self.place_after(mesh, id);
         Ok(id)
     }
 
     /// [`Command::EditEffector`](crate::Command): its undo step's name.
-    pub fn edit_effector(&mut self, id: u64, edit: EffectorEdit) -> Result<&'static str> {
+    pub fn edit_effector(&mut self, id: u64, edit: &EffectorEdit) -> Result<&'static str> {
         let changed = match edit {
             EffectorEdit::SetRest => self.set_effector_rest(id)?,
-            EffectorEdit::Mode(m) => self.set_effector_mode(id, m)?,
+            EffectorEdit::Mode(m) => self.set_effector_mode(id, *m)?,
+            EffectorEdit::Set(changes) => self.set_effector_settings(id, changes)?,
         };
         if !changed {
             return Err(match edit {
                 EffectorEdit::SetRest => "The effector is at its rest pose already",
                 EffectorEdit::Mode(_) => "The effector has that Deformation Mode already",
+                EffectorEdit::Set(_) => "The effector has those settings already",
             }
             .into());
         }
         Ok(match edit {
             EffectorEdit::SetRest => "Set Rest Pose",
             EffectorEdit::Mode(_) => "Deformation Mode",
+            EffectorEdit::Set(_) => "Effector Settings",
         })
     }
 
@@ -489,7 +538,7 @@ pub fn adopt_effector(scene: &mut Scene, item: u64, op: u64) -> Result<Option<u6
 
 /// The name of a new effector item for a step labelled `label`: "Bend"
 /// makes a "Bend Effector" (DVM-09); "Transform Effector" stays as it is.
-fn effector_name(label: &str) -> String {
+pub fn effector_name(label: &str) -> String {
     if label.ends_with("Effector") {
         label.into()
     } else {
@@ -588,7 +637,9 @@ impl crate::Editor {
     /// the ordinary W/E/R tools move it (MFP-16).
     /// An error puts the scene back as it was `before` the step.
     pub(crate) fn attach_effector(&mut self, item: u64, op: u64, before: &Scene) -> Result<()> {
-        if let Err(e) = adopt_effector(&mut self.scene, item, op) {
+        if let Err(e) = adopt_effector(&mut self.scene, item, op).and_then(|_| {
+            crate::meshops::meshop_effector_settings::flush(&mut self.scene, item, op)
+        }) {
             self.scene = before.clone();
             return Err(e);
         }

@@ -23,22 +23,23 @@
 6. Press **Q** (or **Esc**), or click **Cylinder** again, to drop the tool
    and keep the cylinder.
 
-To draw it the same size in every direction instead, hold **Control** before
-you start the drag: the press is the centre and the pointer sets the
-size.
+To draw it the same size in every direction instead, hold **Control**
+(or **Control+Shift**) before you start the drag. The press is the centre,
+and dragging left or right sets the size. Up and down do nothing.
 
 ## Without a drag
 
 - **Shift**-click **Cylinder** adds a 1 m cylinder as a new mesh item at
   the scene's origin.
 - **Control**-click **Cylinder** adds a 1 m cylinder to the selected mesh, at
-  its origin.
+  its origin. With no mesh selected, it goes into the
+  mesh you selected last, or into a new **Mesh** item if there is none.
 
 ## Handles
 
 | Handle | Drag it to |
 |---|---|
-| Square on a side | Change the **Radius** along that axis; hold **Control** to move the cylinder instead |
+| Square on a side | Change the **Radius** along that axis; hold **Ctrl** before you press to give all three axes the radius you drag to |
 | Arrows in the middle | Move the cylinder |
 
 ## Properties
@@ -69,9 +70,10 @@ Rows in grey aren't available yet; they show their value only. They are **Edge W
 
 ## Tips
 
-- With the **Radius** link set to **Relative**, a radius can stay at zero
-  while the others keep changing. With **Proportional**, dragging past
-  zero grows the cylinder again in its original proportions.
+- A **Radius** can go to 0 and below. At 0 that side is flat; below 0
+  the cylinder is mirrored on that axis. With every **Radius** at 0 there
+  is nothing to make. Linked radii (any link mode) drag through 0 the
+  same way.
 - **Top Cap** set to **None** leaves that end open, for a pipe or a cup.
 - Right-drag in the **3D view**, away from the handles: left and right change **Sides**, up and down change **Segments**.
 

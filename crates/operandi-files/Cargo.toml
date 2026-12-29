@@ -8,3 +8,8 @@ description = "Operandi's one safe file writer: a save fully replaces the old fi
 [dependencies]
 # Big scene files are read through a mapping (lib.rs `view_whole`).
 memmap2 = "0.9"
+
+# Windows: a save renames its temporary through the handle that wrote it
+# (lib.rs `windows_handle`, #1586).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

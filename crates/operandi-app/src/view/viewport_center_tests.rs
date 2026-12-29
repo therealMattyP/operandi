@@ -170,9 +170,9 @@ fn vac_t02_t04_t07_planes_display_and_context_are_independent() {
     }
     let before = app.editor.clone();
     app.display.settings.drawing.grid = false;
-    app.viewport_preferences.workplane_display = false;
+    app.display.settings.drawing.work_plane = crate::view::view_display::WorkPlaneShow::Never;
     app.axes = true;
-    app.plane_widget = false;
+    app.display.settings.drawing.plane_badge = false;
     assert!(app.editor == before);
     app.activate(Tool::Move);
     app.fields.insert("delta0".into(), "abc".into());
@@ -203,7 +203,7 @@ fn vac_t05_grid_uniform_rays_and_distant_coverage() {
                         plane,
                         turn: None,
                         center: DVec3::ZERO,
-                        axes: false,
+                        axes: crate::grid::Axes::Hidden,
                         workplane: true,
                         visible: true,
                         opacity: 1.,
@@ -271,7 +271,7 @@ fn grid_follows_the_view_lens_after_maximise() {
                     plane,
                     turn: None,
                     center: DVec3::ZERO,
-                    axes: false,
+                    axes: crate::grid::Axes::Hidden,
                     workplane: false,
                     visible: true,
                     opacity: 1.,

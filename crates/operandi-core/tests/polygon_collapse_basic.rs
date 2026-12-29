@@ -88,7 +88,7 @@ fn collapse_grid() -> Mesh {
                 Face {
                     vertices: vec![a, a + 1, a + 5, a + 4],
                     uv: None,
-                    material: String::new(),
+                    material: Default::default(),
                     smooth: false,
                     part: None,
                     material_label: None,
@@ -184,9 +184,9 @@ fn collapse_preserves_surviving_uv_maps_weights_and_polygon_tags() {
                 .map(|c| DVec2::new(f as f64, c as f64))
                 .collect(),
         );
-        face.part = Some(format!("part-{f}"));
-        face.material = format!("material-{f}");
-        face.material_label = Some(format!("label-{f}"));
+        face.part = Some(format!("part-{f}").into());
+        face.material = format!("material-{f}").into();
+        face.material_label = Some(format!("label-{f}").into());
     }
     let uv_rows = source
         .faces

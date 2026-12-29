@@ -218,7 +218,7 @@ pub fn auto_part_geometry(
         .collect();
     let mut out = mesh.clone();
     for (&f, &c) in chosen.iter().zip(&clusters) {
-        out.faces[f].part = Some(names[c].clone());
+        out.faces[f].part = Some(names[c].as_str().into());
     }
     Ok((out, count))
 }

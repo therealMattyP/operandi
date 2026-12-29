@@ -265,8 +265,163 @@ fn typed_slice_fields_reach_the_tool() {
     a.fields.insert("axis_slice_number2".into(), "3".into());
     assert!(a.confirm_fields(), "{}", a.status);
     assert_eq!(live_params(&a).slice.axis_slice.number, [0, 0, 3]);
-    // Z cuts at 0.5, 1 (along existing edges) and 1.5.
-    assert_eq!(faces(&a), 4 + 2 * 2);
+    // AXR-01: a Number alone cuts nothing until a click or drag.
+    assert_eq!(faces(&a), 4);
+}
+
+fn form_notes(a: &Operandi, tool: Tool) -> Vec<String> {
+    let mut f = crate::tool_form::ToolForm::new();
+    a.path_slice_form(tool, &live_params(a), &mut f);
+    f.items
+        .iter()
+        .filter_map(|item| match item {
+            crate::tool_form::Item::Note(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// SSF-01..03: the solid operations' fields reach the tool, a curve can be
+/// clicked out under Subtract, and the panel says why nothing is cut.
+#[test]
+fn solid_operations_take_depths_and_say_why_nothing_is_cut() {
+    use operandi_core::SliceOperation;
+    use operandi_core::slice_solid::{ENCLOSES_NOTHING, NOTHING_LEFT};
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = grid_app(&ctx);
+    draw(&mut a, &ctx, size, vec![]);
+    a.activate(Tool::CurveSlice);
+    let mut p = live_params(&a);
+    p.slice.curve_slice.cutter.operation = SliceOperation::Subtract;
+    a.run(Command::Preview(p));
+    a.fields
+        .insert("curve_slice_negative_depth".into(), "0.3".into());
+    a.fields
+        .insert("curve_slice_positive_depth".into(), "-0.1".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    let cutter = live_params(&a).slice.curve_slice.cutter;
+    assert_eq!((cutter.negative_depth, cutter.positive_depth), (0.3, -0.1));
+    a.fields
+        .insert("curve_slice_positive_depth".into(), "0.6".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    draw(&mut a, &ctx, size, vec![]);
+    let nothing = ENCLOSES_NOTHING.to_string();
+    for (k, (x, z)) in [(0.5, 0.5), (1.5, 0.6), (1.2, 1.5)].into_iter().enumerate() {
+        let at = screen(&a, DVec3::new(x, 0., z));
+        click(&mut a, &ctx, size, at);
+        assert_eq!(live_params(&a).slice.curve_slice.points.len(), k + 1);
+        let notes = form_notes(&a, Tool::CurveSlice);
+        assert_eq!(notes.contains(&nothing), k == 1, "{notes:?}");
+    }
+    let hole = a.editor.scene.active().unwrap().mesh.clone();
+    assert!(hole.vertices.iter().all(|v| v.y.abs() < 1e-9), "no walls");
+    assert!(hole.vertices.len() > 9);
+    // Intersect far above the grid leaves nothing, and says so.
+    let mut p = live_params(&a);
+    p.slice.curve_slice.cutter.operation = SliceOperation::Intersect;
+    p.slice.curve_slice.cutter.negative_depth = 3.;
+    p.slice.curve_slice.cutter.positive_depth = -2.;
+    a.run(Command::Preview(p));
+    assert_eq!(faces(&a), 0, "{}", a.status);
+    assert!(form_notes(&a, Tool::CurveSlice).contains(&NOTHING_LEFT.to_string()));
+}
+
+/// SSF-03: Exponent is typed, and never below 0.
+#[test]
+fn primitive_slice_takes_an_exponent() {
+    let ctx = Context::default();
+    let mut a = grid_app(&ctx);
+    a.activate(Tool::PrimitiveSlice);
+    a.fields
+        .insert("primitive_slice_corner_radius".into(), "0.2".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    a.fields
+        .insert("primitive_slice_exponent".into(), "2".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    assert_eq!(live_params(&a).slice.primitive_slice.exponent, 2.);
+    a.fields
+        .insert("primitive_slice_exponent".into(), "-1".into());
+    assert!(!a.confirm_fields());
+    assert_eq!(live_params(&a).slice.primitive_slice.exponent, 2.);
+}
+
+/// Press at `from`, move to `to` (if different) and release.
+fn press_drag(a: &mut Operandi, ctx: &Context, size: egui::Vec2, from: Pos2, to: Pos2) {
+    draw(a, ctx, size, vec![Event::PointerMoved(from)]);
+    draw(a, ctx, size, vec![pointer(from, true, Modifiers::NONE)]);
+    if to != from {
+        draw(a, ctx, size, vec![Event::PointerMoved(to)]);
+    }
+    draw(a, ctx, size, vec![pointer(to, false, Modifiers::NONE)]);
+}
+
+/// #1694, AXR-03..07: Drop keeps the cuts; picking again remembers
+/// Number and Offset and cuts nothing; the next drag carries on from the
+/// remembered Offset and adds a new set of slices on top of the old.
+#[test]
+fn axis_slice_repick_remembers_values_and_waits_for_a_drag() {
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = grid_app(&ctx);
+    draw(&mut a, &ctx, size, vec![]);
+    a.activate(Tool::AxisSlice);
+    a.fields.insert("axis_slice_number0".into(), "1".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    draw(&mut a, &ctx, size, vec![]);
+    let from = screen(&a, DVec3::new(1.2, 0., 1.2));
+    let to = screen(&a, DVec3::new(1.5, 0., 1.2));
+    press_drag(&mut a, &ctx, size, from, to);
+    assert_eq!(faces(&a), 6, "{}", a.status);
+    let offset = live_params(&a).slice.axis_slice.offset;
+    a.run(Command::Drop);
+    assert_eq!(faces(&a), 6, "AXR-03: Drop keeps the cut");
+    let cut = a.editor.scene.active().unwrap().mesh.clone();
+
+    a.activate(Tool::AxisSlice);
+    draw(&mut a, &ctx, size, vec![]);
+    let o = live_params(&a).slice.axis_slice;
+    assert_eq!((o.number, o.offset), ([1, 0, 0], offset), "AXR-04");
+    assert_eq!(a.editor.scene.active().unwrap().mesh, cut, "AXR-05");
+    a.run(Command::Drop);
+    assert_eq!(
+        a.editor.scene.active().unwrap().mesh,
+        cut,
+        "nothing to keep"
+    );
+
+    a.activate(Tool::AxisSlice);
+    draw(&mut a, &ctx, size, vec![]);
+    let from = screen(&a, DVec3::new(1.2, 0., 1.2));
+    let to = screen(&a, DVec3::new(1.4, 0., 1.2));
+    press_drag(&mut a, &ctx, size, from, to);
+    let grown = live_params(&a).slice.axis_slice.offset;
+    assert!((grown.x - offset.x - 0.2).abs() < 0.05, "AXR-06: {grown:?}");
+    assert_eq!(faces(&a), 8, "a new slice beside the old one");
+}
+
+/// AXR-07: after a re-pick, a plain click cuts at the remembered values.
+#[test]
+fn axis_slice_click_after_repick_cuts_at_the_remembered_values() {
+    let ctx = Context::default();
+    let size = vec2(1440., 900.);
+    let mut a = grid_app(&ctx);
+    draw(&mut a, &ctx, size, vec![]);
+    a.activate(Tool::AxisSlice);
+    a.fields.insert("axis_slice_number0".into(), "2".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    a.run(Command::Drop);
+    assert_eq!(faces(&a), 4, "AXR-T6: no drag, no cut");
+    a.activate(Tool::AxisSlice);
+    draw(&mut a, &ctx, size, vec![]);
+    assert_eq!(live_params(&a).slice.axis_slice.number, [2, 0, 0]);
+    let at = screen(&a, DVec3::new(1.2, 0., 1.2));
+    press_drag(&mut a, &ctx, size, at, at);
+    // Cuts at 2/3 and 4/3 split both columns.
+    assert_eq!(faces(&a), 8, "{}", a.status);
+    assert_eq!(live_params(&a).slice.axis_slice.offset, DVec3::ZERO);
+    a.run(Command::Drop);
+    assert_eq!(faces(&a), 8);
 }
 
 #[test]
@@ -295,6 +450,10 @@ fn axis_slice_number_arrows_and_drag_step_by_one() {
     draw(&mut a, &ctx, size, vec![]);
     a.activate(Tool::AxisSlice);
     draw(&mut a, &ctx, size, vec![]);
+    // A click in the viewport starts the tool, so Number changes cut
+    // right away from here on (AXR-01/07).
+    let at = screen(&a, DVec3::new(1.2, 0., 1.2));
+    press_drag(&mut a, &ctx, size, at, at);
     let field = *a
         .field_rects
         .get("axis_slice_number0")

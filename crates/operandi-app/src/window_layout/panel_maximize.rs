@@ -84,7 +84,7 @@ impl Operandi {
     /// MN-08.1: maximise `pane` in its group, or put the group back when it
     /// already is. Layout, not scene: never an undo step.
     pub(crate) fn toggle_panel_maximized(&mut self, pane: Pane) {
-        let title = self.views.title_of(pane);
+        let title = crate::window_layout::kit_panel_tab::title_label(&self.views.title_of(pane));
         if self.panel_maximized == Some(pane) {
             self.panel_maximized = None;
             self.status = format!("{title}: panel layout restored");

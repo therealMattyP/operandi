@@ -1,4 +1,5 @@
-//! The zone toggles at the top bar's right end (#809): one button each for
+//! The zone toggles at the mode bar's right end (#809; on the old top bar
+//! until 2026-12-17): one button each for
 //! the Left, Lower and Right Viewport (window_pie.rs), always there while
 //! the bar shows, also with every zone hidden, so a zone comes back with
 //! one click.
@@ -39,7 +40,10 @@ impl Operandi {
     fn zone_toggle(&mut self, ui: &mut Ui, zone: Zone) {
         let line = zone.line();
         let open = self.line_state(&line).is_some_and(|state| state.on);
-        let (rect, response) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), Sense::click());
+        // UIC-25: keep the press captured past egui's click timeout so
+        // the hold can open the list.
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(BUTTON, BUTTON), Sense::click_and_drag());
         // UIC-06: F1 and a click open the viewport zones guide topic.
         self.help_region(response.interact_rect, ZONE);
         #[cfg(test)]
@@ -47,6 +51,7 @@ impl Operandi {
         if open {
             ui.painter()
                 .rect_filled(rect, 3., ui.visuals().selection.bg_fill);
+            theme::lit::paint_rim(ui, rect, 3.);
         } else if response.hovered() {
             ui.painter().rect_filled(rect, 3., theme::hover());
         }
@@ -67,7 +72,14 @@ impl Operandi {
         let chosen = egui::Popup::menu(&response)
             .id(Id::new(("zone-toggle-list", zone.word())))
             .open_memory(list.then_some(egui::SetOpenCommand::Bool(true)))
-            .show(|ui| self.zone_content_list(ui, zone, lit))
+            .show(|ui| {
+                let chosen = self.zone_content_list(ui, zone, lit);
+                // A press-drag pick isn't a click, so close it here.
+                if chosen.is_some() {
+                    ui.close();
+                }
+                chosen
+            })
             .and_then(|r| r.inner);
         if let Some(content) = chosen {
             self.execute(&crate::window_layout::zone_menu::show_line(zone, content));

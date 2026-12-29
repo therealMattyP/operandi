@@ -7,10 +7,11 @@
 //! right-aligned on one edge shared across the tab, fields one column and
 //! one width (UIC-113). Checkboxes and buttons have no left label
 //! (UIC-115/116).
+use crate::controls::dropdown::ComboBox;
 use crate::form::rows;
 use eframe::egui::{
-    Align, Align2, Color32, ComboBox, InnerResponse, Layout, Rect, Response, Sense, TextStyle, Ui,
-    Vec2, pos2, vec2,
+    Align, Align2, Color32, InnerResponse, Layout, PopupCloseBehavior, Rect, Response, Sense,
+    TextStyle, Ui, Vec2, pos2, vec2,
 };
 
 /// Height of one option row (UIC-120).
@@ -96,7 +97,7 @@ pub(crate) fn choice<T: PartialEq + Clone>(
     options: &[(T, &str)],
 ) -> InnerResponse<bool> {
     // UIC-118: "(mixed)" until picked; any pick then writes every item.
-    let mixed = rows::take_mixed();
+    let (mixed, layers) = crate::value_display::take_mixed_layers();
     let current = if mixed {
         rows::MIXED.to_owned()
     } else {
@@ -113,6 +114,10 @@ pub(crate) fn choice<T: PartialEq + Clone>(
             if ui.selectable_label(on, *name).clicked() && (mixed || option != value) {
                 *value = option.clone();
                 changed = true;
+                // MLE-06: a pick sets every layer.
+                if layers {
+                    crate::value_display::note_mixed_commit();
+                }
             }
         }
         changed
@@ -128,10 +133,30 @@ pub(crate) fn dropdown<R: Default>(
     shown: &str,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
+    dropdown_with_close_behavior(
+        ui,
+        id,
+        label,
+        shown,
+        PopupCloseBehavior::CloseOnClick,
+        contents,
+    )
+}
+
+/// A dropdown that can keep its popup open during clicks on an editor.
+pub(crate) fn dropdown_with_close_behavior<R: Default>(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    shown: &str,
+    close: PopupCloseBehavior,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
     rows::row(ui, label, |ui| {
         let combo = ComboBox::from_id_salt(id)
             .width(ui.available_width().max(40.))
             .height(320.)
+            .close_behavior(close)
             // Long names truncate instead of widening the panel.
             .truncate()
             .selected_text(shown)

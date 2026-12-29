@@ -28,9 +28,9 @@ Animation phases 1-2 (all approved by Jason, 2026-11-22):
   by the bottom bar's clock button and by the Animate layout; it isn't a
   dockable panel kind yet (TL-Q01).
 - **UIC-201 (key map contexts).** `/`, `,`, `.`, Shift+R and Shift+Y are
-  animation keys only in the Animate layout's keys, because Turn, Zoom
-  In/Out, Quick Align and Flex hold them everywhere else (TK-Q09). The
-  decision is made in one place, `anim_ui::animation_key`.
+  animation keys in Items mode, in every layout, since 2026-12-22 (TK-Q09;
+  Shift+R is the maintainer's pick). Turn, Zoom In/Out, Quick Align and
+  Flex keep them in the component modes.
 - **CP-A04 (item arrow walk).** The Items-mode arrow walk ignores
   Shift/Ctrl+arrows, which are the animation stepping and key-jump keys.
 - **UIC-190/194 (shipped layouts).** Animate is a third shipped layout,

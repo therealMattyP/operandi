@@ -1,5 +1,7 @@
 use eframe::egui::{Pos2, Rect};
 use glam::DVec3;
+
+use crate::input::NavigationKind;
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum View {
@@ -11,6 +13,12 @@ pub enum View {
     Back,
     Right,
     Left,
+}
+impl View {
+    /// One of Top, Bottom, Front, Back, Right and Left.
+    pub fn is_flat(self) -> bool {
+        !matches!(self, Self::Perspective | Self::Orthographic)
+    }
 }
 /// CL-17: the camera a Camera view looks through: the selected camera, or
 /// else the newest one.
@@ -196,6 +204,11 @@ pub struct Camera {
     /// started looking through the item, put back on leaving (forum report
     /// 2026-12-02: numpad "." twice left Perspective where the camera was).
     pub own_view: Option<ViewPose>,
+    /// The view is locked to the other locked flat views (view_lock.rs).
+    pub lock: Option<crate::view::view_lock::ViewLock>,
+    /// The fixed work plane, in every view type; the flat views are turned
+    /// onto it (turned_view.rs). `None` while the plane is automatic.
+    pub work_plane: Option<crate::view::turned_view::PlaneFrame>,
 }
 /// A view's own placement and lens, kept while it looks through an item.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,6 +242,8 @@ impl Default for Camera {
             near_depth: f64::INFINITY,
             near_distance: f64::INFINITY,
             own_view: None,
+            lock: None,
+            work_plane: None,
         }
     }
 }
@@ -376,8 +391,8 @@ impl Camera {
             DVec3::new(self.yaw.cos(), 0., -self.yaw.sin())
         } else {
             let up_seed = match self.view {
-                View::Top => -DVec3::Z,
-                View::Bottom => DVec3::Z,
+                // Bottom is Top seen from below, -Z up in both (WP-90).
+                View::Top | View::Bottom => -DVec3::Z,
                 _ => DVec3::Y,
             };
             forward.cross(up_seed).normalize()
@@ -390,8 +405,11 @@ impl Camera {
             } else {
                 (right, up)
             };
-        // Up Axis: the Y-up frame turned so its up is the chosen axis.
-        let frame = up_frame();
+        // Up Axis: the Y-up frame turned so its up is the chosen axis; in a
+        // flat view on a fixed work plane, of the plane's axes (WP-90).
+        let frame = self
+            .turned()
+            .map_or_else(up_frame, |plane| plane.axes * up_frame());
         let (toward, right, up, forward) =
             (frame * toward, frame * right, frame * up, frame * forward);
         (self.target + toward * self.distance, right, up, forward)
@@ -411,11 +429,6 @@ impl Camera {
         use glam::{DMat3, DQuat};
         if from == to || !r.is_positive() {
             return;
-        }
-        if !matches!(self.view, View::Perspective | View::Orthographic) {
-            let (_, _, up, forward) = self.basis();
-            self.view = View::Orthographic;
-            self.set_orientation(-forward, up);
         }
         let radius = 0.5 * r.width().min(r.height()) as f64;
         // Bell's trackball: a sphere in the middle, a hyperbolic sheet
@@ -449,26 +462,24 @@ impl Camera {
     /// Make a fixed view (Top, Front, ...) a free Orthographic view looking
     /// the same way, so it can turn.
     pub fn free(&mut self) {
-        if !matches!(self.view, View::Perspective | View::Orthographic) {
+        if self.is_fixed() {
             let (_, _, up, forward) = self.basis();
             self.view = View::Orthographic;
             self.set_orientation(-forward, up);
         }
     }
-    /// Before a two-axis mouse orbit or look around: Top, Front and Right
-    /// become a free Orthographic view at the matching yaw and pitch (Top
-    /// stops just short of the pole, where the orbit's pitch clamp sits).
-    pub fn unfix_for_orbit(&mut self) {
-        let (yaw, pitch) = match self.view {
-            View::Top => (0., ORBIT_PITCH),
-            View::Front => (0., 0.),
-            View::Right => (std::f64::consts::FRAC_PI_2, 0.),
-            _ => return,
-        };
-        self.yaw = yaw;
-        self.pitch = pitch;
-        self.roll = 0.;
-        self.view = View::Orthographic;
+    /// Whether this is one of the six fixed views (Top, Front ...), which
+    /// no drag turns.
+    pub fn is_fixed(&self) -> bool {
+        self.view.is_flat()
+    }
+    /// What a navigation drag does in this view. A fixed view keeps its
+    /// direction, so the orbit drag pans it (#2097, VH-01).
+    pub fn drag_kind(&self, kind: NavigationKind) -> NavigationKind {
+        match kind {
+            NavigationKind::Orbit if self.is_fixed() => NavigationKind::Pan,
+            kind => kind,
+        }
     }
     /// The two-axis orbit for a drag of (`dx`, `dy`) points: the eye
     /// circles the target, tilting no further than just short of a pole.
@@ -490,9 +501,12 @@ impl Camera {
     /// turns about it, by the same angles a drag of (`dx`, `dy`) orbits.
     /// Dragging right turns the view to look right, dragging up looks up;
     /// the target swings round in front of the eye at the same distance.
+    /// A fixed view (Top, Front ...) stays as it is (#2097, VH-01).
     pub fn look_around(&mut self, dx: f64, dy: f64) {
+        if self.is_fixed() {
+            return;
+        }
         let (eye, ..) = self.basis();
-        self.unfix_for_orbit();
         self.orbit_by(dx, dy);
         let (moved, ..) = self.basis();
         self.target += eye - moved;
@@ -744,13 +758,10 @@ impl Camera {
             self.view_plane_point(p, r)
         }
     }
+    /// Where the ray under `p` meets plane `plane` through `center`
+    /// (0 XZ, 1 YZ, 2 XY, in the view's axes: `plane_normal`).
     pub fn plane_point(&self, p: Pos2, r: Rect, plane: u8, center: DVec3) -> Option<DVec3> {
-        let n = match plane {
-            1 => DVec3::X,
-            2 => DVec3::Z,
-            _ => DVec3::Y,
-        };
-        self.normal_point(p, r, n, center)
+        self.normal_point(p, r, self.plane_normal(plane), center)
     }
     /// Where the ray under `p` meets the plane through `center` with
     /// normal `n` (any direction: a turned work plane), if in front.

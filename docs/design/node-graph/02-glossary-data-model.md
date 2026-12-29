@@ -1,6 +1,6 @@
 # Node graphs: glossary and data model
 
-**Draft 19, 2026-12-13** (group A decided by Jason: Q6, Q7; Q32 to Q35 settled; assemblies proposed; Q42, Q44, Q45 settled; nodegraph ports, NG-64..69; Q38 settled: several nodes for one target; Q39, Q40 settled; mapping works like group ports; Q1d, Q1e, Q2, Q3, Q5 settled: curve type, one mesh per wire, free: keys, array inputs, locked rig wires; Q1, Q1b, Q1c settled: Euler rotation, T/R/S matrix split, colours and UVs are vectors; Q43 settled; reference nodes: deleting one never deletes its target; moving nodes in and out of groups; every port typed; composed / decomposed ports; domain types for meshes and tools; groups; nodes as views of targets; the user-built channel mapping; orientation-free layout). Part of the node graph specification. It defines
+**Draft 23, 2026-12-26** (a channel can be both an input and an output on one node, NG-17b; a composed port with a whole wire takes no component wire on that side, NG-29a; **Draft 22, 2026-12-25**: a port follows its channel: deleted with it, renamed with it, NG-17a; rig → mesh wires are rig links, drawn on both levels, NG-35; **Draft 21, 2026-12-21**: a channel is mapped from its menu in Properties and the Channels list too, NG-17c, NG-178c; **Draft 20, 2026-12-20**: each nodegraph keeps its own orientation, the domain defaults move to Preferences, switching re-arranges, NG-40a, NG-44; group A decided by Jason: Q6, Q7; Q32 to Q35 settled; assemblies proposed; Q42, Q44, Q45 settled; nodegraph ports, NG-64..69; Q38 settled: several nodes for one target; Q39, Q40 settled; mapping works like group ports; Q1d, Q1e, Q2, Q3, Q5 settled: curve type, one mesh per wire, free: keys, array inputs, locked rig wires; Q1, Q1b, Q1c settled: Euler rotation, T/R/S matrix split, colours and UVs are vectors; Q43 settled; reference nodes: deleting one never deletes its target; moving nodes in and out of groups; every port typed; composed / decomposed ports; domain types for meshes and tools; groups; nodes as views of targets; the user-built channel mapping; orientation-free layout). Part of the node graph specification. It defines
 the words and the structure every Operandi node graph shares (rig
 Schematic, material board, imported material graphs, and future levels
 such as procedural modelling). UI and interaction come in later pages.
@@ -173,16 +173,24 @@ targets its nodes may reference.
   which wires can exist, so it's saved with the node (the same on every
   page) and every change is a command and one undo step. A mapped port
   with no wire changes nothing; results only change once a wire is made.
-- **NG-17b** **One direction per channel per node.** Mapping the same
-  channel as both an input and an output on one node would read a value
-  the graph is driving: it's refused with the reason ("pos is already an
-  input here: reading it back would make a loop"). Decided (Sylvain,
-  2026-12-13, Q39); a "rest value" output can be added later if a real
-  need appears.
+  **A port follows its channel** (Sylvain, 2026-12-25): deleting a user
+  channel takes its port off every node that showed it, on every page
+  and level, in the same undo step as its links; renaming it renames
+  the port. A mapped channel that is gone some other way (a step deleted
+  from the Mesh Stack list, a script's channel removed) shows no port; its saved entry is dropped the next time that node's ports change, and `graph.map … as:none` removes it outright.
+- **NG-17b** **A channel can be both an input and an output on one
+  node** (Sylvain, 2026-12-26; replaces the refusal decided 2026-12-13,
+  Q39). Its input sets the channel and its output gives the value that
+  results: what the input receives while it's wired, else the channel's
+  own value. On an expanded node the two ports share **one row**, facing
+  each other with the value between them (page 03, NG-90). A wire that
+  would bring that output back into that input, directly or through
+  other nodes, is a loop and is refused like any loop (NG-32).
 - **NG-17c** **Mapping and unmapping work like group ports** (Sylvain,
   2026-12-13, Q40; NG-54, NG-128a, NG-217). A channel is mapped by dropping a
   wire on the node's add connector or by its hover "+" (page 04,
-  NG-178); a mapped port that **no wire uses** gets a ✕ that unmaps it
+  NG-178), or from a channel's right-click menu in Properties or the
+  Channels list (page 04, NG-178c); a mapped port that **no wire uses** gets a ✕ that unmaps it
   (page 03, NG-128b). Unmapping a channel that still has wires (from the
   picker or the properties panel) removes those wires in the same undo
   step, and the command says which (as for dynamic ports, NG-25).
@@ -350,11 +358,21 @@ the two.
   component** (`to node.port` or `to node.port.component`; the same on the
   output side). Types follow NG-22: a component wire connects component
   types (`pos.x` is a `number`).
-- **NG-29a** An input is driven **either whole or per component, not
-  both.** Connecting a whole wire replaces its component wires; connecting
-  a component wire replaces a whole wire. Either way it's one undo step
-  and the command says what it removed (extends NG-31). Undriven
-  components keep their own values (NG-24).
+- **NG-29a** A port is wired **either whole or per component, not
+  both**, on each side. Connecting a whole wire replaces its component
+  wires (one undo step; the command says what it removed, extends
+  NG-31). **While a composed port has a whole wire** on a side (an input
+  receiving one, or an output feeding one), **its components take no
+  wire on that side** (Sylvain, 2026-12-26; replaces "a component wire
+  replaces a whole wire"): opened, their dots on that side are faded,
+  dragging to or from them is refused with the reason ("pos.X is part
+  of pos, which has a whole wire on that side: cut it to wire its
+  parts"). An input's components then show what the whole wire gives,
+  greyed; an output's stay editable (only wires are blocked). Cut the
+  whole wire to wire the parts. A refused drag moves nothing: the page
+  doesn't pan. **On the rig a whole wire isn't saved**: it is the three
+  links between matching parts of two ports, drawn, cut and deleted as
+  one (Sylvain, 2026-12-26). Undriven components keep their own values (NG-24).
 - **NG-29b** Switching a port to **composed** while it has component wires
   doesn't touch them: they're drawn gathered onto the composed port with a
   mark saying it's driven part by part. Switching to **decomposed** while
@@ -408,7 +426,10 @@ the two.
   rig → mesh (page 05, NG-288b) (Jason, 2026-12-13, Q6; built after One Schematic steps 4 to 6):
   - the source comes in through a **reference node** in the receiving
     level, mapping only outputs;
-  - the **receiving domain owns the wire** and stores it with its input;
+  - the **receiving domain owns the wire** and stores it with its input
+    (rig → mesh is the exception, Sylvain 2026-12-25: a step value is a
+    channel of its mesh, so the wire is a rig link, drawn on both
+    levels; page 05, NG-288b);
   - the **source domain is evaluated first**, then the receiving one;
   - a loop across domains is refused.
 
@@ -424,9 +445,11 @@ the two.
   versioned data.
 - **NG-40a** **Positions are stored along and across the flow**, not as
   screen x/y: `along` grows from sources to results, `across` is the
-  other direction. The canvas turns them into x/y for the user's
-  orientation (NG-44), so switching orientation turns the whole graph 90°
-  and keeps its arrangement; the file doesn't change.
+  other direction. The canvas turns them into x/y for the graph's
+  orientation (NG-44). *Changed (Sylvain, 2026-12-20):* switching a
+  graph's orientation no longer just turns it 90°; it arranges the whole
+  graph again along the new flow, in the same undo step (page 04,
+  NG-156), because a layout made for one flow reads badly turned.
 - **NG-41** Layout **never changes a result.** Moving, hiding, pinning or
   arranging nodes doesn't change evaluation, renders or the backing data.
   *(NE-09 / NE-16 say this for the board.)*
@@ -440,14 +463,18 @@ the two.
   bottom). It sets the default sides of ports, where Arrange puts
   things, and which side wins when a node sits diagonally (page 03,
   NG-71, NG-77).
-  - **One preference per domain** (Sylvain, 2026-12-13, Q42): rigging,
-    materials, mesh and tool graphs each have their own default, saved
-    in the user's preferences, never in the scene.
-  - **A nodegraph can override it** (Sylvain, 2026-12-13, Q42): each level can
-    be set to horizontal or vertical on its own, or follow its domain's
-    default (the starting state). The override is saved with the level's
-    layout in the scene, so it travels with the file; clearing it goes
-    back to the domain default.
+  - **One default per domain, in Preferences** (Sylvain, 2026-12-13, Q42;
+    2026-12-20): rigging, materials, mesh and tool graphs each have their
+    own default flow, set in **Preferences › Node Graph › Default flow**
+    and saved in the user's preferences, never in the scene. The node
+    graph's toolbar doesn't show it (page 03, NG-452).
+  - **Each nodegraph has its own** (Sylvain, 2026-12-20; replaces the
+    override that could follow the default): a new graph starts with its
+    domain's default, then keeps its own orientation, saved with its
+    layout in the scene so it travels with the file. Only the toolbar's
+    Flow buttons change it (page 04, NG-156). Changing a default in
+    Preferences doesn't change graphs already made (Sylvain, 2026-12-20,
+    Q57): the user can always arrange a graph by hand.
 
 ### 2.6 Levels and pages
 
@@ -493,8 +520,13 @@ around it.
   its ports. Reaching a node two groups down goes through each group's
   port in turn: nested members never read an outer group's inputs
   directly (Sylvain, 2026-12-13, Q34). A value needed at every depth goes in a
-  global nodegraph port (NG-66). A connect that breaks scope is refused with the reason
-  ("Wire into the group's ports: Bevel is inside Detail") (NG-34).
+  global nodegraph port (NG-66). A connect between two **nodes** in
+  different groups isn't refused: the ports it needs are made for it on
+  every group edge it crosses (outward from the source's groups, inward
+  to the target's), so it still runs through each group's port in turn
+  (Sylvain, 2026-12-16). A connect from or to a group port that breaks
+  scope is refused with the reason ("Wire into the group's ports: Bevel
+  is inside Detail") (NG-34).
 - **NG-56** **Own values on group inputs.** An unwired group input may
   have an own value (NG-24), which "injects" that value into the group.
   Groups stay out of the backing data where the domain has no place for

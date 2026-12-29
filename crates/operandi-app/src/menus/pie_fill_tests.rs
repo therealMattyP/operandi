@@ -59,7 +59,7 @@ fn modeling_and_action_center_blanks_filled() {
 fn shading_and_falloff_labels() {
     let shading = labels(pie_menu::SHADING);
     assert_eq!(shading[6].as_deref(), Some("VMap"));
-    assert_eq!(shading[7].as_deref(), Some("Reflection"));
+    assert_eq!(shading[7].as_deref(), Some("Matcap"));
     assert_eq!(
         labels(pie_menu::FALLOFFS)[0].as_deref(),
         Some("Clear Falloffs")

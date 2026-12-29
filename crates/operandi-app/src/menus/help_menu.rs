@@ -4,7 +4,9 @@
 //! asks for more before anything is sent), moved off the layout bar. Both
 //! run registry commands (UIC-220): `operandi.help.documentation` and
 //! `operandi.help.reportBug` (report_bug_dialog.rs: a dialog, then the
-//! pre-filled form).
+//! pre-filled form). Star Us on GitHub (2026-12-26) opens the project's page;
+//! the Tips window has the same link (UIC-334).
+use crate::command_handlers::{Commands, on};
 use crate::update_check::Channel;
 use crate::*;
 
@@ -54,9 +56,20 @@ pub fn guide_url() -> String {
 impl Operandi {
     /// `operandi.help.documentation`: the User Guide in the browser.
     pub(crate) fn open_documentation(&mut self) {
-        let url = guide_url();
+        self.open_page(guide_url(), "the User Guide");
+    }
+
+    /// `operandi.help.starOnGitHub`: the project's page, with its Star button.
+    fn open_project_page(&mut self) {
+        let url = bug_report::REPORT_REPO_URL.to_owned();
+        self.open_page(url, "Operandi's page on GitHub");
+    }
+
+    /// Opens `url` in the browser, or puts it on the clipboard when that
+    /// fails, and says so.
+    fn open_page(&mut self, url: String, name: &str) {
         self.status = match self.open_in_browser(&url) {
-            Ok(()) => "Opened the User Guide in your browser".into(),
+            Ok(()) => format!("Opened {name} in your browser"),
             Err(e) => {
                 self.copy_next = Some(url);
                 format!("Couldn't open the browser ({e}); the link is on the clipboard")
@@ -72,6 +85,12 @@ impl Operandi {
         }
         bug_report::open_url(url)
     }
+}
+
+pub(crate) fn register(r: &mut Commands) {
+    on(r, &["operandi.help.starOnGitHub"], |a, _| {
+        a.open_project_page()
+    });
 }
 
 #[cfg(test)]
@@ -124,6 +143,16 @@ mod tests {
         assert_eq!(a.opened_url.take(), Some(guide_url()));
         a.execute("operandi.help.documentation");
         assert_eq!(a.opened_url.take(), Some(guide_url()));
+    }
+
+    #[test]
+    fn star_us_opens_the_project_page() {
+        let mut a = Operandi::empty();
+        let action = crate::app_menu::line_action("operandi.help.starOnGitHub");
+        a.menu_action(&Context::default(), action);
+        let url = a.opened_url.take();
+        assert_eq!(url.as_deref(), Some(bug_report::REPORT_REPO_URL));
+        assert!(a.status.contains("GitHub"), "{}", a.status);
     }
 
     #[test]

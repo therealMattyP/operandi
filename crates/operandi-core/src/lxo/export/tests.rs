@@ -5,18 +5,18 @@ use super::*;
 use crate::{Face, Item, Transform};
 use glam::DVec3;
 
-fn face(vertices: &[u32]) -> Face {
+pub(super) fn face(vertices: &[u32]) -> Face {
     Face {
         vertices: vertices.to_vec(),
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,
     }
 }
 
-fn triangle() -> Mesh {
+pub(super) fn triangle() -> Mesh {
     Mesh {
         vertices: vec![
             DVec3::new(0.25, 0.5, 0.75),
@@ -28,7 +28,7 @@ fn triangle() -> Mesh {
     }
 }
 
-fn scene_of(meshes: Vec<(&str, Mesh)>) -> Scene {
+pub(super) fn scene_of(meshes: Vec<(&str, Mesh)>) -> Scene {
     let mut scene = Scene::default();
     for (name, mesh) in meshes {
         scene.new_mesh().unwrap();
@@ -39,14 +39,14 @@ fn scene_of(meshes: Vec<(&str, Mesh)>) -> Scene {
     scene
 }
 
-fn write_ok(scene: &Scene) -> Vec<u8> {
+pub(super) fn write_ok(scene: &Scene) -> Vec<u8> {
     write(scene, &mut Vec::new()).unwrap()
 }
 
 /// Reopen with Operandi's LXO importer, which admits this export's layout
 /// as its own producer profile (BEHAVIOR-IMPORT-PROFILE.md). Refuses any
 /// partial result.
-fn reopen(bytes: &[u8]) -> Scene {
+pub(super) fn reopen(bytes: &[u8]) -> Scene {
     try_reopen(bytes).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -109,7 +109,7 @@ fn assert_round_trip(scene: &Scene) {
 }
 
 /// Top-level chunk ids and payloads, in order.
-fn chunks(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
+pub(super) fn chunks(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
     assert_eq!(&bytes[..4], b"FORM");
     assert_eq!(
         u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize,
@@ -128,11 +128,11 @@ fn chunks(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
     out
 }
 
-fn find<'a>(chunks: &[([u8; 4], &'a [u8])], id: &[u8; 4]) -> Vec<&'a [u8]> {
+pub(super) fn find<'a>(chunks: &[([u8; 4], &'a [u8])], id: &[u8; 4]) -> Vec<&'a [u8]> {
     chunks.iter().filter(|c| &c.0 == id).map(|c| c.1).collect()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -443,7 +443,8 @@ fn lxe_imp_01_only_the_exact_profile_is_admitted() {
     // Inside the profile, a repeated setup channel refuses the file.
     let mut repeated = owned.clone();
     let actn = repeated.iter_mut().find(|c| &c.0 == b"ACTN").unwrap();
-    // The last record is CHAN pos.Z: 6-byte header + VX, U16, VX, F32.
+    // The last record is a material's CHAN opacity: 6-byte header + VX, U16,
+    // VX, F32.
     let tail = actn.1[actn.1.len() - 16..].to_vec();
     actn.1.extend_from_slice(&tail);
     let err = try_reopen(&form(&repeated)).unwrap_err();

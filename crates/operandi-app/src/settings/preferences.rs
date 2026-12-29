@@ -154,6 +154,10 @@ pub struct InputPreferences {
     /// default; files from before it load it on.
     #[serde(default = "key_toggles_default")]
     pub key_toggles: bool,
+    /// Input > Keys > Space Bar (space_tap.rs). Files from before it load
+    /// Mini Properties.
+    #[serde(default)]
+    pub space_tap: crate::input_devices::space_tap::SpaceTap,
     /// The one-time "Try Trackball Rotation?" offer has been shown
     /// (trackball_offer.rs). Files from before it load it unshown.
     #[serde(default)]
@@ -180,6 +184,7 @@ impl Default for InputPreferences {
             pen_eraser_action: Default::default(),
             pen_pressure_size: false,
             key_toggles: true,
+            space_tap: Default::default(),
             trackball_offered: false,
             space_offered: false,
             mouse_actions: Default::default(),
@@ -236,11 +241,16 @@ pub enum Page {
     FileIo,
     /// Images & Painting (PNT-214).
     ImagesPainting,
+    /// Node Graph: the default flow and Arrange's safe zone (NG-44).
+    NodeGraph,
     /// Defaults > Default Tools (PNT-214).
     DefaultTools,
+    /// Kits > the kit named in [`PreferencesUi::kit`] (kit_setting_page.rs).
+    Kit,
 }
 impl Page {
-    pub const ALL: [Self; 20] = [
+    /// Operandi's own pages.
+    pub const ALL: [Self; 21] = [
         Self::Input,
         Self::Remapping,
         Self::Selection,
@@ -261,6 +271,7 @@ impl Page {
         Self::FileIo,
         Self::ImagesPainting,
         Self::DefaultTools,
+        Self::NodeGraph,
     ];
 }
 
@@ -268,6 +279,8 @@ impl Page {
 #[derive(Default)]
 pub struct PreferencesUi {
     pub page: Page,
+    /// The id of the kit whose page [`Page::Kit`] is.
+    pub(crate) kit: String,
     /// The scheme last loaded or saved (also kept in the colour file).
     pub scheme: Option<color_theme::Scheme>,
     /// That scheme's colours, to tell whether the user has edited since.
@@ -281,6 +294,8 @@ pub struct PreferencesUi {
     /// colour file isn't written yet: it's written once the press ends, not
     /// on every move (each write waits for the disk).
     colors_unsaved: bool,
+    /// What's typed in the Colors page's filter field (not saved).
+    pub(crate) color_filter: String,
     /// Reset Preferences… is asking for confirmation.
     pub confirm_reset: bool,
 }
@@ -290,6 +305,69 @@ impl crate::Operandi {
         self.show_preferences = true;
         self.preferences_ui.schemes = None;
         self.preferences_ui.color_status = None;
+        // A filter left from last time would hide colors with no
+        // explanation; the window opens on the whole list.
+        self.preferences_ui.color_filter.clear();
+    }
+    /// The Preferences window, open at `page`.
+    pub(crate) fn open_preferences_page(&mut self, page: Page) {
+        self.open_preferences();
+        self.preferences_ui.page = page;
+    }
+    /// The window's list of pages. With kits' pages in it, it scrolls once
+    /// it is taller than `room`, what the app window has for it.
+    fn preferences_page_list(&mut self, ui: &mut egui::Ui, room: f32) {
+        let kits = self.kit_setting_pages();
+        let shown = &mut self.preferences_ui;
+        if shown.page == Page::Kit && !kits.iter().any(|(id, _)| *id == shown.kit) {
+            // Its kit went off.
+            shown.page = Page::default();
+        }
+        if kits.is_empty() {
+            return self.own_page_list(ui);
+        }
+        // The list may be taller than the page beside it, as it is without
+        // kits.
+        ui.set_max_height(room.max(200.));
+        egui::ScrollArea::vertical()
+            .id_salt("preferences-pages")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                self.own_page_list(ui);
+                self.kit_setting_page_list(ui, &kits);
+            });
+    }
+    /// Operandi's own pages.
+    fn own_page_list(&mut self, ui: &mut egui::Ui) {
+        let page = &mut self.preferences_ui.page;
+        ui.selectable_value(page, Page::Input, "Input");
+        ui.indent("preferences-input", |ui| {
+            ui.selectable_value(page, Page::Remapping, "Remapping");
+            ui.selectable_value(page, Page::Selection, "Selection");
+            ui.selectable_value(page, Page::DistanceUnits, "Distance Units");
+            ui.selectable_value(page, Page::Grid, "Grid and Work Plane");
+            ui.selectable_value(page, Page::SpaceMouse, "3D Mouse");
+        });
+        ui.selectable_value(page, Page::Display, "Display");
+        ui.indent("preferences-display", |ui| {
+            ui.selectable_value(page, Page::Colors, "Colors");
+            ui.selectable_value(page, Page::ToolHandles, "Tool Handles");
+            ui.selectable_value(page, Page::Overlays, "3D Information Overlays");
+        });
+        ui.label("Defaults");
+        ui.indent("preferences-defaults", |ui| {
+            ui.selectable_value(page, Page::Application, "Application");
+            ui.selectable_value(page, Page::AutoSave, "Auto-Save");
+            ui.selectable_value(page, Page::MeshItems, "Mesh Items");
+            ui.selectable_value(page, Page::Ui, "UI");
+            ui.selectable_value(page, Page::ToolSettings, "Tool Settings");
+            ui.selectable_value(page, Page::FileInfo, "Scene Save/Export");
+            ui.selectable_value(page, Page::DefaultTools, "Default Tools");
+        });
+        ui.selectable_value(page, Page::FileIo, "File I/O");
+        ui.selectable_value(page, Page::NodeGraph, "Node Graph");
+        ui.selectable_value(page, Page::Rendering, "Rendering");
+        ui.selectable_value(page, Page::ImagesPainting, "Images & Painting");
     }
     /// Settings apply and save as they change; Close or Escape dismisses.
     pub(crate) fn preferences_window(&mut self, ctx: &egui::Context) {
@@ -311,34 +389,7 @@ impl crate::Operandi {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(egui::vec2(120., height), top_down, |ui| {
                     ui.set_min_size(egui::vec2(120., height));
-                    let page = &mut self.preferences_ui.page;
-                    ui.selectable_value(page, Page::Input, "Input");
-                    ui.indent("preferences-input", |ui| {
-                        ui.selectable_value(page, Page::Remapping, "Remapping");
-                        ui.selectable_value(page, Page::Selection, "Selection");
-                        ui.selectable_value(page, Page::DistanceUnits, "Distance Units");
-                        ui.selectable_value(page, Page::Grid, "Grid and Work Plane");
-                        ui.selectable_value(page, Page::SpaceMouse, "3D Mouse");
-                    });
-                    ui.selectable_value(page, Page::Display, "Display");
-                    ui.indent("preferences-display", |ui| {
-                        ui.selectable_value(page, Page::Colors, "Colors");
-                        ui.selectable_value(page, Page::ToolHandles, "Tool Handles");
-                        ui.selectable_value(page, Page::Overlays, "3D Information Overlays");
-                    });
-                    ui.label("Defaults");
-                    ui.indent("preferences-defaults", |ui| {
-                        ui.selectable_value(page, Page::Application, "Application");
-                        ui.selectable_value(page, Page::AutoSave, "Auto-Save");
-                        ui.selectable_value(page, Page::MeshItems, "Mesh Items");
-                        ui.selectable_value(page, Page::Ui, "UI");
-                        ui.selectable_value(page, Page::ToolSettings, "Tool Settings");
-                        ui.selectable_value(page, Page::FileInfo, "Scene Save/Export");
-                        ui.selectable_value(page, Page::DefaultTools, "Default Tools");
-                    });
-                    ui.selectable_value(page, Page::FileIo, "File I/O");
-                    ui.selectable_value(page, Page::Rendering, "Rendering");
-                    ui.selectable_value(page, Page::ImagesPainting, "Images & Painting");
+                    self.preferences_page_list(ui, ctx.content_rect().height() - 160.);
                 });
                 let (divider, _) =
                     ui.allocate_exact_size(egui::vec2(9., height), egui::Sense::hover());
@@ -376,6 +427,8 @@ impl crate::Operandi {
                         Page::FileIo => self.file_io_page(ui),
                         Page::ImagesPainting => self.images_painting_page(ui),
                         Page::DefaultTools => self.default_tools_page(ui),
+                        Page::NodeGraph => self.node_graph_page(ui),
+                        Page::Kit => self.kit_setting_page(ui),
                     });
                     self.pref_rows_through_commands(before);
                 });
@@ -405,6 +458,7 @@ impl crate::Operandi {
         if let Some(error) = self.save_colors_when_released(pressed && !leaving) {
             self.color_status(error);
         }
+        self.keep_kit_setting_edits(pressed && !close);
         if open_input_map {
             self.show_preferences = false;
             self.open_input_map();
@@ -505,7 +559,16 @@ impl crate::Operandi {
                 "Key Toggles",
                 &mut self.input_preferences.key_toggles,
                 true,
-                "Hold a tool's key and drag to use it briefly; letting go of the key drops it. A quick tap still turns the tool on",
+                "Hold a tool's key and drag to use it briefly; letting go of the key drops it. Hold Drop (Q) to pause the tool and pick; letting go brings it back. A quick tap still turns the tool on or drops it",
+            );
+            use crate::input_devices::space_tap::SpaceTap;
+            rows::choice_d(
+                ui,
+                "Space Bar",
+                &mut self.input_preferences.space_tap,
+                &SpaceTap::default(),
+                &SpaceTap::ALL.map(|t| (t, t.label())),
+                "What a tap of Space (the Mini Properties key) does. Drop Tool and Change Mode: drops the tool that is on; with no tool on, goes to Vertices, Edges, then Polygons. Holding Space opens the Dynamic Toolbox either way",
             );
         });
         if (self.input_preferences.navigation != before || self.input_preferences != pen_before)
@@ -540,15 +603,18 @@ impl crate::Operandi {
         if save_status.is_some() {
             status = save_status;
         }
-        if let Some(error) = self.rendered_icon_outline_row(ui) {
-            status = Some(error);
-        }
         let state = &mut self.preferences_ui;
         if let Some(message) = status.as_ref().or(state.color_status.as_ref()) {
             ui.label(message);
         }
+        self.lit_button_row(ui);
         ui.separator();
-        changed |= color_groups(ui);
+        let state = &mut self.preferences_ui;
+        let filter = crate::settings::color_filter::field(ui, &mut state.color_filter);
+        let filter_id = filter.id;
+        changed |= color_groups(ui, &state.color_filter);
+        self.text_editors.insert(filter_id);
+        let state = &mut self.preferences_ui;
 
         if changed {
             state.colors_unsaved = true;
@@ -564,37 +630,6 @@ impl crate::Operandi {
         if let Some(folder) = folder {
             self.choose_color_scheme_file(folder, import);
         }
-    }
-
-    /// UIC-113: a dropdown row. Every rendered icon has a dark-outline
-    /// and a light-outline set (icon studio); Automatic follows Panel.
-    /// Returns the error to show when saving the choice failed.
-    fn rendered_icon_outline_row(&mut self, ui: &mut egui::Ui) -> Option<String> {
-        let panel = theme::panel();
-        let choices: Vec<(crate::rendered_icons::OutlineChoice, String)> =
-            crate::rendered_icons::OutlineChoice::ALL
-                .iter()
-                .map(|&c| (c, c.label(panel)))
-                .collect();
-        let choices: Vec<_> = choices.iter().map(|(c, l)| (*c, l.as_str())).collect();
-        let outline_before = self.ui_preferences.rendered_icon_outline;
-        crate::form::rows::choice_d(
-            ui,
-            "Rendered Icon Outline",
-            &mut self.ui_preferences.rendered_icon_outline,
-            &Default::default(),
-            &choices,
-            "Rendered icons come with a dark outline for light colours and a light outline for dark ones. Automatic picks by the Panel colour",
-        );
-        if self.ui_preferences.rendered_icon_outline == outline_before {
-            return None;
-        }
-        crate::rendered_icons::set_choice(self.ui_preferences.rendered_icon_outline);
-        let paths = self.environment.paths();
-        self.ui_preferences
-            .save(&paths.ui_preferences())
-            .err()
-            .map(|error| format!("Could not save the icon outline: {error}"))
     }
 
     /// Use the app's shared native Open/Save sheets (UIC-80, UIC-98).
@@ -730,7 +765,7 @@ impl PreferencesUi {
                         && scheme == Scheme::BuiltIn(Preset::Steel));
                 let name = egui::RichText::new(scheme.name());
                 let name = if active {
-                    name.color(theme::on_orange())
+                    name.color(theme::lit::ink())
                 } else {
                     name
                 };
@@ -816,7 +851,7 @@ impl PreferencesUi {
         let mut save = false;
         let mut cancel = false;
         option_row::row(ui, "Scheme Name", |ui| {
-            let field = ui.add(egui::TextEdit::singleline(name).desired_width(180.));
+            let field = ui.add(crate::controls::field_edit::singleline(name).desired_width(180.));
             crate::numeric_tab::register(ui, &field, Some(name.as_str()));
             if !field.has_focus() && name.is_empty() {
                 field.request_focus();
@@ -880,9 +915,10 @@ fn import_message(imported: &color_theme::Imported) -> String {
 }
 
 /// One section per colour group (UIC-105), each with its own Reset
-/// Section. Returns whether any colour changed.
-fn color_groups(ui: &mut egui::Ui) -> bool {
-    let current = color_theme::current();
+/// Section. While the filter field holds text, only matching colours and
+/// the sections that hold them show, folded sections open, and "No colors
+/// match" stands in for an empty list. Returns whether any colour changed.
+fn color_groups(ui: &mut egui::Ui, filter: &str) -> bool {
     let mut changed = false;
     egui::ScrollArea::vertical()
         .id_salt("preferences-colors")
@@ -895,36 +931,70 @@ fn color_groups(ui: &mut egui::Ui) -> bool {
                     groups.push(entry.group);
                 }
             }
+            let filtering = crate::settings::color_filter::active(filter);
+            let mut shown = false;
             for group in groups {
-                crate::form::rows::section(ui, group, false, |ui| {
-                    // Reset to Defaults for this section only.
-                    let edited = theme::COLORS
-                        .iter()
-                        .any(|e| e.group == group && current.contains_key(&e.id));
-                    option_row::row(ui, "", |ui| {
-                        if ui
-                            .gated(
-                                crate::unavailable::unless(
-                                    edited,
-                                    "This section is already the default",
-                                ),
-                                egui::Button::new("Reset Section"),
-                            )
-                            .on_hover_text("This section's colours back to the default")
-                            .clicked()
-                        {
-                            for entry in theme::COLORS.iter().filter(|e| e.group == group) {
-                                theme::set_override(entry.id, None);
-                            }
-                            changed = true;
-                        }
-                    });
-                    for entry in theme::COLORS.iter().filter(|e| e.group == group) {
-                        changed |= color_row(ui, entry);
-                    }
-                });
+                let rows: Vec<&theme::ColorEntry> = theme::COLORS
+                    .iter()
+                    .filter(|e| e.group == group)
+                    .filter(|e| crate::settings::color_filter::matches(filter, e.group, e.label))
+                    .collect();
+                if rows.is_empty() {
+                    continue;
+                }
+                shown = true;
+                let whole = rows.len() == theme::COLORS.iter().filter(|e| e.group == group).count();
+                let add = |ui: &mut egui::Ui| color_section_rows(ui, group, &rows, whole);
+                changed |= if filtering {
+                    // Show matches even in a folded section. Its saved
+                    // fold (UIC-107) is left alone: the bar doesn't fold
+                    // while filtering, so clearing the field restores it.
+                    let width = ui.available_width();
+                    crate::form::rows::section_bar(ui, width, group, true);
+                    add(ui)
+                } else {
+                    crate::form::rows::section(ui, group, false, add).unwrap_or(false)
+                };
+            }
+            if !shown {
+                ui.weak(format!("No colors match \"{}\".", filter.trim()));
             }
         });
+    changed
+}
+
+/// One section's rows: Reset Section (only when every colour of the
+/// section is listed, so it never resets colours the filter hides), then
+/// each colour. Returns whether any colour changed.
+fn color_section_rows(
+    ui: &mut egui::Ui,
+    group: &str,
+    rows: &[&theme::ColorEntry],
+    whole: bool,
+) -> bool {
+    let current = color_theme::current();
+    let mut changed = false;
+    if whole {
+        let edited = rows.iter().any(|e| current.contains_key(&e.id));
+        option_row::row(ui, "", |ui| {
+            if ui
+                .gated(
+                    crate::unavailable::unless(edited, "This section is already the default"),
+                    egui::Button::new("Reset Section"),
+                )
+                .on_hover_text("This section's colours back to the default")
+                .clicked()
+            {
+                for entry in theme::COLORS.iter().filter(|e| e.group == group) {
+                    theme::set_override(entry.id, None);
+                }
+                changed = true;
+            }
+        });
+    }
+    for entry in rows {
+        changed |= color_row(ui, entry);
+    }
     changed
 }
 
@@ -1001,20 +1071,21 @@ impl crate::Operandi {
                 u.rounding = factory.rounding;
                 u.fixed_increment = factory.fixed_increment;
                 u.color_units = factory.color_units;
+                u.color_display_space = factory.color_display_space;
                 u.factor = factory.factor;
                 u.up_axis = factory.up_axis;
                 note(self.units_preferences.save(&paths.units_preferences()));
             }
             Page::Grid => {
-                let kept = self.units_preferences;
+                let factory = crate::units_preferences::UnitsPreferences::default();
                 let u = &mut self.units_preferences;
-                *u = Default::default();
-                u.distance = kept.distance;
-                u.rounding = kept.rounding;
-                u.fixed_increment = kept.fixed_increment;
-                u.color_units = kept.color_units;
-                u.factor = kept.factor;
-                u.up_axis = kept.up_axis;
+                u.grid_type = factory.grid_type;
+                u.grid_size = factory.grid_size;
+                u.preferred_plane = factory.preferred_plane;
+                u.preferred_bias = factory.preferred_bias;
+                u.lock_preferred = factory.lock_preferred;
+                u.locked_offset = factory.locked_offset;
+                u.increments = factory.increments;
                 note(self.units_preferences.save(&paths.units_preferences()));
             }
             Page::Display => {
@@ -1022,11 +1093,12 @@ impl crate::Operandi {
                 self.viewport_preferences = Default::default();
                 self.reflatten_views(flatness);
                 note(self.viewport_preferences.save(&paths.viewport_display()));
+                // Viewport Fit Factor's row is here, its value in the units.
+                self.units_preferences.fit_factor =
+                    crate::units_preferences::UnitsPreferences::default().fit_factor;
+                note(self.units_preferences.save(&paths.units_preferences()));
             }
             Page::Colors => {
-                self.ui_preferences.rendered_icon_outline = Default::default();
-                self.ui_preferences.apply();
-                note(self.ui_preferences.save(&paths.ui_preferences()));
                 theme::set_overrides(&color_theme::Overrides::new());
                 self.preferences_ui.scheme = None;
                 self.preferences_ui.scheme_colors = None;
@@ -1034,6 +1106,9 @@ impl crate::Operandi {
                     color_theme::ColorFile::new(&color_theme::current(), None)
                         .save(&paths.color_theme()),
                 );
+                self.ui_preferences.lit_button_transparency = theme::lit::DEFAULT_TRANSPARENCY;
+                self.ui_preferences.apply();
+                note(self.ui_preferences.save(&paths.ui_preferences()));
             }
             Page::ToolHandles => {
                 self.handle_preferences = Default::default();
@@ -1150,10 +1225,20 @@ impl crate::Operandi {
                     note(r);
                 }
             }
+            Page::NodeGraph => note(self.reset_node_graph_preferences()),
+            Page::Kit => {
+                let kit = self.preferences_ui.kit.clone();
+                note(self.reset_kit_settings(&kit));
+            }
             Page::Ui => {
+                // Lit Button Transparency's row is on the Colors page, so it
+                // resets there.
+                let lit = self.ui_preferences.lit_button_transparency;
                 self.ui_preferences = Default::default();
+                self.ui_preferences.lit_button_transparency = lit;
                 self.ui_preferences.apply();
                 note(self.ui_preferences.save(&paths.ui_preferences()));
+                self.choose_icon_pack(None);
             }
         }
         results
@@ -1161,8 +1246,14 @@ impl crate::Operandi {
     /// Every page back to factory values (Edit > Reset Preferences…). The
     /// input map, saved colour schemes and viewport presets are kept.
     pub(crate) fn reset_all_preferences(&mut self) {
+        let mut unsaved = None;
         for page in Page::ALL {
             self.reset_page(page);
+        }
+        for (kit, _) in self.kit_setting_pages() {
+            if let Err(error) = self.reset_kit_settings(&kit) {
+                unsaved = Some(error);
+            }
         }
         let factory_snapping = crate::snapping::SnappingPreferences::default();
         self.snapping = factory_snapping;
@@ -1170,7 +1261,10 @@ impl crate::Operandi {
             .snapping
             .save(&self.environment.paths().snapping_preferences());
         self.apply_preferences();
-        self.status = "Preferences reset to factory values".into();
+        self.status = match unsaved {
+            None => "Preferences reset to factory values".into(),
+            Some(error) => format!("Reset; could not save: {error}"),
+        };
     }
     /// Make the live state follow the preferences after a reset.
     fn apply_preferences(&mut self) {

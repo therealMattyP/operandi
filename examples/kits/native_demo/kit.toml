@@ -1,0 +1,51 @@
+[kit]
+id = "native_demo"
+name = "Native Demo"
+version = "1.0.0"
+api_version = 4
+licence = "MIT"
+authors = ["Operandi contributors"]
+description = "Example kit: two modeling tools written in C."
+
+# package.py compiles native_demo.c for the computer it runs on.
+[runtime.native]
+linux-aarch64 = "native_demo.so"
+linux-x86_64 = "native_demo.so"
+macos-aarch64 = "native_demo.dylib"
+windows-x86_64 = "native_demo.dll"
+
+[[tool]]
+id = "lift"
+label = "Lift (C)"
+hint = "Moves the selected polygons up"
+takes = "polygons"
+layers = ["falloff"]
+evaluate = "lift"
+meshop = true
+
+[[tool.field]]
+key = "height"
+kind = "distance"
+default = 0.0
+haul = "left-y"
+
+[[tool.handle]]
+kind = "arrow"
+field = "height"
+axis = "y"
+anchor = "selection"
+
+[[tool]]
+id = "poke"
+label = "Poke (C)"
+hint = "Puts a point in the middle of each selected polygon"
+modes = ["polygon"]
+takes = "polygons"
+evaluate = "poke"
+
+[[tool.field]]
+key = "height"
+kind = "distance"
+default = 0.0
+haul = "left-y"
+hint = "How far the new point stands out"

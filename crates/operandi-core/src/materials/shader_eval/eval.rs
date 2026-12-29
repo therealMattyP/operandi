@@ -1,12 +1,127 @@
 //! Evaluating shader expressions at a shading point, and blending layers.
 use super::*;
 
+/// How a vector reads mesh UVs: repeated, turned, stretched, then moved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UvRead {
+    /// `None` is the mesh's first UV map.
+    pub map: Option<String>,
+    pub repeat: [f64; 2],
+    /// Degrees about (0, 0).
+    pub rotation: f64,
+    /// A second repeat after the turn, about (0, 0): only where the two
+    /// differ, which most formats have no place for.
+    pub stretch: [f64; 2],
+    pub offset: [f64; 2],
+}
+
+impl Default for UvRead {
+    fn default() -> Self {
+        Self {
+            map: None,
+            repeat: [1., 1.],
+            rotation: 0.,
+            stretch: [1., 1.],
+            offset: [0., 0.],
+        }
+    }
+}
+
+impl UvRead {
+    pub fn apply(&self, uv: [f64; 2]) -> [f64; 2] {
+        let turned = crate::texture_locator::uv_transform(uv, self.repeat, self.rotation);
+        [0, 1].map(|k| turned[k] * self.stretch[k] + self.offset[k])
+    }
+    /// Whether reading UVs with `repeat`, then `degrees`, then `offset`
+    /// (what other formats store) is a repeat and a turn about the middle.
+    pub fn is_about_middle(repeat: [f64; 2], degrees: f64, offset: [f64; 2]) -> bool {
+        const NEAR: f64 = 1e-5;
+        Expr::mesh_uv_about_middle(None, repeat, degrees)
+            .uv_read()
+            .is_some_and(|r| {
+                r.stretch == [1., 1.] && (0..2).all(|k| (r.offset[k] - offset[k]).abs() < NEAR)
+            })
+    }
+}
+
 impl Expr {
     pub fn mesh_uv(map: Option<String>, repeat: [f64; 2], rotation: f64) -> Expr {
         Expr::MeshUv {
             map,
             repeat,
             rotation,
+        }
+    }
+    /// Mesh UVs turned `degrees`, then repeated, both about the picture's
+    /// middle (LTL-12, 14, 95).
+    pub fn mesh_uv_about_middle(map: Option<String>, repeat: [f64; 2], degrees: f64) -> Expr {
+        const MIDDLE: f64 = 0.5;
+        // A turn and one repeat for both axes give the same in any order.
+        let (turned, stretch) = if degrees == 0. || repeat[0] == repeat[1] {
+            (Expr::mesh_uv(map, repeat, degrees), [1., 1.])
+        } else {
+            (Expr::mesh_uv(map, [1., 1.], degrees), repeat)
+        };
+        let read = UvRead {
+            repeat: if stretch == [1., 1.] {
+                repeat
+            } else {
+                [1., 1.]
+            },
+            rotation: degrees,
+            stretch,
+            ..UvRead::default()
+        };
+        let moved = read.apply([MIDDLE; 2]).map(|v| MIDDLE - v);
+        // Whole numbers are what they were meant to be (a half turn's sine
+        // isn't quite 0).
+        let clean = |v: f64| {
+            if (v - v.round()).abs() < 1e-12 {
+                v.round()
+            } else {
+                v
+            }
+        };
+        let [u, v] = moved.map(clean);
+        let stretched = if stretch == [1., 1.] {
+            turned
+        } else {
+            Expr::times(turned, Expr::Const([stretch[0], stretch[1], 1.]))
+        };
+        Expr::plus(stretched, Expr::Const([u, v, 0.]))
+    }
+    /// The UV map and transform this vector reads, when it is one: what
+    /// `mesh_uv` and `mesh_uv_about_middle` build. Tiling is looked through.
+    pub fn uv_read(&self) -> Option<UvRead> {
+        match self {
+            Expr::Tile(inner, _) => inner.uv_read(),
+            Expr::MeshUv {
+                map,
+                repeat,
+                rotation,
+            } => Some(UvRead {
+                map: map.clone(),
+                repeat: *repeat,
+                rotation: *rotation,
+                ..UvRead::default()
+            }),
+            Expr::Mix { mode, fac, a, b } if fac.constant() == Some([1.; 3]) => {
+                let by = b.constant()?;
+                let mut read = a.uv_read()?;
+                match mode {
+                    Mix::Add => {
+                        read.offset[0] += by[0];
+                        read.offset[1] += by[1];
+                    }
+                    Mix::Multiply if read.offset == [0., 0.] => {
+                        read.stretch[0] *= by[0];
+                        read.stretch[1] *= by[1];
+                    }
+                    _ => return None,
+                }
+                Some(read)
+            }
+            _ => None,
         }
     }
     pub fn scalar(v: f64) -> Expr {
@@ -100,6 +215,7 @@ impl Expr {
         self.eval_inner(
             &ShadingPoint::default(),
             &|l, _| sample(l.image, l.filtering),
+            &no_attribute,
             true,
         )
     }
@@ -111,17 +227,31 @@ impl Expr {
         at: &ShadingPoint,
         sample: &dyn Fn(&ImageLookup, [f64; 2]) -> [f64; 4],
     ) -> [f64; 3] {
-        self.eval_inner(at, sample, false)
+        self.eval_inner(at, sample, &no_attribute, false)
+    }
+    /// [`Expr::eval_at`] on a mesh whose corner attributes are known:
+    /// `attribute` gives the RGBA of a named one at the point.
+    pub fn eval_with_attributes(
+        &self,
+        at: &ShadingPoint,
+        sample: &dyn Fn(&ImageLookup, [f64; 2]) -> [f64; 4],
+        attribute: &dyn Fn(&str) -> [f64; 4],
+    ) -> [f64; 3] {
+        self.eval_inner(at, sample, attribute, false)
     }
     fn eval_inner(
         &self,
         at: &ShadingPoint,
         sample: &dyn Fn(&ImageLookup, [f64; 2]) -> [f64; 4],
+        attribute: &dyn Fn(&str) -> [f64; 4],
         average: bool,
     ) -> [f64; 3] {
-        let ev = |e: &Expr| e.eval_inner(at, sample, average);
+        let ev = |e: &Expr| e.eval_inner(at, sample, attribute, average);
         match self {
             Expr::Pattern(_) if average => [0.5; 3],
+            // Dots are far smaller than the surface: its average has none.
+            Expr::Dots { .. } if average => [0.; 3],
+            Expr::Dots { of, field } => [field.strength(ev(of)); 3],
             Expr::CellRandom(_) if average => [0.5; 3],
             Expr::CellRandom(p) => p
                 .pattern
@@ -148,6 +278,93 @@ impl Expr {
                 let v = ev(&l.vector);
                 [sample(l, [v[0], v[1]])[3]; 3]
             }
+            Expr::Locator(_)
+            | Expr::Planar { .. }
+            | Expr::Wrap { .. }
+            | Expr::Probe { .. }
+            | Expr::Normal(_)
+            | Expr::FaceWeight { .. }
+            | Expr::Facing(..)
+            | Expr::Falloff { .. }
+            | Expr::MeshUv { .. }
+            | Expr::Tile(..)
+            | Expr::Inside(..) => self.eval_placement(at, &ev),
+            Expr::Luma(a) => [luma(ev(a)); 3],
+            Expr::Channel(a, k) => [ev(a)[usize::from(*k)]; 3],
+            Expr::Gamma(a, p) => ev(a).map(|v| gamma(v, *p)),
+            Expr::Mix { mode, fac, a, b } => {
+                let t = ev(fac)[0];
+                let (a, b) = (ev(a), ev(b));
+                [0, 1, 2].map(|i| mode.apply(a[i], b[i], t))
+            }
+            // A CPU point has no view: facing the camera, at it.
+            Expr::Geometry(_) => [0.; 3],
+            Expr::Attribute { name, alpha } => {
+                let [r, g, b, a] = attribute(name);
+                if *alpha { [a; 3] } else { [r, g, b] }
+            }
+            // A CPU point sees nothing around it.
+            Expr::Occlusion { .. } => [1.; 3],
+            Expr::Hsv {
+                of,
+                hue_scale,
+                hue_shift,
+                saturation_scale,
+            } => {
+                use crate::process_occlusion::{hsv_to_rgb, rgb_to_hsv};
+                let [h, s, v] = rgb_to_hsv(ev(of));
+                hsv_to_rgb([
+                    (h * hue_scale + hue_shift / 360.).rem_euclid(1.),
+                    (s * saturation_scale).clamp(0., 1.),
+                    v,
+                ])
+            }
+            Expr::LocatorIncidence(p) => {
+                let d: [f64; 3] = std::array::from_fn(|k| p[k] - at.position[k]);
+                let (ld, ln) = (
+                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(),
+                    at.normal.iter().map(|v| v * v).sum::<f64>().sqrt(),
+                );
+                if ld <= 0. || ln <= 0. {
+                    return [0.; 3];
+                }
+                let c = (0..3).map(|k| d[k] * at.normal[k]).sum::<f64>() / (ld * ln);
+                [c.clamp(-1., 1.).acos().to_degrees(); 3]
+            }
+            Expr::DistanceTo(p) => {
+                let d = (0..3)
+                    .map(|k| (at.position[k] - p[k]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                [d; 3]
+            }
+            Expr::Ramp {
+                input,
+                lo,
+                hi,
+                stops,
+                alpha,
+            } => {
+                let v = ramp_at(stops, *lo, *hi, ev(input)[0]);
+                if *alpha {
+                    [v[3]; 3]
+                } else {
+                    [v[0], v[1], v[2]]
+                }
+            }
+            // A procedural texture's average, like a pattern's: mid grey.
+            Expr::Func(c) if average && c.func.procedural() => [0.5; 3],
+            Expr::Func(c) => {
+                let args: Vec<[f64; 3]> = c.args.iter().map(ev).collect();
+                c.func.eval(&args)
+            }
+            Expr::Nodes(n) => ev(&n.lowered),
+        }
+    }
+    /// Where a texture is looked up: positions, projections, tiling and
+    /// what a face or falloff lets through. `ev` gives an input's value.
+    fn eval_placement(&self, at: &ShadingPoint, ev: &dyn Fn(&Expr) -> [f64; 3]) -> [f64; 3] {
+        match self {
             Expr::Locator(m) => {
                 let p = at.position;
                 [0, 1, 2].map(|r| {
@@ -220,80 +437,14 @@ impl Expr {
                 let inside = (0..2).all(|k| !clip[k] || (0.0..=1.0).contains(&v[k]));
                 [if inside { 1. } else { 0. }; 3]
             }
-            Expr::Luma(a) => [luma(ev(a)); 3],
-            Expr::Channel(a, k) => [ev(a)[usize::from(*k)]; 3],
-            Expr::Gamma(a, p) => ev(a).map(|v| gamma(v, *p)),
-            Expr::Mix { mode, fac, a, b } => {
-                let t = ev(fac)[0];
-                let (a, b) = (ev(a), ev(b));
-                [0, 1, 2].map(|i| mode.apply(a[i], b[i], t))
-            }
-            // A CPU point has no view or normal: facing the camera, at it;
-            // nor mesh attributes.
-            Expr::Geometry(_) | Expr::Attribute { .. } => [0.; 3],
-            // A CPU point sees nothing around it.
-            Expr::Occlusion { .. } => [1.; 3],
-            Expr::Hsv {
-                of,
-                hue_scale,
-                hue_shift,
-                saturation_scale,
-            } => {
-                use crate::process_occlusion::{hsv_to_rgb, rgb_to_hsv};
-                let [h, s, v] = rgb_to_hsv(ev(of));
-                hsv_to_rgb([
-                    (h * hue_scale + hue_shift / 360.).rem_euclid(1.),
-                    (s * saturation_scale).clamp(0., 1.),
-                    v,
-                ])
-            }
-            Expr::LocatorIncidence(p) => {
-                let d: [f64; 3] = std::array::from_fn(|k| p[k] - at.position[k]);
-                let (ld, ln) = (
-                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(),
-                    at.normal.iter().map(|v| v * v).sum::<f64>().sqrt(),
-                );
-                if ld <= 0. || ln <= 0. {
-                    return [0.; 3];
-                }
-                let c = (0..3).map(|k| d[k] * at.normal[k]).sum::<f64>() / (ld * ln);
-                [c.clamp(-1., 1.).acos().to_degrees(); 3]
-            }
-            Expr::DistanceTo(p) => {
-                let d = (0..3)
-                    .map(|k| (at.position[k] - p[k]).powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-                [d; 3]
-            }
-            Expr::Ramp {
-                input,
-                lo,
-                hi,
-                stops,
-                alpha,
-            } => {
-                let v = ramp_at(stops, *lo, *hi, ev(input)[0]);
-                if *alpha {
-                    [v[3]; 3]
-                } else {
-                    [v[0], v[1], v[2]]
-                }
-            }
-            // A procedural texture's average, like a pattern's: mid grey.
-            Expr::Func(c) if average && c.func.procedural() => [0.5; 3],
-            Expr::Func(c) => {
-                let args: Vec<[f64; 3]> = c.args.iter().map(ev).collect();
-                c.func.eval(&args)
-            }
-            Expr::Nodes(n) => ev(&n.lowered),
+            _ => unreachable!("eval_inner sends placements only"),
         }
     }
     /// Whether the value changes from point to point by a procedural
     /// pattern (the viewport evaluates those per mesh point).
     pub fn varies_by_pattern(&self) -> bool {
         match self {
-            Expr::Pattern(_) | Expr::CellRandom(_) => true,
+            Expr::Pattern(_) | Expr::CellRandom(_) | Expr::Dots { .. } => true,
             Expr::Func(c) => c.func.procedural() || c.args.iter().any(Expr::varies_by_pattern),
             Expr::Nodes(n) => n.lowered.varies_by_pattern(),
             Expr::Const(_)
@@ -328,6 +479,44 @@ impl Expr {
             }
         }
     }
+    /// Whether `test` holds for this value or any value it is made of.
+    pub fn any(&self, test: &dyn Fn(&Expr) -> bool) -> bool {
+        if test(self) {
+            return true;
+        }
+        match self {
+            Expr::Const(_)
+            | Expr::Locator(_)
+            | Expr::MeshUv { .. }
+            | Expr::Normal(_)
+            | Expr::Geometry(_)
+            | Expr::Attribute { .. }
+            | Expr::Occlusion { .. }
+            | Expr::LocatorIncidence(_)
+            | Expr::DistanceTo(_) => false,
+            Expr::ImageColor(l) | Expr::ImageAlpha(l) => l.vector.any(test),
+            Expr::Pattern(p) | Expr::CellRandom(p) => p.vector.any(test),
+            Expr::Hsv { of: a, .. }
+            | Expr::Dots { of: a, .. }
+            | Expr::Ramp { input: a, .. }
+            | Expr::Planar { of: a, .. }
+            | Expr::Wrap { of: a, .. }
+            | Expr::Probe { of: a, .. }
+            | Expr::FaceWeight { normal: a, .. }
+            | Expr::Facing(a, _)
+            | Expr::Falloff { of: a, .. }
+            | Expr::Tile(a, _)
+            | Expr::Inside(a, _)
+            | Expr::BiasGain(a, _, _)
+            | Expr::Luma(a)
+            | Expr::Channel(a, _)
+            | Expr::Gamma(a, _) => a.any(test),
+            Expr::HsvVary { color, random, .. } => color.any(test) || random.any(test),
+            Expr::Mix { fac, a, b, .. } => fac.any(test) || a.any(test) || b.any(test),
+            Expr::Func(c) => c.args.iter().any(|a| a.any(test)),
+            Expr::Nodes(n) => n.lowered.any(test),
+        }
+    }
     /// Images this value reads.
     pub fn images(&self, out: &mut Vec<u64>) {
         match self {
@@ -340,7 +529,7 @@ impl Expr {
             | Expr::Occlusion { .. }
             | Expr::LocatorIncidence(_)
             | Expr::DistanceTo(_) => {}
-            Expr::Hsv { of, .. } => of.images(out),
+            Expr::Hsv { of, .. } | Expr::Dots { of, .. } => of.images(out),
             Expr::Ramp { input, .. } => input.images(out),
             Expr::Wrap { of: a, .. }
             | Expr::Probe { of: a, .. }
@@ -372,6 +561,11 @@ impl Expr {
             Expr::Nodes(n) => n.lowered.images(out),
         }
     }
+}
+
+/// A point on no mesh in particular: every attribute reads 0.
+fn no_attribute(_: &str) -> [f64; 4] {
+    [0.; 4]
 }
 
 /// A lookup's raw coordinates after an image extension, `None` where a

@@ -1,7 +1,8 @@
-//! Poly Haul's modes (spec `poly-haul-modes-2026-11-06`). Offset, Extrude
-//! and Scale act on the selected polygons; Bevel, Split, Tear and Slide on
-//! the edge or point under the pointer when the drag starts; Remove on the
-//! clicked polygon.
+//! Poly Haul's modes (spec `poly-haul-modes-2026-11-06`; by hand
+//! 2026-12-22, MOUSE-RESULTS PH and PH2). Each acts on the element under the
+//! pointer when the drag starts, whatever is selected (`poly_haul_pick.rs`).
+//! With no target (a typed value, or a drag that starts off the mesh),
+//! Offset, Extrude and Scale act on the selected polygons as below.
 //!
 //! * Offset: the selection moves along its normal (C1, `poly_haul_geometry`).
 //! * Extrude: the same move with new side walls (C2).
@@ -17,7 +18,7 @@
 //!   the drag, held exactly to it (decided sane rule for Q-PH-06).
 //!
 //! Add Loop is open (Q-PH-05) and not built.
-use crate::{ExtrudeMode, ExtrudeUvs, Mesh, Result};
+use crate::{ExtrudeMode, ExtrudeUvs, Mesh, Result, Symmetry};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
@@ -57,7 +58,7 @@ impl PolyHaulMode {
             Self::Slide => "Slide",
         }
     }
-    /// Whether the mode acts on the selection (else on the picked element).
+    /// Whether the mode acts on the selection when nothing was picked.
     pub fn uses_selection(self) -> bool {
         matches!(self, Self::Offset | Self::Extrude | Self::Scale)
     }
@@ -68,7 +69,8 @@ impl PolyHaulMode {
 pub enum HaulTarget {
     #[default]
     None,
-    /// An edge, `a`→`b` as picked.
+    /// An edge, `a`→`b` as picked. Tear loosens the polygon that runs
+    /// `a`→`b` (a neighbour runs the other way).
     Edge(u32, u32),
     /// A point, with the polygon it was picked on.
     Point {
@@ -110,10 +112,17 @@ impl Default for HaulAmount {
 pub struct HaulOutcome {
     pub mesh: Mesh,
     pub faces: Option<Vec<u32>>,
+    /// Points to select, with the sides of the polygons they make (`None`:
+    /// unchanged).
+    pub points: Option<Vec<u32>>,
 }
 
-fn keep(mesh: Mesh) -> HaulOutcome {
-    HaulOutcome { mesh, faces: None }
+pub(crate) fn keep(mesh: Mesh) -> HaulOutcome {
+    HaulOutcome {
+        mesh,
+        faces: None,
+        points: None,
+    }
 }
 
 /// One Poly Haul result from `source`. Pure.
@@ -125,6 +134,11 @@ pub fn poly_haul_mode_geometry(
     amount: HaulAmount,
 ) -> Result<HaulOutcome> {
     source.validate()?;
+    if let Some(result) =
+        crate::deformers::poly_haul_pick::picked_geometry(source, selected, mode, target, amount)
+    {
+        return result;
+    }
     let need_target = || "Poly Haul: start the drag on an element for this mode".to_string();
     match mode {
         PolyHaulMode::Offset => {
@@ -157,6 +171,7 @@ pub fn poly_haul_mode_geometry(
             Ok(HaulOutcome {
                 mesh: r.mesh,
                 faces: Some(r.caps),
+                points: None,
             })
         }
         PolyHaulMode::Scale => {
@@ -192,29 +207,13 @@ pub fn poly_haul_mode_geometry(
             let HaulTarget::Edge(a, b) = target else {
                 return Err(need_target());
             };
-            if amount.inset == 0. {
-                return Ok(keep(source.clone()));
-            }
             let (mesh, _) =
                 crate::edge_bevel_geometry(source, &[(a, b)], amount.inset, 1, 100., true)?;
             Ok(keep(mesh))
         }
         PolyHaulMode::Split => split(source, target, amount.position),
-        PolyHaulMode::Remove => {
-            let HaulTarget::Polygon(f) = target else {
-                return Err(need_target());
-            };
-            if f as usize >= source.faces.len() {
-                return Err("Poly Haul: that polygon no longer exists".into());
-            }
-            let mut out = source.clone();
-            out.remove_faces(&[f as usize].into_iter().collect())?;
-            out.validate()?;
-            Ok(HaulOutcome {
-                mesh: out,
-                faces: Some(Vec::new()),
-            })
-        }
+        // Every target it takes is a picked one.
+        PolyHaulMode::Remove => Err(need_target()),
         PolyHaulMode::Tear => {
             let HaulTarget::Point { point, polygon } = target else {
                 return Err(need_target());
@@ -264,18 +263,16 @@ pub fn poly_haul_mode_geometry(
 }
 
 /// Split: cut the quad holding the picked edge `a`→`b` across it, from
-/// `position` along `a`→`b` to the same share along the opposite edge.
+/// `position` along `a`→`b` to the same share along the opposite edge. On a
+/// polygon, see [`split_picked_polygon`].
 fn split(source: &Mesh, target: HaulTarget, position: f64) -> Result<HaulOutcome> {
-    let HaulTarget::Edge(a, b) = target else {
-        return Err("Poly Haul: start the drag on an edge to split".into());
+    let (a, b) = match target {
+        HaulTarget::Edge(a, b) => (a, b),
+        HaulTarget::Polygon(f) => {
+            return split_picked_polygon(source, f, position, Symmetry::OFF);
+        }
+        _ => return Err("Poly Haul: start the drag on an edge or polygon to split".into()),
     };
-    if !(position > 0. && position < 1.) {
-        // At an end the cut would run along an existing edge: nothing.
-        return Ok(HaulOutcome {
-            mesh: source.clone(),
-            faces: None,
-        });
-    }
     // The quad that has a→b (either winding).
     let (face, ia) = source
         .faces
@@ -292,31 +289,90 @@ fn split(source: &Mesh, target: HaulTarget, position: f64) -> Result<HaulOutcome
                 .map(|i| (f, i))
         })
         .ok_or("Poly Haul Split needs an edge of a quad")?;
-    let ring = source.faces[face].vertices.clone();
+    let ring = &source.faces[face].vertices;
+    let corner = |k: usize| ring[(ia + k) % 4];
     // Opposite edge, walked the same way as the picked one.
-    let (c, d) = (ring[(ia + 3) % 4], ring[(ia + 2) % 4]);
-    // Points at `position` from the picked edge's first point, and the
-    // same share along the side opposite it (c is next to the quad's
-    // ring[ia], d next to ring[ia + 1]).
-    let t = if ring[ia] == a {
-        position
+    let sides = if ring[ia] == a {
+        [(corner(0), corner(1)), (corner(3), corner(2))]
     } else {
-        1. - position
+        [(corner(1), corner(0)), (corner(2), corner(3))]
     };
-    let (m1, p) = crate::add_point(source, ring[ia], ring[(ia + 1) % 4], t)?;
-    let (m2, q) = crate::add_point(&m1, c, d, t)?;
-    let corners = &m2.faces[face].vertices;
-    let cp = corners
-        .iter()
-        .position(|&v| v == p)
-        .ok_or("Split lost its cut point")?;
-    let cq = corners
-        .iter()
-        .position(|&v| v == q)
-        .ok_or("Split lost its cut point")?;
-    let mesh = crate::polygon_split::cut_face(&m2, face, cp, cq)?;
-    Ok(HaulOutcome {
+    cut_across(source, face, sides, position).map(cut_outcome)
+}
+
+/// Split's result: the selection is cleared.
+fn cut_outcome(mesh: Mesh) -> HaulOutcome {
+    HaulOutcome {
         mesh,
         faces: Some(Vec::new()),
+        points: None,
+    }
+}
+
+/// Split started on quad `f` (#1932, measured by hand 2026-12-22,
+/// MOUSE-RESULTS PH4 and PH5). The corner order decides the cut: it joins
+/// the first and third sides, `position` of the way from the second side to
+/// the fourth. With `symmetry` the mirror polygon gets the mirrored cut,
+/// whatever its own corner order.
+pub(crate) fn split_picked_polygon(
+    source: &Mesh,
+    f: u32,
+    position: f64,
+    symmetry: Symmetry,
+) -> Result<HaulOutcome> {
+    let face = source
+        .faces
+        .get(f as usize)
+        .ok_or("Poly Haul: that polygon no longer exists")?;
+    let &[a, b, c, d] = face.vertices.as_slice() else {
+        return Err("Poly Haul Split needs a four-sided polygon".into());
+    };
+    if source.is_polyline(f as usize) {
+        return Err("Poly Haul supports surface polygons only".into());
+    }
+    let sides = [(b, a), (c, d)];
+    let mut mesh = cut_across(source, f as usize, sides, position)?;
+    if let Some((partner, twins)) = crate::symmetry_sides::mirrored_quad(source, f, symmetry) {
+        let [a, b, c, d] = twins;
+        // The first cut kept the numbers of the points and polygons.
+        mesh = cut_across(&mesh, partner as usize, [(b, a), (c, d)], position)?;
+    }
+    Ok(cut_outcome(mesh))
+}
+
+/// Cut polygon `face` between two of its sides, `position` along each. A side
+/// a cut on the other side of it already went through takes that point.
+fn cut_across(source: &Mesh, face: usize, sides: [(u32, u32); 2], position: f64) -> Result<Mesh> {
+    if !(position > 0. && position < 1.) {
+        // At an end the cut would run along an existing edge: nothing.
+        return Ok(source.clone());
+    }
+    let mut mesh = source.clone();
+    let mut ends = [0; 2];
+    for ((a, b), end) in sides.into_iter().zip(&mut ends) {
+        *end = match point_between(&mesh.faces[face].vertices, a, b) {
+            Some(point) => point,
+            None => {
+                let (next, point) = crate::add_point(&mesh, a, b, position)?;
+                mesh = next;
+                point
+            }
+        };
+    }
+    let place = |v: u32| {
+        let ring = &mesh.faces[face].vertices;
+        ring.iter().position(|&w| w == v)
+    };
+    let [p, q] = ends.map(place);
+    let (p, q) = p.zip(q).ok_or("Split lost its cut point")?;
+    crate::polygon_split::cut_face(&mesh, face, p, q)
+}
+
+/// The one point of `ring` between `a` and `b`, if they have one.
+fn point_between(ring: &[u32], a: u32, b: u32) -> Option<u32> {
+    let n = ring.len();
+    (0..n).find_map(|i| {
+        let (before, after) = (ring[(i + n - 1) % n], ring[(i + 1) % n]);
+        ((before, after) == (a, b) || (before, after) == (b, a)).then_some(ring[i])
     })
 }

@@ -27,7 +27,7 @@
 | **Current Point** | Which point the **Position** fields edit. | the last one |
 | **Position** | The current point's place (X, Y, Z). | where you clicked |
 | **Closed** | Joins the last point back to the first. | Off |
-| **Filled** | Adds a polygon over a closed curve's points. Greyed while the curve is open. | Off |
+| **Filled** | Adds a polygon that fills a closed curve, following its drawn shape (not its handles). Greyed while the curve is open. | Off |
 | **Make UVs** | Gives the curve a UV map called Texture that runs from 0 to 1 along it; a filled curve's polygon gets a flat X and Y layout. | Off |
 
 **Start Control**, **End Control** and **Weight** are greyed: not measured yet.

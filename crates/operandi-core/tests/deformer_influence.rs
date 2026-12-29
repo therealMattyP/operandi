@@ -253,6 +253,20 @@ fn saved_op(id: u64, type_id: &str, version: u32, values: Value) -> Value {
     json!({ "type": type_id, "version": version, "id": id, "enabled": true, "values": all })
 }
 
+/// The settings op `op`'s effector item holds (EFX-01).
+fn fx_settings(e: &Editor, op: &operandi_core::mesh_stack::MeshOp) -> Value {
+    let fx = op.kind.values()["effector"].as_u64().unwrap();
+    let own = e
+        .scene
+        .item(fx)
+        .unwrap()
+        .common
+        .effector
+        .as_deref()
+        .unwrap();
+    Value::Object(own.settings.clone())
+}
+
 /// DI-08: an old Vortex opens as Twist with its turn as the spiral.
 #[test]
 fn an_old_vortex_opens_as_twist() {
@@ -267,7 +281,7 @@ fn an_old_vortex_opens_as_twist() {
     let e = opened(&bytes);
     let op = &e.scene.item(id).unwrap().mesh_stack.as_ref().unwrap().ops[0];
     assert_eq!(op.kind.type_id(), "deform.twist.item");
-    let v = op.kind.values();
+    let v = fx_settings(&e, op);
     assert_eq!(v["spiralAmount"], json!(1.0));
     assert_eq!(v["spiralRadius"], json!(2.0));
     let (out, statuses) = result(&e, id);
@@ -324,8 +338,8 @@ fn old_twist_and_bend_values_open_in_the_new_rows() {
     let (bytes, id) = old_scene(json!([twist, bend]));
     let e = opened(&bytes);
     let ops = &e.scene.item(id).unwrap().mesh_stack.as_ref().unwrap().ops;
-    assert_eq!(ops[0].kind.values()["twistPerUnit"], json!(0.5));
-    let b = ops[1].kind.values();
+    assert_eq!(fx_settings(&e, &ops[0])["twistPerUnit"], json!(0.5));
+    let b = fx_settings(&e, &ops[1]);
     assert_eq!(
         (b["axis"].clone(), b["length"].clone()),
         (json!(2), json!(3.0))

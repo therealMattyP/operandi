@@ -12,6 +12,13 @@
 /// No source texel.
 pub const NONE: u32 = u32::MAX;
 
+// At most one maximum-width texture row between cancellation polls.
+const POLL_INTERVAL: usize = operandi_files::MAX_TEXTURE_SIDE as usize;
+
+fn uninterrupted() -> Result<(), std::convert::Infallible> {
+    Ok(())
+}
+
 /// For every texel, the index of the covered texel whose value it takes
 /// (itself when covered, [`NONE`] when beyond the padding distance).
 /// Computed once per UV layout and size, reused for every map.
@@ -27,6 +34,46 @@ impl DilationMap {
     /// uncovered). `max_dist` limits padding in texels (8-neighbour steps);
     /// `None` fills everything reachable.
     pub fn new(covered: &[bool], width: u32, height: u32, max_dist: Option<u32>) -> DilationMap {
+        Self::try_new(covered, width, height, max_dist, uninterrupted)
+            .unwrap_or_else(|never| match never {})
+    }
+
+    /// As `new`, but only to the 4 neighbours beside, above and below at
+    /// each step, so that a padded corner is cut at 45 degrees (bake items
+    /// spec v2, I7).
+    pub fn cut_corners(covered: &[bool], width: u32, height: u32, max_dist: u32) -> DilationMap {
+        let spread = Spread::Beside;
+        Self::grow(
+            covered,
+            width,
+            height,
+            Some(max_dist),
+            spread,
+            uninterrupted,
+        )
+        .unwrap_or_else(|never| match never {})
+    }
+
+    /// The same donor order as `new`, with checkpoints during border
+    /// detection and propagation. An interrupted map never escapes.
+    pub(crate) fn try_new<E>(
+        covered: &[bool],
+        width: u32,
+        height: u32,
+        max_dist: Option<u32>,
+        checkpoint: impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, E> {
+        Self::grow(covered, width, height, max_dist, Spread::Around, checkpoint)
+    }
+
+    fn grow<E>(
+        covered: &[bool],
+        width: u32,
+        height: u32,
+        max_dist: Option<u32>,
+        spread: Spread,
+        mut checkpoint: impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, E> {
         let n = (width as usize).saturating_mul(height as usize);
         let mut src = vec![NONE; n];
         let is_covered = |i: usize| covered.get(i).copied().unwrap_or(false);
@@ -34,9 +81,12 @@ impl DilationMap {
         // it (interior texels have nothing to spread to).
         let mut frontier = Vec::new();
         for (i, s) in src.iter_mut().enumerate() {
+            if i.is_multiple_of(POLL_INTERVAL) {
+                checkpoint()?;
+            }
             if is_covered(i) {
                 *s = i as u32;
-                if neighbours(i, width, height).any(|j| !is_covered(j)) {
+                if neighbours(i, width, height, spread).any(|j| !is_covered(j)) {
                     frontier.push(i);
                 }
             }
@@ -45,9 +95,12 @@ impl DilationMap {
         let mut d = 0;
         while d < limit && !frontier.is_empty() {
             let mut next = Vec::new();
-            for &i in &frontier {
+            for (index, &i) in frontier.iter().enumerate() {
+                if index.is_multiple_of(POLL_INTERVAL) {
+                    checkpoint()?;
+                }
                 let from = src[i];
-                for j in neighbours(i, width, height) {
+                for j in neighbours(i, width, height, spread) {
                     if src[j] == NONE {
                         src[j] = from;
                         next.push(j);
@@ -57,13 +110,28 @@ impl DilationMap {
             frontier = next;
             d += 1;
         }
-        DilationMap { width, height, src }
+        Ok(DilationMap { width, height, src })
     }
 
     /// Copies padded values in place: `data` holds `comps` values per
     /// texel. Texels with no source keep their value.
     pub fn apply<T: Copy>(&self, data: &mut [T], comps: usize) {
+        self.try_apply(data, comps, uninterrupted)
+            .unwrap_or_else(|never| match never {});
+    }
+
+    /// Interrupted output can be partially padded. Call this on a
+    /// private destination that can be discarded.
+    pub(crate) fn try_apply<T: Copy, E>(
+        &self,
+        data: &mut [T],
+        comps: usize,
+        mut checkpoint: impl FnMut() -> Result<(), E>,
+    ) -> Result<(), E> {
         for (i, &s) in self.src.iter().enumerate() {
+            if i.is_multiple_of(POLL_INTERVAL) {
+                checkpoint()?;
+            }
             let s = s as usize;
             if s == i || s == NONE as usize {
                 continue;
@@ -76,6 +144,7 @@ impl DilationMap {
                 }
             }
         }
+        Ok(())
     }
 
     /// Whether texel `i` has a value (covered or padded).
@@ -84,23 +153,33 @@ impl DilationMap {
     }
 }
 
-/// The 8-neighbours of texel `i` of a `w × h` image.
-fn neighbours(i: usize, w: u32, h: u32) -> impl Iterator<Item = usize> {
+/// Which neighbours padding steps to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spread {
+    /// All 8.
+    Around,
+    /// The 4 that share an edge.
+    Beside,
+}
+
+/// The neighbours of texel `i` of a `w × h` image.
+fn neighbours(i: usize, w: u32, h: u32, spread: Spread) -> impl Iterator<Item = usize> {
     let wu = w as usize;
     let (x, y) = ((i % wu.max(1)) as u32, (i / wu.max(1)) as u32);
     let left = x > 0;
     let right = x + 1 < w;
     let up = y > 0;
     let down = y + 1 < h;
+    let corners = spread == Spread::Around;
     [
         (left, i.wrapping_sub(1)),
         (right, i + 1),
         (up, i.wrapping_sub(wu)),
         (down, i + wu),
-        (left && up, i.wrapping_sub(wu + 1)),
-        (right && up, i.wrapping_sub(wu).wrapping_add(1)),
-        (left && down, (i + wu).wrapping_sub(1)),
-        (right && down, i + wu + 1),
+        (corners && left && up, i.wrapping_sub(wu + 1)),
+        (corners && right && up, i.wrapping_sub(wu).wrapping_add(1)),
+        (corners && left && down, (i + wu).wrapping_sub(1)),
+        (corners && right && down, i + wu + 1),
     ]
     .into_iter()
     .filter_map(|(ok, j)| ok.then_some(j))
@@ -189,6 +268,31 @@ mod tests {
         let mut data = [0u8, 9, 0, 0, 0];
         m.apply(&mut data, 1);
         assert_eq!(data, [9, 9, 9, 9, 0]);
+    }
+
+    #[test]
+    fn interruption_during_propagation_or_copy_returns_the_original_error() {
+        let covered = [true, false, false, false, true];
+        let mut checkpoints = 0;
+        let stopped = DilationMap::try_new(&covered, 5, 1, Some(2), || {
+            checkpoints += 1;
+            if checkpoints == 3 {
+                Err("cancel propagation")
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(stopped, Err("cancel propagation"));
+        let map = DilationMap::try_new(&covered, 5, 1, Some(2), uninterrupted).unwrap();
+        assert_eq!(map.src, [0, 0, 0, 4, 4]);
+        let mut data = [1, 0, 0, 0, 2];
+        assert_eq!(
+            map.try_apply(&mut data, 1, || Err("cancel copy")),
+            Err("cancel copy")
+        );
+        assert_eq!(data, [1, 0, 0, 0, 2]);
+        map.apply(&mut data, 1);
+        assert_eq!(data, [1, 1, 1, 2, 2]);
     }
 
     #[test]

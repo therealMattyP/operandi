@@ -193,6 +193,9 @@ mod event_tests {
     use super::*;
     use crate::tests::{draw, pointer};
     use crate::*;
+    /// How far a cap coordinate may differ from the test's own gain sum:
+    /// a few units in the last place of values near 1.
+    const CAP_ROUNDING: f64 = 1e-12;
     #[test]
     fn i2_route_simulated_native_press_gain_focus_loss_history_and_escape() {
         let r = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -285,6 +288,18 @@ mod event_tests {
                 pointer(end, false, Modifiers::NONE),
             ],
         );
+        // The app works the gain out in another order, so the caps may
+        // differ in the last bit: check them to a tolerance, then take the
+        // app's values so the rest of the scene compares exactly.
+        let caps = &a.editor.scene.items[0].mesh.vertices[8..];
+        for (got, want) in caps.iter().zip(&mut expected.items[0].mesh.vertices[8..]) {
+            assert!(
+                got.abs_diff_eq(*want, CAP_ROUNDING),
+                "cap {got:?}, expected {want:?}: {}",
+                a.status
+            );
+            *want = *got;
+        }
         assert_eq!(a.editor.scene, expected, "{}", a.status);
         assert!(a.navigation.is_none() && a.i2_gesture_ticket.is_none());
         assert_eq!(a.editor.history.undo.len(), 0);

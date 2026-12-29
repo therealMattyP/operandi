@@ -11,7 +11,7 @@
     {
       "command": "Polygon Pen",
       "label": "Pen",
-      "icon": "pen",
+      "icon": "poly-pen",
       "tooltip": "Polygon Pen · {shortcut}"
     },
     {
@@ -57,15 +57,19 @@
       "tooltip": "Polygon Reduction · reduce the selected polygons toward Number polygons while keeping their shape · tool.set poly.reduct on · Shortcut: {shortcut}"
     },
     {
-      "space": 4
-    },
-    {
       "heading": "Commands"
     },
     {
       "command": "Make",
       "compactIcon": "vertex-make-polygon",
-      "tooltip": "Make · fill the four-corner opening from two selected adjacent boundary edges · poly.make auto{binding}"
+      "tooltip": "Make · fill the four-corner opening from two selected adjacent boundary edges · poly.make auto{binding}\n{variants}",
+      "variants": {
+        "alt": {
+          "line": "poly.make",
+          "label": "Make Polygon...",
+          "tooltip": "Make Polygon... · choose the type (Face, Subdivs, Catmull-Clark, Curve, Bezier, Polyline) and Close Curve · poly.make\n{variants}"
+        }
+      }
     },
     {
       "command": "Set Position",

@@ -231,3 +231,52 @@ fn set_vertex_normals_matches_recalculate() {
     let want = vertex_normals::recalculate(&cube(), &Default::default()).unwrap();
     assert_eq!(ok(&e, id), want);
 }
+
+/// Issue #2229: unimplemented normal weighting values must not accept edits.
+#[test]
+fn set_vertex_normals_refuses_unsupported_values() {
+    let (mut e, id) = with_base(cube());
+    let op = add(&mut e, id, "setvmap.vnorm.item", json!({}));
+    let before = e.scene.clone();
+    let normals = ok(&e, id);
+
+    for (key, value) in [
+        ("method", json!(1)),
+        ("method", json!(99)),
+        ("power", json!(10)),
+        ("angle", json!(1.6)),
+        ("tolerance", json!(0.5)),
+        ("colorMapName", json!("Color")),
+    ] {
+        let values = json!({ (key): value, "MapName": "Other" });
+        let error = e
+            .dispatch(Command::MeshOpSet {
+                op,
+                values: values.as_object().unwrap().clone(),
+            })
+            .expect_err("unimplemented value must be refused");
+        assert!(error.contains(key), "{error}");
+        assert_eq!(e.scene, before);
+        assert_eq!(ok(&e, id), normals);
+    }
+
+    e.dispatch(Command::MeshOpSet {
+        op,
+        values: json!({ "MapName": "Other" }).as_object().unwrap().clone(),
+    })
+    .unwrap();
+    assert!(ok(&e, id).attributes.corner_normals.contains_key("Other"));
+
+    // Previously saved recipes may already carry these unused values.
+    // Loading and editing the supported name must keep those values intact.
+    let kind = &before.item(id).unwrap().mesh_stack.as_ref().unwrap().ops[0].kind;
+    let mut values = kind.values();
+    values["method"] = json!(99);
+    let legacy = mesh_stack::OpKind::from_raw(kind.type_id(), 1, values.clone());
+    assert!(legacy.def().is_some());
+    assert_eq!(legacy.values(), values);
+    let name = json!({ "MapName": "Legacy" });
+    let edited = legacy.with_values(name.as_object().unwrap()).unwrap();
+    assert_eq!(edited.values()["method"], 99);
+    assert_eq!(edited.values()["MapName"], "Legacy");
+}

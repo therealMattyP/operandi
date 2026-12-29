@@ -21,7 +21,7 @@ fn attributed_scene() -> Scene {
                 .map(|c| DVec2::new(i as f64, c as f64))
                 .collect(),
         );
-        f.material = format!("material-{}", i % 3);
+        f.material = format!("material-{}", i % 3).into();
         f.part = Some("original fixture".into());
         f.smooth = i % 2 == 0;
     }

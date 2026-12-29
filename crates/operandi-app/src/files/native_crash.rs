@@ -16,6 +16,9 @@
 //! formatted on the stack, so nothing asks for memory from a heap that may
 //! be broken. Windows' own error reporting still runs afterwards.
 //!
+//! Before the first frame it also shows the "Operandi couldn't start" box
+//! (startup_failure.rs), since no window will be there to show a prompt.
+//!
 //! The next launch turns that note into an ordinary crash file in
 //! `<data folder>/crashes`, so the existing "Operandi crashed last time"
 //! prompt shows it.
@@ -165,13 +168,16 @@ impl Line {
     }
 }
 
+/// Windows' exception code for running out of stack.
+const STACK_OVERFLOW: u32 = 0xC000_00FD;
+
 /// Plain words for the Windows exception codes a crash usually has.
 fn describe(code: u32) -> &'static [u8] {
     match code {
         0xC000_0005 => b"it read or wrote memory it doesn't own (access violation)",
         0xC000_001D => b"the processor met an instruction it can't run",
         0xC000_0094 => b"a whole number was divided by zero",
-        0xC000_00FD => b"it ran out of stack (stack overflow)",
+        STACK_OVERFLOW => b"it ran out of stack (stack overflow)",
         0xC000_0374 => b"its memory bookkeeping was found damaged (heap corruption)",
         0xC000_0409 => b"a library stopped it on purpose after finding a fault",
         0xE06D_7363 => b"a C++ library hit an error nobody handled",
@@ -256,6 +262,7 @@ extern "C" fn on_abort(_signum: i32) {
     line.push_hex(u64::from(ABORT_CODE));
     line.push(b")");
     note(line.as_bytes());
+    crate::files::startup_failure::on_native_crash(line.as_bytes());
 }
 
 /// Windows calls this when an exception nobody handled is about to end the
@@ -271,6 +278,7 @@ unsafe extern "system" fn on_unhandled_exception(
     let record = unsafe { info.as_ref().and_then(|i| i.ExceptionRecord.as_ref()) };
     let Some(record) = record else {
         note(b"Windows stopped it (no details)");
+        crate::files::startup_failure::on_native_crash(b"Windows stopped it (no details)");
         return EXCEPTION_CONTINUE_SEARCH;
     };
     let code = record.ExceptionCode as u32;
@@ -278,7 +286,12 @@ unsafe extern "system" fn on_unhandled_exception(
     let mut name = [0u8; 128];
     let (used, base) = module_at(address, &mut name);
     let offset = base.map(|b| address.wrapping_sub(b) as u64);
-    note(detail_line(code, &name[..used], offset).as_bytes());
+    let detail = detail_line(code, &name[..used], offset);
+    note(detail.as_bytes());
+    // A stack overflow leaves no stack for a box; its crash file is enough.
+    if code != STACK_OVERFLOW {
+        crate::files::startup_failure::on_native_crash(detail.as_bytes());
+    }
     EXCEPTION_CONTINUE_SEARCH
 }
 

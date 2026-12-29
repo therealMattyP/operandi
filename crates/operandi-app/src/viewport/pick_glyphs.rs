@@ -7,6 +7,8 @@
 //! Show Lights / Show Locators and each item's Visible setting apply, and
 //! the camera or light a view looks through isn't there. Glyphs draw over
 //! the meshes, so a glyph under the pointer wins over a mesh behind it.
+//! A kit item that draws itself picks the same way from its drawing's
+//! lines, rings, polylines and points (item level only).
 use super::*;
 use crate::camera_light_ui::Mark;
 
@@ -25,6 +27,13 @@ impl Operandi {
         let posed = std::cell::OnceCell::new();
         for item in &self.editor.scene.items {
             if !item.is_viewport_selectable() {
+                continue;
+            }
+            // A kit item's own drawing picks the item from its lines.
+            if let Some(d) = self.kit_item_drawing_distance(item, r, p) {
+                if d <= GLYPH_PICK_RADIUS && best.is_none_or(|(n, ..)| d < n) {
+                    best = Some((d, false, item.id));
+                }
                 continue;
             }
             let Some(marks) = self.glyph_marks_posed(item, r, &posed) else {
@@ -54,7 +63,8 @@ impl Operandi {
                             continue;
                         }
                     }
-                    Mark::Dot(q) => match project(*q) {
+                    // The render camera's marker picks its camera.
+                    Mark::Dot(q) | Mark::RenderMarker(q) => match project(*q) {
                         Some(q) => q.distance(p),
                         None => continue,
                     },

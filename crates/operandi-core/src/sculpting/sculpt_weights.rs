@@ -366,7 +366,7 @@ impl crate::editor::Editor {
 
     /// `Command::NewWeightMap` (VM-03): a weight map named `name` on every
     /// active mesh, with no values or every point at `value`; it becomes
-    /// the selected map. One undo step.
+    /// the selected map. A used name is numbered (VML-21). One undo step.
     pub(crate) fn new_weight_map(&mut self, name: String, value: Option<f64>) -> Result<()> {
         self.require_idle()?;
         let name = name.trim().to_owned();
@@ -380,15 +380,12 @@ impl crate::editor::Editor {
         if ids.is_empty() {
             return Err("Select a mesh to add a weight map to".into());
         }
+        let name = self.free_map_name(&ids, crate::statistics::MapKind::Weight, &name);
         let before = self.scene.clone();
         for id in ids {
             let Some(item) = self.scene.item_mut(id) else {
                 continue;
             };
-            if item.mesh.attributes.point_weights.contains_key(&name) {
-                self.scene = before;
-                return Err(format!("A weight map named {name} already exists"));
-            }
             let n = item.mesh.vertices.len() as u32;
             let map: BTreeMap<u32, f64> = match value {
                 Some(v) => (0..n).map(|i| (i, v)).collect(),
@@ -397,6 +394,7 @@ impl crate::editor::Editor {
             item.mesh.attributes.point_weights.insert(name.clone(), map);
         }
         self.selected_weight_map = Some(name);
+        self.color_map_shown = false;
         self.record("New Weight Map".into(), before);
         Ok(())
     }

@@ -268,6 +268,71 @@ impl Operandi {
                 lines.push(format!("operandi.rig.linkRemove piece:{p}"));
             }
         });
+        self.relationship_keys(ui, existing, &mut lines);
+        // RG-53: the driven item's user channels.
+        if let Some(item) = self.links.driven_item {
+            ui.separator();
+            ui.strong("User Channels");
+            let user: Vec<operandi_core::rig::UserChannel> = self
+                .editor
+                .scene
+                .animation
+                .rig
+                .user
+                .iter()
+                .filter(|u| u.item == item)
+                .cloned()
+                .collect();
+            for u in &user {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{} ({}, {})", u.name, u.ty.name(), u.mode));
+                    if ui
+                        .button("Delete")
+                        .on_hover_text("Delete the channel and any links using it\noperandi.rig.userChannelRemove")
+                        .clicked()
+                    {
+                        lines.push(format!("operandi.rig.userChannelRemove item:{item} name:{}", u.name));
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    crate::controls::field_edit::singleline(&mut self.links.user_name)
+                        .hint_text("name")
+                        .desired_width(110.),
+                );
+                crate::numeric_tab::register(ui, &field, Some(&self.links.user_name));
+                ComboBox::from_id_salt("user-type")
+                    .selected_text(TYPES[self.links.user_type])
+                    .show_index(ui, &mut self.links.user_type, TYPES.len(), |i| TYPES[i]);
+                ComboBox::from_id_salt("user-mode")
+                    .selected_text(MODES[self.links.user_mode])
+                    .show_index(ui, &mut self.links.user_mode, MODES.len(), |i| MODES[i]);
+                let name = self.links.user_name.trim().to_owned();
+                if ui
+                    .gated(
+                        name.is_empty().then_some("Type a name"),
+                        egui::Button::new("Add User Channel"),
+                    )
+                    .on_hover_text("operandi.rig.userChannelAdd")
+                    .clicked()
+                {
+                    lines.push(format!(
+                        "operandi.rig.userChannelAdd item:{item} name:{name} type:{} mode:{}",
+                        TYPES[self.links.user_type], MODES[self.links.user_mode]
+                    ));
+                    self.links.user_name.clear();
+                }
+            });
+        }
+        for l in lines {
+            self.execute(&l);
+        }
+    }
+
+    /// RG-52: a relationship link's keys: the driver's value now, the
+    /// driven value typed.
+    fn relationship_keys(&mut self, ui: &mut Ui, existing: Option<u64>, lines: &mut Vec<String>) {
         // RG-52: the relationship's keys: driver value now, driven typed.
         if let Some(p) = existing
             && let Some(piece) = self.editor.scene.animation.rig.piece(p).cloned()
@@ -283,7 +348,8 @@ impl Operandi {
             ui.horizontal(|ui| {
                 ui.label("Driven value");
                 let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.links.driven_value).desired_width(90.),
+                    crate::controls::field_edit::singleline(&mut self.links.driven_value)
+                        .desired_width(90.),
                 );
                 crate::numeric_tab::register(ui, &field, Some(&self.links.driven_value));
                 let value = self.links.driven_value.trim().parse::<f64>().ok();
@@ -326,65 +392,6 @@ impl Operandi {
             } else {
                 format!("Keys: {}", keys.join(", "))
             });
-        }
-        // RG-53: the driven item's user channels.
-        if let Some(item) = self.links.driven_item {
-            ui.separator();
-            ui.strong("User Channels");
-            let user: Vec<operandi_core::rig::UserChannel> = self
-                .editor
-                .scene
-                .animation
-                .rig
-                .user
-                .iter()
-                .filter(|u| u.item == item)
-                .cloned()
-                .collect();
-            for u in &user {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{} ({}, {})", u.name, u.ty.name(), u.mode));
-                    if ui
-                        .button("Delete")
-                        .on_hover_text("Delete the channel and any links using it\noperandi.rig.userChannelRemove")
-                        .clicked()
-                    {
-                        lines.push(format!("operandi.rig.userChannelRemove item:{item} name:{}", u.name));
-                    }
-                });
-            }
-            ui.horizontal(|ui| {
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.links.user_name)
-                        .hint_text("name")
-                        .desired_width(110.),
-                );
-                crate::numeric_tab::register(ui, &field, Some(&self.links.user_name));
-                egui::ComboBox::from_id_salt("user-type")
-                    .selected_text(TYPES[self.links.user_type])
-                    .show_index(ui, &mut self.links.user_type, TYPES.len(), |i| TYPES[i]);
-                egui::ComboBox::from_id_salt("user-mode")
-                    .selected_text(MODES[self.links.user_mode])
-                    .show_index(ui, &mut self.links.user_mode, MODES.len(), |i| MODES[i]);
-                let name = self.links.user_name.trim().to_owned();
-                if ui
-                    .gated(
-                        name.is_empty().then_some("Type a name"),
-                        egui::Button::new("Add User Channel"),
-                    )
-                    .on_hover_text("operandi.rig.userChannelAdd")
-                    .clicked()
-                {
-                    lines.push(format!(
-                        "operandi.rig.userChannelAdd item:{item} name:{name} type:{} mode:{}",
-                        TYPES[self.links.user_type], MODES[self.links.user_mode]
-                    ));
-                    self.links.user_name.clear();
-                }
-            });
-        }
-        for l in lines {
-            self.execute(&l);
         }
     }
 }

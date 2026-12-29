@@ -1,5 +1,5 @@
-//! Drawing item kinds that aren't meshes: VDB Volumes today
-//! (volume_gpu.rs) and Gaussian splats. Each kind has one active
+//! Drawing item kinds that aren't meshes: VDB Volumes (volume_gpu.rs),
+//! Gaussian splats (splat_gpu.rs) and simulated points (particle_gpu.rs). Each kind has one active
 //! [`KindRenderer`] in the viewport, and
 //! each frame the view hands it the items of its kind as [`KindDraw`]s.
 //!
@@ -9,7 +9,8 @@
 //!    compute work on the frame's encoder (a splat depth sort);
 //! 2. [`KindRenderer::draw_opaque`], inside the main pass after the solid
 //!    meshes, with the depth buffer bound for test and write (pipelines:
-//!    [`Targets::color`], [`Targets::depth`], [`Targets::samples`]);
+//!    [`Targets::color`], [`Targets::depth`], [`Targets::samples`]). Under
+//!    a Cycles picture it runs after that picture's colour;
 //! 3. [`KindRenderer::draw_blended`], in a pass of its own after every
 //!    surface and before the wireframes and handles. There is no depth
 //!    attachment: the scene's depth is in [`Frame::depth`] for the shader

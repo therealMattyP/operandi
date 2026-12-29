@@ -128,6 +128,10 @@ If a strip is too wide to fit on the meshes, MeshBlend narrows it and the
 **MeshBlend** row's tooltip says the width it used. If no strip fits at all,
 the joins are shown sharp, with a note. The shape never collapses.
 
+If the row says **The strips fold over the shape in places**, make **Strip
+Width** smaller, or give the meshes more polygons near the join. It happens
+most on coarse boxes and where shapes meet at a shallow angle.
+
 ## Properties
 
 Each source has its own section.

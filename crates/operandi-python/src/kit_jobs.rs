@@ -24,6 +24,8 @@ pub struct KitJob {
     pub label: String,
     /// The Python to run (one call into the `operandi` module).
     pub code: String,
+    /// It tells the kit what changed ([`changes_job`]): it can only read.
+    pub changes: bool,
 }
 
 /// Most jobs waiting at once: a kit that posts faster than the app runs
@@ -69,7 +71,10 @@ static WAKER: OnceLock<Waker> = OnceLock::new();
 /// that Python isn't in this build.
 pub fn install_meshop_runner() {
     #[cfg(feature = "python")]
-    operandi_core::kit_meshop::set_runner(Box::new(crate::embed::run_meshop));
+    {
+        operandi_core::kit_meshop::set_runner(Box::new(crate::embed::run_meshop));
+        operandi_core::kit_meshop::set_full_runner(Box::new(crate::whole_mesh::run_step));
+    }
 }
 
 /// What to call when a job arrives (the app: request a frame).
@@ -77,7 +82,8 @@ pub fn set_waker(waker: impl Fn() + Send + Sync + 'static) {
     let _ = WAKER.set(Box::new(waker));
 }
 
-fn wake() {
+/// Tells the app that something waits for its turn.
+pub fn wake() {
     if let Some(w) = WAKER.get() {
         w();
     }
@@ -106,7 +112,16 @@ pub fn next() -> Option<KitJob> {
 
 /// Whether a job waits.
 pub fn waiting() -> bool {
-    with_jobs(|jobs| !jobs.is_empty())
+    waiting_count() > 0
+}
+
+pub fn waiting_count() -> usize {
+    with_jobs(|jobs| jobs.len())
+}
+
+/// Whether `kit` has yet to hear about earlier changes.
+pub fn changes_waiting(kit: &str) -> bool {
+    with_jobs(|jobs| jobs.iter().any(|j| j.changes && j.kit == kit))
 }
 
 /// Drops the waiting jobs of `kit` (it was turned off).
@@ -155,6 +170,20 @@ pub fn start_job(kit: &str, name: &str, kit_dir: &str, python_dir: &str) -> KitJ
             py_str(kit_dir),
             py_str(python_dir)
         ),
+        changes: false,
+    }
+}
+
+/// [`start_job`] for a kit in its own process, whose entry file is loaded.
+pub fn start_own_job(kit: &str, name: &str) -> KitJob {
+    KitJob {
+        kit: kit.into(),
+        label: format!("Start {name}"),
+        code: format!(
+            "import operandi\noperandi._kit_start_own({})\n",
+            py_str(kit)
+        ),
+        changes: false,
     }
 }
 
@@ -164,6 +193,7 @@ pub fn stop_job(kit: &str, name: &str) -> KitJob {
         kit: kit.into(),
         label: format!("Stop {name}"),
         code: format!("import operandi\noperandi._kit_stop({})\n", py_str(kit)),
+        changes: false,
     }
 }
 
@@ -183,7 +213,41 @@ pub fn command_job(
             py_str(command),
             py_str(&serde_json::Value::Object(args.clone()).to_string())
         ),
+        changes: false,
     }
+}
+
+/// [`command_job`] for a command that answers: what the function returns
+/// is the job's answer ([`crate::Outcome::answer`]).
+pub fn answering_job(
+    kit: &str,
+    command: &str,
+    label: &str,
+    args: &serde_json::Map<String, serde_json::Value>,
+) -> KitJob {
+    let mut job = command_job(kit, command, label, args);
+    job.code = answering(&job.code);
+    job
+}
+
+/// [`answering_job`] for a command that only answers: a change it tries is
+/// refused.
+pub fn query_job(
+    kit: &str,
+    command: &str,
+    label: &str,
+    args: &serde_json::Map<String, serde_json::Value>,
+) -> KitJob {
+    let mut job = command_job(kit, command, label, args);
+    job.code = job
+        .code
+        .replacen("._kit_command(", "._kit_command_query(", 1);
+    job
+}
+
+/// A [`command_job`]'s code, answering. A query's already does.
+pub fn answering(code: &str) -> String {
+    code.replacen("._kit_command(", "._kit_command_answer(", 1)
 }
 
 /// Ordinary posts use the kit's queue. Timer retries own their exact tick.
@@ -197,6 +261,17 @@ pub fn posted_job(kit: &str, label: &str, timer: Option<(u64, u64)>) -> KitJob {
         kit: kit.into(),
         label: label.into(),
         code: format!("import operandi\noperandi.{call}\n"),
+        changes: false,
+    }
+}
+
+/// The job that hands a kit the changes waiting for it (`operandi.on`).
+pub fn changes_job(kit: &str) -> KitJob {
+    KitJob {
+        kit: kit.into(),
+        label: "React to changes".into(),
+        code: format!("import operandi\noperandi._kit_changes({})\n", py_str(kit)),
+        changes: true,
     }
 }
 

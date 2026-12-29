@@ -349,6 +349,19 @@ impl Channel<'_> {
             Channel::Bool(_) => true,
         }
     }
+    /// Whether both hold the same value.
+    pub(crate) fn same(&self, other: &Channel<'_>) -> bool {
+        use Channel::*;
+        match (self, other) {
+            (Color(a), Color(b)) => a == b,
+            (Bool(a), Bool(b)) => a == b,
+            (
+                Percent(a) | PercentIn(a, ..) | Distance(a) | Angle(a) | Number(a, ..),
+                Percent(b) | PercentIn(b, ..) | Distance(b) | Angle(b) | Number(b, ..),
+            ) => a == b,
+            _ => false,
+        }
+    }
     /// Brings an out-of-range value into range (NaN to the low end), for
     /// importers; whether it changed.
     pub(crate) fn clamp_into_range(&mut self) -> bool {
@@ -835,11 +848,14 @@ labelled_enum! {
 
 labelled_enum! {
     /// Image Map Alpha (G-05): use the image's alpha as coverage, ignore it,
-    /// or use only the alpha, as the layer's value.
+    /// or use only the alpha, as the layer's value. Packed modes apply
+    /// coverage only to the Red, Green and Blue component swizzles.
     ImageAlpha {
         Use => "Use",
         Ignore => "Ignore",
         AlphaOnly => "Alpha Only",
+        PackedLinear => "RGB Channel (Linear Alpha)",
+        PackedSrgb => "RGB Channel (sRGB Alpha)",
     }
 }
 

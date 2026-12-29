@@ -1,7 +1,8 @@
 //! Python Mesh Ops and replicators (feature requests from scene building):
 //! an op's `mesh.rotations` / `mesh.scales` become the replica maps a
-//! Replicator reads, and input items reach the script with their parts,
-//! UVs and vertex maps, not only points, polygons and materials.
+//! Replicator reads, `mesh.members` picks the variant each copy shows, and
+//! input items reach the script with their parts, UVs and vertex maps, not
+//! only points, polygons and materials.
 #![cfg(feature = "python")]
 use operandi_core::duplication::replicator::{self, ROTATION_MAP, SCALE_MAP};
 use operandi_mcp::{Bridge, protocol};
@@ -155,4 +156,93 @@ operandi.mesh_set([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [[0, 1, 2, 3]],
     assert_eq!(result.mesh.faces[0].part.as_deref(), Some("Wall"));
     assert!(result.mesh.uv_maps.contains_key("Texture"));
     assert_eq!(result.mesh.attributes.point_weights["Moss"][&2], 0.75);
+}
+
+/// The Replicator variant each copy shows, chosen per point by the script.
+const MEMBERS_OP: &str = "def run(mesh, channels):
+    out = Mesh()
+    for i in range(4):
+        out.add_point(i, 0, 0)
+        out.members[i] = (i + 1) % 2
+    return out
+";
+
+#[test]
+fn a_mesh_op_cloud_picks_each_copys_variant_with_members() {
+    let mut b = Bridge::new();
+    let mut protos = Vec::new();
+    for size in [1.0, 2.0] {
+        call(&mut b, "command_run", json!({"command": "mesh.new"})).unwrap();
+        call(
+            &mut b,
+            "tool_run",
+            json!({"tool": "prim.cube", "params": {"size": [size, size, size]}}),
+        )
+        .unwrap();
+        protos.push(b.editor.scene.selection.item.unwrap());
+    }
+    let cloud = new_mesh(&mut b);
+    let out = call(
+        &mut b,
+        "pymeshop_set_code",
+        json!({"item": cloud, "code": MEMBERS_OP}),
+    )
+    .unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    let result = b.editor.stack_result(cloud).expect("the stack evaluates");
+    let members = &result.mesh.attributes.typed_maps[replicator::MEMBER_MAP];
+    assert_eq!(members.dimension, 1);
+    assert_eq!(members.points[&0], vec![1.0]);
+    assert_eq!(members.points[&1], vec![0.0]);
+    let rep = b.editor.scene.add_replicator().unwrap();
+    {
+        let r = b.editor.scene.item_mut(rep).unwrap();
+        let r = r.replicator.as_mut().unwrap();
+        r.point_source = cloud;
+        r.prototype = protos[0];
+        r.variants = protos
+            .iter()
+            .map(|&item| replicator::Variant {
+                item,
+                ..Default::default()
+            })
+            .collect();
+        r.pick = replicator::VariantPick::PointMap;
+    }
+    let scene = b
+        .editor
+        .before_replicators(operandi_core::evaluate::Purpose::Final)
+        .into_owned();
+    let copies = replicator::copies(&scene, rep, false);
+    let sources: Vec<u64> = copies.iter().map(|c| c.source).collect();
+    assert_eq!(sources, [protos[1], protos[0], protos[1], protos[0]]);
+    // Read back as the script wrote them, so a script can pass them on.
+    let reader = new_mesh(&mut b);
+    let out = call(
+        &mut b,
+        "pymeshop_set_code",
+        json!({"item": reader, "inputs": [cloud],
+               "code": "def run(mesh, channels):\n    print(sorted(inputs[0].members.items()))\n    return Mesh()\n"}),
+    )
+    .unwrap();
+    assert_eq!(out["printed"], "[(0, 1), (1, 0), (2, 1), (3, 0)]", "{out}");
+}
+
+#[test]
+fn a_bad_member_is_a_clear_error() {
+    let mut b = Bridge::new();
+    let cloud = new_mesh(&mut b);
+    let code = "def run(mesh, channels):\n    out = Mesh([(0, 0, 0)])\n    out.members[0] = -1\n    return out\n";
+    let out = call(
+        &mut b,
+        "pymeshop_set_code",
+        json!({"item": cloud, "code": code}),
+    )
+    .unwrap();
+    assert_eq!(out["ok"], false, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("member") && error.contains("whole number"),
+        "{error}"
+    );
 }

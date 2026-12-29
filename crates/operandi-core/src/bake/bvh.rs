@@ -49,6 +49,57 @@ impl Bvh {
 
     /// The closest hit along `dir` (unit length) within `max`.
     pub fn closest(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<Hit> {
+        self.closest_where(origin, dir, max, |_| true)
+    }
+
+    /// The closest triangle facing the ray (its corners run anticlockwise
+    /// seen from `origin`); it passes through the others.
+    pub fn closest_facing(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<Hit> {
+        self.closest_where(origin, dir, max, |[a, b, c]| {
+            (*b - *a).cross(*c - *a).dot(dir) < 0.0
+        })
+    }
+
+    /// Whether anything stands in the way along `dir` (unit length) within
+    /// `max`, either side of it, leaving out the triangles `skip` names.
+    pub fn blocked(&self, origin: Vec3, dir: Vec3, max: f32, skip: impl Fn(u32) -> bool) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let inv = dir.recip();
+        let mut stack = [0u32; 64];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let at = stack[top];
+            let node = self.nodes[at as usize];
+            if !slab(origin, inv, node.min, node.max, max) {
+                continue;
+            }
+            if node.count > 0 {
+                let leaf = node.start as usize..(node.start + node.count) as usize;
+                let hit = |tri: &u32| {
+                    !skip(*tri) && intersect(&self.tris[*tri as usize], origin, dir, max).is_some()
+                };
+                if self.order[leaf].iter().any(hit) {
+                    return true;
+                }
+            } else if top + 2 <= stack.len() {
+                stack[top] = node.start;
+                stack[top + 1] = at + 1;
+                top += 2;
+            }
+        }
+        false
+    }
+
+    fn closest_where(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max: f32,
+        wanted: impl Fn(&[Vec3; 3]) -> bool,
+    ) -> Option<Hit> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -66,7 +117,10 @@ impl Bvh {
             }
             if node.count > 0 {
                 for &tri in &self.order[node.start as usize..(node.start + node.count) as usize] {
-                    if let Some(h) = intersect(&self.tris[tri as usize], origin, dir, limit) {
+                    let corners = &self.tris[tri as usize];
+                    if let Some(h) = intersect(corners, origin, dir, limit)
+                        && wanted(corners)
+                    {
                         limit = h.0;
                         best = Some(Hit {
                             tri,
@@ -172,6 +226,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_facing_query_passes_through_triangles_turned_away() {
+        let at = |z: f32| {
+            [
+                Vec3::new(-1., -1., z),
+                Vec3::new(1., -1., z),
+                Vec3::new(0., 1., z),
+            ]
+        };
+        let away = |z: f32| {
+            let [a, b, c] = at(z);
+            [a, c, b]
+        };
+        // Looking down from z = 5: `at` faces up, `away` down.
+        let bvh = Bvh::new(vec![away(3.0), at(2.0), at(1.0)]);
+        let hit = |b: &Bvh, z: f32| b.closest_facing(Vec3::Z * z, -Vec3::Z, 10.0).map(|h| h.tri);
+        assert_eq!(hit(&bvh, 5.0), Some(1));
+        assert_eq!(hit(&bvh, 1.5), Some(2));
+        assert_eq!(hit(&bvh, 0.5), None);
+    }
+
+    #[test]
     fn finds_the_nearest_of_many_triangles_like_brute_force() {
         let mut tris = Vec::new();
         for i in 0..200 {
@@ -194,6 +269,17 @@ mod tests {
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             let got = bvh.closest(origin, dir, 100.0).map(|h| (h.tri, h.t));
             assert_eq!(got.map(|g| g.1), brute.map(|b| b.1), "ray {k}");
+        }
+        for k in 0..50 {
+            let origin = Vec3::new(k as f32 * 0.02 - 0.5, 0.0, 19.0);
+            let any = |skip: u32| {
+                (tris.iter().enumerate())
+                    .any(|(i, t)| i as u32 != skip && intersect(t, origin, Vec3::Z, 0.75).is_some())
+            };
+            for skip in [u32::MAX, 190, 191, 197] {
+                let got = bvh.blocked(origin, Vec3::Z, 0.75, |t| t == skip);
+                assert_eq!(got, any(skip), "ray {k} without {skip}");
+            }
         }
         assert!(
             bvh.closest(Vec3::new(0.0, 5.0, -1.0), Vec3::Z, 100.0)

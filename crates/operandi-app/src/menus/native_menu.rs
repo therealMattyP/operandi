@@ -30,10 +30,16 @@ mod mac {
     /// What a panicking menu callback left for the status line (`guarded`).
     static MENU_ERROR: Mutex<Option<String>> = Mutex::new(None);
     thread_local! {
-        /// #1128: tags of entries whose key equivalent only shows the
-        /// input map's shortcut. AppKit must never run it: the key goes to
-        /// egui's focus-aware input map, as before (`has_key_equivalent`).
-        static DISPLAY_ONLY: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+        /// #1128: entries (by tag) whose key equivalent only shows the
+        /// input map's shortcut, with that key and its modifiers. AppKit
+        /// must never run them: the key goes to egui's mode- and
+        /// focus-aware input map. #1990: AppKit ran one anyway from a
+        /// nested submenu (Geometry > Duplicate > Duplicate Hierarchy took
+        /// Cmd+D from Reset Tool Attributes in Polygon mode), so the key is
+        /// set on the item only while its menu is open (`show_display_keys`),
+        /// where it is drawn, and is never there for a key press to match.
+        static DISPLAY_KEYS: RefCell<HashMap<isize, (String, NSEventModifierFlags)>> =
+            RefCell::new(HashMap::new());
         /// The tag of the entry `native_key_equivalent` last matched, for
         /// the action AppKit sends next with the menu as its sender.
         static KEY_MATCH: Cell<Option<isize>> = const { Cell::new(None) };
@@ -95,15 +101,17 @@ mod mac {
         }
         unsafe impl NSMenuDelegate for MenuTarget {
             #[method(menuWillOpen:)]
-            unsafe fn menu_will_open(&self, _menu: &NSMenu) {
+            unsafe fn menu_will_open(&self, menu: &NSMenu) {
                 guarded("menu open", (), || {
                     TRACKING.fetch_add(1, Ordering::AcqRel);
+                    show_display_keys(menu, true);
                 });
                 repaint();
             }
             #[method(menuDidClose:)]
-            unsafe fn menu_did_close(&self, _menu: &NSMenu) {
+            unsafe fn menu_did_close(&self, menu: &NSMenu) {
                 guarded("menu close", (), || {
+                    show_display_keys(menu, false);
                     let _ = TRACKING.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                         Some(n.saturating_sub(1))
                     });
@@ -204,7 +212,8 @@ mod mac {
                 chord_flags(event.modifierFlags()),
             )
         };
-        let display_only = DISPLAY_ONLY.with(|d| d.borrow().clone());
+        let display_only: HashSet<isize> =
+            DISPLAY_KEYS.with(|d| d.borrow().keys().copied().collect());
         // SAFETY: as above; the out-pointers are written only on a match.
         unsafe {
             for item in menu.itemArray().iter() {
@@ -340,25 +349,46 @@ mod mac {
                 NSControlStateValueOff
             });
             let tag = native.tag();
-            DISPLAY_ONLY.with(|d| {
+            DISPLAY_KEYS.with(|d| {
                 let mut d = d.borrow_mut();
-                if display.is_some() {
-                    d.insert(tag);
-                } else {
-                    d.remove(&tag);
+                match &display {
+                    Some((key, mods)) => d.insert(tag, (key.clone(), modifier_mask(*mods))),
+                    None => d.remove(&tag),
                 }
             });
             match display {
-                Some((key, mods)) => {
-                    native.setKeyEquivalent(&NSString::from_str(&key));
-                    native.setKeyEquivalentModifierMask(modifier_mask(mods));
-                }
+                // #1990: drawn only while its menu is open
+                // (`show_display_keys`); `sync` never runs then.
+                Some(_) => native.setKeyEquivalent(&NSString::from_str("")),
                 None => {
                     native.setKeyEquivalent(&NSString::from_str(&item.command_key));
                     native.setKeyEquivalentModifierMask(
                         NSEventModifierFlags::NSEventModifierFlagCommand,
                     );
                 }
+            }
+        }
+    }
+    /// #1990: puts the display-only shortcuts on `menu`'s own entries
+    /// while it is open (`show`), so AppKit draws them in its column, and
+    /// takes them off again when it closes, so no key press can match them
+    /// (the input map runs those keys, in the modes where they work).
+    /// Submenus do this themselves when they open.
+    fn show_display_keys(menu: &NSMenu, show: bool) {
+        let keys = DISPLAY_KEYS.with(|d| d.borrow().clone());
+        // SAFETY: main-thread AppKit calls on the open menu's retained
+        // items; owned NSStrings; plain NSInteger/flag setters.
+        unsafe {
+            for item in menu.itemArray().iter() {
+                if item.action() != Some(sel!(operandiMenuAction:)) {
+                    continue;
+                }
+                let Some((key, mask)) = keys.get(&item.tag()) else {
+                    continue;
+                };
+                let key = if show { key.as_str() } else { "" };
+                item.setKeyEquivalent(&NSString::from_str(key));
+                item.setKeyEquivalentModifierMask(*mask);
             }
         }
     }

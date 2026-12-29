@@ -18,16 +18,22 @@ reference application or the research side's tree-to-USD work.
 |---|---|---|
 | Reader | `operandi-core/src/materialx/doc.rs` | `.mtlx` text to plain data |
 | Writer | `materialx/write.rs` | one material and what it reads back to text, prefixes folded |
+| Lossless text | `materialx/source.rs` | a stored graph's own text, edited in place: comments, slider ranges, positions and unwired nodes stay |
+| Node ports | `materialx/declared.rs` | the inputs, defaults and outputs a node's definition declares |
+| Edits | `nodes/graph_layer_edit.rs`, `nodes/graph_layer_wires.rs`, `nodes/graph_layer_groups.rs`, `editor/graph_drag.rs` | a checked change to a stored graph, and a drag as one undo step that Escape takes back; `operandi.graph.set`, `connect`, `add`, `delete`, `place` and the group commands run it from a script |
 | Translator | `materialx/cycles.rs` | a material to Cycles nodes (`node_graph::FlatGraph`), constants folded |
 | Graph layer | `materialx/graph.rs` | a material the tree can't show as a Node Material layer with a MaterialX graph |
+| New graph | `nodes/new_graph.rs` | the graph a new Node Material layer starts with: an `open_pbr_surface` wired to the output |
 | Storage | `node_graph::StoredGraph::materialx` | the material's MaterialX text, its picture folder; native version 54 |
+| Kept readings | `node_graph::MaterialXGraph` | the text's document, Cycles nodes and Schematic view, read once and shared by every copy of the scene; an edit ends in `MaterialXGraph::with_source`, so a drag step reads its new text once |
 | Render | `operandi-cycles` `compile_graph` | unchanged: a stored graph flattens and goes through the general node list (NM-30) |
 | Tree form | `materialx/tree.rs` | a tree surface (`shader_eval::Principled`, the layer stack composed) to `operandi_*` MaterialX and back, exactly |
 | Node library | `materialx/tree_library.rs` | `ND_operandi_*` nodedefs; standard-node nodegraphs for most nodes (see stage 3), checked against the tree at shading points |
 | Tree render | `operandi-cycles` `RenderShader::compile_through_graph` | every tree surface is written as its MaterialX form and rendered from the form read back |
 | Standard form | `materialx/tree_standard.rs` | a tree surface as standard MaterialX onto `open_pbr_surface`, for USD and other readers |
+| Baked pictures | `materialx/baked.rs` | a tree surface with Gabor Noise, Occlusion and Stitch Holes as picture lookups, for the standard form; called by the render snapshot, USD export and `.mtlx` export |
 | Tree to USD | `operandi-usd` `materialx_out::tree_network` | the standard form as a flat UsdShade network, custom nodes expanded (`materialx_graph_out`) |
-| Saved graphs | `materialx/saved.rs` | every surface's graph and its bindings in `.opscene` (native 65); pins a saved graph where the layers now differ |
+| Saved graphs | `materialx/saved.rs` | a copy of every surface's graph and its bindings in `.opscene` (native 65); the layers win where it differs, and the user is told |
 
 ## Stages
 
@@ -65,43 +71,49 @@ reference application or the research side's tree-to-USD work.
    procedurals), gradient ramps (a sampled curve has far more stops than
    MaterialX's 10-stop `ramp`), geometry inputs (incidence, slope, camera
    distance, screen position and back-facing have no exact standard
-   form) and occlusion.
+   form) and occlusion. *2026-12-27:* these have one too
+   (`materialx/tree_patterns.rs`), except Gabor Noise, Occlusion and Stitch
+   Holes, which are baked to pictures (`materialx/baked.rs`), and camera
+   distance, screen position and per-object random numbers, which are one
+   flat value. Cells lie in other places than in Cycles.
    *USD export (same day):* `materialx::tree_standard` writes a tree
    surface as standard MaterialX (the form, the definitions and
    implementations it uses, and an `open_pbr_surface` by the inverse of
    the OPM-03 table; bump, displacement, rounded edges, inside volumes,
-   Node Material layers, material values and Shader settings are listed as
-   left out). USD export keeps the simpler Material-and-Image-Map network
+   material values and Shader settings are listed as left out; Node
+   Material layers are mixed in since 2026-12-27, `tree_graph_layer.rs`). USD export keeps the simpler Material-and-Image-Map network
    (MX-05) when it leaves nothing out, since it reads back as the same
    layers; otherwise it writes the standard form, flattened with each
    `operandi_*` node expanded through its implementation, and imports
-   back as a graph layer. A surface using a node with no standard version
-   falls back to MX-05 with a note. File ▸ Export Material as MaterialX
+   back as a graph layer. A node with no standard version is one flat value,
+   with a note. File ▸ Export Material as MaterialX
    makes the same choice (the group's surface is read on the first item
    carrying its tag). Pictures that drive a colour input are marked
-   `srgb_texture` (EXR/HDR stay linear), the rest are read as numbers;
+   `srgb_texture` (EXR/HDR, and pictures whose Colorspace is Linear or Raw,
+   stay as they are), the rest are read as numbers;
    a picture used both ways is read as a colour, with a note. The direct
    route retired with stage 4.
-4. **The graph is the saved truth.**
+4. **Scenes keep a copy of every graph.**
+   *Changed 2026-12-27 (the maintainer): the Shader Tree's layers always
+   win.* The copy shades nothing. On open it is compared with the layers
+   (`saved::differences`) and the user is told which materials may look
+   different; saving writes it again from the layers.
    *Built 2026-11-24 (slice 1, `materialx/saved.rs`, native version 65):*
    a scene file keeps every distinct surface its polygons render with as
    its MaterialX form, plus a binding table (item, material tag, part
    tag, selection sets → graph), as MaterialX and UsdShade bind materials
    to geometry. The Shader Tree is saved beside them as the view's layout
    (order, names, masks, hidden layers). On open the layers are evaluated
-   again for each binding; where they give a different surface (a build
-   with different layer sums, or an outside edit), the saved graph is
-   pinned to those polygons and renders and exports use it, until the
-   layers that shade them change. Older scenes open from their layers and
+   again for each binding and compared. Older scenes open from their layers and
    save their graphs from then on; a new, untouched scene saves none.
-   Cycles, USD export and File ▸ Export Material as MaterialX all ask
-   `saved::surface`, and the direct route from the layers to Cycles is
+   Cycles, USD export and File ▸ Export Material as MaterialX all read
+   the layers, and the direct route from the layers to Cycles is
    gone (`RenderShader::compile` is private; a graph that doesn't read
    back renders clay, which the round-trip tests guard).
    Tests (`tests/material_graphs_saved.rs`): a scene with every texture
    source, procedural kind, gradient input and mask kind, and the icon
    studio's 250 version-44 scenes, open → save → open → save to the same
-   file with no pins.
+   file with no differences.
    Placement by reference (MXG-Q13): the form holds texture locator
    matrices as one item sees them, so a graph is written with each
    matrix entry as a reference number and marked `placed`; reading it for
@@ -111,8 +123,7 @@ reference application or the research side's tree-to-USD work.
    1,000 textured cubes (about 100 layers, every mask kind) save 5 graphs
    and 4,008 bindings: 4.1 MB against 3.5 MB with no materials, in about
    0.5 s (release; `material_graphs_saved::probe`).
-   *Not yet:* a pinned graph isn't drawn by the viewport or marked in the
-   tree (MXG-Q12); graph-to-layers recognition, so an outside graph shows
+   *Not yet:* graph-to-layers recognition, so an outside graph shows
    as layers, waits for node editing (MXG-Q11); the saved form is
    Operandi's own (`operandi_*` nodes, placement by reference), so outside
    tools read materials through USD export or Export Material as

@@ -2,6 +2,7 @@
 //! Popup Transparency, Popover Dismissal Behavior and Default Form Icon
 //! Size, plus Interface Scale. Saved per user in `ui-preferences.json`.
 use crate::prefs_file::PrefsFile;
+use crate::theme::lit;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
@@ -84,12 +85,23 @@ pub fn zoom_factor() -> f32 {
     ZOOM.with(std::cell::Cell::get)
 }
 
+/// The values the retired Rendered Icon Outline preference saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+enum RetiredIconOutline {
+    Automatic,
+    Dark,
+    Light,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiPreferences {
     version: u8,
     /// Popup Transparency, percent (0–90). Provisional: 0, opaque as before.
     pub popup_transparency: u8,
+    /// Lit Button Transparency, percent (0–90; UIC-23): how far the accent
+    /// thins on lit buttons, for every color scheme. On the Colors page.
+    pub lit_button_transparency: u8,
     pub dismissal: Dismissal,
     pub icon_size: IconSize,
     /// Behave like the original application where Operandi deliberately
@@ -100,10 +112,11 @@ pub struct UiPreferences {
     /// bar and their limits under them (controls/range_labels.rs; an approved
     /// change to UIC-90). Off by default, which keeps every row as before.
     pub slider_min_max_labels: bool,
-    /// Rendered Icon Outline (Display > Colors): which rendered icon set
-    /// the interface uses (rendered_icons.rs). Stored with the UI page's
-    /// values; the Colors page shows and resets it.
-    pub rendered_icon_outline: crate::rendered_icons::OutlineChoice,
+    /// Retired Rendered Icon Outline (Jason, 2026-12-19: everyone gets the
+    /// charcoal outline; the set follows the Panel colour). Still read so
+    /// older files load (the struct denies unknown fields); never written.
+    #[serde(skip_serializing)]
+    rendered_icon_outline: RetiredIconOutline,
     /// Interface Scale, percent of the system scale ([`INTERFACE_SCALES`]).
     pub interface_scale: u16,
     /// Tool Tab Hide Delay, ms (TMB-32): how long the tool tabs stay after
@@ -119,22 +132,44 @@ pub struct UiPreferences {
     /// Button Stack Hold Time, ms (TMB-32): how long a press is held on a
     /// stacked button before its list opens.
     pub stack_hold_ms: u16,
+    /// Tool Bar Scroll Bars: the tool bar's tool lists show a scroll bar
+    /// (toolbar_scroll_bars.rs). Off by default (Jason, 2026-12-19: the
+    /// wheel, drag, flick and arrows are the design; the bar is for those
+    /// who ask for one).
+    pub toolbar_scroll_bars: bool,
+    /// Auto-Show Tool Properties: picking a tool with the tool bar Compact
+    /// or Collapsed opens the floating Tool Properties panel
+    /// (floating_props.rs). On by default (Jason, 2026-12-24); off, only
+    /// the Mini Properties key opens it.
+    pub auto_show_tool_properties: bool,
     /// Where Compact's Tool Properties popover was left and its size, in
     /// points: x, y, width, height (Jason, 2026-11-28). Not on the page.
     pub tool_properties_popover: Option<[i32; 4]>,
     /// Schematic selection drags draw a lasso instead of a box (node graph
     /// spec NG-162, `operandi.graph.tool`). Off by default: box.
     pub graph_lasso: bool,
-    /// Schematic pages draw nodes compact: a name and bare dots, a node
-    /// expands on double-click (node graph spec NG-75,
-    /// `operandi.graph.display`). On by default (the spec's mockup).
+    /// New rig pages draw nodes compact: a name and bare dots, a node
+    /// expands on double-click (node graph spec NG-75; Preferences › Node
+    /// Graph). Each page then keeps its own (`operandi.graph.display`,
+    /// NG-157). On by default (the spec's mockup).
     pub graph_compact: bool,
-    /// The rig Schematic's flow runs top to bottom instead of left to
-    /// right (NG-44, `operandi.graph.orientation`).
+    /// New rig pages flow top to bottom instead of left to right: the rig's
+    /// default flow (NG-44, Preferences › Node Graph, `operandi.graph.
+    /// orientation scope:rig`). Each page then keeps its own.
     pub rig_vertical: bool,
     /// Schematic pages draw nodegraph port links (NG-127d,
     /// `operandi.graph.portLinks`). On by default.
     pub graph_port_links: bool,
+    /// The smallest gap Arrange leaves between nodes, in page units
+    /// (NG-212f, `operandi.graph.arrangeSafeZone`).
+    pub arrange_safe_zone: u16,
+    /// Schematic pages show the minimap (NG-135a, `operandi.graph.minimap`).
+    /// On by default.
+    pub graph_minimap: bool,
+    /// Where the minimap was left and its size, in points from the
+    /// canvas's top-left corner: x, y, width, height. `None`: the bottom
+    /// right corner at its default size.
+    pub graph_minimap_rect: Option<[i32; 4]>,
 }
 
 /// A Never delay saved by test builds before Auto-Hide Tool Tabs: read as
@@ -148,22 +183,28 @@ impl Default for UiPreferences {
         Self {
             version: 1,
             popup_transparency: 0,
+            lit_button_transparency: lit::DEFAULT_TRANSPARENCY,
             dismissal: Dismissal::Default,
             icon_size: IconSize::Normal,
             original_compatible: false,
             slider_min_max_labels: false,
-            rendered_icon_outline: Default::default(),
+            rendered_icon_outline: RetiredIconOutline::Automatic,
             interface_scale: 100,
             tool_tab_hide_ms: 350,
             // Jason, 2026-11-29: auto-hide is off by default.
             tool_tabs_pinned: true,
             compact_tooltip_ms: 250,
             stack_hold_ms: 350,
+            toolbar_scroll_bars: false,
+            auto_show_tool_properties: true,
             tool_properties_popover: None,
             graph_lasso: false,
             graph_compact: true,
             rig_vertical: false,
             graph_port_links: true,
+            arrange_safe_zone: operandi_core::rigging::graph_group_arrange::SAFE_ZONE as u16,
+            graph_minimap: true,
+            graph_minimap_rect: None,
         }
     }
 }
@@ -171,10 +212,11 @@ impl UiPreferences {
     /// Make the look follow these (at launch and on change).
     pub fn apply(&self) {
         crate::theme::set_popup_transparency(self.popup_transparency);
+        lit::set_transparency(self.lit_button_transparency);
         crate::toolbox::set_icon_scale(self.icon_size.scale());
         crate::original_compatible::set_on(self.original_compatible);
         crate::form::range_labels::set_on(self.slider_min_max_labels);
-        crate::rendered_icons::set_choice(self.rendered_icon_outline);
+        crate::window_layout::toolbar_scroll_bars::set_on(self.toolbar_scroll_bars);
         ZOOM.with(|z| z.set(f32::from(self.interface_scale) / 100.));
         crate::toolbar_mode::set_timing(crate::toolbar_mode::Timing {
             tooltip: f32::from(self.compact_tooltip_ms) / 1000.,
@@ -198,6 +240,7 @@ impl crate::prefs_file::PrefsFile for UiPreferences {
     fn valid(&self) -> bool {
         self.version == 1
             && self.popup_transparency <= 90
+            && self.lit_button_transparency <= lit::MAX_TRANSPARENCY
             && INTERFACE_SCALES.contains(&self.interface_scale)
             && (TAB_HIDE_CHOICES.contains(&self.tool_tab_hide_ms) || self.tool_tab_hide_ms == NEVER)
             && self.compact_tooltip_ms <= 2000
@@ -279,6 +322,22 @@ impl crate::Operandi {
             );
             rows::check_d(
                 ui,
+                "Tool Bar Scroll Bars",
+                &mut p.toolbar_scroll_bars,
+                d.toolbar_scroll_bars,
+                "Show a scroll bar beside the tool bar's tools when they don't all \
+                 fit. Without it, scroll with the wheel, a drag or the arrows",
+            );
+            rows::check_d(
+                ui,
+                "Auto-Show Tool Properties",
+                &mut p.auto_show_tool_properties,
+                d.auto_show_tool_properties,
+                "Open the floating Tool Properties panel when you pick a tool, \
+                 while the tool bar is compact or collapsed. Off, Space opens it",
+            );
+            rows::check_d(
+                ui,
                 "Original-Compatible Behavior",
                 &mut p.original_compatible,
                 d.original_compatible,
@@ -295,11 +354,36 @@ impl crate::Operandi {
                  the value sits, with the two limits underneath",
             );
         });
+        self.icon_pack_rows(ui);
         rows::note(
             ui,
             "Left out: Tidy Layouts (no doubled borders to tidy) and Tool Properties \
              layout (Operandi has one). Base Form Proficiency Level comes later.",
         );
+        self.apply_ui_changes(ui, before);
+    }
+
+    /// Lit Button Transparency on Preferences > Display > Colors, live
+    /// while it is dragged (UIC-51).
+    pub(crate) fn lit_button_row(&mut self, ui: &mut egui::Ui) {
+        use crate::form::{Unit, rows};
+        let before = self.ui_preferences;
+        rows::number_d(
+            ui,
+            "Lit Button Transparency",
+            &mut self.ui_preferences.lit_button_transparency,
+            lit::DEFAULT_TRANSPARENCY,
+            Unit::Percent,
+            0..=lit::MAX_TRANSPARENCY,
+            "How see-through the accent color is on buttons that are on, so their icons \
+             stand out. The rim stays solid. 0% fills the button with the solid accent. \
+             Applies to every color scheme",
+        );
+        self.apply_ui_changes(ui, before);
+    }
+
+    /// Apply and save the UI preferences if they differ from `before`.
+    fn apply_ui_changes(&mut self, ui: &egui::Ui, before: UiPreferences) {
         if self.ui_preferences == before {
             return;
         }
@@ -333,6 +417,9 @@ mod tests {
         };
         p.apply();
         assert_eq!(crate::toolbox::cell_height(), (34. * 1.25f32).round());
+        // Taller rows (TBH-01, TBH-04) scale with the icon size too.
+        assert_eq!(crate::toolbox::row_height(), 40.);
+        assert_eq!(crate::toolbox::command_row_height(), 25.);
         assert!(crate::theme::popup_fill().a() < crate::theme::window().a());
         assert!(!p.click_off());
         let d = UiPreferences::default();
@@ -343,6 +430,8 @@ mod tests {
         assert!(!crate::form::range_labels::on());
         d.apply();
         assert_eq!(crate::toolbox::cell_height(), 34.);
+        assert_eq!(crate::toolbox::row_height(), 32.);
+        assert_eq!(crate::toolbox::command_row_height(), 20.);
         assert_eq!(crate::theme::popup_fill(), crate::theme::window());
         let path =
             std::env::temp_dir().join(format!("operandi-ui-prefs-{}.json", std::process::id()));
@@ -385,5 +474,20 @@ mod tests {
         // Older files without the field load at 100%.
         let old: UiPreferences = serde_json::from_str(r#"{"version":1}"#).unwrap();
         assert_eq!(old.interface_scale, 100);
+    }
+
+    /// Files saved while Rendered Icon Outline was a preference still
+    /// load, and the retired value is never written again.
+    #[test]
+    fn retired_icon_outline_still_loads_and_is_not_saved() {
+        for value in ["Automatic", "Dark", "Light"] {
+            let json = format!(
+                r#"{{"version":1,"popup_transparency":40,"rendered_icon_outline":"{value}"}}"#
+            );
+            let old: UiPreferences = serde_json::from_str(&json).unwrap();
+            assert_eq!(old.popup_transparency, 40);
+            let saved = serde_json::to_string(&old).unwrap();
+            assert!(!saved.contains("rendered_icon_outline"), "{saved}");
+        }
     }
 }

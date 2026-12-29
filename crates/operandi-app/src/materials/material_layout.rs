@@ -25,6 +25,8 @@ pub(crate) const TABS: [&str; 6] = [
 
 /// Rows the panel draws itself (not channels of `MaterialChannels`).
 pub(crate) const SHADING_MODEL: &str = "Shading Model";
+/// A channel's row, hidden while the Shading Model is Principled.
+pub(crate) const DIFFUSE_AMOUNT: &str = "Diffuse Amount";
 pub(crate) const REFLECTION_TYPE: &str = "Reflection Type";
 
 /// One section: its name and its rows, in order.
@@ -43,7 +45,7 @@ pub(crate) fn sections(tab: &str) -> &'static [Section] {
                 rows: &[
                     SHADING_MODEL,
                     "Diffuse Color",
-                    "Diffuse Amount",
+                    DIFFUSE_AMOUNT,
                     "Diffuse Roughness",
                     "Metallic",
                     "Refractive Index",

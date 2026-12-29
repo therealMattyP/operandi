@@ -52,7 +52,7 @@ fn fixture() -> Editor {
                 material: ["Asphalt", "Verge"][i].into(),
                 smooth: i == 0,
                 part: Some(part.into()),
-                material_label: Some(format!("label-{i}")),
+                material_label: Some(format!("label-{i}").into()),
             })
             .collect(),
         ..Default::default()
@@ -263,9 +263,7 @@ fn part_003_command_opened_dialog_return_and_named_argument() {
     assert!(a.set_part.is_some());
     assert_eq!(a.editor.scene, source.scene);
     type_name(&mut a, &ctx, "  Body  panel ");
-    // UIC-85: the first Return commits the field, the next is OK.
-    frame(&mut a, &ctx, vec![key(Key::Enter)]);
-    assert!(a.set_part.is_some());
+    // UIC-85: one Return takes the field and is OK.
     frame(&mut a, &ctx, vec![key(Key::Enter)]);
     frame(&mut a, &ctx, vec![]);
     assert!(a.set_part.is_none(), "{}", a.status);

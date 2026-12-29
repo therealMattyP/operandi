@@ -24,7 +24,7 @@ use super::rig_schematic::WORLD;
 /// The item transform groups shown as one `vector3` port, and their
 /// channel prefixes (`pos.X`…). Rotation is Euler angles in the item's
 /// rotation order (Q1).
-const TRANSFORM_GROUPS: [&str; 3] = ["pos", "rot", "scl"];
+pub const TRANSFORM_GROUPS: [&str; 3] = ["pos", "rot", "scl"];
 
 /// The type of a port on an item node: the channel it stands for.
 pub fn item_channel_type(scene: &Scene, item: u64, channel: &str) -> PortType {

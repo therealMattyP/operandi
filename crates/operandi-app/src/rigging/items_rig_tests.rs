@@ -134,6 +134,7 @@ fn rig_rows_select_rename_enable_and_delete() {
             key: ItemKey::Rig(s, piece),
             column: EYE,
             solo: false,
+            add: false,
         },
     );
     assert!(
@@ -151,6 +152,7 @@ fn rig_rows_select_rename_enable_and_delete() {
             key: ItemKey::Rig(s, piece),
             column: EYE,
             solo: false,
+            add: false,
         },
     );
     assert!(
@@ -179,6 +181,7 @@ fn rig_rows_select_rename_enable_and_delete() {
             key: ItemKey::Skin(s, cube, op),
             column: EYE,
             solo: false,
+            add: false,
         },
     );
     assert!(
@@ -200,6 +203,7 @@ fn rig_rows_select_rename_enable_and_delete() {
             key: ItemKey::Influence(s, cube, root),
             column: EYE,
             solo: false,
+            add: false,
         },
     );
     let (_, v) = operandi_core::skin_commands::skin_op(&a.editor.scene, cube).unwrap();

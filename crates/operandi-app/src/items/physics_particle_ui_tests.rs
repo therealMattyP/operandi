@@ -54,7 +54,11 @@ fn particles_and_emitters_have_their_tabs_and_glyphs() {
             .unwrap()
             .shape
     };
-    assert_eq!(shape(&a), EmitterShape::Deaths, "the step before Breaks");
+    assert_eq!(
+        shape(&a),
+        EmitterShape::Elements,
+        "the step before Water Crests"
+    );
     a.editor.scene.select_item(Some(system));
     a.run_command_line("operandi.physics.emitter.add type:sphere");
     assert_eq!(a.editor.scene.particle_emitters().count(), 2);
@@ -132,4 +136,213 @@ fn far_particles_stay_lit_balls() {
     use crate::physics_particle_ui::{Ball, MIN_BALL};
     assert!(Ball::shaded(MIN_BALL));
     assert!(Ball::shaded(2.0), "2 points was flat before");
+}
+
+/// The Values section on the emitter and Material Body tabs: rows for
+/// the values set, Add Value and New Value run the set commands, and a
+/// liquid's section draws greyed.
+#[test]
+fn values_rows_draw_on_emitter_and_material_tabs() {
+    let (mut a, ctx) = app();
+    a.run_command_line("operandi.physics.particles.add position:[0,2,0]");
+    let emitter = a.editor.scene.particle_emitters().next().unwrap().id;
+    a.run_command_line(&format!(
+        "operandi.physics.emitter.set item:{emitter} attr:value name:stick value:1"
+    ));
+    a.run_command_line(&format!(
+        "operandi.physics.emitter.set item:{emitter} attr:value name:heat value:0.5"
+    ));
+    let values = |a: &Operandi| {
+        let e = a
+            .editor
+            .scene
+            .item(emitter)
+            .unwrap()
+            .particle_emitter()
+            .unwrap();
+        e.values.keys().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(values(&a), ["heat", "stick"]);
+    for label in ["stick", "Add Value", "New Value"] {
+        assert_eq!(
+            physics_ui::control_command(physics_particle_ui::EMITTER_TAB, label),
+            Some("operandi.physics.emitter.set")
+        );
+    }
+    a.editor.scene.select_item(Some(emitter));
+    let _ = Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| a.physics_emitter_tab(ui));
+    });
+    a.run(Command::NewMesh);
+    let water = a.editor.scene.active().unwrap().id;
+    a.editor.scene.active_mut().unwrap().mesh =
+        operandi_core::cube_geometry(DVec3::new(3., 1., 0.), DVec3::splat(0.4))
+            .unwrap()
+            .into();
+    for line in [
+        format!("operandi.physics.continuum.make item:{water} type:liquid"),
+        format!("operandi.physics.continuum.set item:{water} attr:value name:sleep value:1"),
+    ] {
+        a.run_command_line(&line);
+    }
+    let c = a.editor.scene.item(water).unwrap().continuum().unwrap();
+    assert_eq!(c.values.get("sleep"), Some(&1.0));
+    a.editor.scene.select_item(Some(water));
+    let _ = Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| a.physics_continuum_tab(ui));
+    });
+    a.run(Command::Undo);
+    assert!(
+        a.editor
+            .scene
+            .item(water)
+            .unwrap()
+            .continuum()
+            .unwrap()
+            .values
+            .is_empty()
+    );
+    draw(&mut a, &ctx, SIZE, vec![]);
+}
+
+/// The Cloth tab shows a cloth's values, and its rows go to cloth.set;
+/// the Smoke Source tab's Emit by Value goes to sourceSet.
+#[test]
+fn cloth_values_and_emit_by_value_draw() {
+    let (mut a, _) = app();
+    a.run(Command::NewMesh);
+    let flag = a.editor.scene.active().unwrap().id;
+    a.editor.scene.active_mut().unwrap().mesh =
+        operandi_core::cube_geometry(DVec3::ZERO, DVec3::splat(0.4))
+            .unwrap()
+            .into();
+    for line in [
+        format!("operandi.physics.cloth.make item:{flag}"),
+        format!("operandi.physics.cloth.set item:{flag} attr:value name:burn value:0"),
+    ] {
+        a.run_command_line(&line);
+    }
+    let cloth = a.editor.scene.item(flag).unwrap().cloth().unwrap();
+    assert_eq!(cloth.values.get("burn"), Some(&0.0));
+    for label in ["burn", "Add Value", "New Value"] {
+        assert_eq!(
+            physics_ui::control_command(physics_cloth_ui::CLOTH_TAB, label),
+            Some("operandi.physics.cloth.set")
+        );
+    }
+    a.editor.scene.select_item(Some(flag));
+    let _ = Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| a.physics_cloth_tab(ui));
+    });
+    assert_eq!(
+        physics_ui::control_command(physics_smoke_ui::SOURCE_TAB, "Emit by Value"),
+        Some("operandi.physics.smoke.sourceSet")
+    );
+    a.run(Command::Undo);
+    assert!(
+        a.editor
+            .scene
+            .item(flag)
+            .unwrap()
+            .cloth()
+            .unwrap()
+            .values
+            .is_empty()
+    );
+}
+
+/// Keep Apart on the Particles tab and a Surface force with its mesh draw,
+/// and the rows run their set commands.
+#[test]
+fn keep_apart_and_a_surface_force_draw() {
+    let (mut a, _) = app();
+    a.run(Command::NewMesh);
+    let cube = a.editor.scene.active().unwrap().id;
+    a.editor.scene.active_mut().unwrap().mesh =
+        operandi_core::cube_geometry(DVec3::ZERO, DVec3::ONE)
+            .unwrap()
+            .into();
+    a.editor.scene.select_item(None);
+    a.run_command_line("operandi.physics.particles.add position:[0,1,0]");
+    let s = a.editor.scene.particle_systems().next().unwrap().id;
+    a.run_command_line(&format!(
+        "operandi.physics.particles.set item:{s} attr:keepApart value:on"
+    ));
+    assert!(
+        a.editor
+            .scene
+            .item(s)
+            .unwrap()
+            .particles()
+            .unwrap()
+            .keep_apart
+    );
+    assert_eq!(
+        physics_ui::control_command(physics_particle_ui::PARTICLES_TAB, "Keep Apart"),
+        Some("operandi.physics.particles.set")
+    );
+    a.editor.scene.select_item(Some(s));
+    let _ = Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| a.physics_particles_tab(ui));
+    });
+
+    a.editor.scene.select_item(None);
+    a.run_command_line("operandi.physics.force.add type:surface");
+    let force = a.editor.scene.active().unwrap().id;
+    a.run_command_line(&format!(
+        "operandi.physics.force.set item:{force} attr:surface value:{cube}"
+    ));
+    let f = a.editor.scene.item(force).unwrap().physics_force().unwrap();
+    assert_eq!(f.surface, Some(cube));
+    assert_eq!(
+        physics_ui::control_command(physics_force_ui::FORCE_TAB, "Surface"),
+        Some("operandi.physics.force.set")
+    );
+    a.editor.scene.select_item(Some(force));
+    let _ = Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| a.physics_force_tab(ui));
+    });
+    a.run(Command::Undo);
+    let f = a.editor.scene.item(force).unwrap().physics_force().unwrap();
+    assert_eq!(f.surface, None);
+}
+
+/// Display Size draws the particles bigger or smaller, only on screen:
+/// the radius the graphics card gets and the largest ball grow with it,
+/// and its row runs the set command.
+#[test]
+fn display_size_scales_only_the_drawn_balls() {
+    let (mut a, ctx) = app();
+    a.run_command_line("operandi.physics.particles.add position:[0,3,0]");
+    let s = a.editor.scene.active().unwrap().id;
+    a.run_command_line("operandi.physics.simulate frame:12");
+    a.run_command_line("operandi.time.set frame:12");
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let drawn = |a: &Operandi| {
+        let draw = physics_particle_ui::point_draws(&a.editor.scene)
+            .find(|d| d.item == s)
+            .expect("the particles draw");
+        let p = draw
+            .payload
+            .downcast_ref::<crate::particle_gpu::Payload>()
+            .unwrap();
+        (p.radius, p.screen_radius)
+    };
+    let (radius, [lo, hi]) = drawn(&a);
+    a.run_command_line(&format!(
+        "operandi.physics.particles.set item:{s} attr:displaySize value:2.5"
+    ));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let (bigger, [lo2, hi2]) = drawn(&a);
+    assert!((bigger - radius * 2.5).abs() < 1e-12, "{radius} {bigger}");
+    assert_eq!(lo2, lo, "far balls keep their smallest size");
+    assert!((hi2 - hi * 2.5).abs() < 1e-4, "{hi} {hi2}");
+    assert_eq!(
+        physics_ui::control_command(physics_particle_ui::PARTICLES_TAB, "Display Size"),
+        Some("operandi.physics.particles.set")
+    );
+    a.editor.scene.select_item(Some(s));
+    let _ = Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| a.physics_particles_tab(ui));
+    });
 }

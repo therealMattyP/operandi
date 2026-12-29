@@ -9,10 +9,12 @@
 //! Provisional (MOQ-65): Type lists Rectangle, Circle and Ellipse (Preset
 //! waits for the preset browser, so the Content Preset's channels aren't
 //! kept); the shape's Axis is always the Axis X/Y/Z vector (the
-//! generator's axis choice and its handles, Lazy Apply and Exponent only
-//! matter to the tool and aren't kept).
+//! generator's axis choice and its handles and Lazy Apply only matter to the
+//! tool and aren't kept).
 use crate::mesh_stack_builtin::{check, choice, count, distance, finite};
-use crate::meshop_cutter_common::{ACTION_AXIS, cutter_fields, cutter_op};
+use crate::meshop_cutter_common::{
+    ACTION_AXIS, cutter_field_unavailable, cutter_fields, cutter_op,
+};
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::path_slice::{PrimitiveShape, PrimitiveSlice, ShapePlace};
 use crate::{Mesh, Result};
@@ -46,6 +48,9 @@ cutter_op! {
         /// Rectangle's Corner Radius and Corner Segments.
         rect_radius: f64 = 0.,
         rect_segs: u32 = 8,
+        /// Rectangle's Exponent (SSF-03). Files from before it had one have 0.
+        #[serde(default)]
+        exponent: f64 = 0.,
         /// Radians.
         heading: f64 = 0.,
         pitch: f64 = 0.,
@@ -76,6 +81,7 @@ impl PrimitiveSliceOp {
                 self.size_y,
                 self.radius,
                 self.rect_radius,
+                self.exponent,
                 self.heading,
                 self.pitch,
                 self.bank,
@@ -108,6 +114,9 @@ impl PrimitiveSliceOp {
         if !(1..=256).contains(&self.rect_segs) {
             return Err("Corner Segments must be 1 to 256".into());
         }
+        if self.exponent < 0. {
+            return Err("Exponent must be 0 or more".into());
+        }
         if !(1..=64).contains(&self.clone_x) || !(1..=64).contains(&self.clone_y) {
             return Err("Clone X and Clone Y must be 1 to 64".into());
         }
@@ -121,6 +130,7 @@ impl PrimitiveSliceOp {
             half_y: self.size_y,
             corner_radius: self.rect_radius.max(0.),
             corner_segments: self.rect_segs,
+            exponent: self.exponent,
             radius: self.radius,
             sides: self.sides,
             heading: self.heading.to_degrees(),
@@ -140,6 +150,13 @@ impl PrimitiveSliceOp {
 }
 
 impl TypedOp for PrimitiveSliceOp {
+    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        let rounded = values["rectRadius"].as_f64().is_some_and(|r| r > 0.);
+        if key == "exponent" && !(rounded && values["type"] == 0) {
+            return Some("Used by a Rectangle with a Corner Radius above 0".into());
+        }
+        cutter_field_unavailable(key, values)
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let cutter = self.cutter()?;
         let shape = self.shape()?;
@@ -164,6 +181,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
         count("sides", "Sides", 3, 1024),
         distance("rectRadius", "Corner Radius"),
         count("rectSegs", "Corner Segments", 1, 256),
+        Field::new("exponent", "Exponent", FieldKind::Number),
         angle("heading", "Heading"),
         angle("pitch", "Pitch"),
         angle("bank", "Bank"),

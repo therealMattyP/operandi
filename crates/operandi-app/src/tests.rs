@@ -49,9 +49,12 @@ pub(super) fn draw_held(
     a.help_mode_take_input(&mut raw);
     // and the one that keeps bound Tab chords.
     crate::numeric_tab::take_tab(ctx, &mut raw);
+    a.value_strip_take_keys(ctx, &mut raw);
     a.take_tool_tab_keys(ctx, &mut raw);
     a.take_tool_set_keys(ctx, &mut raw);
     a.hold_bound_tab(ctx, &mut raw);
+    // The held Space's repeats go.
+    a.space_hold_take_repeats(&mut raw);
     // And the one that hands puck button presses in as keys.
     a.space_mouse_take_events(&mut raw.events);
     a.space_mouse_take_numbers();
@@ -111,7 +114,7 @@ pub(super) fn face(vertices: Vec<u32>) -> Face {
     Face {
         vertices,
         uv: None,
-        material: String::new(),
+        material: Default::default(),
         smooth: false,
         part: None,
         material_label: None,

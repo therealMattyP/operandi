@@ -1,7 +1,8 @@
-//! Rig pieces (BEHAVIOR-RIG-PHASE4, RG-xx): constraints, dynamic parents
-//! and item pivots, as scene data.
+//! Rig pieces (BEHAVIOR-RIG-PHASE4, RG-xx): constraints and dynamic
+//! parents, as scene data.
 //!
-//! A piece controls one item (`item`) and reads others (`targets`). Its
+//! A piece controls one item (`item`) and reads others (`targets`). A
+//! modifier can be added before it has an item to control. A piece's
 //! settings are channels (AR-07): numbers in `values` under names such as
 //! `influence`, `weight.0` or `offset.pos.X`, keyable like any channel
 //! (`ChannelKey { item: piece.id, channel }`; piece ids come from the
@@ -13,25 +14,28 @@
 //! A piece of a kind this build doesn't know loads as "missing": it is kept
 //! and saved back untouched, and evaluates as if disabled (§8 Files).
 //!
-//! Pivots (RG-14) are kept here too, by item: rotation and scale happen
-//! around them (`Scene::local_matrix`).
+//! Item pivots (RG-14) are rows of the item's transform stack
+//! (scene_items/item_pivot.rs); this file reads and writes their channels.
+pub use crate::scene_items::item_pivot::{Pivot, PivotRow};
 use glam::{DMat4, DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The scene's rig: pieces in evaluation order per item, and pivots.
+/// The scene's rig: pieces in evaluation order per item.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pieces: Vec<Piece>,
-    /// Item pivots, by item id (saved as a list: JSON keys are text).
+    /// Item pivots as files before native version 180 hold them, by item;
+    /// opening one moves them to the items (`Scene::adopt_rig_pivots`).
     #[serde(
         default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "pivot_list"
+        rename = "pivots",
+        skip_serializing,
+        deserialize_with = "old_pivot_list"
     )]
-    pub pivots: BTreeMap<u64, Pivot>,
+    pub(crate) old_pivots: BTreeMap<u64, Pivot>,
     /// Joints' IK settings and limits (ik_joint.rs, IK-24/40), by joint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joint_ik: Vec<crate::ik_joint::JointIk>,
@@ -56,6 +60,9 @@ pub struct Rig {
     /// Nodegraph ports (graph_ports.rs, NG-64; native v135).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graph_ports: Vec<crate::rigging::graph_ports::GraphPort>,
+    /// Groups (graph_groups.rs, NG-53; native v136).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graph_groups: Vec<crate::rigging::graph_groups::GraphGroup>,
     /// On an evaluated copy (rig_eval::apply): the document scene it was
     /// made from, for exports that evaluate other times. Never saved.
     #[serde(skip)]
@@ -258,7 +265,7 @@ impl Rig {
 impl Rig {
     pub fn is_default(&self) -> bool {
         self.pieces.is_empty()
-            && self.pivots.is_empty()
+            && self.old_pivots.is_empty()
             && self.user.is_empty()
             && self.joint_ik.is_empty()
             && !self.ik_disabled
@@ -267,6 +274,7 @@ impl Rig {
             && self.workspaces.is_empty()
             && self.node_maps.is_empty()
             && self.graph_ports.is_empty()
+            && self.graph_groups.is_empty()
     }
     pub fn piece(&self, id: u64) -> Option<&Piece> {
         self.pieces.iter().find(|p| p.id == id)
@@ -280,37 +288,6 @@ impl Rig {
     }
 }
 
-/// An item's pivot: position and rotation (radians) in its parent's space,
-/// relative to the item's position.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Pivot {
-    #[serde(default)]
-    pub position: DVec3,
-    #[serde(default)]
-    pub rotation: DVec3,
-}
-
-impl Pivot {
-    /// `local` with rotation and scale about the pivot:
-    /// T · P · Rp · (R · S) · Rp⁻¹ · P⁻¹, where `local` = T · R · S.
-    pub fn apply(&self, local: DMat4) -> DMat4 {
-        if *self == Pivot::default() {
-            return local;
-        }
-        let t = DMat4::from_translation(local.w_axis.truncate());
-        let rs = DMat4::from_cols(local.x_axis, local.y_axis, local.z_axis, glam::DVec4::W);
-        let p = DMat4::from_translation(self.position);
-        let rp = DMat4::from_quat(DQuat::from_euler(
-            glam::EulerRot::XYZ,
-            self.rotation.x,
-            self.rotation.y,
-            self.rotation.z,
-        ));
-        t * p * rp * rs * rp.inverse() * p.inverse()
-    }
-}
-
 /// One rig piece.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Piece {
@@ -319,7 +296,8 @@ pub struct Piece {
     /// `distance`, `path`, `pathPosition`, `pathNormal`, `dynamicParent`,
     /// or a kind this build doesn't know (kept as missing).
     pub kind: String,
-    /// The controlled item.
+    /// The controlled item, or `UNBOUND_MODIFIER_ITEM` for a modifier
+    /// created without one.
     pub item: u64,
     /// Items it reads, in order (targets; parents for a dynamic parent,
     /// where index 0 is World and target `i` is parent index `i + 1`;
@@ -378,7 +356,21 @@ pub const KINDS: &[&str] = &[
     crate::rigging::acs3_car::BODY_PIVOT,
 ];
 
-/// Modifier kinds (RG-60..62), in menu order.
+/// Item IDs are nonzero. An unwired modifier can use this value until
+/// its output is connected to an item.
+pub const UNBOUND_MODIFIER_ITEM: u64 = 0;
+
+/// What a modifier kind's name starts with: the rig stores the shared value
+/// node `math` as `mod.math` (NG-253).
+pub const MOD: &str = "mod.";
+
+/// The shared value node a modifier kind stores (NG-253).
+pub fn modifier(kind: &str) -> Option<&'static crate::nodes::value_nodes::ValueNode> {
+    crate::nodes::value_nodes::get(kind.strip_prefix(MOD)?)
+}
+
+/// Modifier kinds (RG-60..62), in menu order: the shared value nodes
+/// (`nodes::value_nodes::SET`), stored as `mod.<id>`.
 pub const MODIFIERS: &[&str] = &[
     "mod.expression",
     "mod.blend",
@@ -387,28 +379,16 @@ pub const MODIFIERS: &[&str] = &[
     "mod.switch",
 ];
 
-/// Math operations (RG-62).
-pub const MATH_OPS: &[&str] = &[
-    "add", "subtract", "multiply", "divide", "min", "max", "power",
-];
-
-/// A Math modifier's operation: its `op` name, `add` when it has none.
-pub fn math_op(p: &Piece) -> &str {
-    p.names.get("op").map(String::as_str).unwrap_or("add")
+/// A Math modifier's operation: its `op` name, `add` when it has none
+/// (NG-253: the shared value nodes' operations).
+pub fn math_op(p: &Piece) -> &'static str {
+    crate::nodes::value_nodes::math_op(p.names.get("op").map(String::as_str)).name
 }
 
 /// What a Math operation computes, written with its inputs (#1193): the
 /// Schematic shows it under the node's name and in its menu.
 pub fn math_formula(op: &str) -> &'static str {
-    match op {
-        "subtract" => "A − B",
-        "multiply" => "A × B",
-        "divide" => "A ÷ B",
-        "min" => "min(A, B)",
-        "max" => "max(A, B)",
-        "power" => "A ^ B",
-        _ => "A + B",
-    }
+    crate::nodes::value_nodes::math_op(Some(op)).formula
 }
 
 /// Constraint kinds (RG-26..46), in menu order.
@@ -438,11 +418,7 @@ pub fn label(kind: &str) -> String {
         "pathNormal" => "Path Normal Constraint".into(),
         "dynamicParent" => "Dynamic Parent".into(),
         "link" => "Channel Link".into(),
-        "mod.expression" => "Expression".into(),
-        "mod.blend" => "Linear Blend".into(),
-        "mod.math" => "Math".into(),
-        "mod.clamp" => "Clamp".into(),
-        "mod.switch" => "Switch".into(),
+        k if modifier(k).is_some() => modifier(k).map_or("", |n| n.name).into(),
         "orientSpace" => "Orientation Space".into(),
         "aimStretch" => "Aim Stretch".into(),
         "twist" => "Twist Constraint".into(),
@@ -527,10 +503,9 @@ pub fn default_value(kind: &str, name: &str) -> Option<f64> {
         ("path" | "pathPosition" | "pathNormal", "percent" | "pathOffset" | "wrap") => Some(0.),
         ("path" | "pathNormal", "localUp") => Some(0.),
         ("dynamicParent", "parent") => Some(0.),
-        ("mod.blend", "blend") => Some(0.),
-        ("mod.clamp", "min") => Some(0.),
-        ("mod.clamp", "max") => Some(1.),
-        ("mod.switch", "index") => Some(0.),
+        (k, n) if modifier(k).is_some() => {
+            crate::nodes::value_nodes::default_setting(&k[MOD.len()..], n)
+        }
         _ => None,
     }
 }
@@ -551,19 +526,11 @@ pub fn channel_names(piece: &Piece) -> Vec<String> {
             return out;
         }
         "link" => return out,
-        "mod.blend" => {
-            out.push("blend".into());
+        k if modifier(k).is_some() => {
+            let settings = modifier(k).map_or(&[][..], |node| node.settings);
+            out.extend(settings.iter().map(|s| s.name.to_owned()));
             return out;
         }
-        "mod.clamp" => {
-            out.extend(["min", "max"].map(String::from));
-            return out;
-        }
-        "mod.switch" => {
-            out.push("index".into());
-            return out;
-        }
-        "mod.expression" | "mod.math" => return out,
         "orientSpace" => {
             out.extend(crate::rigging::acs3_isolate::CHANNELS.map(String::from));
             return out;
@@ -766,20 +733,10 @@ pub fn read(scene: &crate::Scene, item: u64, name: &str) -> Option<Option<f64>> 
     if name.starts_with("world.") || name.starts_with("local.") {
         return Some(matrix_channel(scene, item, name));
     }
-    let (group, axis) = pivot_part(name)?;
+    let (row, axis) = pivot_part(name)?;
     scene.item(item)?;
-    let p = scene
-        .animation
-        .rig
-        .pivots
-        .get(&item)
-        .copied()
-        .unwrap_or_default();
-    Some(Some(if group == "pos" {
-        p.position[axis]
-    } else {
-        p.rotation[axis]
-    }))
+    let p = scene.pivot_of(item).unwrap_or_default();
+    Some(p.value(row).map(|v| v[axis]))
 }
 
 /// See [`read`]; `None` when not a rig channel.
@@ -801,19 +758,11 @@ pub fn write(
     if name.starts_with("world.") || name.starts_with("local.") {
         return Some(Err(format!("{name} is read-only (an output, RG-63)")));
     }
-    let (group, axis) = pivot_part(name)?;
+    let (row, axis) = pivot_part(name)?;
     scene.item(item)?;
-    let pivots = &mut scene.animation.rig.pivots;
-    let p = pivots.entry(item).or_default();
-    if group == "pos" {
-        p.position[axis] = value;
-    } else {
-        p.rotation[axis] = value;
-    }
-    if *p == Pivot::default() {
-        pivots.remove(&item);
-    }
-    Some(Ok(()))
+    let mut p = scene.pivot_of(item).unwrap_or_default();
+    p.value_mut(row)?[axis] = value;
+    Some(scene.set_pivot_of(item, p))
 }
 
 /// The Mesh Stack op channels of item `id` (meshop_channels.rs), so they
@@ -822,26 +771,35 @@ pub fn op_channel_names(scene: &crate::Scene, id: u64) -> Vec<String> {
     crate::meshops::meshop_channels::names(scene, id)
 }
 
-/// `pivot.pos.X` → ("pos", 0).
-pub fn pivot_part(name: &str) -> Option<(&'static str, usize)> {
-    let rest = name.strip_prefix("pivot.")?;
-    let (group, axis) = rest.split_once('.')?;
-    let group = match group {
-        "pos" => "pos",
-        "rot" => "rot",
-        _ => return None,
-    };
-    Some((group, XYZ.iter().position(|a| *a == axis)?))
+/// `pivot.pos.X` → (Position row, 0).
+pub fn pivot_part(name: &str) -> Option<(PivotRow, usize)> {
+    let (group, axis) = name.rsplit_once('.')?;
+    let row = [
+        PivotRow::Position,
+        PivotRow::Rotation,
+        PivotRow::PositionCompensation,
+        PivotRow::RotationCompensation,
+    ]
+    .into_iter()
+    .find(|row| row.channel_group() == Some(group))?;
+    Some((row, XYZ.iter().position(|a| *a == axis)?))
 }
 
-/// The pivot channels every item has (RG-14).
-pub const PIVOT_CHANNELS: [&str; 6] = [
+/// The pivot channels every item has (RG-14), and what keeps the item still
+/// when its pivot moves (ITS-23).
+pub const PIVOT_CHANNELS: [&str; 12] = [
     "pivot.pos.X",
     "pivot.pos.Y",
     "pivot.pos.Z",
     "pivot.rot.X",
     "pivot.rot.Y",
     "pivot.rot.Z",
+    "pivot.posComp.X",
+    "pivot.posComp.Y",
+    "pivot.posComp.Z",
+    "pivot.rotComp.X",
+    "pivot.rotComp.Y",
+    "pivot.rotComp.Z",
 ];
 
 /// Whether `name` on the item is driven by one of its enabled pieces
@@ -890,13 +848,10 @@ pub fn drives_channel(scene: &crate::Scene, item: u64, name: &str) -> bool {
     })
 }
 
-mod pivot_list {
-    use super::Pivot;
-    use glam::DVec3;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use std::collections::BTreeMap;
-
-    #[derive(Serialize, Deserialize)]
+fn old_pivot_list<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<u64, Pivot>, D::Error> {
+    #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Entry {
         item: u64,
@@ -905,30 +860,16 @@ mod pivot_list {
         #[serde(default)]
         rotation: DVec3,
     }
-    pub fn serialize<S: Serializer>(m: &BTreeMap<u64, Pivot>, s: S) -> Result<S::Ok, S::Error> {
-        m.iter()
-            .map(|(&item, p)| Entry {
-                item,
-                position: p.position,
-                rotation: p.rotation,
-            })
-            .collect::<Vec<_>>()
-            .serialize(s)
-    }
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u64, Pivot>, D::Error> {
-        Ok(Vec::<Entry>::deserialize(d)?
-            .into_iter()
-            .map(|e| {
-                (
-                    e.item,
-                    Pivot {
-                        position: e.position,
-                        rotation: e.rotation,
-                    },
-                )
-            })
-            .collect())
-    }
+    let pivot = |e: &Entry| Pivot {
+        position: e.position,
+        rotation: e.rotation,
+        order: crate::RotationOrder::Zyx,
+        ..Default::default()
+    };
+    Ok(Vec::<Entry>::deserialize(d)?
+        .iter()
+        .map(|e| (e.item, pivot(e)))
+        .collect())
 }
 
 /// A modifier's wired inputs, by input name (`A`, `B`, `Blend`, an
@@ -955,47 +896,18 @@ pub fn modifier_value(
     value: &dyn Fn(&str) -> Option<f64>,
     scene: &crate::Scene,
 ) -> Option<f64> {
-    let v = |n: &str| value(n).unwrap_or(0.);
-    Some(match p.kind.as_str() {
-        "mod.blend" => {
-            let t = value("Blend")
-                .unwrap_or_else(|| p.num("blend"))
-                .clamp(0., 1.);
-            v("A") + (v("B") - v("A")) * t
-        }
-        "mod.math" => {
-            let (a, b) = (v("A"), v("B"));
-            match math_op(p) {
-                "subtract" => a - b,
-                "multiply" => a * b,
-                "divide" => a / b,
-                "min" => a.min(b),
-                "max" => a.max(b),
-                "power" => a.powf(b),
-                _ => a + b,
-            }
-        }
-        "mod.clamp" => {
-            let lo = value("Min").unwrap_or_else(|| p.num("min"));
-            let hi = value("Max").unwrap_or_else(|| p.num("max"));
-            v("A").max(lo.min(hi)).min(hi.max(lo))
-        }
-        "mod.switch" => {
-            let index = value("Index")
-                .unwrap_or_else(|| p.num("index"))
-                .round()
-                .max(0.) as usize;
-            let mut names: Vec<String> = modifier_inputs(p)
-                .into_iter()
-                .map(|(n, _)| n)
-                .filter(|n| n != "Index")
-                .collect();
-            names.sort();
-            names.get(index).map_or(0., |n| v(n))
-        }
-        "mod.expression" => expression_value(p, value, scene),
-        _ => return None,
-    })
+    let node = modifier(&p.kind)?;
+    let wired: Vec<String> = modifier_inputs(p).into_iter().map(|(n, _)| n).collect();
+    crate::nodes::value_nodes::evaluate(
+        node.id,
+        &crate::nodes::value_nodes::Eval {
+            input: value,
+            setting: &|n| p.num(n),
+            op: p.names.get("op").map(String::as_str),
+            wired: &wired,
+            expression: &|| expression_value(p, value, scene),
+        },
+    )
 }
 
 /// Names an expression reads without an input wire (RG-60).

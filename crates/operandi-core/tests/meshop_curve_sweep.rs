@@ -143,3 +143,70 @@ fn curve_sweep_closes_round_a_closed_curve() {
         }
     }
 }
+
+/// Polygons of `m` past the first `skip` (the curves) must be one closed
+/// skin, every side used once each way; six times its signed volume,
+/// positive when the polygons face outward.
+fn closed_skin_volume(m: &Mesh, skip: usize) -> f64 {
+    let mut sides = std::collections::BTreeMap::new();
+    let mut volume = 0.;
+    for f in skip..m.faces.len() {
+        let c = &m.faces[f].vertices;
+        for i in 0..c.len() {
+            *sides.entry((c[i], c[(i + 1) % c.len()])).or_insert(0) += 1;
+        }
+        let at = |i: usize| m.vertices[c[i] as usize];
+        for i in 1..c.len() - 1 {
+            volume += at(0).dot(at(i).cross(at(i + 1)));
+        }
+    }
+    for (&(a, b), &n) in &sides {
+        assert_eq!(n, 1, "side {a}-{b} is used {n} times one way");
+        assert!(sides.contains_key(&(b, a)), "side {a}-{b} is open");
+    }
+    volume
+}
+
+/// CSW-01..04: with Flip off the tube faces inward whichever way the curve
+/// runs, Flip turns walls and caps together, and a capped tube or a closed
+/// curve's tube is one closed skin.
+#[test]
+fn curve_sweep_faces_inward_without_flip_and_flip_turns_walls_and_caps_together() {
+    let arch = |points: [DVec3; 3]| {
+        let m = Mesh {
+            vertices: points.to_vec(),
+            ..Default::default()
+        };
+        curve_commands::make_curve(&m, &[0, 1, 2], false).unwrap().0
+    };
+    let (a, b, c) = (DVec3::ZERO, DVec3::new(1., 0.5, 0.), DVec3::X * 2.);
+    let bases = [
+        ("line", line()),
+        ("curve", arch([a, b, c])),
+        ("curve, reversed", arch([c, b, a])),
+        ("closed curve", curve_squares(&[a], false)),
+        ("closed curve, reversed", curve_squares(&[a], true)),
+    ];
+    for (name, base) in bases {
+        for flip in [false, true] {
+            let (mut e, id) = with_base(base.clone());
+            let values = json!({ "capMode": 3, "steps": 24, "size": 0.1, "flip": flip });
+            add(&mut e, id, "curve.sweep", values);
+            let volume = closed_skin_volume(&ok(&e, id), 1);
+            assert_eq!(volume > 0., flip, "{name}, flip {flip}: {volume}");
+        }
+    }
+}
+
+/// CSW-61: a new step starts with Flip on; one saved without a Flip value
+/// reads as off, as before.
+#[test]
+fn a_new_curve_sweep_starts_right_side_out() {
+    let (mut e, id) = with_base(line());
+    add(&mut e, id, "curve.sweep", json!({}));
+    let op = &e.scene.item(id).unwrap().mesh_stack.as_ref().unwrap().ops[0];
+    assert_eq!(op.kind.values()["flip"], true);
+    let def = meshop_types::op_def("curve.sweep").unwrap();
+    assert_eq!(def.defaults()["flip"], false);
+    assert_eq!(def.starting_values()["flip"], true);
+}

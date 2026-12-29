@@ -77,8 +77,8 @@ text of the version you use).
 
 A kit made only of commands (`[[command]]`) is a configuration file for
 Operandi; `GPL-3.0-or-later` is the simplest choice, but any licence you
-can state is accepted. Later kit parts that run *inside* Operandi
-(Python, WebAssembly) must be GPL-compatible.
+can state is accepted. For a kit's Python, which runs inside Operandi,
+see [the licence for your kit](README.md#licence-for-your-kit).
 
 ## Kits from the reference app
 

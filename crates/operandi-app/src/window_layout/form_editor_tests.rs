@@ -38,6 +38,15 @@ fn form(a: &Operandi, id: &str) -> Form {
     a.forms.get(id).cloned().unwrap()
 }
 
+/// A press and release at `at` (one frame for each), after moving there.
+fn click(a: &mut Operandi, ctx: &Context, size: Vec2, at: Pos2) {
+    use crate::tests::{draw, pointer};
+    draw(a, ctx, size, vec![Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        draw(a, ctx, size, vec![pointer(at, pressed, Modifiers::NONE)]);
+    }
+}
+
 // ------------------------------------------------- menus as forms
 
 /// UIC-10 / UIC-210: Texture, Render, Help (and the new System) are drawn
@@ -59,6 +68,12 @@ fn uic210_converted_menus_paint_as_the_old_ones() {
         vec![
             (
                 format!("Render{}", key(a, "Render")),
+                cycles,
+                no_cycles.clone(),
+                false,
+            ),
+            (
+                format!("Render Selected{}", key(a, "Render Selected")),
                 cycles,
                 no_cycles.clone(),
                 false,
@@ -87,6 +102,11 @@ fn uic210_converted_menus_paint_as_the_old_ones() {
                 None,
                 false,
             ),
+            // Bake items (bake_items_panel.rs).
+            ("Bake Items".to_owned(), true, None, false),
+            // The shot list (shots_ui.rs).
+            ("Shots".to_owned(), true, None, false),
+            ("Render Marked Shots".to_owned(), true, None, false),
             // Render outputs group D (RO-Q27).
             ("Add Per-Light Render Outputs".to_owned(), true, None, false),
         ]
@@ -128,6 +148,8 @@ fn uic210_converted_menus_paint_as_the_old_ones() {
         rows(&menu(&a, &ctx, "Help")),
         vec![
             ("User Guide".to_owned(), true, None, false),
+            // The Tips window (UIC-334).
+            ("Tips".to_owned(), true, None, false),
             (
                 format!("What's This?{}", key(&a, "What's This?")),
                 true,
@@ -135,6 +157,7 @@ fn uic210_converted_menus_paint_as_the_old_ones() {
                 false
             ),
             ("Report Bug or Idea…".to_owned(), true, None, false),
+            ("Star Us on GitHub".to_owned(), true, None, false),
             ("Check for Updates".to_owned(), true, None, false),
         ]
     );
@@ -223,7 +246,8 @@ fn lay83_tree_groups_forms_and_search_filters_them() {
     let found: Vec<String> = a.form_tree().into_iter().flat_map(|(_, ids)| ids).collect();
     assert!(found.contains(&"toolbox.create".to_owned()), "{found:?}");
     a.form_editor.search.clear();
-    // Drawn in its window: a row for the form and each of its controls.
+    // Drawn in its window: a Library row for the form and, on the
+    // canvas, each of its controls.
     a.execute("operandi.form.select form:menu.help");
     frames(&mut a, &ctx, 3);
     assert!(
@@ -279,16 +303,16 @@ fn lay83_control_and_form_properties_edit_the_users_copy_and_revert() {
     let root = data_root();
     let (mut a, _ctx) = app(&root);
     let shipped = form(&a, "menu.help");
-    a.execute("operandi.form.select form:menu.help index:2");
-    a.execute("operandi.form.set attr:label value:{Tell Us} index:2");
-    a.execute("operandi.form.set attr:tooltip value:{Opens an issue} index:2");
-    a.execute("operandi.form.set attr:width value:wide index:2");
-    a.execute("operandi.form.set attr:level value:advanced index:2");
+    a.execute("operandi.form.select form:menu.help index:3");
+    a.execute("operandi.form.set attr:label value:{Tell Us} index:3");
+    a.execute("operandi.form.set attr:tooltip value:{Opens an issue} index:3");
+    a.execute("operandi.form.set attr:width value:wide index:3");
+    a.execute("operandi.form.set attr:level value:advanced index:3");
     a.execute("operandi.form.set attr:label value:{Help!}");
     let f = form(&a, "menu.help");
-    assert_eq!(f.controls[2].label, "Tell Us");
-    assert_eq!(f.controls[2].tooltip, "Opens an issue");
-    assert_eq!(f.controls[2].width, cf::Width::Wide);
+    assert_eq!(f.controls[3].label, "Tell Us");
+    assert_eq!(f.controls[3].tooltip, "Opens an issue");
+    assert_eq!(f.controls[3].width, cf::Width::Wide);
     assert_eq!(f.label, "Help!");
     assert!(a.forms.is_changed("menu.help"));
     // LAY-87: the user's copy sits over the shipped file.
@@ -373,18 +397,18 @@ fn lay83_reorder_moves_a_control_and_the_selection_follows() {
     a.execute("operandi.form.select form:menu.help index:0");
     a.execute("operandi.form.move from:0 to:1");
     let f = form(&a, "menu.help");
-    assert_eq!(f.controls[0].label, "What's This?");
+    assert_eq!(f.controls[0].label, "Tips");
     assert_eq!(f.controls[1].label, "User Guide");
     assert_eq!(a.form_editor.selected, Some(("menu.help".into(), Some(1))));
     a.execute("operandi.form.move from:0 to:9");
     assert!(a.status.contains("controls"), "{}", a.status);
     a.execute("operandi.form.delete index:0");
-    // User Guide, Report Bug and Check for Updates are left.
-    assert_eq!(form(&a, "menu.help").controls.len(), 3);
+    // User Guide, What's This?, Report Bug, Star Us and Check for Updates are left.
+    assert_eq!(form(&a, "menu.help").controls.len(), 5);
 }
 
 #[test]
-fn lay83_drag_in_the_tree_reorders() {
+fn lay83_drag_on_the_canvas_reorders() {
     let root = data_root();
     let (mut a, ctx) = app(&root);
     a.execute("operandi.form.select form:menu.help index:0");
@@ -414,9 +438,152 @@ fn lay83_drag_in_the_tree_reorders() {
     frames(&mut a, &ctx, 1);
     assert_eq!(
         form(&a, "menu.help").controls[0].label,
-        "What's This?",
+        "Tips",
         "{}",
         a.status
+    );
+}
+
+/// #1836: the selected form's group unfolds once when the form is
+/// selected; its arrow then folds it and it stays folded, and selecting a
+/// form in it again unfolds it again.
+#[test]
+fn bug1836_a_selected_forms_group_folds_with_its_arrow() {
+    let root = data_root();
+    let (mut a, ctx) = app(&root);
+    let size = vec2(1440., 1600.);
+    let run = |a: &mut Operandi, n: usize| {
+        for _ in 0..n {
+            crate::tests::draw(a, &ctx, size, vec![]);
+        }
+    };
+    a.execute("layout.window hash:formEditor open:true");
+    a.execute("operandi.form.select form:menu.help");
+    run(&mut a, 3);
+    assert!(a.form_editor.rects.contains_key("menu.help"), "unfolds");
+    let header = a.form_editor.rects["group:Menus"];
+    click(&mut a, &ctx, size, header.left_center() + vec2(8., 0.));
+    run(&mut a, 12);
+    assert!(
+        !a.form_editor.rects.contains_key("menu.help"),
+        "folded and stays folded while its form is still selected"
+    );
+    assert_eq!(a.form_editor.selected, Some(("menu.help".to_owned(), None)));
+    a.execute("operandi.form.select form:toolbar.workbench");
+    run(&mut a, 2);
+    a.execute("operandi.form.select form:menu.help");
+    run(&mut a, 12);
+    assert!(
+        a.form_editor.rects.contains_key("menu.help"),
+        "unfolds again"
+    );
+}
+
+// ------------------------------------------------- the redesign (UIC-213)
+
+/// Clicking a control on the canvas selects it; clicking the room around
+/// the drawing selects the form itself.
+#[test]
+fn uic213_click_on_the_canvas_selects_a_control_or_the_form() {
+    let root = data_root();
+    let (mut a, ctx) = app(&root);
+    let size = crate::layouts_tests::SIZE;
+    a.execute("layout.window hash:formEditor open:true");
+    a.execute("operandi.form.select form:menu.help");
+    frames(&mut a, &ctx, 3);
+    let second = a.form_editor.rects["menu.help#1"];
+    click(&mut a, &ctx, size, second.center());
+    assert_eq!(
+        a.form_editor.selected,
+        Some(("menu.help".to_owned(), Some(1)))
+    );
+    // Just under the drawn menu is the canvas's empty room.
+    let last = form(&a, "menu.help").controls.len() - 1;
+    let below = a.form_editor.rects[&format!("menu.help#{last}")].center_bottom() + vec2(0., 30.);
+    click(&mut a, &ctx, size, below);
+    assert_eq!(a.form_editor.selected, Some(("menu.help".to_owned(), None)));
+}
+
+/// The New button makes a form of the kind picked, its id from the name, in that
+/// kind's group, and opens it; the same name again gets a new id.
+#[test]
+fn uic213_new_makes_a_form_of_the_kind_picked() {
+    use crate::form_editor::NewKind;
+    let root = data_root();
+    let (mut a, _ctx) = app(&root);
+    a.form_editor_make(NewKind::Menu, "My Tools!");
+    let made = form(&a, "menu.my-tools");
+    assert_eq!(made.label, "My Tools!");
+    assert_eq!(made.style, cf::Style::Menu);
+    assert_eq!(a.form_group("menu.my-tools"), "Menus");
+    assert_eq!(
+        a.form_editor.selected,
+        Some(("menu.my-tools".to_owned(), None))
+    );
+    a.form_editor_make(NewKind::Menu, "My Tools");
+    assert!(a.forms.get("menu.my-tools2").is_some(), "a fresh id");
+    a.form_editor_make(NewKind::ToolBar, "Quick");
+    assert_eq!(form(&a, "toolbar.quick").style, cf::Style::Horizontal);
+    a.form_editor_make(NewKind::Pie, "Fast");
+    assert_eq!(form(&a, "pie.fast").style, cf::Style::Pie);
+    a.form_editor_make(NewKind::Group, "Mine");
+    assert!(a.form_tree().iter().any(|(g, _)| g == "Mine"));
+}
+
+/// The Add row puts a divider after the selected control
+/// (`operandi.form.addDivider index:`), not only at the end.
+#[test]
+fn uic213_add_divider_at_an_index() {
+    let root = data_root();
+    let (mut a, _ctx) = app(&root);
+    a.execute("operandi.form.new id:my.tools");
+    a.execute("operandi.form.add line:{Open Render Window} form:my.tools");
+    a.execute("operandi.form.add line:{Cube} form:my.tools");
+    a.execute("operandi.form.addDivider label:{Shapes} index:1 form:my.tools");
+    let f = form(&a, "my.tools");
+    assert_eq!(f.controls.len(), 3);
+    assert_eq!(f.controls[1].divider.as_deref(), Some("Shapes"));
+    assert_eq!(f.controls[2].command.as_deref(), Some("Cube"));
+    a.execute("operandi.form.addDivider form:my.tools");
+    assert_eq!(
+        form(&a, "my.tools").controls[3].divider.as_deref(),
+        Some("")
+    );
+}
+
+/// The Library lists a sub-form right under the form that places it,
+/// indented; a double-click on it on the canvas opens it.
+#[test]
+fn uic213_sub_forms_sit_under_their_parent_and_open_on_double_click() {
+    let root = data_root();
+    let (mut a, ctx) = app(&root);
+    let size = crate::layouts_tests::SIZE;
+    a.execute("operandi.form.new id:menu.zz-outer style:menu");
+    a.execute("operandi.form.new id:menu.aa-inner style:menu");
+    a.execute("operandi.form.addForm sub:menu.aa-inner form:menu.zz-outer");
+    a.form_editor.search = "menu.zz-outer".into();
+    a.execute("layout.window hash:formEditor open:true");
+    a.execute("operandi.form.select form:menu.zz-outer");
+    frames(&mut a, &ctx, 3);
+    a.form_editor.search = "menu.".into();
+    frames(&mut a, &ctx, 3);
+    let outer = a.form_editor.rects["menu.zz-outer"];
+    let inner = a.form_editor.rects["menu.aa-inner"];
+    assert!(
+        inner.top() >= outer.bottom() - 1. && inner.top() < outer.bottom() + 8.,
+        "right under it: {outer:?} {inner:?}"
+    );
+    let sub = a.form_editor.rects["menu.zz-outer#0"].center();
+    crate::tests::draw(&mut a, &ctx, size, vec![Event::PointerMoved(sub)]);
+    for _ in 0..2 {
+        let press = crate::tests::pointer(sub, true, Modifiers::NONE);
+        let release = crate::tests::pointer(sub, false, Modifiers::NONE);
+        crate::tests::draw(&mut a, &ctx, size, vec![press, release]);
+    }
+    frames(&mut a, &ctx, 1);
+    assert_eq!(
+        a.form_editor.selected,
+        Some(("menu.aa-inner".to_owned(), None))
     );
 }
 
@@ -473,10 +640,11 @@ fn lay83_find_form_jumps_to_the_clicked_buttons_form_without_running_it() {
         ],
     );
     assert!(!a.form_editor.finding);
+    // Jason, 2026-12-22: the button itself, inside its row.
     let (id, index) = a.form_editor.selected.clone().unwrap();
-    assert_eq!(id, "toolbox.create");
+    assert_eq!(id, "toolbox.create#1", "the row holding Cube");
     let c = &form(&a, &id).controls[index.unwrap()];
-    assert!(c.form.is_some(), "the row holding Cube");
+    assert_eq!(c.command.as_deref(), Some("Cube"));
     assert!(
         a.editor.session.live.is_none() && a.editor.session.shape.is_none(),
         "Cube didn't start"

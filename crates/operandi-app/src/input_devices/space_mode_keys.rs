@@ -17,7 +17,7 @@ use crate::*;
 pub(crate) const TOGGLE_ACTION: &str = "Toggle Item Mode";
 
 /// The Input Map action that steps Vertices → Edges → Polygons.
-const NEXT_MODE_ACTION: &str = "Select Next Mode";
+pub(crate) const NEXT_MODE_ACTION: &str = "Select Next Mode";
 
 /// Where Toggle Item Mode goes from Items before any component mode was
 /// used: Polygons, the mode a new scene starts in.
@@ -125,6 +125,7 @@ impl Operandi {
             return;
         }
         // The pop-over this Space press opened goes: Space is a mode key now.
+        self.show_floating_props(Some(false));
         self.mini_properties = None;
         self.status = format!(
             "{} steps through Vertices, Edges and Polygons; Mini Properties is on {} (Edit > Input Map…)",
@@ -322,21 +323,14 @@ mod tests {
     #[test]
     fn selection_modes_swaps_the_keys_and_saves_them() {
         let mut a = app();
-        a.mini_properties = Some(mini_properties::MiniProperties {
-            at: Pos2::ZERO,
-            moved: Vec2::ZERO,
-            top_left: None,
-            by_haul: false,
-        });
+        a.execute(mini_properties::SPACE_LINE);
+        assert!(a.floating_props_shown());
         a.mini_properties_opened_by_key();
         a.answer_space_offer(SpaceAnswer::SelectionModes);
         assert_eq!(a.bindings[NEXT_MODE_ACTION], "Space");
-        assert_eq!(a.bindings[mini_properties::ACTION], "Alt+Shift+Space");
+        assert_eq!(a.bindings[mini_properties::ACTION], "Ctrl+Shift+Space");
         assert_eq!(a.bindings[TOGGLE_ACTION], "Shift+Space");
-        assert!(
-            a.mini_properties.is_none(),
-            "the pop-over Space opened goes"
-        );
+        assert!(!a.floating_props_shown(), "the pop-over Space opened goes");
         let saved = input::load_bindings(&a.environment.paths().input_map());
         assert_eq!(
             saved[NEXT_MODE_ACTION], "Space",

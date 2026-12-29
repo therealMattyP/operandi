@@ -1,0 +1,3 @@
+https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
+Commit from the crates.io package .cargo_vcs_info.json.
+LICENSE-MIT.txt: the project's MIT text, from its main branch on 2026-12-28.

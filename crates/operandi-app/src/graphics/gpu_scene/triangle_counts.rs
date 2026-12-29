@@ -8,8 +8,10 @@ use std::sync::Arc;
 
 pub(crate) type Weights = Arc<Vec<(u64, u64, bool)>>;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct CountKey {
+    /// Hidden meshes drawn while selected (hidden_selected.rs).
+    shown: BTreeSet<u64>,
     items: u64,
     revision: u64,
     time: i64,
@@ -29,7 +31,7 @@ struct WeightRows {
 pub(super) struct TriangleCounts {
     stacks: Cell<Option<(u64, bool)>>,
     smooth: Cell<Option<(u64, bool)>>,
-    hud: Cell<Option<(CountKey, u64)>>,
+    hud: RefCell<Option<(CountKey, u64)>>,
     weights: RefCell<Option<WeightRows>>,
 }
 
@@ -52,6 +54,7 @@ fn for_items(
 impl Resident {
     fn count_key(&self, scene: &Scene, revision: u64) -> CountKey {
         CountKey {
+            shown: scene.held_in_view(),
             items: scene.items.stamp(),
             revision,
             time: scene.time.current.0,
@@ -68,24 +71,24 @@ impl Resident {
     }
 
     pub(crate) fn visible_triangles(&self, scene: &Scene, count: impl Fn(u64) -> bool) -> u64 {
-        let hidden = scene.display_hidden();
+        let shown = scene.shown_in_view();
         scene
             .items
             .iter()
-            .filter(|i| i.visible && !hidden.contains(&i.id) && count(i.id))
+            .filter(|i| shown.has(i) && count(i.id))
             .map(|i| self.triangles(i).0)
             .sum()
     }
 
     pub(crate) fn triangle_total(&self, scene: &Scene, revision: u64) -> u64 {
         let key = self.count_key(scene, revision);
-        if let Some((old, total)) = self.triangle_counts.hud.get()
-            && old == key
+        if let Some((old, total)) = &*self.triangle_counts.hud.borrow()
+            && *old == key
         {
-            return total;
+            return *total;
         }
         let total = self.visible_triangles(scene, |_| true);
-        self.triangle_counts.hud.set(Some((key, total)));
+        *self.triangle_counts.hud.borrow_mut() = Some((key, total));
         total
     }
 

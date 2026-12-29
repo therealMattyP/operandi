@@ -9,7 +9,8 @@
 
 1. Select what you want to change, or nothing to work on the whole mesh.
 2. Click **Twist** in the **Rotate Tools** section of the **Deform** tool tab.
-3. Drag the rotate ring, or type **Rotation (degrees)**.
+3. Drag round the rotate ring, or type **Rotation (degrees)**. Keep going
+   round for more than one turn.
 4. Drag the falloff's ends to set where the twist starts and ends.
 5. Press **Q**, or click **Drop Tool**, to keep the change and close the tool. **Cancel** takes it back.
 

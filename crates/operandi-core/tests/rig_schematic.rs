@@ -33,7 +33,12 @@ fn rg70_pieces_and_used_channels_are_nodes_and_wires() {
         &format!("operandi.rig.linkAdd driven:{b}:scl.Z driver:{a}:pos.X"),
     );
     let s = rig_schematic::build(&e.scene);
-    assert_eq!(s.nodes.iter().filter(|n| n.piece).count(), 2);
+    // The constraint is a node; the plain link is only a wire, a to b.
+    assert_eq!(s.nodes.iter().filter(|n| n.piece).count(), 1);
+    assert!(s.wires.iter().any(|w| w.from == format!("item:{a}")
+        && w.from_port == "pos.X"
+        && w.to == format!("item:{b}")
+        && w.to_port == "scl.Z"));
     let node = |id: u64| {
         s.nodes
             .iter()
@@ -45,7 +50,7 @@ fn rg70_pieces_and_used_channels_are_nodes_and_wires() {
     assert_eq!(node(b).inputs, ["scl.Z"]);
     assert_eq!(node(c).inputs, ["world"]);
     assert_eq!(node(a).column, 0);
-    assert_eq!(s.wires.len(), 4);
+    assert_eq!(s.wires.len(), 3);
     // As a query too.
     let q = command_exec::answer(&e, "operandi.rig.schematic", &Default::default())
         .unwrap()
@@ -352,4 +357,31 @@ fn q5_a_constraint_s_own_output_wire_is_locked_and_refuses_delete() {
         &format!("operandi.rig.unwire piece:{p} port:{{target 1}}"),
     );
     assert_eq!(e.scene.animation.rig.piece(p).unwrap().targets, [b]);
+}
+
+/// NG-128c (Sylvain's QA, 2026-12-27): deleting a wire leaves the ports it
+/// joined on both items; undo brings the wire back and drops the mapping.
+#[test]
+fn ng128c_a_deleted_wire_leaves_its_ports_mapped() {
+    use operandi_core::rigging::rig_node_maps::map_of;
+    let mut e = Editor::default();
+    let (a, b) = (item(&mut e), item(&mut e));
+    ok(
+        &mut e,
+        &format!("operandi.rig.linkAdd driven:{b}:pos.Y driver:{a}:pos.X"),
+    );
+    let w = rig_schematic::build(&e.scene).wires.remove(0);
+    assert!(map_of(&e.scene, a).is_none() && map_of(&e.scene, b).is_none());
+    ok(
+        &mut e,
+        &format!(
+            "operandi.rig.unwire piece:{} port:{{{}}}",
+            w.piece, w.to_port
+        ),
+    );
+    assert_eq!(map_of(&e.scene, a).unwrap().outputs, ["pos.X"]);
+    assert_eq!(map_of(&e.scene, b).unwrap().inputs, ["pos.Y"]);
+    e.dispatch(Command::Undo).unwrap();
+    assert!(map_of(&e.scene, a).is_none() && map_of(&e.scene, b).is_none());
+    assert_eq!(rig_schematic::build(&e.scene).wires, [w]);
 }
