@@ -17,6 +17,7 @@
 //!
 //! This is the adapter route of the renderer-kits spec ("One source of
 //! truth"): nothing here evaluates the scene a second time.
+use super::geometry_share::ShapeHashes;
 use super::snapshot_bake::{Surfaces, Unbaked};
 use super::snapshot_displacement::{self, Displacement};
 use super::{
@@ -181,13 +182,14 @@ fn finish_geometry(prepared: Prepared, meshes: &[RenderMesh]) -> Snapshot {
     let mut object_ids: BTreeMap<u64, u32> = BTreeMap::new();
     // Per snapshot mesh: the hand-off mesh it came from.
     let mut sources: Vec<usize> = Vec::new();
+    let mut shapes = ShapeHashes::default();
     for (n, m) in meshes.iter().enumerate() {
         // The hand-off can't carry curves yet (`prepare` notes it).
         if crate::strand_export::is_strands(m) {
             continue;
         }
         let material = mesh_material[n];
-        let key = geometry_key(m, material);
+        let key = geometry_key(m, material, &mut shapes);
         let copied = m.transform.is_some() && snapshot_displacement::copies_alike(m);
         if copied
             && let Some(&proto) = first_of.get(&key).and_then(|candidates| {
@@ -271,15 +273,11 @@ pub(super) fn same_surface(a: &Option<Arc<Principled>>, b: &Option<Arc<Principle
 }
 
 /// A hash of what makes two pieces the same geometry (not where they are).
-fn geometry_key(m: &RenderMesh, material: usize) -> u64 {
+fn geometry_key<'a>(m: &'a RenderMesh, material: usize, shapes: &mut ShapeHashes<'a>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     material.hash(&mut h);
-    m.positions.len().hash(&mut h);
-    m.triangles.hash(&mut h);
-    for p in &m.positions {
-        p.map(f32::to_bits).hash(&mut h);
-    }
+    shapes.of(m).hash(&mut h);
     m.uvs.len().hash(&mut h);
     m.light_set.hash(&mut h);
     h.finish()

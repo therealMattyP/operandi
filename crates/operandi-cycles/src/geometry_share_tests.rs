@@ -157,3 +157,24 @@ fn shared_keys_are_each_meshs_own() {
     assert_eq!(keys, own);
     assert_eq!(keys.iter().collect::<HashSet<_>>().len(), 3);
 }
+
+/// A renderer kit's snapshot reads shared points once, and holds what it
+/// would if every copy had its own.
+#[test]
+fn a_snapshot_of_shared_copies_is_the_same() {
+    let mut meshes = copies_of(a_box());
+    meshes[3].positions[0] = [9.; 3];
+    let mut hashes = ShapeHashes::default();
+    let all: HashSet<u64> = meshes.iter().map(|m| hashes.of(m)).collect();
+    assert_eq!((all.len(), hashes.known.len()), (2, 2));
+
+    let scene = operandi_core::Scene::default();
+    let eye = DVec3::new(0., 0., 5.);
+    let view = crate::View::perspective(eye, DVec3::X, DVec3::Y, -DVec3::Z, 0.5);
+    let settings = crate::Settings::studio(8, 8, view);
+    let of = |meshes: &[RenderMesh]| crate::snapshot::snapshot(&scene, meshes, &settings, &[]);
+    let shared = of(&meshes);
+    assert_eq!(shared.meshes.len(), 2);
+    assert_eq!(shared.instances[0].ids.len(), COPIES - 2);
+    assert!(shared == of(&unshared(&meshes)));
+}

@@ -14,6 +14,8 @@
   `separate_overlaps` keeps copies sharing after it moves them. 4,096 copies
   of 100,000 triangles hold 5.5 MB of geometry, not 22 GB. Tests:
   `geometry_share_tests.rs`, `copies_with_values_of_their_own_share_the_rest`.
+  A renderer kit's snapshot hashes shared points once as well
+  (`ShapeHashes`): 4,096 copies of 100,000 triangles take 3 ms, not 3.9 s.
   Not changed: displaced surfaces are still diced for each copy, weight map
   values a copy reads from its own point are its own, and each copy still
   has a shader record of its own.

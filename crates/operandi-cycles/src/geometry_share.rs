@@ -4,7 +4,8 @@
 //! whole mesh, so that they read it once as well: the check before a render
 //! and the key Cycles shares meshes by.
 use crate::RenderMesh;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 /// Where a mesh's buffers are. While the meshes are borrowed, equal places
 /// mean equal contents; different places say nothing.
@@ -48,7 +49,7 @@ fn fits_together(m: &RenderMesh) -> bool {
 /// their buffers.
 #[cfg(feature = "cycles")]
 pub(crate) fn geometry_keys(meshes: &[RenderMesh]) -> Vec<u64> {
-    let mut known = std::collections::HashMap::new();
+    let mut known = HashMap::new();
     meshes
         .iter()
         .map(|m| {
@@ -59,6 +60,32 @@ pub(crate) fn geometry_keys(meshes: &[RenderMesh]) -> Vec<u64> {
                 .or_insert_with(|| crate::ffi::geometry_key(m))
         })
         .collect()
+}
+
+/// A hash of each mesh's points and triangles, worked out once for copies
+/// that share them. It borrows the meshes, so no buffer it knows can go and
+/// leave its place to another.
+#[derive(Default)]
+pub(crate) struct ShapeHashes<'a> {
+    known: HashMap<[usize; 2], u64>,
+    meshes: std::marker::PhantomData<&'a RenderMesh>,
+}
+
+impl<'a> ShapeHashes<'a> {
+    pub(crate) fn of(&mut self, m: &'a RenderMesh) -> u64 {
+        *self
+            .known
+            .entry([m.positions.addr(), m.triangles.addr()])
+            .or_insert_with(|| {
+                let mut h = std::hash::DefaultHasher::new();
+                m.triangles.hash(&mut h);
+                m.positions.len().hash(&mut h);
+                for p in &m.positions {
+                    p.map(f32::to_bits).hash(&mut h);
+                }
+                h.finish()
+            })
+    }
 }
 
 #[cfg(test)]
