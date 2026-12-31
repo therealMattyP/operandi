@@ -19,6 +19,7 @@
 //! only its triangles where another item's box reaches are looked at.
 use crate::RenderMesh;
 use glam::{DMat3, DMat4, DVec2, DVec3};
+use operandi_core::Shared;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -913,9 +914,24 @@ impl Moves {
                 .flatten()
                 .copied()
                 .collect();
+            // Only held for copies: holding it makes the move below copy.
+            let before =
+                (!same.is_empty()).then(|| (first.positions.clone(), first.triangles.clone()));
             moves.apply(&mut meshes[mesh as usize]);
             for m in same {
-                moves.apply(&mut meshes[m]);
+                let as_first = meshes[m].motion.positions.is_empty()
+                    && before.as_ref().is_some_and(|(positions, triangles)| {
+                        Shared::same(&meshes[m].positions, positions)
+                            && Shared::same(&meshes[m].triangles, triangles)
+                    });
+                if as_first {
+                    // It keeps sharing the first one's buffers.
+                    let moved = &meshes[mesh as usize];
+                    let moved = (moved.positions.clone(), moved.triangles.clone());
+                    (meshes[m].positions, meshes[m].triangles) = moved;
+                } else {
+                    moves.apply(&mut meshes[m]);
+                }
             }
         }
         let fits: HashMap<u32, Stretch> = (self.units.iter())

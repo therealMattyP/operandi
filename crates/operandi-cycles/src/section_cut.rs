@@ -376,14 +376,14 @@ fn face_of_target(target: &RenderMesh, place: &DMat4, cap: &Cap) -> RenderMesh {
         triangles: (0..triangles.len() as u32)
             .map(|t| [t * 3, t * 3 + 1, t * 3 + 2])
             .collect(),
-        smooth: vec![0; triangles.len()],
+        smooth: vec![0; triangles.len()].into(),
         uvs: if target.uvs.is_empty() {
-            Vec::new()
+            Default::default()
         } else {
-            uvs
+            uvs.into()
         },
-        attributes: first.repeat(corners),
-        normals: vec![normal.as_vec3().to_array(); corners],
+        attributes: first.repeat(corners).into(),
+        normals: vec![normal.as_vec3().to_array(); corners].into(),
         motion: Default::default(),
         bake: Default::default(),
         ..target.clone_without_geometry()

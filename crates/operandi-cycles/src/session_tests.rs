@@ -239,7 +239,7 @@ fn transforms_round_trip() {
     let back = rows_matrix(transform_rows(m));
     assert!(back.abs_diff_eq(m, 1e-6), "{back:?}");
     let mesh = RenderMesh {
-        positions: vec![[1.0, 0.0, 0.0]],
+        positions: vec![[1.0, 0.0, 0.0]].into(),
         transform: Some(transform_rows(m)),
         ..Default::default()
     };

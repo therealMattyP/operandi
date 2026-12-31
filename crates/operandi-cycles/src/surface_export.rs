@@ -303,7 +303,7 @@ impl SurfaceExport<'_> {
                     double_sided,
                     ..Default::default()
                 },
-                curve_firsts: if strands { vec![0] } else { Vec::new() },
+                curve_firsts: if strands { vec![0] } else { Vec::new() }.into(),
                 uncut,
                 ..Default::default()
             },
@@ -358,6 +358,14 @@ impl SurfaceExport<'_> {
             let places = bake.triangles(mesh, index, tris, reach);
             r.bake.targets.extend(places);
         }
+        // Borrowed once a face: every write through a `Buffer` looks at who
+        // shares it.
+        let positions = &mut *r.positions;
+        let triangles = &mut *r.triangles;
+        let corner_normals = &mut *r.normals;
+        let uvs = &mut *r.uvs;
+        let attributes = &mut *r.attributes;
+        let smooths = &mut *r.smooth;
         for &t in tris {
             let corners = t.map(|corner| {
                 let point = face.vertices[corner];
@@ -371,17 +379,15 @@ impl SurfaceExport<'_> {
                 }
                 .unwrap_or_default();
                 let at = *split.entry(point).or_insert_with(|| {
-                    r.positions
-                        .push(mesh.vertices[point as usize].as_vec3().to_array());
-                    (r.positions.len() - 1) as u32
+                    positions.push(mesh.vertices[point as usize].as_vec3().to_array());
+                    (positions.len() - 1) as u32
                 });
                 (at, uv.as_vec2().to_array())
             });
-            r.triangles.push(corners.map(|(at, _)| at));
-            r.normals
-                .extend(t.map(|corner| normals[index][corner].as_vec3().to_array()));
+            triangles.push(corners.map(|(at, _)| at));
+            corner_normals.extend(t.map(|corner| normals[index][corner].as_vec3().to_array()));
             if wants_uvs {
-                r.uvs.extend(corners.map(|(_, uv)| uv));
+                uvs.extend(corners.map(|(_, uv)| uv));
             }
             // Vertex maps and variation numbers (gradient family §3-4).
             if let Some(names) = r.shader.as_ref().map(|s| &s.attributes)
@@ -389,12 +395,11 @@ impl SurfaceExport<'_> {
             {
                 for corner in t {
                     for name in names {
-                        r.attributes.push(cage.attribute(name, index, corner));
+                        attributes.push(cage.attribute(name, index, corner));
                     }
                 }
             }
-            r.smooth
-                .push((face_smooth || surface.subdivided[index]) as u8);
+            smooths.push((face_smooth || surface.subdivided[index]) as u8);
         }
     }
 }

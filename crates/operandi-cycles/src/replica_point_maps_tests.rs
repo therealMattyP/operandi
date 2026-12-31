@@ -91,7 +91,7 @@ fn scene() -> Editor {
 fn each_copy_carries_its_points_weight() {
     let e = scene();
     let meshes = scene_meshes(&e.evaluated(Purpose::Final)).unwrap();
-    let mut copies: Vec<(f32, Vec<[f32; 4]>)> = (meshes.iter())
+    let mut copies: Vec<(f32, Buffer<[f32; 4]>)> = (meshes.iter())
         .filter(|m| replicator::copy_replicator(m.item_id).is_some())
         .map(|m| (m.transform.map_or(0., |t| t[3]), m.attributes.clone()))
         .collect();
@@ -105,5 +105,23 @@ fn each_copy_carries_its_points_weight() {
                 "copy at {x}: {a:?}, want {want}"
             );
         }
+    }
+}
+
+/// Only the values a copy's own point gives it are its own: the rest of its
+/// geometry is the first copy's.
+#[test]
+fn copies_with_values_of_their_own_share_the_rest() {
+    let meshes = scene_meshes(&scene().evaluated(Purpose::Final)).unwrap();
+    let copies: Vec<_> = (meshes.iter())
+        .filter(|m| replicator::copy_replicator(m.item_id).is_some())
+        .collect();
+    let (first, others) = copies.split_first().unwrap();
+    assert_eq!(others.len(), 2);
+    for m in others {
+        assert_eq!(m.positions.addr(), first.positions.addr());
+        assert_eq!(m.triangles.addr(), first.triangles.addr());
+        assert_eq!(m.normals.addr(), first.normals.addr());
+        assert_ne!(m.attributes, first.attributes);
     }
 }

@@ -360,24 +360,24 @@ impl Kept {
 
 fn corner_mesh(m: &RenderMesh) -> CornerMesh {
     CornerMesh {
-        positions: m.positions.clone(),
-        triangles: m.triangles.clone(),
-        smooth: m.smooth.clone(),
-        normals: m.normals.clone(),
-        uvs: m.uvs.clone(),
-        attributes: m.attributes.clone(),
+        positions: m.positions.to_owned_value(),
+        triangles: m.triangles.to_owned_value(),
+        smooth: m.smooth.to_owned_value(),
+        normals: m.normals.to_owned_value(),
+        uvs: m.uvs.to_owned_value(),
+        attributes: m.attributes.to_owned_value(),
     }
 }
 
 /// `m` with the displaced triangles `d`.
 fn with_corners(m: &RenderMesh, d: &CornerMesh) -> RenderMesh {
     RenderMesh {
-        positions: d.positions.clone(),
-        triangles: d.triangles.clone(),
-        smooth: d.smooth.clone(),
-        normals: d.normals.clone(),
-        uvs: d.uvs.clone(),
-        attributes: d.attributes.clone(),
+        positions: d.positions.clone().into(),
+        triangles: d.triangles.clone().into(),
+        smooth: d.smooth.clone().into(),
+        normals: d.normals.clone().into(),
+        uvs: d.uvs.clone().into(),
+        attributes: d.attributes.clone().into(),
         shader: m.shader.clone(),
         light_set: m.light_set,
         transform: m.transform,

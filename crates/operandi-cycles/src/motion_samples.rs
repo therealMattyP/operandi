@@ -140,7 +140,7 @@ mod tests {
         t[3] = x;
         RenderMesh {
             item_id: item,
-            positions: points,
+            positions: points.into(),
             transform: Some(t),
             ..Default::default()
         }

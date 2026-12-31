@@ -70,9 +70,10 @@ fn sheet(triangles: Vec<[u32; 3]>) -> RenderMesh {
             [1.0, -1.0, 0.0],
             [1.0, 1.0, 0.0],
             [-1.0, 1.0, 0.0],
-        ],
-        smooth: vec![0; triangles.len()],
-        triangles,
+        ]
+        .into(),
+        smooth: vec![0; triangles.len()].into(),
+        triangles: triangles.into(),
         ..Default::default()
     }
 }
@@ -130,7 +131,7 @@ fn faces_that_do_not_overlap_stay_put() {
         let b = a + side + 1;
         grid.triangles.extend([[a, a + 1, b + 1], [a, b + 1, b]]);
     }
-    grid.smooth = vec![0; grid.triangles.len()];
+    grid.smooth = vec![0; grid.triangles.len()].into();
     assert_eq!(separate_overlaps(&mut [grid]), 0);
 }
 
@@ -144,7 +145,7 @@ fn twins_on_the_same_points_come_apart() {
     ] {
         let first = [[0, 1, 2], [0, 2, 3]];
         let mut meshes = vec![sheet([first, twin].concat())];
-        meshes[0].motion.positions = vec![meshes[0].positions.clone(); 3];
+        meshes[0].motion.positions = vec![meshes[0].positions.to_owned_value(); 3];
         assert_eq!(separate_overlaps(&mut meshes), 2);
         let m = &meshes[0];
         assert_eq!(m.positions.len(), 8, "four more points");
@@ -217,7 +218,7 @@ fn sliding_over_a_floor_changes_no_points() {
         scene.items[0].transform.translation = DVec3::new(0.13 * k as f64, 0.0, 0.0);
         let mut meshes = scene_meshes(&scene).unwrap();
         assert!(separate_overlaps(&mut meshes) > 0);
-        seen.push(meshes[0].positions.clone());
+        seen.push(meshes[0].positions.to_owned_value());
     }
     let changes = seen.windows(2).filter(|w| w[0] != w[1]).count();
     assert!(changes <= 1, "{changes} changes in 8 frames");

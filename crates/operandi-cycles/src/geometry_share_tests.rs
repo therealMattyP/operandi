@@ -1,0 +1,159 @@
+//! Copies hold their geometry once, and one copy's changes stay its own.
+use super::*;
+use crate::{Buffer, scene_meshes, separate_overlaps};
+use glam::DVec3;
+use operandi_core::evaluate::Purpose;
+use operandi_core::item_list::AddItemKind;
+use operandi_core::replicator::{Replicator, copy_replicator};
+use operandi_core::{Command, Editor, Mesh};
+
+const COPIES: usize = 40;
+
+/// An Instancer's `COPIES` copies of `prototype`, 5 m apart.
+fn copies_of(prototype: Mesh) -> Vec<RenderMesh> {
+    let mut e = Editor::default();
+    e.dispatch(Command::NewMesh).unwrap();
+    let cloud = e.scene.active().unwrap().id;
+    let points = Mesh {
+        vertices: (0..COPIES)
+            .map(|k| DVec3::new(5. * k as f64, 0., 0.))
+            .collect(),
+        ..Default::default()
+    };
+    e.scene.item_mut(cloud).unwrap().mesh = points.into();
+    e.dispatch(Command::NewMesh).unwrap();
+    let proto = e.scene.active().unwrap().id;
+    e.scene.item_mut(proto).unwrap().mesh = prototype.into();
+    e.dispatch(Command::AddItem(AddItemKind::Replicator))
+        .unwrap();
+    let item = e.scene.selection.item.unwrap();
+    let settings = Box::new(Replicator {
+        point_source: cloud,
+        prototype: proto,
+        ..Default::default()
+    });
+    e.dispatch(Command::SetReplicator { item, settings })
+        .unwrap();
+    let mut meshes = scene_meshes(&e.evaluated(Purpose::Final)).unwrap();
+    meshes.retain(|m| copy_replicator(m.item_id).is_some());
+    assert_eq!(meshes.len(), COPIES);
+    meshes
+}
+
+fn a_box() -> Mesh {
+    Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap()
+}
+
+/// A box with a second one's top in the same plane as its own.
+fn box_with_overlaps() -> Mesh {
+    let mut mesh = a_box();
+    let other = Mesh::box_mesh(DVec3::new(0.25, 0.25, 0.), DVec3::splat(0.5), 1).unwrap();
+    let first = mesh.vertices.len() as u32;
+    mesh.vertices.extend(other.vertices.iter().copied());
+    for face in other.faces.iter() {
+        let mut face = face.clone();
+        face.vertices.iter_mut().for_each(|v| *v += first);
+        mesh.faces.push(face);
+    }
+    mesh
+}
+
+/// How many different allocations the meshes' geometry is in.
+fn allocations(meshes: &[RenderMesh]) -> usize {
+    meshes.iter().map(places).collect::<HashSet<_>>().len()
+}
+
+/// The same meshes, every one with buffers of its own.
+fn unshared(meshes: &[RenderMesh]) -> Vec<RenderMesh> {
+    fn own<T: Clone>(b: &Buffer<T>) -> Buffer<T> {
+        b.to_owned_value().into()
+    }
+    let detach = |m: &RenderMesh| RenderMesh {
+        positions: own(&m.positions),
+        triangles: own(&m.triangles),
+        smooth: own(&m.smooth),
+        polygon_order: own(&m.polygon_order),
+        uvs: own(&m.uvs),
+        attributes: own(&m.attributes),
+        normals: own(&m.normals),
+        curve_keys: own(&m.curve_keys),
+        curve_firsts: own(&m.curve_firsts),
+        ..m.clone()
+    };
+    meshes.iter().map(detach).collect()
+}
+
+#[test]
+fn copies_hold_their_geometry_once() {
+    let meshes = copies_of(a_box());
+    assert_eq!(allocations(&meshes), 1);
+    // Each is still a mesh of its own, at its own place.
+    let places: HashSet<_> = (meshes.iter())
+        .map(|m| (m.item_id, m.transform.unwrap()[3] as i32))
+        .collect();
+    assert_eq!(places.len(), COPIES);
+}
+
+#[test]
+fn a_change_to_one_copy_leaves_the_others() {
+    let mut meshes = copies_of(a_box());
+    let before = unshared(&meshes);
+    meshes[3].positions[0] = [9.; 3];
+    assert_ne!(meshes[3], before[3]);
+    assert!(
+        (0..COPIES)
+            .filter(|&k| k != 3)
+            .all(|k| meshes[k] == before[k])
+    );
+    assert_eq!(allocations(&meshes), 2);
+}
+
+/// Copies come out of the overlap pass as meshes with buffers of their own
+/// do, and still share.
+#[test]
+fn overlaps_move_shared_copies_as_separate_ones() {
+    let mut meshes = copies_of(box_with_overlaps());
+    let untouched = unshared(&meshes);
+    let mut separate = unshared(&meshes);
+    assert!(separate_overlaps(&mut meshes) > 0);
+    separate_overlaps(&mut separate);
+    assert_ne!(meshes[0].positions, untouched[0].positions);
+    assert!(meshes == separate);
+    assert_eq!(allocations(&meshes), 1);
+}
+
+#[test]
+fn one_bad_copy_is_still_refused() {
+    let mut meshes = copies_of(a_box());
+    assert!(geometry_is_valid(&meshes));
+    meshes[COPIES - 1].triangles[0][0] = u32::MAX;
+    assert!(!geometry_is_valid(&meshes));
+    let mut meshes = copies_of(a_box());
+    meshes[COPIES - 1].smooth.pop();
+    assert!(!geometry_is_valid(&meshes));
+}
+
+/// The keys Cycles shares meshes by are the ones each mesh has by itself.
+#[cfg(feature = "cycles")]
+#[test]
+fn shared_keys_are_each_meshs_own() {
+    let mut meshes = copies_of(a_box());
+    meshes[3].positions[0] = [9.; 3];
+    let ctx = operandi_core::shader_eval::Context {
+        item: 1,
+        ancestors: &[],
+        material: "Default",
+        part: None,
+        sets: &[],
+        locators: &[],
+    };
+    let scene = operandi_core::Scene::default();
+    let surface = scene.shader_tree.evaluate(&ctx).principled();
+    let mut shader = crate::RenderShader::compile(&surface, &scene);
+    shader.attributes = vec!["heat".into()];
+    meshes[5].shader = Some(shader);
+    let keys = geometry_keys(&meshes);
+    let own: Vec<u64> = meshes.iter().map(crate::ffi::geometry_key).collect();
+    assert_eq!(keys, own);
+    assert_eq!(keys.iter().collect::<HashSet<_>>().len(), 3);
+}

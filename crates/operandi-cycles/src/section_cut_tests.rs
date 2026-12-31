@@ -259,11 +259,11 @@ fn corners_keep_their_values_through_the_cut() {
     let mut sheet = RenderMesh {
         uvs: corners.iter().map(|p| [p[0], p[1]]).collect(),
         attributes: corners.iter().map(|p| [p[1], p[0], 0., 1.]).collect(),
-        normals: vec![[0., 0., 1.]; 6],
-        smooth: vec![1, 0],
+        normals: vec![[0., 0., 1.]; 6].into(),
+        smooth: vec![1, 0].into(),
         transform: Some([1., 0., 0., 1., 0., 1., 0., 0., 0., 0., 1., 0.]),
-        positions,
-        triangles,
+        positions: positions.into(),
+        triangles: triangles.into(),
         ..Default::default()
     };
     let mut e = Editor::default();

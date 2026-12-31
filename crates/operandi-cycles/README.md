@@ -26,6 +26,10 @@ from the shader tree) and streams progressive renders back.
   `src/snapshot_network.rs`: its materials as standard MaterialX nodes,
   which Hydra renderers draw. `src/snapshot_displacement.rs`: its
   displaced meshes, already split and moved.
+- `src/geometry_share.rs`: copies of one mesh share the buffers their
+  geometry is in (`Buffer`, copied when written to), so an Instancer's
+  copies cost a record each. Writing to a field unshares it, so write only
+  what differs.
 - `src/surface_export.rs`: one item's polygons as render meshes, grouped by shader tree surface.
 - `src/strand_export.rs`: lines with a `widths` map (hair, fur, USD curves)
   as Cycles hair curves; `strand_render_tests.rs` renders them.

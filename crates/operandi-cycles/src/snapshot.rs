@@ -305,7 +305,7 @@ fn mesh(m: &RenderMesh, material: usize, object_id: u32) -> Mesh {
             .as_ref()
             .and_then(|s| s.uv_map.clone())
             .unwrap_or_else(|| "default".into());
-        uvs.insert(name, F32s(m.uvs.clone()));
+        uvs.insert(name, F32s(m.uvs.to_owned_value()));
     }
     let mut attributes = BTreeMap::new();
     if let Some(names) = m.shader.as_ref().map(|s| &s.attributes)
@@ -329,10 +329,10 @@ fn mesh(m: &RenderMesh, material: usize, object_id: u32) -> Mesh {
         name: m.name.clone(),
         material,
         transform: m.transform.unwrap_or(ors::IDENTITY),
-        positions: F32s(m.positions.clone()),
-        triangles: U32s(m.triangles.clone()),
+        positions: F32s(m.positions.to_owned_value()),
+        triangles: U32s(m.triangles.to_owned_value()),
         corner_normals: (m.normals.len() == corners && corners > 0)
-            .then(|| F32s(m.normals.clone())),
+            .then(|| F32s(m.normals.to_owned_value())),
         uvs,
         attributes,
         smooth: U32s(m.smooth.iter().map(|&s| [u32::from(s)]).collect()),

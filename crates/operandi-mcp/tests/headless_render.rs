@@ -94,7 +94,7 @@ fn the_returned_picture_is_shrunk_to_max_size() {
 #[test]
 fn without_a_camera_the_view_frames_every_mesh() {
     let mesh = operandi_cycles::RenderMesh {
-        positions: vec![[-1.0, 0.0, -1.0], [3.0, 2.0, 1.0]],
+        positions: vec![[-1.0, 0.0, -1.0], [3.0, 2.0, 1.0]].into(),
         ..Default::default()
     };
     let view = framing_view(&[mesh]);

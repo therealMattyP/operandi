@@ -13,6 +13,7 @@ pub use overlaps::separate_overlaps;
 
 pub mod bake;
 pub mod dicing;
+mod geometry_share;
 pub mod gi_rows;
 pub mod kit_outputs;
 pub mod kit_renderer;
@@ -51,22 +52,26 @@ pub use outputs::{
 };
 use std::collections::BTreeSet;
 
+/// A mesh's points, triangles or corner values. Copies of a mesh share one
+/// allocation; writing to one of them gives it an allocation of its own.
+pub type Buffer<T> = operandi_core::Shared<Vec<T>>;
+
 /// One mesh ready for Cycles: points and triangles in the mesh's own
 /// space (placed by `transform`), all with one surface.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RenderMesh {
-    pub positions: Vec<[f32; 3]>,
-    pub triangles: Vec<[u32; 3]>,
+    pub positions: Buffer<[f32; 3]>,
+    pub triangles: Buffer<[u32; 3]>,
     /// One flag per triangle: smooth unless the scene's Smoothing is 0 %
     /// or the material's Smoothing is off.
-    pub smooth: Vec<u8>,
+    pub smooth: Buffer<u8>,
     /// Per triangle, where its polygon comes in the item (from 1), once the
     /// item has more than one surface: overlaps.rs shows the later polygon.
     /// 0 or missing: before every numbered one. Cycles doesn't read it.
-    pub polygon_order: Vec<u32>,
+    pub polygon_order: Buffer<u32>,
     /// Texture coordinates, three per triangle (its corners), when the
     /// surface reads an image or a normal map; empty otherwise.
-    pub uvs: Vec<[f32; 2]>,
+    pub uvs: Buffer<[f32; 2]>,
     /// `None` renders with the settings' default material (studio clay):
     /// polygons the shader tree leaves at its defaults.
     pub shader: Option<RenderShader>,
@@ -78,11 +83,11 @@ pub struct RenderMesh {
     pub light_membership: Option<u64>,
     /// The shader's corner attributes (`RenderShader::attributes`), RGBA per
     /// triangle corner, the attributes of one corner side by side.
-    pub attributes: Vec<[f32; 4]>,
+    pub attributes: Buffer<[f32; 4]>,
     /// The shading normal at each triangle corner (three per triangle), in
     /// the mesh's own space, as the viewport shades it. Empty: Cycles
     /// averages the triangles around each point.
-    pub normals: Vec<[f32; 3]>,
+    pub normals: Buffer<[f32; 3]>,
     /// Row-major 3x4 matrix placing the mesh in the world; `None`: the
     /// points are in world space already.
     pub transform: Option<[f32; 12]>,
@@ -118,10 +123,10 @@ pub struct RenderMesh {
     /// Strands (hair, fur, grass) Cycles draws as round curves: x, y, z
     /// and radius per key, in the mesh's own space. A mesh has these or
     /// triangles, never both (strand_export.rs).
-    pub curve_keys: Vec<[f32; 4]>,
+    pub curve_keys: Buffer<[f32; 4]>,
     /// Where each strand starts in `curve_keys`, plus the end: one more
     /// than the strands. Empty for a mesh of triangles.
-    pub curve_firsts: Vec<u32>,
+    pub curve_firsts: Buffer<u32>,
     /// Section Cuts leave it whole: its material's Clip Enable is off.
     pub uncut: bool,
     /// A Section Cut cut it or it is a cut face (section_cut.rs): its
@@ -164,7 +169,7 @@ impl RenderMesh {
     /// The points in world space (`transform` applied).
     pub fn world_positions(&self) -> Vec<[f32; 3]> {
         let Some(m) = self.transform else {
-            return self.positions.clone();
+            return self.positions.to_owned_value();
         };
         self.positions
             .iter()
@@ -1913,9 +1918,9 @@ pub fn light_volumes(scene: &Scene) -> Result<Vec<RenderMesh>> {
         close(&mut positions, &mut triangles, cap_z, last, false);
         let smooth = vec![0; triangles.len()];
         out.push(RenderMesh {
-            positions,
-            triangles,
-            smooth,
+            positions: positions.into(),
+            triangles: triangles.into(),
+            smooth: smooth.into(),
             name: item.name.clone(),
             asset_name: item.name.clone(),
             material_name: item.name.clone(),
@@ -3457,25 +3462,25 @@ pub fn light_meshes(scene: &Scene, render_level: bool) -> Result<Vec<RenderMesh>
                 let (positions, triangles) = cylinder_tube(world, light.radius, light.length);
                 let smooth = vec![1; triangles.len()];
                 out.push(RenderMesh {
-                    positions,
-                    triangles,
-                    smooth,
-                    uvs: Vec::new(),
+                    positions: positions.into(),
+                    triangles: triangles.into(),
+                    smooth: smooth.into(),
+                    uvs: Default::default(),
                     shader: Some(shader),
                     light_set: 0,
                     light_membership: None,
-                    attributes: Vec::new(),
+                    attributes: Default::default(),
                     bake: Default::default(),
-                    curve_keys: Vec::new(),
-                    curve_firsts: Vec::new(),
-                    normals: Vec::new(),
+                    curve_keys: Default::default(),
+                    curve_firsts: Default::default(),
+                    normals: Default::default(),
                     transform: None,
                     name: item.name.clone(),
                     asset_name: item.name.clone(),
                     material_name: item.name.clone(),
                     segment_color: operandi_core::render_outputs::segment_color(item.id, ""),
                     shared_geometry: None,
-                    polygon_order: Vec::new(),
+                    polygon_order: Default::default(),
                     random_id: 0,
                     item_id: item.id,
                     principled: None,
@@ -3719,7 +3724,7 @@ fn scene_meshes_of(
     // the first copy's corner attributes before its point's, for the
     // copies made from it.
     let copy_points = operandi_core::replica_point_maps::CopyPoints::of(scene);
-    let mut prototype_attributes: std::collections::HashMap<(u64, u64), Vec<Vec<[f32; 4]>>> =
+    let mut prototype_attributes: std::collections::HashMap<(u64, u64), Vec<Buffer<[f32; 4]>>> =
         Default::default();
     for item in scene
         .items
@@ -4265,17 +4270,11 @@ fn checked_picture(
 }
 
 fn validate_meshes(meshes: &[RenderMesh]) -> Result<()> {
+    let surfaces_valid = |m: &RenderMesh| m.shader.as_ref().is_none_or(|sh| sh.is_valid());
+    if !geometry_share::geometry_is_valid(meshes) || !meshes.iter().all(surfaces_valid) {
+        return Err("Render mesh has an invalid triangle".into());
+    }
     for m in meshes {
-        let n = m.positions.len() as u64;
-        if n > u32::MAX as u64
-            || m.smooth.len() != m.triangles.len()
-            || (!m.uvs.is_empty() && m.uvs.len() != m.triangles.len() * 3)
-            || (!m.normals.is_empty() && m.normals.len() != m.triangles.len() * 3)
-            || m.shader.as_ref().is_some_and(|sh| !sh.is_valid())
-            || m.triangles.iter().flatten().any(|&v| v as u64 >= n)
-        {
-            return Err("Render mesh has an invalid triangle".into());
-        }
         // Motion blur: one place and/or one set of points per sample,
         // the same number of each, every set as many points as the mesh.
         let motion = &m.motion;
@@ -4310,7 +4309,7 @@ impl PreparedMeshes {
         separate_overlaps(&mut meshes);
         Ok(Self {
             #[cfg(feature = "cycles")]
-            geometry_keys: meshes.iter().map(ffi::geometry_key).collect(),
+            geometry_keys: geometry_share::geometry_keys(&meshes),
             meshes,
         })
     }
@@ -5521,6 +5520,10 @@ mod ffi {
         geometry_keys: Option<&[u64]>,
         motion_points: &[Vec<f32>],
     ) -> Vec<OcMesh> {
+        let geometry_keys = match geometry_keys {
+            Some(keys) => keys.into(),
+            None => std::borrow::Cow::Owned(crate::geometry_share::geometry_keys(meshes)),
+        };
         meshes
             .iter()
             .zip(surfaces)
@@ -5562,7 +5565,7 @@ mod ffi {
                 // Points that change across the shutter are this render's
                 // own: never kept or shared (key 0).
                 geometry_key: if points.is_empty() {
-                    geometry_keys.map_or_else(|| geometry_key(m), |keys| keys[index])
+                    geometry_keys[index]
                 } else {
                     0
                 },
@@ -9870,9 +9873,9 @@ mod tests {
     #[test]
     fn bad_input_is_an_error_not_a_crash() {
         let bad = RenderMesh {
-            positions: vec![[0.; 3]],
-            triangles: vec![[0, 1, 2]],
-            smooth: vec![0],
+            positions: vec![[0.; 3]].into(),
+            triangles: vec![[0, 1, 2]].into(),
+            smooth: vec![0].into(),
             ..Default::default()
         };
         assert!(render(&[bad], &Settings::studio(8, 8, view())).is_err());
@@ -10088,15 +10091,16 @@ mod tests {
                 [20.0, -20.0, 0.0],
                 [20.0, 20.0, 0.0],
                 [-20.0, 20.0, 0.0],
-            ],
-            triangles: vec![[0, 1, 2], [0, 2, 3]],
-            smooth: vec![0, 0],
-            uvs: Vec::new(),
+            ]
+            .into(),
+            triangles: vec![[0, 1, 2], [0, 2, 3]].into(),
+            smooth: vec![0, 0].into(),
+            uvs: Default::default(),
             shader: Some(shader),
             light_set: 0,
             light_membership: None,
-            attributes: Vec::new(),
-            normals: Vec::new(),
+            attributes: Default::default(),
+            normals: Default::default(),
             transform: None,
             ..Default::default()
         };
