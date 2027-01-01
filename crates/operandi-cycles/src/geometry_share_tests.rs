@@ -2,15 +2,17 @@
 use super::*;
 use crate::{Buffer, scene_meshes, separate_overlaps};
 use glam::DVec3;
+use operandi_core::duplication::instance_override::InstanceOverride;
 use operandi_core::evaluate::Purpose;
 use operandi_core::item_list::AddItemKind;
-use operandi_core::replicator::{Replicator, copy_replicator};
+use operandi_core::replicator::{Replicator, Variant, VariantPick, copy_replicator};
 use operandi_core::{Command, Editor, Mesh};
 
 const COPIES: usize = 40;
 
-/// An Instancer's `COPIES` copies of `prototype`, 5 m apart.
-fn copies_of(prototype: Mesh) -> Vec<RenderMesh> {
+/// A scene with an Instancer's `COPIES` copies of `prototype`, 5 m apart;
+/// its point cloud, prototype and Instancer.
+fn scattered(prototype: Mesh) -> (Editor, [u64; 3]) {
     let mut e = Editor::default();
     e.dispatch(Command::NewMesh).unwrap();
     let cloud = e.scene.active().unwrap().id;
@@ -21,21 +23,41 @@ fn copies_of(prototype: Mesh) -> Vec<RenderMesh> {
         ..Default::default()
     };
     e.scene.item_mut(cloud).unwrap().mesh = points.into();
-    e.dispatch(Command::NewMesh).unwrap();
-    let proto = e.scene.active().unwrap().id;
-    e.scene.item_mut(proto).unwrap().mesh = prototype.into();
+    let proto = new_item(&mut e, prototype);
     e.dispatch(Command::AddItem(AddItemKind::Replicator))
         .unwrap();
     let item = e.scene.selection.item.unwrap();
-    let settings = Box::new(Replicator {
+    let settings = Replicator {
         point_source: cloud,
         prototype: proto,
         ..Default::default()
-    });
+    };
+    set(&mut e, item, settings);
+    (e, [cloud, proto, item])
+}
+
+fn new_item(e: &mut Editor, mesh: Mesh) -> u64 {
+    e.dispatch(Command::NewMesh).unwrap();
+    let id = e.scene.active().unwrap().id;
+    e.scene.item_mut(id).unwrap().mesh = mesh.into();
+    id
+}
+
+fn set(e: &mut Editor, item: u64, settings: Replicator) {
+    let settings = Box::new(settings);
     e.dispatch(Command::SetReplicator { item, settings })
         .unwrap();
+}
+
+/// The copies a render of `e` makes.
+fn rendered(e: &Editor) -> Vec<RenderMesh> {
     let mut meshes = scene_meshes(&e.evaluated(Purpose::Final)).unwrap();
     meshes.retain(|m| copy_replicator(m.item_id).is_some());
+    meshes
+}
+
+fn copies_of(prototype: Mesh) -> Vec<RenderMesh> {
+    let meshes = rendered(&scattered(prototype).0);
     assert_eq!(meshes.len(), COPIES);
     meshes
 }
@@ -177,4 +199,123 @@ fn a_snapshot_of_shared_copies_is_the_same() {
     assert_eq!(shared.meshes.len(), 2);
     assert_eq!(shared.instances[0].ids.len(), COPIES - 2);
     assert!(shared == of(&unshared(&meshes)));
+}
+
+/// Geometry is held once per prototype, not once per copy: with two
+/// prototypes, with a second Instancer of one of them, and with surfaces
+/// of two materials.
+#[test]
+fn geometry_grows_with_prototypes_and_not_with_copies() {
+    let (mut e, [cloud, proto, item]) = scattered(a_box());
+    let mut striped = Mesh::box_mesh(DVec3::ZERO, DVec3::splat(2.), 2).unwrap();
+    let mut faces = striped.faces.clone();
+    faces
+        .iter_mut()
+        .step_by(2)
+        .for_each(|f| f.material = "Other".into());
+    striped.faces = faces;
+    let red = operandi_core::Material {
+        color: [0.8, 0., 0.],
+        ..Default::default()
+    };
+    e.scene.materials.insert("Other".into(), red);
+    let other = new_item(&mut e, striped);
+    let variant = |item| Variant {
+        item,
+        ..Default::default()
+    };
+    let both = Replicator {
+        point_source: cloud,
+        prototype: proto,
+        variants: vec![variant(proto), variant(other)],
+        pick: VariantPick::Sequential,
+        ..Default::default()
+    };
+    set(&mut e, item, both.clone());
+    let meshes = rendered(&e);
+    // Half the copies are one surface and half are two.
+    assert_eq!((meshes.len(), allocations(&meshes)), (COPIES * 3 / 2, 3));
+    e.dispatch(Command::AddItem(AddItemKind::Replicator))
+        .unwrap();
+    let second = e.scene.selection.item.unwrap();
+    set(&mut e, second, both);
+    let meshes = rendered(&e);
+    assert_eq!((meshes.len(), allocations(&meshes)), (COPIES * 3, 3));
+}
+
+/// A render after the prototype changed has the new geometry on every copy,
+/// and the old render's meshes keep the old one.
+#[test]
+fn an_edited_prototype_reaches_every_copy() {
+    let (mut e, [_, proto, _]) = scattered(a_box());
+    let before = rendered(&e);
+    let old = unshared(&before);
+    let bigger = Mesh::box_mesh(DVec3::ZERO, DVec3::splat(3.), 1).unwrap();
+    e.scene.item_mut(proto).unwrap().mesh = bigger.clone().into();
+    let after = rendered(&e);
+    assert!(after == copies_like(&after, rendered(&scattered(bigger).0)));
+    assert!(after.iter().all(|m| m.positions != old[0].positions));
+    assert_eq!(allocations(&after), 1);
+    assert!(before == old);
+}
+
+/// `fresh` with the content stamps of `like`: two scenes stamp equal
+/// meshes differently.
+fn copies_like(like: &[RenderMesh], mut fresh: Vec<RenderMesh>) -> Vec<RenderMesh> {
+    for (f, l) in fresh.iter_mut().zip(like) {
+        f.shared_geometry = l.shared_geometry;
+    }
+    fresh
+}
+
+/// Fewer, more and hidden copies: each render has the ones asked for, and
+/// they share.
+#[test]
+fn removed_added_and_hidden_copies_still_share() {
+    let (mut e, [cloud, proto, item]) = scattered(a_box());
+    let at = |k: usize| DVec3::new(5. * k as f64, 0., 0.);
+    for count in [COPIES / 2, COPIES * 2, 1] {
+        let points = Mesh {
+            vertices: (0..count).map(at).collect(),
+            ..Default::default()
+        };
+        e.scene.item_mut(cloud).unwrap().mesh = points.into();
+        let meshes = rendered(&e);
+        assert_eq!((meshes.len(), allocations(&meshes)), (count, 1));
+    }
+    let points = Mesh {
+        vertices: (0..COPIES).map(at).collect(),
+        ..Default::default()
+    };
+    e.scene.item_mut(cloud).unwrap().mesh = points.into();
+    let moved = InstanceOverride {
+        offset: DVec3::Y,
+        ..Default::default()
+    };
+    let hidden = InstanceOverride {
+        hidden: true,
+        ..Default::default()
+    };
+    let settings = Replicator {
+        point_source: cloud,
+        prototype: proto,
+        overrides: [(2, hidden), (3, moved)].into(),
+        ..Default::default()
+    };
+    set(&mut e, item, settings);
+    let meshes = rendered(&e);
+    assert_eq!((meshes.len(), allocations(&meshes)), (COPIES - 1, 1));
+    let raised = |m: &&RenderMesh| m.transform.unwrap()[7] != 0.;
+    assert_eq!(meshes.iter().filter(raised).count(), 1);
+}
+
+/// Meshes that aren't copies keep buffers of their own.
+#[test]
+fn ordinary_meshes_do_not_share() {
+    let mut e = Editor::default();
+    for _ in 0..3 {
+        new_item(&mut e, a_box());
+    }
+    let meshes = scene_meshes(&e.evaluated(Purpose::Final)).unwrap();
+    assert_eq!((meshes.len(), allocations(&meshes)), (3, 3));
 }
