@@ -35,6 +35,10 @@
     {
       "command": "Select Non-Adjacent Polygons...",
       "label": "Non-Adjacent Polygons..."
+    },
+    {
+      "command": "Select Non-Adjacent Vertices...",
+      "label": "Non-Adjacent Vertices..."
     }
   ]
 }

@@ -35,6 +35,8 @@ each and look alike, so it is easier than it looks.
   the steps past it stay in place but don't run.
 - `stack_leftovers.rs`: what goes with a deleted step (its keys, links,
   locks and ports).
+- `step_switch.rs`: a step's on/off switch as a channel of its mesh
+  (`op<id>.enabled`), so links, modifiers and keys can turn it on and off.
 - `step_links.rs`: the items a step links, renumbered when a scene joins
   another. Fields declared as item links are found by their kind; a link
   kept any other way must be added there.
@@ -42,7 +44,8 @@ each and look alike, so it is easier than it looks.
   family shares (deformers, curves, cutters, vertex maps).
 - `meshop_selection.rs`, `meshop_selection_items.rs`,
   `mesh_stack_selection.rs`: selection ops, selection items, and
-  selecting on a stack's result.
+  selecting on a stack's result. `meshop_coplanar.rs`: Select Coplanar
+  Polygons' Connect and Range.
 - `meshop_tool_chain.rs`, `meshop_tool_pipe.rs`: falloffs and tool-pipe
   steps (Symmetry, Work Plane) inside a stack. `meshop_kit_falloff.rs`:
   falloff rows whose weights a kit works out.

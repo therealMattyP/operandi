@@ -422,7 +422,7 @@ impl QaScript {
             } else {
                 frames
             };
-        // OPERANDI_QA_HOVER=<a toolbox rect's key, e.g. "Category Create">:
+        // OPERANDI_QA_HOVER=<a toolbox rect's key, e.g. "Category Main">:
         // from frame 8 the pointer rests on its centre (the Collapsed tool
         // bar's pop-out opens on hover).
         let hover = std::env::var("OPERANDI_QA_HOVER").ok();

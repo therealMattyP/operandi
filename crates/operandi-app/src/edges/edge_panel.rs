@@ -499,7 +499,7 @@ impl Operandi {
                     }
                 }
                 "stopatedge" if !bevel => o.stop_at_edge = flag()?,
-                "autoweld" if !bevel => o.auto_weld = flag()?,
+                "autoweld" => o.auto_weld = flag()?,
                 "edgeend" if !bevel => {
                     o.edge_end = match value.to_ascii_lowercase().as_str() {
                         "profile" => EdgeEnd::Profile,

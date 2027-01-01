@@ -64,14 +64,12 @@ impl Editor {
             ForceCommand::Edit { items, edit } => {
                 edit.check()?;
                 if let ForceEdit::Bodies(bodies) = &edit
-                    && let Some(id) = bodies.iter().find(|&&id| {
-                        self.scene.item(id).is_none_or(|i| {
-                            i.physics_body().is_none() && !i.is_particles() && !i.is_whitewater()
-                        })
-                    })
+                    && let Some(id) = bodies
+                        .iter()
+                        .find(|&&id| self.scene.item(id).is_none_or(|i| !i.is_force_target()))
                 {
                     return Err(format!(
-                        "Item {id} isn't a physics body, Particles or Whitewater item"
+                        "Item {id} isn't a body, Particles, cloth, Material Body, liquid, Smoke Domain or Whitewater"
                     ));
                 }
                 let items: Vec<u64> = items

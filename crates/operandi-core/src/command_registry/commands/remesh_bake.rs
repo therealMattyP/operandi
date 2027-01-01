@@ -100,7 +100,10 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("operandi.multires.subdivide", Sculpt, "Add Level: subdivides the active mesh one more multiresolution level and steps to it; the first one makes the mesh multiresolution.")
         .on_editor(
             "Add a multiresolution level above the top one (Catmull-Clark) and step to it; the first one makes the mesh multiresolution, with its current shape as the base. One undo step.",
-            &[jopt("item", "integer", "The mesh item (default the active one).")],
+            &[
+            jopt("levels", "integer", "How many levels to add at once (default 1)."),
+            jopt("item", "integer", "The mesh item (default the active one)."),
+        ],
             crate::multires::run,
         )
         .undo()
@@ -137,6 +140,15 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.multires.apply"),
+    script("operandi.multires.off", Sculpt, "Turns multiresolution off: goes back to the base as a plain mesh and drops every level with its sculpted detail.")
+        .on_editor(
+            "Go back to a multiresolution mesh's base as a plain mesh, dropping every level and the detail sculpted on it (operandi.multires.apply keeps the current shape instead). One undo step.",
+            &[jopt("item", "integer", "The mesh item (default the active one).")],
+            crate::multires::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.multires.off"),
     script("operandi.multires.query", Sculpt, "Reads the active mesh's multiresolution levels as JSON (UIC-163).")
         .on_editor(
             "Read a mesh's multiresolution state as JSON: multiresolution (bool), level, levels, polygons per level (base first) and in_step (false once the mesh's polygons changed under it).",

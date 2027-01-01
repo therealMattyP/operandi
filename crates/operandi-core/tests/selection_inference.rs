@@ -395,6 +395,7 @@ fn every_inferring_card_starts_in_every_component_mode() {
         EdgeSlide,
         EdgeCrease,
         EdgeRelax,
+        OffsetCut,
     ];
     for t in points {
         assert_eq!(t.card().takes, Takes::Points, "{t:?}");

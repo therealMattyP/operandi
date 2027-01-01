@@ -10,7 +10,8 @@
 //! (Ctrl+Tab and Ctrl+Shift+Tab page the tool tabs, owner-approved 2026-11-25), UIC-206 (` hides and shows
 //! the palettes), SW-01 (Shift+W is the Edge Weight tool, measured
 //! 2026-12-22), SC-117 in Polygons mode (P makes no polygon there,
-//! measured 2026-12-22, tool-recheck P-KEY-MAKE-POLYGON). Each row presses its key in the app's real key dispatch
+//! measured 2026-12-22, tool-recheck P-KEY-MAKE-POLYGON), SC-096 (Ctrl+E is
+//! DForm, which took Bend's place, Jason 2026-12-31). Each row presses its key in the app's real key dispatch
 //! (`key_event_commands`, what a key press runs) with the pointer over the
 //! 3D view, in each selection mode it names, and checks that exactly the
 //! named command runs (or nothing, for "-").
@@ -103,7 +104,7 @@ pub(super) const SPEC: &[&str] = &[
     "SC-093 | Alt+Shift+E | VEPI | Axis Rotate",
     "SC-094 | T | VEP | Element Move",
     "SC-095 | Ctrl+T | VEPI | Soft Drag",
-    "SC-096 | Ctrl+E | VEPI | Bend",
+    "SC-096 | Ctrl+E | VEPI | DForm",
     "SC-097 | Shift+Y | VEP | Flex",
     "SC-097 | Shift+Y | I | Key Transforms",
     "SC-098 | Shift+S | VEP | Smooth",

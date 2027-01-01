@@ -19,31 +19,31 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi().undo(),
     action("Ellipsoid New Unit", Modeling, "Adds a unit ellipsoid as a new mesh.")
         .operandi().undo(),
-    // Layouts stage 3 batch 7 (LAY-Q42): the Create tab's Shift / Ctrl
+    // Layouts stage 3 batch 7 (LAY-Q42): the Main tab's Shift / Ctrl
     // variants as command lines, named like Ellipsoid's.
-    action("Cube Unit", Modeling, "Adds a 1 m cube to the active mesh at its origin, no drag (the Create tab's Ctrl-click).")
+    action("Cube Unit", Modeling, "Adds a 1 m cube to the active mesh at its origin, no drag (the Main tab's Ctrl-click).")
         .operandi().undo(),
-    action("Cube New Unit", Modeling, "Adds a 1 m cube as a new mesh item at the work plane's center, no drag (the Create tab's Shift-click).")
+    action("Cube New Unit", Modeling, "Adds a 1 m cube as a new mesh item at the work plane's center, no drag (the Main tab's Shift-click).")
         .operandi().undo(),
-    action("Sphere Unit", Modeling, "Adds a 1 m sphere to the active mesh at its origin, no drag (the Create tab's Ctrl-click).")
+    action("Sphere Unit", Modeling, "Adds a 1 m sphere to the active mesh at its origin, no drag (the Main tab's Ctrl-click).")
         .operandi().undo(),
-    action("Sphere New Unit", Modeling, "Adds a 1 m sphere as a new mesh item at the work plane's center, no drag (the Create tab's Shift-click).")
+    action("Sphere New Unit", Modeling, "Adds a 1 m sphere as a new mesh item at the work plane's center, no drag (the Main tab's Shift-click).")
         .operandi().undo(),
-    action("Cylinder Unit", Modeling, "Adds a 1 m cylinder to the active mesh at its origin, no drag (the Create tab's Ctrl-click).")
+    action("Cylinder Unit", Modeling, "Adds a 1 m cylinder to the active mesh at its origin, no drag (the Main tab's Ctrl-click).")
         .operandi().undo(),
-    action("Cylinder New Unit", Modeling, "Adds a 1 m cylinder as a new mesh item at the work plane's center, no drag (the Create tab's Shift-click).")
+    action("Cylinder New Unit", Modeling, "Adds a 1 m cylinder as a new mesh item at the work plane's center, no drag (the Main tab's Shift-click).")
         .operandi().undo(),
-    action("Cone Unit", Modeling, "Adds a 1 m cone to the active mesh at its origin, no drag (the Create tab's Ctrl-click).")
+    action("Cone Unit", Modeling, "Adds a 1 m cone to the active mesh at its origin, no drag (the Main tab's Ctrl-click).")
         .operandi().undo(),
-    action("Cone New Unit", Modeling, "Adds a 1 m cone as a new mesh item at the work plane's center, no drag (the Create tab's Shift-click).")
+    action("Cone New Unit", Modeling, "Adds a 1 m cone as a new mesh item at the work plane's center, no drag (the Main tab's Shift-click).")
         .operandi().undo(),
-    action("Torus Unit", Modeling, "Adds a 1 m torus to the active mesh at its origin, no drag (the Create tab's Ctrl-click).")
+    action("Torus Unit", Modeling, "Adds a 1 m torus to the active mesh at its origin, no drag (the Main tab's Ctrl-click).")
         .operandi().undo(),
-    action("Torus New Unit", Modeling, "Adds a 1 m torus as a new mesh item at the work plane's center, no drag (the Create tab's Shift-click).")
+    action("Torus New Unit", Modeling, "Adds a 1 m torus as a new mesh item at the work plane's center, no drag (the Main tab's Shift-click).")
         .operandi().undo(),
-    action("Capsule Unit", Modeling, "Adds a 1 m capsule to the active mesh at its origin, no drag (the Create tab's Ctrl-click).")
+    action("Capsule Unit", Modeling, "Adds a 1 m capsule to the active mesh at its origin, no drag (the Main tab's Ctrl-click).")
         .operandi().undo(),
-    action("Capsule New Unit", Modeling, "Adds a 1 m capsule as a new mesh item at the work plane's center, no drag (the Create tab's Shift-click).")
+    action("Capsule New Unit", Modeling, "Adds a 1 m capsule as a new mesh item at the work plane's center, no drag (the Main tab's Shift-click).")
         .operandi().undo(),
     // The Dynamic Toolbox's Items tools (Jason, 2026-12-24).
     script("operandi.primitive.newItem", Tools, "Starts a primitive's tool on a new mesh item, so the shape you draw is its own item; again on the same shape drops the tool.")
@@ -150,6 +150,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .modo("tool.set edge.bevel on").tool(),
     action("Edge Chamfer", Tools, "Starts Edge Chamfer.")
         .modo("tool.set edge.chamfer on").tool(),
+    action("Offset Cut", Tools, "Starts Offset Cut: a strip of even polygons along the selected seam, or the Boolean's with nothing selected, so it bevels cleanly.")
+        .operandi().tool(),
     action("Edge Relax", Tools, "Starts Edge Relax.")
         .modo("tool.set edge.relax on").tool(),
     action("Create", Tools, "Starts the Create vertex tool.")
@@ -226,8 +228,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .modo("tool.set Flare on").tool(),
     action("Bend", Tools, "Starts Bend: curls the selection into an arc along its spine.")
         .modo("tool.set Bend on").tool(),
-    action("Bend++", Tools, "Starts Bend++: bends the selection in a box fitted to it, with a handle for how much and one for which way.")
-        .modo("tool.set operandi.bendBox on").operandi().tool(),
+    action("DForm", Tools, "Starts DForm: bends, twists, tapers and bulges the selection in a box fitted to it.")
+        .modo("tool.set operandi.bendBox on").aliases(&["Bend++"]).operandi().tool(),
     action(
         "Symmetry Tool",
         Tools,

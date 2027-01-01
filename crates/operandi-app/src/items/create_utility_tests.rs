@@ -33,8 +33,43 @@ fn click(a: &mut Operandi, ctx: &Context, p: Pos2) {
     frame(a, ctx, vec![pointer(p, true), pointer(p, false)]);
     frame(a, ctx, vec![]);
 }
+/// The menu button on the Main tab that lists `key`, if it is in one.
+fn menu_of(key: &str) -> Option<&'static str> {
+    match key {
+        "Ruler" | "Protractor" | "Dimensions" => Some("menu:Measure"),
+        "Item Merge" | "Item Unmerge" => Some("menu:Clean Up"),
+        _ => None,
+    }
+}
+/// Clicks `key`'s button: on the Main tab, in its menu there, held under
+/// another button (Paste Tool), or on the Deform tab (Align).
 fn press_button(a: &mut Operandi, ctx: &Context, key: &str) {
+    a.category = if key.ends_with("Align") {
+        toolbox::Category::Deform
+    } else {
+        toolbox::Category::Create
+    };
     frame(a, ctx, vec![]);
+    if let Some(menu) = menu_of(key) {
+        let at = a.form_rects[menu].center();
+        click(a, ctx, at);
+        let line = a.form_rects[key].center();
+        return click(a, ctx, line);
+    }
+    if key == "Paste Tool" {
+        let at = a.form_rects["Paste Selection"].center();
+        let right = |pressed| Event::PointerButton {
+            pos: at,
+            pressed,
+            modifiers: Modifiers::NONE,
+            button: PointerButton::Secondary,
+        };
+        frame(a, ctx, vec![Event::PointerMoved(at)]);
+        frame(a, ctx, vec![right(true), right(false)]);
+        frame(a, ctx, vec![]);
+        let line = a.form_rects["hold-row:Paste Tool"].center();
+        return click(a, ctx, line);
+    }
     let p = a
         .toolbox_rects
         .get(key)
@@ -42,7 +77,7 @@ fn press_button(a: &mut Operandi, ctx: &Context, key: &str) {
         .center();
     click(a, ctx, p);
 }
-/// An app with unit cubes at `positions`, the first active, Create tab open.
+/// An app with unit cubes at `positions`, the first active, Main tab open.
 fn app(positions: &[DVec3]) -> (Operandi, Context, Vec<u64>) {
     let mut a = Operandi::empty();
     let mut ids = Vec::new();
@@ -155,6 +190,7 @@ fn paste_tool_adds_a_copy_where_the_viewport_is_clicked() {
 #[test]
 fn merge_and_unmerge_buttons() {
     let (mut a, ctx, ids) = app(&[DVec3::ZERO, DVec3::new(3., 0., 0.)]);
+    a.run(Command::Mode(Mode::Item));
     a.run(Command::ToggleItemSelection(ids[1]));
     press_button(&mut a, &ctx, "Item Merge");
     assert_eq!(
@@ -362,36 +398,36 @@ fn utility_groups_start_open_and_fold_on_click() {
     let ctx = Context::default();
     theme::install(&ctx);
     frame(&mut a, &ctx, vec![]);
-    assert!(a.toolbox_rects.contains_key("Ruler"));
-    press_button(&mut a, &ctx, "Measure");
+    assert!(a.form_rects.contains_key("menu:Measure"));
+    press_button(&mut a, &ctx, "Edit and Measure");
     frame(&mut a, &ctx, vec![]);
-    assert!(!a.toolbox_rects.contains_key("Ruler"));
+    assert!(!a.form_rects.contains_key("menu:Measure"));
 }
 
 #[test]
-fn align_shares_one_row_and_measure_is_one_row_of_square_cells() {
-    // Jason, 2026-11-05: Quick/Ground Align side by side at half width;
-    // Ruler, Protractor and Dimensions icon-only on one row.
+fn edit_and_measure_are_two_rows_of_words() {
+    // Jason, 2026-12-31: words in Open; Measure and Snaps and Precision
+    // share the second row.
     let mut a = Operandi::empty();
     a.category = toolbox::Category::Create;
     let ctx = Context::default();
     theme::install(&ctx);
     frame(&mut a, &ctx, vec![]);
-    let rect = |key: &str| a.toolbox_rects[key];
-    let (quick, ground) = (rect("Quick Align"), rect("Ground Align"));
-    assert_eq!(quick.top(), ground.top());
-    assert!(quick.right() <= ground.left());
-    assert!((quick.width() - ground.width()).abs() < 0.5);
-    let measure = [rect("Ruler"), rect("Protractor"), rect("Dimensions")];
-    for pair in measure.windows(2) {
-        assert_eq!(pair[0].top(), pair[1].top());
-        assert!(pair[0].right() <= pair[1].left());
+    let row = |keys: &[&str]| -> Vec<Rect> { keys.iter().map(|k| a.form_rects[*k]).collect() };
+    let edit = row(&["Cut Selection", "Copy Selection", "Paste Selection"]);
+    let measure = row(&["menu:Measure", "Snaps and Precision"]);
+    for cells in [&edit, &measure] {
+        for pair in cells.windows(2) {
+            assert_eq!(pair[0].top(), pair[1].top());
+            assert_eq!(pair[0].height(), pair[1].height());
+            assert!(pair[0].right() <= pair[1].left());
+        }
     }
-    for cell in measure {
-        assert_eq!(cell.height(), toolbox::cell_height());
-    }
-    // The Edit cells share the Measure cells' height.
-    assert_eq!(rect("Cut Selection").height(), toolbox::cell_height());
+    assert!(edit[0].bottom() <= measure[0].top());
+    assert!(
+        edit[0].height() < toolbox::cell_height(),
+        "words, not icons"
+    );
 }
 
 #[test]

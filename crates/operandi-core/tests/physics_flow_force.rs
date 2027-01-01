@@ -181,3 +181,65 @@ fn flow_forces_save_as_their_version_and_older_files_refuse_them() {
         "the domain row is one undo step"
     );
 }
+
+/// The mean side position of the particles item `s` shows on `frame`.
+fn mean_side(e: &mut Editor, s: u64, frame: i64) -> f64 {
+    ok(e, &format!("operandi.physics.simulate frame:{frame}"));
+    let t = e.scene.time.rate.tick_of(frame);
+    e.set_current_time(t, false).unwrap();
+    let shown = e.evaluated(Purpose::Final);
+    let points = &shown.item(s).unwrap().mesh.vertices;
+    assert!(!points.is_empty(), "particles on frame {frame}");
+    points.iter().map(|p| p.x).sum::<f64>() / points.len() as f64
+}
+
+#[test]
+fn a_force_that_lists_only_the_smoke_domain_leaves_the_particles_alone() {
+    let (mut e, d, s, flow) = jet();
+    ok(
+        &mut e,
+        &format!("operandi.physics.force.set item:{flow} attr:enable value:off"),
+    );
+    ok(
+        &mut e,
+        "operandi.physics.force.add type:directional position:[0,0,0]",
+    );
+    let push = e.scene.active().unwrap().id;
+    for attr in ["strength value:5", "ignoreMass value:on"] {
+        ok(
+            &mut e,
+            &format!("operandi.physics.force.set item:{push} attr:{attr}"),
+        );
+    }
+    // Directional pushes along its Y; turn it to push along X.
+    e.scene.item_mut(push).unwrap().transform.rotation =
+        dvec3(0., 0., -std::f64::consts::FRAC_PI_2);
+    let pushed = mean_side(&mut e, s, 10);
+    assert!(
+        pushed.abs() > 0.05,
+        "pushing everything moves them: {pushed}"
+    );
+    ok(
+        &mut e,
+        &format!("operandi.physics.force.set item:{push} attr:bodies value:[{d}]"),
+    );
+    let only_smoke = mean_side(&mut e, s, 10);
+    assert!(
+        only_smoke.abs() < 1e-3,
+        "listing only the domain leaves them: {only_smoke}"
+    );
+    ok(
+        &mut e,
+        &format!("operandi.physics.force.set item:{push} attr:bodies value:[{d},{s}]"),
+    );
+    assert!(
+        mean_side(&mut e, s, 10).abs() > 0.05,
+        "listed again, they move"
+    );
+    let crate_ = add_box(&mut e, "Crate", dvec3(3., 0.5, 0.), 0.2);
+    let refused = err(
+        &mut e,
+        &format!("operandi.physics.force.set item:{push} attr:bodies value:[{crate_}]"),
+    );
+    assert!(refused.contains("isn't a body"), "{refused}");
+}

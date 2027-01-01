@@ -311,11 +311,13 @@ fn check_items(entry: &EntryPoint, items: &[ItemKindDecl]) -> Result<()> {
                     item.name
                 ));
             }
-            None if item.draw_time => {
-                return Err(format!(
-                    "Item kind {}: draw_time needs a draw callback",
-                    item.name
-                ));
+            None if item.draw_time || !item.draw_inputs.is_empty() => {
+                let field = if item.draw_time {
+                    "draw_time needs"
+                } else {
+                    "draw_inputs need"
+                };
+                return Err(format!("Item kind {}: {field} a draw callback", item.name));
             }
             _ => {}
         }

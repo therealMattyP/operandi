@@ -170,7 +170,8 @@ impl Operandi {
         }
         // AS-02 (#1844): the vertex a click would snap the centre to.
         self.update_center_hover(response.hover_pos(), r);
-        let on_strip = self.pointer_on_value_strip(ui.ctx());
+        let on_strip =
+            (self.pointer_on_value_strip(ui.ctx())).or(self.pointer_on_sculpt_hud(ui.ctx()));
         if (response.hovered() || on_strip.is_some())
             && !self.editor_owned_input
             && !egui::Popup::is_any_open(ui.ctx())

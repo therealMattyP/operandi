@@ -361,6 +361,10 @@ impl AppPaths {
     pub fn kit_library_preferences(&self) -> PathBuf {
         self.data_root.join("kit-library-preferences.json")
     }
+    /// User choices for renderer kit updates.
+    pub fn kit_update_preferences(&self) -> PathBuf {
+        self.data_root.join("kit-updates.json")
+    }
     /// Rendering (render_preferences.rs).
     pub fn render_preferences(&self) -> PathBuf {
         self.data_root.join("render-preferences.json")
@@ -495,6 +499,11 @@ impl AppPaths {
     /// View > Layout's Lock Thumb / Divider Dragging (panel_dot.rs).
     pub fn layout_locks(&self) -> PathBuf {
         self.data_root.join("layout-locks.json")
+    }
+    /// Kits whose ray marched surfaces stay off after a graphics driver
+    /// reset (kits/kit_item_draw/surfaces.rs).
+    pub fn kit_surfaces_off(&self) -> PathBuf {
+        self.data_root.join("kit-surfaces-off.json")
     }
     pub fn viewport_display(&self) -> PathBuf {
         self.data_root.join("viewport-display.json")

@@ -879,7 +879,10 @@ impl Maker<'_> {
                 self.leave("morph influences (animated morph amounts)".into());
             } else if i.kind == "cmMatrixBlend" {
                 self.leave("matrix blends".into());
-            } else if i.kind.starts_with("cm") && !handled(&i.kind) {
+            } else if i.kind.starts_with("cm")
+                && !handled(&i.kind)
+                && !super::mesh_op_list_import::makes_list(&i.kind)
+            {
                 self.leave(format!("{} rig items", i.kind));
             }
         }

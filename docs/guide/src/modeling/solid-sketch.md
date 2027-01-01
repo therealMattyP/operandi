@@ -8,7 +8,8 @@
 ## How to use
 
 1. Make sure the mesh you want to work on is selected in the **Items list**.
-2. Click **Solid Sketch** in the **Draw** section of the **Create** tool tab.
+2. Hold down **Tube** in the **Primitives** section of the **Main** tool tab, then pick
+   **Solid Sketch**.
 3. Click in the **3D view** to add a node. Each click adds the next node,
    joined to the one before.
 4. Drag a node to move it. Drag its red, green or blue square to size it

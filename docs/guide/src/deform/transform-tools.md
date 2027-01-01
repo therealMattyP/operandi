@@ -29,6 +29,8 @@ result.
 
 **Scale**'s centre handle (the large circle in a 3D view, the centre square in a UV view) resizes evenly: drag right or up to enlarge, left or down to shrink.
 
+In a 3D view you can also drag **Scale** in empty space (with the **Automatic** action center that moves only the centre). Dragging sideways scales one axis and dragging up or down scales another, so a diagonal drag scales both. Hold **Ctrl** before you press to scale only the axis you drag along first. The axes are the action center's, so they follow the work plane only when the action center does. On one of **Scale**'s axis handles, **Ctrl** scales all three axes evenly instead.
+
 To extend selected edges in a 3D view, hold **Control**+**Shift** while
 dragging with **Move**. Drag the centre square or empty space to move the
 new edges in the view plane. The new edges stay selected when you let go.

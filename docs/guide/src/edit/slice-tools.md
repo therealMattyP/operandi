@@ -55,6 +55,7 @@ across.
 | **Slice Selected** | Cuts only the selected polygons, not the whole ring. With edges selected, the cut crosses only those edges: a polygon is cut when both sides the cut crosses are selected, and a lone selected edge cuts just the polygons either side of it. | Off |
 | **Slice N-gon** | Also cuts through polygons with more than four sides. | Off |
 | **Preserve Curvature** | Bends new points out to follow the surface's curve. | Off |
+| **Select New Polygon** | Adds what the slice made to the selection: the new loops in Edge mode, every piece of the cut polygons in Polygon mode, and the new points in Vertex mode. Press **1**, **2** or **3** afterwards to switch between them. Off, nothing new is selected. | On |
 
 ## Polygon Slice
 

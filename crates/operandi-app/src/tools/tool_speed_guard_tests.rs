@@ -64,6 +64,7 @@ pub(crate) fn drag_step(tool: Tool) -> Option<(Mode, Step)> {
             p.inset = 0.001
         }),
         Tool::EdgeBevel | Tool::EdgeChamfer => (Mode::Edge, |p, k| p.chamfer.offset = 0.0005 * k),
+        Tool::OffsetCut => (Mode::Edge, |p, k| p.offset_cut.width = 0.0005 * k),
         Tool::EdgeSlide => (Mode::Edge, |p, k| p.shift = 0.02 * k),
         Tool::EdgeCrease => (Mode::Edge, |p, k| p.shift = 0.05 * k),
         Tool::VertexBevel => (Mode::Vertex, |p, k| p.inset = 0.0002 * k),

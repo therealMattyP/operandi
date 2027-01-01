@@ -13,7 +13,7 @@ use operandi_core::physics_commands::PhysicsCommand;
 use operandi_core::physics_continua::{
     CONTINUUM_PRESETS, ContinuumEdit, ContinuumKind, ContinuumMethod, ContinuumPreset,
     ContinuumSettings, MAX_ITERATIONS, MAX_LIQUID_DENSITY, MAX_LIQUID_VISCOSITY, MAX_NARROW_BAND,
-    MAX_POISSON_RATIO, MAX_SURFACE_TENSION, MIN_LIQUID_DENSITY, RESOLUTION_RANGE,
+    MAX_POISSON_RATIO, MAX_SEPARATION, MAX_SURFACE_TENSION, MIN_LIQUID_DENSITY, RESOLUTION_RANGE,
 };
 use operandi_core::physics_continua_commands::ContinuumCommand;
 use operandi_core::physics_estimate::{self, Estimate};
@@ -651,6 +651,44 @@ fn thickness_rows(ui: &mut Ui, next: &mut ContinuumSettings, light: RowLights) {
              and bodies float higher in it. Water is 1000, syrup about 1330",
         );
     });
+    interface_rows(ui, next, light);
+}
+
+/// Interface Tension and Separation: between parts of the liquid whose
+/// particles carry different `density` values.
+fn interface_rows(ui: &mut Ui, next: &mut ContinuumSettings, light: RowLights) {
+    light(
+        &["continuumInterfaceTension"],
+        next.interface_tension != 0.0,
+    );
+    crate::option_row::field_row(ui, "Interface Tension", |ui| {
+        ui.add(
+            crate::numeric_tab::DragValue::new(&mut next.interface_tension)
+                .speed(0.001)
+                .range(0.0..=MAX_SURFACE_TENSION)
+                .max_decimals(4)
+                .suffix(" N/m"),
+        )
+        .on_hover_text(
+            "Where parts of the liquid with different density values meet, pulls the \
+             border between them smooth and round. Oil on water is about 0.03. 0 is none",
+        );
+    });
+    light(&["continuumSeparation"], next.separation != 0.0);
+    crate::option_row::field_row(ui, "Separation", |ui| {
+        ui.add(
+            crate::numeric_tab::DragValue::new(&mut next.separation)
+                .speed(0.01)
+                .range(0.0..=MAX_SEPARATION)
+                .max_decimals(3)
+                .suffix(" s"),
+        )
+        .on_hover_text(
+            "How readily parts of different density unmix: the lighter drifts up through \
+             the mix, the heavier down. 0.1 unmixes oil and water in a second or two. \
+             0 keeps them mixed where they were stirred, like milk in coffee",
+        );
+    });
 }
 
 /// Start Asleep (Liquid): the `sleep` value on every particle, so the
@@ -878,6 +916,9 @@ pub(crate) fn continuum_change(
             .then_some(ContinuumEdit::LiquidViscosity(new.liquid_viscosity)),
         (old.liquid_density != new.liquid_density)
             .then_some(ContinuumEdit::LiquidDensity(new.liquid_density)),
+        (old.interface_tension != new.interface_tension)
+            .then_some(ContinuumEdit::InterfaceTension(new.interface_tension)),
+        (old.separation != new.separation).then_some(ContinuumEdit::Separation(new.separation)),
         (old.keep_full != new.keep_full).then_some(ContinuumEdit::KeepFull(new.keep_full)),
         (old.keep_full_start != new.keep_full_start)
             .then_some(ContinuumEdit::KeepFullStart(new.keep_full_start)),

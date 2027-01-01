@@ -311,20 +311,42 @@ pub fn decode(bytes: &[u8]) -> Result<Image, String> {
         let side = w.min(h);
         img = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
     }
+    let img = img.resize_exact(SIZE, SIZE, image::imageops::FilterType::Triangle);
+    Ok(Image {
+        rgba: gamma_encoded(&img, format),
+    })
+}
+
+/// A picture's RGBA bytes, gamma-encoded: EXR and HDR hold linear light.
+fn gamma_encoded(img: &image::DynamicImage, format: image::ImageFormat) -> Vec<u8> {
     let linear = matches!(
         format,
         image::ImageFormat::OpenExr | image::ImageFormat::Hdr
     );
-    let img = img.resize_exact(SIZE, SIZE, image::imageops::FilterType::Triangle);
-    let rgba = if linear {
+    if linear {
         img.to_rgba32f()
             .pixels()
             .flat_map(|p| [encode(p.0[0]), encode(p.0[1]), encode(p.0[2]), 255])
             .collect()
     } else {
         img.to_rgba8().into_raw()
+    }
+}
+
+/// A picture laid over a whole UV tile at `size` × `size`, stretched when it
+/// isn't square, as an image layer would be. Smaller ones keep hard edges.
+pub fn decode_tile(bytes: &[u8], size: u32) -> Result<Vec<[u8; 4]>, String> {
+    use image::imageops::FilterType;
+    let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
+    let img = image::load_from_memory_with_format(bytes, format).map_err(|e| e.to_string())?;
+    let smaller = img.width() <= size && img.height() <= size;
+    let filter = if smaller {
+        FilterType::Nearest
+    } else {
+        FilterType::Triangle
     };
-    Ok(Image { rgba })
+    let rgba = gamma_encoded(&img.resize_exact(size, size, filter), format);
+    Ok(rgba.as_chunks().0.to_vec())
 }
 
 /// The pixels of a choice: a built-in, or the custom image read from disk

@@ -39,7 +39,7 @@ fn linear(end: f64) -> Falloff {
     })
 }
 
-pub(in crate::viewport) fn app(side: u32) -> Operandi {
+pub(crate) fn app(side: u32) -> Operandi {
     let mut a = box_app();
     a.editor.scene.active_mut().unwrap().mesh = grid(side).into();
     a.run(Command::Mode(Mode::Polygon));

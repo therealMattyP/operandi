@@ -130,6 +130,32 @@ pub enum Primitive {
         #[serde(default)]
         colors: Vec<[f32; 3]>,
     },
+    /// A ray marched surface, for kit item drawings only: WGSL that says
+    /// how far a point is from the surface, which the view sphere traces
+    /// inside `bounds` (the item's own space). The kit's code defines
+    /// `kit_map(p) -> vec4<f32>` (distance, then linear red, green, blue)
+    /// and `kit_dist(p) -> f32`, reading its numbers as
+    /// `kit_params: array<vec4<f32>>`. Operandi owns the camera, the
+    /// marching, the shading and the depth.
+    Sdf {
+        /// The kit's name for this shader text. A drawing may leave
+        /// `shader` out to reuse the text it gave under this id before
+        /// (the draw arguments list the ids Operandi holds), so a drag
+        /// sends numbers only.
+        shader_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shader: Option<String>,
+        /// The numbers (a multiple of 4), inline.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        params: Vec<f32>,
+        /// The numbers in the reply's bulk data instead: the first byte
+        /// and how many little-endian `f32`s. The host reads them into
+        /// `params` before it checks the list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params_packet: Option<[u64; 2]>,
+        /// The box that is marched, `[min, max]`.
+        bounds: [[f64; 3]; 2],
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

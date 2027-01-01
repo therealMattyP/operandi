@@ -5,6 +5,7 @@
 //! named in the export notes (LXV-20), never dropped silently.
 use super::export::Bytes;
 use crate::color_maps::ColorKind;
+use crate::geometry::mesh_attributes::BOOLEAN_SEAM_KEY;
 use crate::statistics::MapKind;
 use crate::{Mesh, Result};
 use std::collections::BTreeMap;
@@ -346,9 +347,10 @@ fn vertex_sets(body: &mut Bytes, s: &Source<'_>, off: &mut usize) -> Result<()> 
 
 /// Edge selection sets (`EPCK`): an empty VMAP head declares the set, then
 /// a VMED record per member edge (LXV-03). The Hard Edge map goes the same
-/// way under its own kind (KC-68).
+/// way under its own kind (KC-68). The Boolean seam stays out.
 fn edge_sets(body: &mut Bytes, s: &Source<'_>, off: &mut usize) -> Result<()> {
-    for (name, set) in &s.mesh.attributes.edge_sets {
+    let sets = &s.mesh.attributes.edge_sets;
+    for (name, set) in (sets.iter()).filter(|(k, _)| *k != BOOLEAN_SEAM_KEY) {
         let (kind, name) = if name == crate::hard_edge_map::HARD_EDGE_KEY {
             (b"HARD", crate::hard_edge_map::HARD_EDGE_MAP)
         } else {

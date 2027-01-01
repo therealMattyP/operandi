@@ -1,6 +1,7 @@
 {
   "title": "Find anything with {key:Find}",
   "text": "Type part of a name to find a command, an item or a material. Press Return to run or select it.",
+  "added": "2026-12-25",
   "news": true,
   "tryIt": "find"
 }

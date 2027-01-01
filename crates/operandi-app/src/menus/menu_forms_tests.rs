@@ -425,7 +425,8 @@ fn dynamics_menu_is_sorted_into_submenus() {
             "Particles",
             "Cloth",
             "Materials",
-            "Smoke and Fire"
+            "Smoke and Fire",
+            "Water"
         ]
     );
     for sub in &submenus {

@@ -18,6 +18,7 @@
 //!   dragged, the rotation axis runs from the start point to the end point
 //!   through the centre.
 use super::*;
+use crate::handle_tips::HandleTip;
 use operandi_core::{AbsoluteHandles, PickedFrame};
 
 /// First handle id of the precision handles (after the plane handles).
@@ -98,7 +99,7 @@ impl Operandi {
     }
 
     /// The precision handles as (id, world point, label).
-    pub(crate) fn precision_points(&self, r: Rect) -> Vec<(usize, DVec3, String)> {
+    pub(crate) fn precision_points(&self, r: Rect) -> Vec<(usize, DVec3, HandleTip)> {
         let mut out = Vec::new();
         if self.editor.session.live.is_none() {
             return out;
@@ -122,12 +123,18 @@ impl Operandi {
                 out.push((
                     ABS_BASE + axis,
                     center + dir * abs.base[axis],
-                    format!("{base} {name}: drag onto a point to set the base length"),
+                    HandleTip::new(
+                        format!("{base} {name}"),
+                        "Drag onto a point: set the base length",
+                    ),
                 ));
                 out.push((
                     ABS_SCALE + axis,
                     center + dir * abs.base[axis] * factor[axis],
-                    format!("{scale} {name}: drag onto a point; factor = its distance ÷ the base"),
+                    HandleTip::new(
+                        format!("{scale} {name}"),
+                        "Drag onto a point: scale by its distance ÷ the base",
+                    ),
                 ));
             }
         }
@@ -144,24 +151,36 @@ impl Operandi {
             out.push((
                 ROT_REST,
                 center + rest * self.world_pixels(center, REST_PIXELS, r),
-                "Rest direction: drag onto a point to set where the rotation starts".into(),
+                HandleTip::new(
+                    "Rest Direction",
+                    "Drag onto a point: set where the rotation starts",
+                ),
             ));
             out.push((
                 ROT_TARGET,
                 center + turned * self.world_pixels(center, TARGET_PIXELS, r),
-                "Rotate: drag onto a point to turn the rest direction toward it".into(),
+                HandleTip::new(
+                    "Rotate",
+                    "Drag onto a point: turn the rest direction toward it",
+                ),
             ));
             if self.axis_handles_on() {
                 let reach = self.world_pixels(center, AXIS_PIXELS, r);
                 out.push((
                     AXIS_START,
                     self.planar.axis_start.unwrap_or(center - axis * reach),
-                    "Axis start: drag onto a point; the axis runs from here to the end".into(),
+                    HandleTip::new(
+                        "Axis Start",
+                        "Drag onto a point: the axis runs from here to the end",
+                    ),
                 ));
                 out.push((
                     AXIS_END,
                     self.planar.axis_end.unwrap_or(center + axis * reach),
-                    "Axis end: drag onto a point; the axis runs from the start to here".into(),
+                    HandleTip::new(
+                        "Axis End",
+                        "Drag onto a point: the axis runs from the start to here",
+                    ),
                 ));
             }
         }
@@ -197,7 +216,7 @@ impl Operandi {
         painter: &egui::Painter,
         r: Rect,
         hover: Option<Pos2>,
-    ) -> Option<String> {
+    ) -> Option<HandleTip> {
         let hovered = hover.and_then(|p| self.precision_hit(p, r));
         let mut tip = None;
         let dragging = self.navigation.as_ref().and_then(|g| match &g.kind {

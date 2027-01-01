@@ -1,5 +1,5 @@
 //! Matching and ranking. Every typed word must be in the name (or, for a
-//! command, its tab; for an item, its type). A word at the start of the
+//! command, its tab or an older name; for an item, its type). A word at the start of the
 //! name counts most, then one at the start of a word inside it.
 use crate::icons::Icon;
 use crate::materials::shading_panel::{ShaderKey, type_icon};
@@ -9,7 +9,7 @@ use operandi_core::statistics::{self, Row};
 use std::collections::HashMap;
 
 /// A word at the very start, at the start of a later word, in the middle
-/// of one, or only in the tab's name: lower is better.
+/// of one, or only in the tab's or an older name: lower is better.
 const AT_START: usize = 0;
 const AT_WORD: usize = 1;
 const INSIDE: usize = 3;
@@ -33,14 +33,26 @@ fn rank(text: &str, at: usize) -> usize {
 }
 
 /// A command's score for `words`, lower first; `None` when it doesn't
-/// match. A shorter name wins a tie.
-pub(super) fn command_score(name: &str, place: &str, words: &[String]) -> Option<(usize, usize)> {
-    let (name, place) = (name.to_lowercase(), place.to_lowercase());
+/// match. `place` is its tab and `also` its other names: one of those whole
+/// counts as a word inside the name, so a renamed tool isn't buried. A
+/// shorter name wins a tie.
+pub(super) fn command_score(
+    name: &str,
+    place: &str,
+    also: &str,
+    words: &[String],
+) -> Option<(usize, usize)> {
+    let (name, place, also) = (
+        name.to_lowercase(),
+        place.to_lowercase(),
+        also.to_lowercase(),
+    );
     let mut score = 0;
     for word in words {
         score += match name.find(word.as_str()) {
             Some(at) => rank(&name, at),
-            None if place.contains(word.as_str()) => IN_PLACE_NAME,
+            None if also.split_whitespace().any(|other| other == word) => AT_WORD,
+            None if place.contains(word.as_str()) || also.contains(word.as_str()) => IN_PLACE_NAME,
             None => return None,
         };
     }

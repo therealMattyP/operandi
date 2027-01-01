@@ -42,7 +42,7 @@ pub(crate) struct KitGet {
     pub(crate) progress: Option<String>,
     /// How the last download ended, for the Preferences note.
     pub(crate) last: Option<String>,
-    fetch: Fetch,
+    pub(super) fetch: Fetch,
 }
 
 impl Default for KitGet {
@@ -92,12 +92,22 @@ fn download_steps(
     let list = fetch(&kit_get::releases_url(kit.repo), None).map_err(|e| reach_error(kit, &e))?;
     let platform = operandi_core::kit_manifest::this_platform();
     let pick = kit_get::pick(&String::from_utf8_lossy(&list), kit, &platform)?;
-    let sums = fetch(&pick.sums_url, None).map_err(|e| reach_error(kit, &e))?;
+    download_pick(fetch, &pick, folder, say).map_err(|e| reach_error(kit, &e))
+}
+
+/// Shared by first installs and user-confirmed updates.
+pub(super) fn download_pick(
+    fetch: &Fetch,
+    pick: &kit_get::Pick,
+    folder: &Path,
+    say: impl Fn(String),
+) -> Result<PathBuf, String> {
+    let sums = fetch(&pick.sums_url, None)?;
     say(format!("Downloading {}…", pick.file));
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let dest = folder.join(&pick.file);
     let part = folder.join(format!("{}.part", pick.file));
-    let bytes = fetch(&pick.url, Some(&part)).map_err(|e| reach_error(kit, &e))?;
+    let bytes = fetch(&pick.url, Some(&part))?;
     // A fetch that answers in memory (a test) still lands on disk.
     if !bytes.is_empty() || !part.exists() {
         std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
@@ -137,8 +147,23 @@ impl crate::Operandi {
 
     fn kit_get_start(&mut self, rest: &str) -> Result<String, String> {
         let tokens = crate::command::tokens(rest)?;
-        let b = operandi_core::command_args::bind(COMMAND, &tokens, &["id", "install"])?;
+        let b = operandi_core::command_args::bind(
+            COMMAND,
+            &tokens,
+            &["id", "install", "check", "update"],
+        )?;
         let id = b[0].ok_or(format!("{COMMAND} needs id:<kit> (such as arnold)"))?;
+        let yes = |v: Option<&str>| v.is_some_and(|s| s.eq_ignore_ascii_case("true") || s == "1");
+        if self.kit_manager.get.busy() || self.kit_manager.updates.busy() {
+            return Err("Wait for the current kit download or check to finish".into());
+        }
+        if yes(b[2]) || yes(b[3]) {
+            if yes(b[1]) || (yes(b[2]) && yes(b[3])) {
+                return Err("Choose just one of check, update or install".into());
+            }
+            self.kit_manager.get.last = None;
+            return self.start_kit_update(id, yes(b[3]));
+        }
         let kit = kit_get::gettable(id).ok_or(format!(
             "Operandi can't get a kit called {id}; it knows {}",
             kit_get::GETTABLE
@@ -147,10 +172,7 @@ impl crate::Operandi {
                 .collect::<Vec<_>>()
                 .join(", ")
         ))?;
-        if self.kit_manager.get.busy() {
-            return Err("A kit is downloading already; wait for it to finish".into());
-        }
-        let install = b[1].is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
+        let install = yes(b[1]);
         let folder =
             crate::kit_commands::kit_cache_root(&self.environment.paths().kits()).join("Downloads");
         let (tx, rx) = channel();

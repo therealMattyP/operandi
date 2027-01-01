@@ -123,10 +123,10 @@ use items::vertex_maps_ui_tests;
 use items::{
     create_utility, duplicate_item_rows, groups_ui, item_common_ui, item_extras_ui, item_list_ui,
     item_transform_ui, items_tree, mesh_stack_falloff_ui, mesh_stack_selection_ui, mesh_stack_ui,
-    meshblend_ui, physics_cloth_ui, physics_constraint_axes_ui, physics_constraint_ui,
-    physics_continua_ui, physics_force_ui, physics_particle_ui, physics_smoke_ui,
-    physics_strand_ui, physics_ui, replica_rows, replicator_ui, rich_text_editor_ui, splat_ui,
-    statistics_ui, vertex_normal_ui, volume_ui,
+    meshblend_ui, physics_cloth_solid_ui, physics_cloth_ui, physics_constraint_axes_ui,
+    physics_constraint_ui, physics_continua_ui, physics_force_ui, physics_particle_ui,
+    physics_smoke_ui, physics_strand_ui, physics_ui, replica_rows, replicator_ui,
+    rich_text_editor_ui, splat_ui, statistics_ui, vertex_normal_ui, volume_ui,
 };
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -200,9 +200,8 @@ use view::{
 use view::{
     action_center_click, camera, cursor_wrap, duplicate_view, fixed_grid_overlay, handle_ids,
     handle_tips, haul_view, orbit_selected, orbit_throw, path_slice_view, path_tool_view, picking,
-    selection_normals, slice_view, snap_kinds, snap_service, snapping, snaps_panel,
-    subdivision_view, trackball_offer, view_display, view_display_ui, view_fov, view_nav,
-    viewport_buttons, viewport_properties,
+    slice_view, snap_kinds, snap_service, snapping, snaps_panel, subdivision_view, trackball_offer,
+    view_display, view_display_ui, view_fov, view_nav, viewport_buttons, viewport_properties,
 };
 mod menus;
 #[allow(unused_imports)]
@@ -680,7 +679,10 @@ operandi_state! {
     falloff_weights_memo: viewport::FalloffWeightsMemo,
     /// Its dots and lines, as lists for the graphics card.
     falloff_marks_memo: viewport::FalloffMarksMemo,
-    /// Bend++'s ring shading, the same way.
+    selection_normals_memo: viewport::SelectionNormalsMemo,
+    stack_ghost_memo: viewport::FalloffMarksMemo,
+    unpaired_points_memo: viewport::UnpairedPointsMemo,
+    /// DForm's ring shading, the same way.
     ring_reach_memo: viewport::RingReachMemo,
     /// FO-05: the next press off the handles draws the geometric falloff
     /// (armed when one is chosen, or by its Draw button).
@@ -891,6 +893,8 @@ operandi_state! {
     /// The Alt+Shift+wheel field of view readout: which view, and until
     /// when (egui time) it shows (view_fov.rs).
     fov_readout: Option<(u32, f64)>,
+    /// The tool instructions under the views (center_bar.rs).
+    center_bar: window_layout::center_bar::CenterBar,
     /// The dragged values at the bottom of the view (value_strip.rs).
     value_strip: tools::value_strip::ValueStrip,
     /// The transform drag's per-axis label (drag_readout.rs).
@@ -1030,6 +1034,9 @@ operandi_state! {
     tool_view: uv_view::ToolView,
     /// UV views whose "3D" button was pressed this frame.
     uv_views_to_close: Vec<u32>,
+    /// A UV view's Checker button was pressed this frame: what the 3D
+    /// views take over (uv_checker_ui.rs).
+    uv_checker_for_3d: Option<bool>,
     /// The open Boolean dialog (BOOL-23) and its refusal notice (BOOL-19).
     boolean: Option<boolean_dialog::BooleanDialog>,
     boolean_notice: Option<boolean_dialog::BooleanNotice>,
@@ -1378,10 +1385,10 @@ operandi_state! {
     /// Item mode: time and place of the last press, so the next one can
     /// make it a double-click on an Instancer copy (Pick Copies).
     last_copy_press: Option<(f64, Pos2)>,
-    /// The last press on Bend++'s curve, so the next one can make it a
+    /// The last press on DForm's curve, so the next one can make it a
     /// double-click that adds a ring.
     last_curve_press: Option<(f64, Pos2)>,
-    /// The Bend++ ring last pointed at, whose handles stay up while the
+    /// The DForm ring last pointed at, whose handles stay up while the
     /// pointer is near it.
     bend_ring_pointed: std::cell::Cell<Option<usize>>,
     polygon_click_seeds: Option<PolygonClickSeeds>,
@@ -1419,7 +1426,7 @@ operandi_state! {
     /// platform, decided at the press for every tool and kept for the whole
     /// drag (HM-01). Rotate snaps to Rotation Snap Angle (HM-20/21), a Move
     /// haul locks to one work-plane axis (HM-10/11), a Scale axis handle
-    /// scales uniformly (HM-30).
+    /// scales uniformly (HM-30), a Scale haul scales one axis (CSC-02).
     handle_constrain: bool,
     /// Shift was held as the current drag began: a percent haul snaps to
     /// tens (PF-12, `percent_snap.rs`).
@@ -1434,7 +1441,8 @@ operandi_state! {
     layer_seen: Option<u64>,
     /// The axis this press's drag locked to, once the pointer has travelled
     /// far enough to pick it; reset per press. A Ctrl haul with
-    /// Move/Transform: the work-plane axis (HM-12).
+    /// Move/Transform: the work-plane axis (HM-12); with Scale: one of the
+    /// Action Center's (CSC-04).
     haul_axis: Option<DVec3>,
     /// Tab chords bound in the input map, taken out of egui's input so they
     /// don't move widget focus (SDV-02); `keyboard` runs them.
@@ -2865,6 +2873,12 @@ impl Operandi {
     /// Makes `scene`, read from `path`, the open document.
     fn open_loaded(&mut self, path: PathBuf, scene: Scene) {
         self.make_room_for_document();
+        self.fill_document(path, scene);
+        self.status = "Scene opened".into();
+        self.frame_opened_document();
+    }
+    /// The edited tab, just emptied, takes `scene`, read from `path`.
+    fn fill_document(&mut self, path: PathBuf, scene: Scene) {
         self.editor = Editor {
             bevel_states: self.editor.bevel_states.clone(),
             bevel_state: self.editor.bevel_state.clone(),
@@ -2889,8 +2903,11 @@ impl Operandi {
             .active()
             .map(|i| i.name.clone())
             .unwrap_or_default();
-        self.status = "Scene opened".into();
-        self.frame_opened_document();
+    }
+    fn file_dialogs(&mut self, ctx: &Context) {
+        self.revert_confirmation(ctx);
+        self.file_error_dialog(ctx);
+        self.missing_audio_dialog(ctx);
     }
     fn file_error_dialog(&mut self, ctx: &Context) {
         let Some(error) = self.file_error.clone() else {
@@ -3203,11 +3220,13 @@ impl Operandi {
             (self.usd_import.is_some(), "USD import options"),
             (self.obj_import.is_some(), "OBJ import options"),
             (self.export_selected.is_some(), "Export Selected Layers"),
+            (self.sculpt.hud.asks_off(), "Turn Off MultiRes question"),
             (self.import_message.is_some(), "import message"),
             (self.file_dialog.is_some(), "file dialog"),
             (self.project_dialog.is_some(), "project dialog"),
             (self.pending.is_some(), "unsaved changes question"),
             (self.scenes.confirm_close_all, "Close All question"),
+            (self.scenes.confirm_revert, "Revert question"),
             (self.scenes.confirm_delete_children, "Delete question"),
             (
                 self.scenes.confirm_last_mesh.is_some(),
@@ -4023,6 +4042,8 @@ impl Operandi {
         overlay_rects.extend(self.channel_panel(ctx));
         overlay_rects.extend(self.mini_properties_window(ctx));
         overlay_rects.extend(self.floating_props_frame(ctx));
+        // First: the value strip stands on the Sculpt HUD.
+        overlay_rects.extend(self.sculpt_hud_frame(ctx));
         overlay_rects.extend(self.value_strip_frame(ctx));
         overlay_rects.extend(self.space_offer_ui(ctx));
         overlay_rects.extend(self.panel_popover_frame(ctx));
@@ -4049,8 +4070,7 @@ impl Operandi {
         self.vertex_dialog_window(ctx);
         self.set_material_dialog(ctx);
         self.align_notice_dialog(ctx);
-        self.file_error_dialog(ctx);
-        self.missing_audio_dialog(ctx);
+        self.file_dialogs(ctx);
         self.unify_dialog(ctx);
         self.usd_import_dialog(ctx);
         self.obj_import_dialog(ctx);

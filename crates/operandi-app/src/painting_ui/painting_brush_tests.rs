@@ -121,10 +121,14 @@ fn a_stroke_paints_live_and_is_one_undo_step() {
     for k in 1..20 {
         a.paint_drag(r.center() + vec2(k as f32 * 3., 0.), r);
     }
-    // Live: the scene already shows paint before the release (PNT-51).
+    // Live: the scene already shows paint before the release (PNT-51). It
+    // takes ~30 pictures a second, so the whole pass shows once one is due.
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    a.paint_drag(r.center() + vec2(60., 0.), r);
     let live = a.editor.scene.paint.buffers[&image].clone();
     assert!(!Arc::ptr_eq(&live, &before));
-    let white = (0..live.pixel_count()).any(|i| live.get(i)[0] > 0.99);
+    // One Airbrush pass is nearly white (240 of 255, PBF-02).
+    let white = (0..live.pixel_count()).any(|i| live.get(i)[0] > 0.9);
     assert!(white, "white paint during the stroke");
     a.finish_paint_stroke();
     assert_eq!(a.editor.history.undo.len(), steps + 1);

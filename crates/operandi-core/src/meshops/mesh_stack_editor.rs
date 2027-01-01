@@ -7,6 +7,7 @@ use crate::meshop_selection::{SelKind, SelOp};
 use crate::meshop_selection_items::SelLink;
 use crate::meshop_types::SelElement;
 use crate::meshops::stack_leftovers::forget_steps;
+use crate::meshops::step_switch;
 use crate::{Editor, Mode, Result};
 
 /// An op in a stack: its mesh item and its id there. Scripts write it
@@ -402,6 +403,9 @@ impl Editor {
     pub(crate) fn meshop_enable(&mut self, r: OpRef, on: bool) -> Result<()> {
         self.require_idle()?;
         let i = self.op_index(r)?;
+        if step_switch::is_driven(&self.scene, r.item, r.op) {
+            return Err(step_switch::DRIVEN.into());
+        }
         let before = self.scene.clone();
         let stack = self.stack_mut(r.item);
         if !stack.set_eye(i, on) {

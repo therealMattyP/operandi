@@ -52,7 +52,7 @@ fn the_plane_and_teapot_shift_faces_wear_their_own_icons() {
             "prim-teapot",
         ),
     ] {
-        let control = find(&form.controls, button).expect("a Create tab button");
+        let control = find(&form.controls, button).expect("a Main tab button");
         match &control.variants.shift {
             Some(Variant::Shown { line, icon, .. }) => {
                 assert_eq!(line, item);

@@ -9,15 +9,15 @@ use eframe::egui;
 use glam::DVec3;
 use operandi_core::{LinearFalloff, SoftSelectionFalloff};
 
-const SIZE: [u32; 2] = [640, 480];
+pub(crate) const SIZE: [u32; 2] = [640, 480];
 
-fn view() -> Rect {
+pub(crate) fn view() -> Rect {
     // Off the corner, as a view beside a panel is.
     Rect::from_min_max(pos2(40., 30.), pos2(SIZE[0] as f32, SIZE[1] as f32))
 }
 
 /// What `paint` draws over black, with egui's own shapes and the card's.
-fn picture(
+pub(crate) fn picture(
     state: &egui_wgpu::RenderState,
     pixels_per_point: f32,
     paint: impl Fn(&egui::Painter),
@@ -42,7 +42,7 @@ fn picture(
 }
 
 /// Pixels further apart than `most` in some colour, and the lit ones in `a`.
-fn differing(a: &[u8], b: &[u8], most: u8) -> (usize, usize) {
+pub(crate) fn differing(a: &[u8], b: &[u8], most: u8) -> (usize, usize) {
     let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
     let far = |(a, b): &(&[u8; 4], &[u8; 4])| (0..3).any(|k| a[k].abs_diff(b[k]) > most);
     let lit = |a: &&[u8; 4]| a[..3].iter().any(|&v| v > 0);
@@ -177,10 +177,10 @@ fn only_what_changed_is_made_again() {
     let lists = |a: &Operandi| {
         let shown = a.falloff_weights().unwrap();
         let mesh = a.editor.scene.active().unwrap().mesh.shared().clone();
-        (a.falloff_marks_memo).lists(&mesh, &shown.weights, Marks::Edges)
+        (a.falloff_marks_memo).lists(&mesh, Some(&shown.weights), Marks::Edges)
     };
     let same = |a: &Lists, b: &Lists| {
-        let pairs = |l: &Lists| l.pairs.clone().unwrap();
+        let pairs = |l: &Lists| l.marks.clone().unwrap();
         [
             Arc::ptr_eq(&a.points, &b.points),
             Arc::ptr_eq(&a.weights, &b.weights),

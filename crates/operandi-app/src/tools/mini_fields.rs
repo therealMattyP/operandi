@@ -126,6 +126,7 @@ const LIVE: &[(Tool, &[&str])] = &[
     (Tool::LoopSlice, &["loop-slice-mode"]),
     (Tool::Mirror, &["axis", "mirror-mode", "mirror_angle"]),
     (Tool::Move, &["delta0", "delta1", "delta2"]),
+    (Tool::OffsetCut, &["offset_cut_width", "offset_cut_sides"]),
     (
         Tool::PenSlice,
         &["pen-slice-type", "pen_slice-operation", "pen_slice-axis"],

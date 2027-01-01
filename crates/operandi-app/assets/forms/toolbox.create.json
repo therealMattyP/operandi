@@ -1,7 +1,7 @@
 {
   "version": 1,
   "id": "toolbox.create",
-  "label": "Create",
+  "label": "Main",
   "exported": true,
   "controls": [
     {
@@ -34,74 +34,53 @@
             }
           },
           {
-            "command": "Sphere",
-            "label": "Sphere",
-            "icon": "sphere",
-            "tooltip": "Sphere{binding} · draw it in the viewport; click again to drop\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways",
-            "variants": {
-              "shift": {
-                "line": "Sphere New Unit",
-                "label": "Sphere Item",
-                "tag": "Item",
-                "tooltip": "Sphere Item{binding:Sphere} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
-              },
-              "ctrl": {
-                "line": "Sphere Unit",
-                "label": "Unit Sphere",
-                "tag": "Unit",
-                "tooltip": "Unit Sphere{binding:Sphere} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
-              }
+            "form": {
+              "style": "hold",
+              "controls": [
+                {
+                  "command": "Sphere",
+                  "label": "Sphere",
+                  "icon": "sphere",
+                  "tooltip": "Sphere{binding} · draw it in the viewport; click again to drop\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways",
+                  "variants": {
+                    "shift": {
+                      "line": "Sphere New Unit",
+                      "label": "Sphere Item",
+                      "tag": "Item",
+                      "tooltip": "Sphere Item{binding:Sphere} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
+                    },
+                    "ctrl": {
+                      "line": "Sphere Unit",
+                      "label": "Unit Sphere",
+                      "tag": "Unit",
+                      "tooltip": "Unit Sphere{binding:Sphere} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants} · Face Globe · ordinary draw: flat draft; Ctrl or Ctrl+Shift before drawing: even size, centred on the press, set by dragging sideways"
+                    }
+                  }
+                },
+                {
+                  "command": "Ellipsoid",
+                  "label": "Ellipsoid",
+                  "icon": "ellipsoid",
+                  "tooltip": "Ellipsoid{binding} · draw it in the viewport; click again to drop\n{variants}",
+                  "variants": {
+                    "shift": {
+                      "line": "Teapot Item",
+                      "label": "Teapot Item",
+                      "icon": "prim-teapot",
+                      "tag": "Item",
+                      "tooltip": "Teapot Item · add a 1 m teapot as a new mesh item at the work plane's center, no drag\n{variants}"
+                    },
+                    "ctrl": {
+                      "line": "Ellipsoid Unit",
+                      "label": "Unit Ellipsoid",
+                      "tag": "Unit",
+                      "tooltip": "Unit Ellipsoid{binding:Ellipsoid} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+                    }
+                  }
+                }
+              ]
             }
           },
-          {
-            "command": "Ellipsoid",
-            "label": "Ellipsoid",
-            "icon": "ellipsoid",
-            "tooltip": "Ellipsoid{binding} · draw it in the viewport; click again to drop\n{variants}",
-            "variants": {
-              "shift": {
-                "line": "Teapot Item",
-                "label": "Teapot Item",
-                "icon": "prim-teapot",
-                "tag": "Item",
-                "tooltip": "Teapot Item · add a 1 m teapot as a new mesh item at the work plane's center, no drag\n{variants}"
-              },
-              "ctrl": {
-                "line": "Ellipsoid Unit",
-                "label": "Unit Ellipsoid",
-                "tag": "Unit",
-                "tooltip": "Unit Ellipsoid{binding:Ellipsoid} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
-              }
-            }
-          },
-          {
-            "command": "Cone",
-            "label": "Cone",
-            "icon": "cone",
-            "tooltip": "Cone{binding} · draw it in the viewport; click again to drop\n{variants}",
-            "variants": {
-              "shift": {
-                "line": "Cone New Unit",
-                "label": "Cone Item",
-                "tag": "Item",
-                "tooltip": "Cone Item{binding:Cone} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
-              },
-              "ctrl": {
-                "line": "Cone Unit",
-                "label": "Unit Cone",
-                "tag": "Unit",
-                "tooltip": "Unit Cone{binding:Cone} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "form": {
-        "style": "horizontal",
-        "icons": "icon",
-        "controls": [
           {
             "command": "Cylinder",
             "label": "Cylinder",
@@ -141,6 +120,52 @@
                 "tooltip": "Unit Torus{binding:Torus} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "icon",
+        "controls": [
+          {
+            "command": "Cone",
+            "label": "Cone",
+            "icon": "cone",
+            "tooltip": "Cone{binding} · draw it in the viewport; click again to drop\n{variants}",
+            "variants": {
+              "shift": {
+                "line": "Cone New Unit",
+                "label": "Cone Item",
+                "tag": "Item",
+                "tooltip": "Cone Item{binding:Cone} · add a 1 m primitive as a new mesh item at the work plane's center, no drag\n{variants}"
+              },
+              "ctrl": {
+                "line": "Cone Unit",
+                "label": "Unit Cone",
+                "tag": "Unit",
+                "tooltip": "Unit Cone{binding:Cone} · add a 1 m primitive to the current mesh at its origin, no drag\n{variants}"
+              }
+            }
+          },
+          {
+            "form": {
+              "style": "hold",
+              "controls": [
+                {
+                  "command": "Tube",
+                  "label": "Tube",
+                  "icon": "tube"
+                },
+                {
+                  "command": "Solid Sketch",
+                  "label": "Solid Sketch",
+                  "icon": "solid-sketch"
+                }
+              ]
+            },
+            "tooltip": "Tube · numeric construction · {binding}\nRight-click or hold: Tube or Solid Sketch (click nodes to rough out a blobby shape) · {binding:Solid Sketch}"
           },
           {
             "command": "Capsule",
@@ -190,127 +215,234 @@
         "icons": "icon",
         "controls": [
           {
-            "command": "Arc",
-            "label": "Arc",
-            "icon": "arc",
-            "tooltip": "Arc · numeric construction · {binding}"
+            "form": {
+              "style": "hold",
+              "controls": [
+                {
+                  "command": "Polygon Pen",
+                  "label": "Pen",
+                  "icon": "pen",
+                  "tooltip": "Pen · click points to make a polygon · Shift-click starts the next one · {chord}",
+                  "noShortcut": true
+                },
+                {
+                  "command": "Draw Patch",
+                  "label": "Patch",
+                  "icon": "draw-patch",
+                  "tooltip": "Draw Patch · click points in the viewport{andBinding}"
+                }
+              ]
+            }
           },
           {
             "form": {
               "style": "hold",
               "controls": [
                 {
-                  "command": "Tube",
-                  "label": "Tube",
-                  "icon": "tube"
+                  "command": "Curve",
+                  "label": "Curve",
+                  "icon": "curve",
+                  "tooltip": "Curve · click points in the viewport{andBinding}"
                 },
                 {
-                  "command": "Solid Sketch",
-                  "label": "Solid Sketch",
-                  "icon": "solid-sketch"
+                  "command": "Bezier Curve",
+                  "label": "Bezier",
+                  "icon": "bezier-curve",
+                  "tooltip": "Bezier Curve · click points in the viewport{andBinding}"
+                },
+                {
+                  "command": "B-Spline",
+                  "label": "B-Spline",
+                  "icon": "b-spline",
+                  "tooltip": "B-Spline · click points in the viewport{andBinding}"
+                },
+                {
+                  "command": "Sketch",
+                  "label": "Sketch",
+                  "icon": "sketch",
+                  "tooltip": "Sketch · click points in the viewport{andBinding}"
                 }
               ]
-            },
-            "tooltip": "Tube · numeric construction · {binding}\nRight-click or hold: Tube or Solid Sketch (click nodes to rough out a blobby shape) · {binding:Solid Sketch}"
+            }
+          },
+          {
+            "command": "Arc",
+            "label": "Arc",
+            "icon": "arc",
+            "tooltip": "Arc · numeric construction · {binding}"
           },
           {
             "command": "Topology Pen",
             "label": "Topology Pen",
             "icon": "topology-pen",
             "tooltip": "Topology Pen · drag an element to move it · Shift+drag an edge to pull out a new strip · {binding}"
-          },
-          {
-            "command": "Polygon Pen",
-            "label": "Pen",
-            "icon": "pen",
-            "tooltip": "Pen · click points to make a polygon · Shift-click starts the next one · {chord}",
-            "noShortcut": true
           }
         ],
         "columns": 4
       }
     },
     {
-      "form": {
-        "style": "horizontal",
-        "icons": "icon",
-        "controls": [
-          {
-            "command": "Curve",
-            "label": "Curve",
-            "icon": "curve",
-            "tooltip": "Curve · click points in the viewport{andBinding}"
-          },
-          {
-            "command": "Bezier Curve",
-            "label": "Bezier",
-            "icon": "bezier-curve",
-            "tooltip": "Bezier Curve · click points in the viewport{andBinding}"
-          },
-          {
-            "command": "B-Spline",
-            "label": "B-Spline",
-            "icon": "b-spline",
-            "tooltip": "B-Spline · click points in the viewport{andBinding}"
-          },
-          {
-            "command": "Sketch",
-            "label": "Sketch",
-            "icon": "sketch",
-            "tooltip": "Sketch · click points in the viewport{andBinding}"
-          },
-          {
-            "command": "Draw Patch",
-            "label": "Patch",
-            "icon": "draw-patch",
-            "tooltip": "Draw Patch · click points in the viewport{andBinding}"
-          }
-        ]
-      }
-    },
-    {
-      "divider": "Edit",
+      "divider": "Edit and Measure",
       "id": "create-edit"
     },
     {
       "form": {
         "style": "horizontal",
-        "icons": "icon",
+        "icons": "text",
         "controls": [
           {
             "command": "Cut Selection",
             "label": "Cut",
             "icon": "cut",
             "tooltip": "Cut Selection · take the selection into the clipboard{andBinding}",
-            "noShortcut": true
+            "noShortcut": true,
+            "look": "centered"
           },
           {
             "command": "Copy Selection",
             "label": "Copy",
             "icon": "copy",
             "tooltip": "Copy Selection · copy the selection to the clipboard{andBinding}",
-            "noShortcut": true
+            "noShortcut": true,
+            "look": "centered"
           },
           {
-            "command": "Paste Selection",
-            "label": "Paste",
-            "icon": "paste",
-            "tooltip": "Paste Selection · add the clipboard where it was copied, selected{andBinding}",
-            "noShortcut": true
-          },
-          {
-            "command": "Paste Tool",
-            "label": "Paste Tool",
-            "icon": "paste-tool",
-            "tooltip": "Paste Tool · each viewport click adds a copy of the clipboard there{andBinding}",
-            "noShortcut": true
+            "form": {
+              "style": "hold",
+              "controls": [
+                {
+                  "command": "Paste Selection",
+                  "label": "Paste",
+                  "icon": "paste",
+                  "tooltip": "Paste Selection · add the clipboard where it was copied, selected{andBinding}",
+                  "noShortcut": true
+                },
+                {
+                  "command": "Paste Tool",
+                  "label": "Paste Tool",
+                  "icon": "paste-tool",
+                  "tooltip": "Paste Tool · each viewport click adds a copy of the clipboard there{andBinding}",
+                  "noShortcut": true
+                }
+              ]
+            },
+            "look": "centered"
           }
         ]
       }
     },
     {
-      "divider": "Merge",
-      "id": "create-merge"
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "form": {
+              "style": "menu",
+              "controls": [
+                {
+                  "command": "Ruler",
+                  "label": "Ruler",
+                  "icon": "ruler",
+                  "tooltip": "Ruler · measure a distance; ends snap to points{andBinding}",
+                  "noShortcut": true
+                },
+                {
+                  "command": "Protractor",
+                  "label": "Protractor",
+                  "icon": "protractor",
+                  "tooltip": "Protractor · measure an angle{andBinding}",
+                  "noShortcut": true
+                },
+                {
+                  "command": "Dimensions",
+                  "label": "Dimensions",
+                  "icon": "dimensions",
+                  "tooltip": "Dimensions · show the selection's size{andBinding}",
+                  "noShortcut": true
+                }
+              ]
+            },
+            "label": "Measure",
+            "look": "centered",
+            "icon": "ruler"
+          },
+          {
+            "command": "Snaps and Precision",
+            "label": "Snaps and Precision",
+            "look": "centered",
+            "noShortcut": true,
+            "tooltip": "Snaps and Precision · snapping presets, Advanced Handles and Absolute Scaling (opens or closes its panel){andBinding}",
+            "icon": "snaps-precision"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Center",
+      "id": "create-center",
+      "showWhen": "operandi.mode.is vertex edge polygon"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "controls": [
+          {
+            "command": "Center X",
+            "compactIcon": "center-x",
+            "label": "X",
+            "look": "centered",
+            "tooltip": "X{binding} · move the selection so its bounding-box centre sits at 0 on these world axes (the whole mesh when nothing is selected) · vert.center\n{variants}",
+            "variants": {
+              "alt": {
+                "line": "vert.center xy",
+                "label": "XY",
+                "tooltip": "XY{binding} · move the selection so its bounding-box centre sits at 0 on these world axes (the whole mesh when nothing is selected) · vert.center\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "Center Y",
+            "compactIcon": "center-y",
+            "label": "Y",
+            "look": "centered",
+            "tooltip": "Y{binding} · move the selection so its bounding-box centre sits at 0 on these world axes (the whole mesh when nothing is selected) · vert.center\n{variants}",
+            "variants": {
+              "alt": {
+                "line": "vert.center yz",
+                "label": "YZ",
+                "tooltip": "YZ{binding} · move the selection so its bounding-box centre sits at 0 on these world axes (the whole mesh when nothing is selected) · vert.center\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "Center Z",
+            "compactIcon": "center-z",
+            "label": "Z",
+            "look": "centered",
+            "tooltip": "Z{binding} · move the selection so its bounding-box centre sits at 0 on these world axes (the whole mesh when nothing is selected) · vert.center\n{variants}",
+            "variants": {
+              "alt": {
+                "line": "vert.center zx",
+                "label": "ZX",
+                "tooltip": "ZX{binding} · move the selection so its bounding-box centre sits at 0 on these world axes (the whole mesh when nothing is selected) · vert.center\n{variants}"
+              }
+            }
+          },
+          {
+            "command": "Center All",
+            "compactIcon": "center-all",
+            "label": "All",
+            "look": "centered",
+            "tooltip": "All{binding} · move the selection so its bounding-box centre sits at 0 on these world axes (the whole mesh when nothing is selected) · vert.center\n{variants}"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Vertex Tools",
+      "id": "create-vertex-tools",
+      "showWhen": "operandi.mode.is vertex"
     },
     {
       "form": {
@@ -318,23 +450,16 @@
         "icons": "both",
         "controls": [
           {
-            "command": "Item Unmerge",
-            "label": "Unmerge",
-            "icon": "unmerge",
-            "tooltip": "Unmerge · split the selected mesh into one mesh per connected piece"
+            "command": "DForm",
+            "label": "DForm",
+            "icon": "bend-plus-plus",
+            "look": "flat"
           },
           {
-            "command": "Item Merge",
-            "label": "Merge",
-            "icon": "merge",
-            "tooltip": "Merge · join the selected meshes into the first one selected (Ctrl/Shift-click meshes in the Scenes list to select several)"
+            "command": "Create"
           }
         ]
       }
-    },
-    {
-      "divider": "Align",
-      "id": "create-align"
     },
     {
       "form": {
@@ -342,25 +467,658 @@
         "icons": "both",
         "controls": [
           {
-            "command": "Quick Align",
-            "label": "Quick Align",
-            "icon": "quick-align",
-            "tooltip": "Quick Align · line the selection up with a target element{andBinding}",
-            "noShortcut": true
+            "command": "Vertex Bevel"
           },
           {
-            "command": "Ground Align",
-            "label": "Ground Align",
-            "icon": "ground-align",
-            "tooltip": "Ground Align · click in the viewport to drop the geometry onto the ground{andBinding}",
-            "noShortcut": true
+            "command": "Vertex Extrude"
           }
         ]
       }
     },
     {
-      "divider": "Measure",
-      "id": "create-measure"
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Merge Tool"
+          },
+          {
+            "command": "Weld",
+            "label": "Weld",
+            "icon": "vertex-weld",
+            "noShortcut": true,
+            "tooltip": "Weld · drag a point onto another to merge them there; release elsewhere to move it · tool.set DragWeld on{binding}"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Tear"
+          },
+          {
+            "command": "Vertex Slide"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "showWhen": "Drop Weld",
+        "controls": [
+          {
+            "command": "Drop",
+            "compactIcon": "vertex-drop-weld",
+            "label": "Drop Weld",
+            "look": "button"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "form": {
+              "style": "menu",
+              "controls": [
+                {
+                  "command": "New Vertex",
+                  "compactIcon": "vertex-new",
+                  "label": "New Vertex...",
+                  "tooltip": "New Vertex... · vert.new{binding}"
+                },
+                {
+                  "command": "Make",
+                  "compactIcon": "vertex-make-face",
+                  "label": "Make Polygon",
+                  "tooltip": "Make Polygon · poly.make auto{binding}\n{variants}",
+                  "variants": {
+                    "alt": {
+                      "line": "poly.make",
+                      "label": "Make Polygon...",
+                      "tooltip": "Make Polygon... · choose the type (Face, Subdivs, Catmull-Clark, Curve, Bezier, Polyline) and Close Curve · poly.make\n{variants}"
+                    }
+                  }
+                },
+                {
+                  "command": "Show Vertices",
+                  "compactIcon": "vertex-show",
+                  "look": "check",
+                  "tooltip": "On: this view draws every point in every mode. Off: the Display menu's Show Vertices setting decides · view3d.showVertices"
+                },
+                {
+                  "command": "Vertex Split",
+                  "compactIcon": "vertex-split",
+                  "label": "Split",
+                  "tooltip": "Split · vert.split{binding}"
+                },
+                {
+                  "command": "Vertex Split Edge",
+                  "compactIcon": "vertex-split-edge",
+                  "label": "Split Edge",
+                  "tooltip": "Split Edge · vert.splitEdge{binding}"
+                },
+                {
+                  "command": "Split",
+                  "compactIcon": "vertex-split-polygon",
+                  "label": "Split Polygon",
+                  "tooltip": "Split Polygon · poly.split{binding}"
+                },
+                {
+                  "command": "Vertex Set Position",
+                  "compactIcon": "vertex-set-position",
+                  "label": "Set Position...",
+                  "tooltip": "Set Position... · vert.set{binding}"
+                },
+                {
+                  "command": "Vertex Align",
+                  "compactIcon": "vertex-align",
+                  "label": "Align...",
+                  "tooltip": "Align... · vert.align{binding}"
+                },
+                {
+                  "command": "Vertex Merge",
+                  "compactIcon": "vertex-merge",
+                  "label": "Merge...",
+                  "tooltip": "Merge... · vert.merge{binding}"
+                },
+                {
+                  "command": "Vertex Join",
+                  "compactIcon": "vertex-join",
+                  "label": "Join...",
+                  "tooltip": "Join... · vert.join{binding}"
+                },
+                {
+                  "command": "Vertex Join Averaged",
+                  "compactIcon": "vertex-join-averaged",
+                  "label": "Join Averaged",
+                  "tooltip": "Join Averaged · vert.join average:true{binding}"
+                },
+                {
+                  "command": "Vertex Collapse",
+                  "compactIcon": "vertex-collapse",
+                  "label": "Collapse",
+                  "tooltip": "Collapse · vert.collapse{binding}"
+                },
+                {
+                  "command": "Vertex Remove",
+                  "compactIcon": "vertex-remove",
+                  "label": "Remove",
+                  "tooltip": "Remove · vert.remove{binding}"
+                },
+                {
+                  "command": "Vertex Remove Edge",
+                  "compactIcon": "vertex-remove-edge",
+                  "label": "Remove Edge",
+                  "tooltip": "Remove Edge · vert.removeEdge{binding}"
+                },
+                {
+                  "command": "Reorder Index",
+                  "compactIcon": "vertex-reorder-index",
+                  "label": "Reorder Index...",
+                  "tooltip": "Reorder Index... · vert.reorder{binding}"
+                },
+                {
+                  "command": "Sync Index Order",
+                  "compactIcon": "vertex-sync-index",
+                  "tooltip": "Sync Index Order · vert.syncOrder{binding}"
+                }
+              ]
+            },
+            "label": "Commands",
+            "look": "centered"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Edge Tools",
+      "id": "create-edge-tools",
+      "showWhen": "operandi.mode.is edge"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "DForm",
+            "label": "DForm",
+            "icon": "bend-plus-plus",
+            "look": "flat"
+          },
+          {
+            "command": "Edge Bevel"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Edge Extrude"
+          },
+          {
+            "command": "Extend"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Bridge",
+            "label": "Bridge",
+            "icon": "edge-bridge",
+            "noShortcut": true,
+            "tooltip": "Bridge · join two selected border edge chains with polygons · tool.set edge.bridge on{binding}"
+          },
+          {
+            "command": "Slide"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Edge Relax"
+          },
+          {
+            "command": "Edge Chamfer"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Offset Cut"
+          },
+          {
+            "command": "Add Loop",
+            "label": "Add Loop",
+            "icon": "loop-cut",
+            "noShortcut": true,
+            "tooltip": "Add Loop · click an edge in the viewport (Ctrl: middle) · edge.addLoop"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Add Point",
+            "label": "Add Point",
+            "icon": "edge-add-point",
+            "noShortcut": true,
+            "tooltip": "Add Point · click an edge in the viewport (Ctrl: middle) · edge.addPoint"
+          },
+          {
+            "command": "Edge Weight"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "form": {
+              "style": "menu",
+              "controls": [
+                {
+                  "command": "edge.growQuads",
+                  "compactIcon": "edge-grow-quads",
+                  "label": "Grow Quads...",
+                  "tooltip": "Grow Quads... · add a row of quads along the selected border edges · edge.growQuads"
+                },
+                {
+                  "command": "Fill Quads",
+                  "compactIcon": "edge-fill-quads",
+                  "label": "Fill Quads...",
+                  "tooltip": "Fill Quads... · fill the hole inside the selected border edges · edge.fillQuads{binding}"
+                },
+                {
+                  "command": "Set Position",
+                  "compactIcon": "edge-position",
+                  "label": "Set Position...",
+                  "tooltip": "Set Position... · vert.set{binding}"
+                },
+                {
+                  "command": "Edge Split",
+                  "compactIcon": "edge-split",
+                  "label": "Split...",
+                  "tooltip": "Split... · edge.split{binding}"
+                },
+                {
+                  "command": "Split Normals",
+                  "tooltip": "Split Normals · edge.splitNormals{binding}",
+                  "icon": "split-normals"
+                },
+                {
+                  "command": "Vertex Normal Tools...",
+                  "label": "Vertex Normal Tools",
+                  "icon": "vertex-normal-tools",
+                  "tooltip": "Vertex Normal Tools{binding} · hard edges and the vertex normal map, in their own palette"
+                },
+                {
+                  "command": "Edge Spin",
+                  "compactIcon": "edge-spin",
+                  "label": "Spin",
+                  "tooltip": "Spin · edge.spinQuads{binding}"
+                },
+                {
+                  "command": "Join",
+                  "compactIcon": "edge-join",
+                  "tooltip": "Join · edge.join{binding}"
+                },
+                {
+                  "command": "Join Averaged",
+                  "compactIcon": "edge-join-averaged",
+                  "tooltip": "Join Averaged · edge.join average:true{binding}"
+                },
+                {
+                  "command": "Edge Collapse",
+                  "compactIcon": "edge-collapse",
+                  "label": "Collapse",
+                  "tooltip": "Collapse · edge.collapse{binding}"
+                },
+                {
+                  "command": "Edge Remove",
+                  "compactIcon": "edge-remove",
+                  "label": "Remove",
+                  "tooltip": "Remove · edge.remove{binding}"
+                },
+                {
+                  "command": "Edges To Curves",
+                  "tooltip": "Edges To Curves · pmodel.edgeToCurveCMD{binding}",
+                  "icon": "edges-to-curves"
+                },
+                {
+                  "command": "Unbevel",
+                  "compactIcon": "edge-unbevel",
+                  "tooltip": "Unbevel · edge.unbevel{binding}"
+                },
+                {
+                  "command": "Edge Subdivide",
+                  "compactIcon": "edge-subdivide",
+                  "tooltip": "Edge Subdivide · edge.subdivide{binding}\n{variants}",
+                  "variants": {
+                    "alt": {
+                      "line": "Edge Subdivide Options",
+                      "label": "Options...",
+                      "tooltip": "Edge Subdivide options · choose where the new point goes and how many pieces each edge becomes\n{variants}"
+                    }
+                  }
+                }
+              ]
+            },
+            "label": "Commands",
+            "look": "centered"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Polygon Tools",
+      "id": "create-polygon-tools",
+      "showWhen": "operandi.mode.is polygon"
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "DForm",
+            "label": "DForm",
+            "icon": "bend-plus-plus",
+            "look": "flat"
+          },
+          {
+            "command": "Bevel"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Twist Bevel"
+          },
+          {
+            "command": "Extrude"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Smooth Shift"
+          },
+          {
+            "command": "Thicken"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Chamfer Edit"
+          },
+          {
+            "command": "Poly Haul"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Sketch Extrude"
+          },
+          {
+            "command": "Smart Inset"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Spike",
+            "icon": "spike",
+            "tooltip": "Spike · numeric Apply · {binding}"
+          },
+          {
+            "command": "Bridge",
+            "icon": "bridge",
+            "tooltip": "Bridge · numeric Apply · {binding}"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "both",
+        "controls": [
+          {
+            "command": "Polygon Reduction",
+            "icon": "poly-reduct",
+            "tooltip": "Polygon Reduction · reduce the selected polygons toward Number polygons while keeping their shape · tool.set poly.reduct on · Shortcut: {shortcut}"
+          },
+          {
+            "form": {
+              "style": "menu",
+              "controls": [
+                {
+                  "command": "Make",
+                  "compactIcon": "vertex-make-polygon",
+                  "tooltip": "Make · fill the four-corner opening from two selected adjacent boundary edges · poly.make auto{binding}\n{variants}",
+                  "variants": {
+                    "alt": {
+                      "line": "poly.make",
+                      "label": "Make Polygon...",
+                      "tooltip": "Make Polygon... · choose the type (Face, Subdivs, Catmull-Clark, Curve, Bezier, Polyline) and Close Curve · poly.make\n{variants}"
+                    }
+                  }
+                },
+                {
+                  "command": "Set Position",
+                  "compactIcon": "edge-set-position",
+                  "label": "Set Position...",
+                  "noShortcut": true,
+                  "tooltip": "Set Position... · vert.set{binding}"
+                },
+                {
+                  "command": "Triple",
+                  "icon": "triple",
+                  "tooltip": "Triple · split the selected polygons into triangles · poly.triple{binding}"
+                },
+                {
+                  "command": "Triple Fan",
+                  "compactIcon": "poly-triple-fan",
+                  "label": "Triple Fan",
+                  "tooltip": "Triple Fan · split the selected polygons into triangles that all meet at the selected vertex{binding}"
+                },
+                {
+                  "command": "Flip",
+                  "compactIcon": "poly-flip",
+                  "look": "natural",
+                  "tooltip": "Reverse selected polygon winding · {binding}"
+                },
+                {
+                  "command": "Flip It",
+                  "compactIcon": "poly-flip-it",
+                  "label": "Flip It...",
+                  "tooltip": "Flip It... · Mirror the selected polygons across an axis through the selection's centre, facing out · flip it{binding}"
+                },
+                {
+                  "command": "Flip It Origin",
+                  "compactIcon": "poly-flip-it-origin",
+                  "label": "Flip It Origin...",
+                  "tooltip": "Flip It Origin... · Mirror the selected polygons across an axis through the world origin, facing out · flip it origin{binding}"
+                },
+                {
+                  "command": "Polygon Merge",
+                  "compactIcon": "poly-merge",
+                  "label": "Merge",
+                  "noShortcut": true,
+                  "tooltip": "Merge · join the selected adjacent coplanar polygons into one · poly.merge{binding}"
+                },
+                {
+                  "command": "Remove",
+                  "compactIcon": "poly-remove",
+                  "tooltip": "Remove · delete the selected polygons, keeping all vertices · poly.remove{binding}"
+                },
+                {
+                  "command": "Polygon Collapse",
+                  "compactIcon": "poly-collapse",
+                  "label": "Collapse",
+                  "tooltip": "Collapse · replace the selected quad by one point at the mean of its corners · poly.collapse{binding}"
+                },
+                {
+                  "command": "Collapse Selection",
+                  "compactIcon": "poly-collapse-selection",
+                  "label": "Collapse Selection",
+                  "tooltip": "Collapse Selection · replace the selected polygons with triangles around one new point at the middle of their outline{binding}"
+                },
+                {
+                  "command": "Spin Quad",
+                  "compactIcon": "poly-spin-quad",
+                  "look": "natural",
+                  "tooltip": "Spin Quad · rotate the shared edge of two selected quads · poly.spinQuads{binding}"
+                },
+                {
+                  "command": "Unify",
+                  "compactIcon": "poly-unify",
+                  "label": "Unify...",
+                  "look": "natural",
+                  "tooltip": "Unify... · remove supported duplicate polygons · poly.unify{binding}"
+                },
+                {
+                  "command": "Scale Offset",
+                  "label": "Scale Offset...",
+                  "icon": "scale-offset",
+                  "tooltip": "Scale Offset... · shrink the selected polygons in their planes by an inset distance · @ppi_PolyScale_Offset.py{binding}"
+                },
+                {
+                  "command": "@ppi_PolyScale_Offset_Detach.py",
+                  "label": "Scale Offset (Detach)...",
+                  "icon": "scale-offset-detach",
+                  "tooltip": "Scale Offset (Detach)... · inset the selected polygons onto new points, unconnected · @ppi_PolyScale_Offset.py detach"
+                },
+                {
+                  "command": "Flatten Ngons",
+                  "icon": "flatten-ngons",
+                  "tooltip": "Flatten Ngons · flatten eligible polygons throughout the active mesh · @ppi_flatten_ngons.py{binding}"
+                },
+                {
+                  "command": "Split",
+                  "compactIcon": "polygon-split",
+                  "look": "natural",
+                  "tooltip": "Split · connect selected opposite quad vertices · poly.split{binding}"
+                },
+                {
+                  "command": "Quadruple",
+                  "compactIcon": "poly-quadruple",
+                  "look": "natural",
+                  "tooltip": "Quadruple · turn a two-row polygon into a row of quads · poly.quadruple{binding}"
+                },
+                {
+                  "command": "Detriangulate",
+                  "label": "Detriangulate...",
+                  "icon": "detriangulate",
+                  "tooltip": "Detriangulate... · join pairs of triangles back into quads · detriangulate{binding}"
+                },
+                {
+                  "command": "Polygon Align",
+                  "compactIcon": "poly-align",
+                  "label": "Align",
+                  "look": "natural",
+                  "tooltip": "Align · orient two selected adjacent quads consistently · poly.align{binding}"
+                },
+                {
+                  "command": "Set Part",
+                  "compactIcon": "tag-part",
+                  "label": "Set Part...",
+                  "noShortcut": true,
+                  "tooltip": "Set Part... · give the selected polygons a part name (all of them when none are selected) · poly.setPart{binding}"
+                },
+                {
+                  "command": "Set Material",
+                  "compactIcon": "tag-material",
+                  "label": "Set Material...",
+                  "noShortcut": true,
+                  "tooltip": "Set Material...{binding} · assign a material to the selected polygons (all of them when none are selected) · poly.setMaterial\n{variants}",
+                  "variants": {
+                    "ctrl": {
+                      "line": "Set Smoothing Group",
+                      "label": "Set Smoothing Group...",
+                      "tooltip": "Set Smoothing Group...{binding} · give the selected polygons a smoothing group (all of them when none are selected) · poly.setSmooth\n{variants}"
+                    },
+                    "alt": {
+                      "line": "Set Part",
+                      "label": "Set Part...",
+                      "tooltip": "Set Part...{binding} · give the selected polygons a part name (all of them when none are selected) · poly.setPart\n{variants}"
+                    }
+                  }
+                }
+              ]
+            },
+            "label": "Commands"
+          }
+        ]
+      }
+    },
+    {
+      "divider": "Add Item",
+      "id": "create-add-item",
+      "showWhen": "operandi.mode.is item"
     },
     {
       "form": {
@@ -368,68 +1126,236 @@
         "icons": "icon",
         "controls": [
           {
-            "command": "Ruler",
-            "label": "Ruler",
-            "icon": "ruler",
-            "tooltip": "Ruler · measure a distance; ends snap to points{andBinding}",
-            "noShortcut": true
+            "command": "item.create mesh",
+            "label": "New Mesh",
+            "icon": "setup-item-mesh",
+            "tooltip": "New Mesh{binding} · add an empty mesh item"
           },
           {
-            "command": "Protractor",
-            "label": "Protractor",
-            "icon": "protractor",
-            "tooltip": "Protractor · measure an angle{andBinding}",
-            "noShortcut": true
+            "command": "Add Locator",
+            "label": "Locator",
+            "icon": "item-list-locator",
+            "tooltip": "Locator{binding} · add a Locator after the selected item"
           },
           {
-            "command": "Dimensions",
-            "label": "Dimensions",
-            "icon": "dimensions",
-            "tooltip": "Dimensions · show the selection's size{andBinding}",
-            "noShortcut": true
+            "command": "item.create camera",
+            "label": "Camera",
+            "icon": "setup-camera",
+            "tooltip": "Camera{binding} · add a camera"
+          },
+          {
+            "form": {
+              "style": "hold",
+              "controls": [
+                {
+                  "command": "item.create light.point",
+                  "label": "Point Light",
+                  "icon": "setup-light-point"
+                },
+                {
+                  "command": "item.create light.spot",
+                  "label": "Spot Light",
+                  "icon": "setup-light-spot"
+                },
+                {
+                  "command": "item.create light.area",
+                  "label": "Area Light",
+                  "icon": "setup-light-area"
+                },
+                {
+                  "command": "item.create light.directional",
+                  "label": "Directional Light",
+                  "icon": "setup-light-directional"
+                },
+                {
+                  "command": "item.create light.cylinder",
+                  "label": "Cylinder Light",
+                  "icon": "setup-light-cylinder"
+                },
+                {
+                  "command": "item.create light.dome",
+                  "label": "Dome Light",
+                  "icon": "setup-light-dome"
+                },
+                {
+                  "command": "item.create light.photometric",
+                  "label": "Photometric Light",
+                  "icon": "setup-light-photometric"
+                },
+                {
+                  "command": "item.create light.portal",
+                  "label": "Portal Light",
+                  "icon": "setup-light-portal"
+                }
+              ]
+            },
+            "tooltip": "Light · add a point light{binding}\nRight-click or hold: pick the kind of light"
           }
         ]
       }
     },
     {
-      "command": "Snaps and Precision",
-      "compactIcon": "snaps-precision",
-      "label": "Snaps and Precision",
-      "look": "tall",
-      "noShortcut": true,
-      "tooltip": "Snaps and Precision · snapping presets, Advanced Handles and Absolute Scaling (opens or closes its panel){andBinding}"
+      "divider": "Item Tools",
+      "id": "create-item-tools",
+      "showWhen": "operandi.mode.is item"
     },
     {
       "form": {
-        "style": "flyout",
+        "style": "horizontal",
+        "icons": "text",
         "controls": [
           {
-            "command": "Mesh Paint",
-            "label": "Mesh Paint",
-            "icon": "mesh-paint",
-            "tooltip": "Mesh Paint{binding} · paint copies of a background mesh onto the selected mesh: click, stroke, line, grid or ring\n{variants}",
-            "variants": {
-              "alt": {
-                "line": "Mesh Paint Instance",
-                "label": "Mesh Paint Instance",
-                "icon": "mesh-paint-instance",
-                "tooltip": "Mesh Paint Instance{binding} · the same, making instance items of the background mesh\n{variants}"
-              }
-            }
-          },
-          {
-            "command": "Mesh Paint Instance",
-            "label": "Mesh Paint Instance",
-            "icon": "mesh-paint-instance"
-          },
-          {
-            "command": "Mesh Paint Instancer",
-            "label": "Mesh Paint Instancer",
-            "icon": "mesh-paint-replica"
+            "form": {
+              "style": "menu",
+              "controls": [
+                {
+                  "command": "Duplicate Item",
+                  "label": "Duplicate",
+                  "tooltip": "Duplicate · a copy of each selected item in place{andBinding}"
+                },
+                {
+                  "command": "Instance",
+                  "label": "Instance",
+                  "tooltip": "Instance · a copy that shares the selected mesh{andBinding}"
+                },
+                {
+                  "command": "Mirror",
+                  "label": "Mirror",
+                  "tooltip": "Mirror · a mirror copy across a plane{andBinding}"
+                },
+                {
+                  "command": "Array",
+                  "label": "Array",
+                  "tooltip": "Array · copies in a 3D grid{andBinding}"
+                }
+              ]
+            },
+            "label": "Duplicate",
+            "look": "centered"
           }
         ]
-      },
-      "id": "Mesh Paint"
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "form": {
+              "style": "menu",
+              "controls": [
+                {
+                  "command": "operandi.center.toBounds side:center",
+                  "label": "Center to Middle",
+                  "tooltip": "Center to Middle · move the center to the middle of the mesh's bounding box"
+                },
+                {
+                  "command": "operandi.center.toBounds side:bottom",
+                  "label": "Center to Bottom",
+                  "tooltip": "Center to Bottom · move the center to the bottom of the mesh's bounding box"
+                },
+                {
+                  "command": "operandi.pivot.toBounds side:bottom",
+                  "label": "Pivot to Bottom",
+                  "tooltip": "Pivot to Bottom · move the pivot to the bottom of the mesh's bounding box"
+                },
+                {
+                  "command": "operandi.center.toPivot",
+                  "label": "Center to Pivot",
+                  "tooltip": "Center to Pivot · move the item center onto its pivot"
+                }
+              ]
+            },
+            "label": "Center and Pivot",
+            "look": "centered"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "form": {
+              "style": "menu",
+              "controls": [
+                {
+                  "command": "item.drop action:match_position",
+                  "label": "Match Position",
+                  "tooltip": "Match Position · select the items to change, then the item to match last: they take its world position · item.drop"
+                },
+                {
+                  "command": "item.drop action:match_rotation",
+                  "label": "Match Rotation",
+                  "tooltip": "Match Rotation · select the items to change, then the item to match last: they take its world rotation · item.drop"
+                },
+                {
+                  "command": "item.drop action:match_scale",
+                  "label": "Match Scale",
+                  "tooltip": "Match Scale · select the items to change, then the item to match last: they take its world scale · item.drop"
+                },
+                {
+                  "command": "item.drop action:match",
+                  "label": "Match All",
+                  "tooltip": "Match All · select the items to change, then the item to match last: they take its world position, rotation and scale · item.drop"
+                },
+                {
+                  "command": "operandi.rig.parent",
+                  "label": "Parent",
+                  "tooltip": "Parent · the last picked item becomes the parent of the others{andBinding}"
+                },
+                {
+                  "command": "operandi.rig.unparent",
+                  "label": "Unparent",
+                  "tooltip": "Unparent · moves the selected items to the top level{andBinding}"
+                }
+              ]
+            },
+            "label": "Match and Parent",
+            "look": "centered"
+          }
+        ]
+      }
+    },
+    {
+      "form": {
+        "style": "horizontal",
+        "icons": "text",
+        "controls": [
+          {
+            "form": {
+              "style": "menu",
+              "controls": [
+                {
+                  "command": "transform.freeze all",
+                  "label": "Freeze",
+                  "tooltip": "Freeze · bake the item's position, rotation and scale into its mesh; nothing moves on screen"
+                },
+                {
+                  "command": "transform.reset all",
+                  "label": "Reset",
+                  "tooltip": "Reset · put the item's position, rotation and scale back to their starting values; the item moves, its mesh doesn't change"
+                },
+                {
+                  "command": "Item Merge",
+                  "label": "Merge",
+                  "tooltip": "Merge · join the selected meshes into the first one selected"
+                },
+                {
+                  "command": "Item Unmerge",
+                  "label": "Unmerge",
+                  "tooltip": "Unmerge · split the selected mesh into one mesh per connected piece"
+                }
+              ]
+            },
+            "label": "Clean Up",
+            "look": "centered"
+          }
+        ]
+      }
     }
   ]
 }

@@ -245,7 +245,7 @@ impl Operandi {
             .iter()
             .enumerate()
             .filter_map(|(i, c)| {
-                let (score, len) = search::command_score(&c.name, &c.place, words)?;
+                let (score, len) = search::command_score(&c.name, &c.place, &c.also, words)?;
                 // The mode's own tab a little ahead of the others.
                 let score = score + usize::from(c.tab_mode != Some(mode));
                 Some((score, !recent.contains(&c.line), len, i))

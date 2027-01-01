@@ -12,11 +12,21 @@ use operandi_core::Result;
 use std::ffi::{c_char, c_void};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// `OcControl.on_live` (operandi_cycles.h): user, generation, rgba, width,
-/// height, samples done, samples total, state, message.
+/// `OcControl.on_live` (operandi_cycles.h): user, generation, rgba,
+/// distance, width, height, samples done, samples total, state, message.
 #[cfg_attr(not(feature = "cycles"), allow(dead_code))]
-pub(crate) type OnLive =
-    unsafe extern "C" fn(*mut c_void, u64, *const f32, u32, u32, u32, u32, u32, *const c_char);
+pub(crate) type OnLive = unsafe extern "C" fn(
+    *mut c_void,
+    u64,
+    *const f32,
+    *const f32,
+    u32,
+    u32,
+    u32,
+    u32,
+    u32,
+    *const c_char,
+);
 
 /// `OC_LIVE_*` states.
 pub const PICTURE: u32 = 0;
@@ -32,7 +42,15 @@ pub struct LivePicture {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<f32>,
+    /// Each pixel's distance along the view axis, top row first
+    /// ([`NOTHING_HIT`] or more for the background); empty when unknown.
+    pub distance: Arc<Vec<f32>>,
+    /// The samples this picture holds (0: not told).
+    pub samples: u32,
 }
+
+/// [`LivePicture::distance`] where a ray hit nothing.
+pub const NOTHING_HIT: f32 = 1e9;
 
 /// How far the live render of one generation is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -43,6 +61,17 @@ pub struct LiveProgress {
     /// No more work until the next update (the picture converged).
     pub done: bool,
     pub error: Option<String>,
+    /// Render kernels (Cycles' graphics card programs) loaded so far, of how
+    /// many. Only while Cycles waits for them, which only a Mac does.
+    pub kernels: Option<(u32, u32)>,
+}
+
+/// The counts in Cycles' "12 / 80 render kernels loaded (...)" status
+/// (`MetalDevice::is_ready`); `None` for any other status.
+pub(crate) fn kernels_loaded(status: &str) -> Option<(u32, u32)> {
+    let (counts, _) = status.split_once(" render kernels loaded")?;
+    let (loaded, total) = counts.split_once(" / ")?;
+    Some((loaded.parse().ok()?, total.parse().ok()?))
 }
 
 /// What the live session sends back, shared with Cycles' threads.
@@ -95,12 +124,34 @@ impl LiveFeed {
     /// Keeps `rgba` (width * height * 4 floats) as the newest picture.
     /// The session calls it; a caller's tests may too.
     pub fn receive_picture(&self, generation: u64, rgba: &[f32], width: u32, height: u32) {
+        self.receive_picture_with(generation, rgba, None, [width, height], 0);
+    }
+
+    /// [`Self::receive_picture`] with its samples and distances. Without
+    /// distances the last ones stay while the pose and size do: Cycles
+    /// sends them once.
+    pub fn receive_picture_with(
+        &self,
+        generation: u64,
+        rgba: &[f32],
+        distance: Option<&[f32]>,
+        [width, height]: [u32; 2],
+        samples: u32,
+    ) {
         {
             let mut state = self.lock();
             if generation < state.progress.generation {
                 return;
             }
             let picture = state.picture.get_or_insert_with(LivePicture::default);
+            let same_pose =
+                (picture.generation, picture.width, picture.height) == (generation, width, height);
+            match distance {
+                Some(distance) => picture.distance = Arc::new(distance.to_vec()),
+                None if !same_pose => picture.distance = Arc::default(),
+                None => {}
+            }
+            picture.samples = samples;
             picture.generation = generation;
             picture.width = width;
             picture.height = height;
@@ -117,16 +168,18 @@ impl LiveFeed {
         self.wake();
     }
 
-    /// Records how far `generation` is (`live_state`: `OC_LIVE_*`). The
-    /// session calls it; a caller's tests may too.
+    /// Records how far `generation` is (`live_state`: `OC_LIVE_*`).
+    /// `message` is the error of a failed render, else Cycles' status text.
+    /// The session calls it; a caller's tests may too.
     pub fn receive_progress(
         &self,
         generation: u64,
         samples_done: u32,
         samples_total: u32,
         live_state: u32,
-        error: Option<String>,
+        message: Option<String>,
     ) {
+        let failed = live_state == FAILED;
         {
             let mut state = self.lock();
             if generation < state.progress.generation {
@@ -137,7 +190,11 @@ impl LiveFeed {
                 samples_done,
                 samples_total,
                 done: live_state == DONE,
-                error: (live_state == FAILED).then(|| error.unwrap_or_default()),
+                kernels: message
+                    .as_deref()
+                    .filter(|_| !failed)
+                    .and_then(kernels_loaded),
+                error: failed.then(|| message.unwrap_or_default()),
             };
         }
         self.wake();
@@ -299,5 +356,39 @@ impl LiveSession {
             self.raw = None;
         }
         self.images.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const RENDERING: u32 = 1;
+
+    #[test]
+    fn the_feed_counts_loaded_kernels_until_cycles_moves_on() {
+        let feed = LiveFeed::default();
+        let status = |text: &str| {
+            feed.receive_progress(1, 0, 8, RENDERING, Some(text.into()));
+            let progress = feed.progress();
+            assert_eq!(progress.error, None);
+            progress.kernels
+        };
+        assert_eq!(
+            status("79 / 80 render kernels loaded (may take a few minutes the first time)"),
+            Some((79, 80))
+        );
+        // Cycles' other status texts carry no count.
+        assert_eq!(
+            status("Loading render kernels (may take a few minutes the first time)"),
+            None
+        );
+        assert_eq!(status("Updating Meshes"), None);
+        assert_eq!(status("Sample 0/8 (3 kernels to optimize)"), None);
+        assert_eq!(status(""), None);
+        // An error is an error, whatever it says.
+        let text = "1 / 80 render kernels loaded";
+        feed.receive_progress(1, 0, 8, FAILED, Some(text.into()));
+        assert_eq!(feed.progress().error.as_deref(), Some(text));
+        assert_eq!(feed.progress().kernels, None);
     }
 }

@@ -62,7 +62,6 @@ pub(crate) const KNOWN_GAPS: &[&str] = &[
     "properties/Texture | Value 2",
     "properties/Texture | Value Variation",
     "properties/Texture | Variation Source",
-    "toolbox | Convert",
     "toolbox | Mesh Cleanup",
     "viewport-properties | Instancers",
     "viewport-properties | Show Vertices",

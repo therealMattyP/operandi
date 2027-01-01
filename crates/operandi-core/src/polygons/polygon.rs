@@ -1,6 +1,7 @@
 //! M17: independently implemented boundary-region edits (legacy polygon
 //! Bevel/Extrude and `cap_edit`; filed with the polygon tools, not the mesh). Face IDs and corner
 //! ownership survive source replacement; triangulation never enters topology.
+use crate::polygons::bevel_hinge::Hinges;
 use crate::{Mesh, Result};
 use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -35,6 +36,8 @@ pub(crate) struct Region {
     pub(crate) faces: Vec<usize>,
     pub(crate) vertices: BTreeSet<u32>,
     pub(crate) boundary: Vec<Boundary>,
+    /// Where the region folds round an edge three polygons share.
+    pub(crate) hinges: Hinges,
 }
 
 impl Mesh {
@@ -86,12 +89,17 @@ impl Mesh {
                     .push((fi as usize, ci));
             }
         }
+        let hinges = if grouped && for_bevel {
+            Hinges::find(self, &edges)?
+        } else {
+            BTreeMap::new()
+        };
         // Only grouped regions grow across shared edges.
         let mut adjacency: HashMap<usize, Vec<usize>> = HashMap::new();
         for uses in edges.values().filter(|_| grouped) {
-            if uses.len() == 2 {
-                adjacency.entry(uses[0].0).or_default().push(uses[1].0);
-                adjacency.entry(uses[1].0).or_default().push(uses[0].0);
+            for pair in uses.windows(2) {
+                adjacency.entry(pair[0].0).or_default().push(pair[1].0);
+                adjacency.entry(pair[1].0).or_default().push(pair[0].0);
             }
         }
         // Which region each selected polygon is in, numbered in the order
@@ -159,15 +167,21 @@ impl Mesh {
                     }
                 }
             }
+            let hinges = Hinges::of_region(&hinges, in_region);
             let mut incoming = BTreeSet::new();
             let mut outgoing = BTreeSet::new();
+            // The outline branches at a hinge's ends.
+            let hinge = |v: u32| hinges.points.contains(&v);
             for e in &boundary {
-                if !incoming.insert(e.b) || !outgoing.insert(e.a) {
+                if (!incoming.insert(e.b) && !hinge(e.b)) || (!outgoing.insert(e.a) && !hinge(e.a))
+                {
                     return Err(
                         "Branched/nonmanifold selected boundary; select a simple region".into(),
                     );
                 }
             }
+            incoming.extend(&hinges.points);
+            outgoing.extend(&hinges.points);
             let closed_ok = for_bevel && grouped && boundary.is_empty() && faces.len() > 1;
             if incoming != outgoing || (boundary.is_empty() && !closed_ok) {
                 return Err("Selected region needs closed, unbranched boundary loops".into());
@@ -176,6 +190,7 @@ impl Mesh {
                 faces,
                 vertices,
                 boundary,
+                hinges,
             });
         }
         Ok(regions)

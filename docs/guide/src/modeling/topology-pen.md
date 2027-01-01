@@ -8,7 +8,7 @@
 ## How to use
 
 1. Make sure the mesh you want to work on is selected in the **Items list**.
-2. Click **Topology Pen** in the **Draw** section of the **Create** tool tab.
+2. Click **Topology Pen** in the **Draw** section of the **Main** tool tab.
 3. Choose what a plain drag does in **Mode**.
 4. Drag a point, edge or polygon in the **3D view**. Each drag is one undo
    step.

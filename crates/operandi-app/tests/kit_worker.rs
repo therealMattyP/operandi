@@ -690,6 +690,48 @@ fn kit_worker_runs_an_item_drawing_callback() {
         kit_draw_check::check(&draw, &Profile::item(1 << 20)),
         Ok(())
     );
+    // A ray marched surface: its numbers come as the reply's bulk data.
+    request.stamp.sequence = Sequence(2);
+    request.input = Input::Evaluate {
+        arguments: json!({
+            "item": 5,
+            "name": "Ring Marker",
+            "values": { "radius": 2.0, "spokes": 0, "outline": false, "surface": true },
+            "shaders": [],
+        }),
+    };
+    worker.submit(request.clone(), WAIT).unwrap();
+    let Event::BulkReply(reply, page) = wait(&mut worker, Some(request.basis)) else {
+        panic!("expected a drawing with bulk data");
+    };
+    let bulk = worker.pages().read(page).unwrap().as_ref().to_vec();
+    worker.pages().release(page);
+    let Reply::Drawn { draw, .. } = reply.body else {
+        panic!("expected a drawn reply");
+    };
+    let Primitive::Sdf {
+        shader_id,
+        shader,
+        params,
+        params_packet: Some([start, count]),
+        ..
+    } = &draw[3].primitive
+    else {
+        panic!(
+            "expected a surface with its numbers in the bulk data: {:?}",
+            draw[3]
+        );
+    };
+    assert_eq!((shader_id.as_str(), params.len()), ("sphere", 0));
+    assert!(shader.as_deref().is_some_and(|s| s.contains("kit_dist")));
+    assert_eq!((*start, *count), (0, 4));
+    let floats: Vec<f32> = bulk
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    assert_eq!(floats, [1.0, 0.9, 0.3, 0.1]);
 }
 
 /// Compiled kits' tools and whole-mesh steps (`op_mesh_evaluate_<name>`),
@@ -761,9 +803,14 @@ mod native_mesh {
     fn compile_rust(source: &Path, folder: &Path) -> PathBuf {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let compiled = Command::new(cargo)
-            .args(["build", "--locked", "--target-dir"])
+            .args(["build", "--locked", "--manifest-path"])
+            .arg(source.join("Cargo.toml"))
+            .arg("--target-dir")
             .arg(folder)
-            .current_dir(source)
+            // rustup reads which Rust to use from the folder it starts in: a
+            // copy outside the repository has no rust-toolchain.toml, and
+            // not every computer has a default Rust.
+            .current_dir(example())
             .status()
             .unwrap();
         assert!(compiled.success());

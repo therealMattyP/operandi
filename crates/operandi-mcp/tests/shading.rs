@@ -102,6 +102,65 @@ fn stored_angle(b: &Bridge, layer: u64) -> NodeAngle {
     }
 }
 
+const SHADE_KIT: &str = r#"
+[kit]
+id = "shadekit"
+name = "Shade Test"
+version = "0.1.0"
+api_version = 3
+licence = "GPL-3.0-or-later"
+[[renderer]]
+name = "metal"
+label = "Shade"
+outputs = ["combined"]
+[renderer.helper]
+macos-aarch64 = "bin/helper"
+[[material]]
+name = "velvet"
+label = "Velvet"
+renderer = "shadekit.metal"
+[[material.field]]
+key = "velvet_weight"
+label = "Velvet Weight"
+kind = "percent"
+default = 1.0
+"#;
+
+#[test]
+fn material_set_chooses_a_kit_s_shading_model_and_keeps_its_values() {
+    use operandi_core::kits::kit_materials::{KitMaterialKind, set_kit_material_kinds, with_value};
+    let kit = operandi_core::kit_manifest::KitManifest::parse(SHADE_KIT).unwrap();
+    set_kit_material_kinds(KitMaterialKind::of_kit("shadekit", &kit));
+    let mut b = red_cube();
+    let choose = |b: &mut Bridge, model: &str| {
+        let edit = json!({"material": "Red", "shading_model": model});
+        call(b, "material_set", edit).unwrap();
+        call(b, "material_get", json!({"material": "Red"})).unwrap()
+    };
+    let m = choose(&mut b, "shadekit.velvet");
+    assert_eq!(m["shading_model"], "shadekit.velvet");
+    let layer = m["layer"].as_u64().unwrap();
+    let tree = &mut b.editor.scene.shader_tree;
+    let half = with_value(tree.get(layer).unwrap(), "velvet_weight", json!(0.5)).unwrap();
+    tree.replace(half).unwrap();
+    // Chosen again, it keeps the value; another model lets it go.
+    choose(&mut b, "shadekit.velvet");
+    let weight = |b: &Bridge| {
+        let node = b.editor.scene.shader_tree.get(layer).unwrap();
+        node.extras
+            .kit
+            .as_ref()
+            .map(|k| k.values["velvet_weight"].clone())
+    };
+    assert_eq!(weight(&b), Some(json!(0.5)));
+    assert_eq!(
+        choose(&mut b, "Traditional")["shading_model"],
+        "Traditional"
+    );
+    assert_eq!(weight(&b), None);
+    set_kit_material_kinds(vec![]);
+}
+
 #[test]
 fn bad_material_edits_are_refused_and_change_nothing() {
     let mut b = red_cube();

@@ -1,4 +1,4 @@
-//! Bend++ in the app: its button, its handles and its rows.
+//! DForm in the app: its button, its handles and its rows.
 use super::deform_tab_tests::{click, deform_tab, drag, screen};
 use crate::viewport::bend_box_view::{BoxDrag, BoxPart};
 use crate::*;
@@ -20,11 +20,11 @@ fn shown(a: &Operandi) -> crate::viewport::bend_box_home::ShownBend {
 fn vertices(a: &Operandi) -> Vec<DVec3> {
     a.editor.scene.active().unwrap().mesh.vertices.clone()
 }
-/// The front view with Bend++ started from its button on a 2 m box.
+/// The front view with DForm started from its button on a 2 m box.
 fn started(ctx: &Context) -> Operandi {
     let mut a = deform_tab(ctx);
-    click(&mut a, ctx, "Bend++");
-    assert_eq!(a.editor.live_tool_label(), Some("Bend++"), "{}", a.status);
+    click(&mut a, ctx, "DForm");
+    assert_eq!(a.editor.live_tool_label(), Some("DForm"), "{}", a.status);
     a
 }
 
@@ -110,7 +110,7 @@ fn rows_scripts_and_fit() {
     assert_eq!(options(&a).area, fitted);
     a.run(Command::Drop);
     a.execute("tool.set operandi.bendBox on");
-    assert_eq!(a.editor.live_tool_label(), Some("Bend++"), "{}", a.status);
+    assert_eq!(a.editor.live_tool_label(), Some("DForm"), "{}", a.status);
     a.execute("tool.set operandi.bendBox off");
     assert_eq!(a.editor.live_tool_label(), None);
 }
@@ -414,7 +414,7 @@ fn the_current_ring_shades_its_reach() {
     assert!(a.falloff_tint().is_none());
 }
 
-/// Every shape Bend++ paints with the pointer at `hover`.
+/// Every shape DForm paints with the pointer at `hover`.
 fn painted(a: &Operandi, ctx: &Context, hover: Option<Pos2>) -> usize {
     let (r, layer) = (a.viewport_rect, egui::LayerId::background());
     ctx.graphics_mut(|g| *g.entry(layer) = Default::default());
@@ -476,4 +476,26 @@ fn a_ring_shows_its_handles_when_pointed_at() {
     // The same number whichever ring is current: one shows them all.
     a.execute("tool.attr operandi.bendBox ringCurrent 0");
     assert_eq!(painted(&a, &ctx, None), quiet);
+}
+
+/// Scripts, saved toolbox buttons and key maps made while DForm was called
+/// Bend++ keep working (renamed 2026-12-31).
+#[test]
+fn the_old_name_still_works() {
+    use crate::input_devices::keymap_file;
+    let ctx = Context::default();
+    let mut a = started(&ctx);
+    a.run(Command::Drop);
+    a.execute("Bend++");
+    assert_eq!(a.editor.live_tool_label(), Some("DForm"), "{}", a.status);
+
+    let saved = br#"{"version": 2,
+        "bindings": [
+            {"chord": "Ctrl+Alt+B", "command": "Bend++"},
+            {"chord": "Ctrl+Alt+F", "command": "Fit", "scope": {"tools": ["Bend++", "Bend"]}}],
+        "removed": [{"chord": "Ctrl+Alt+G", "command": "Bend++"}]}"#;
+    let file = keymap_file::read(saved).unwrap();
+    assert_eq!(file.bindings[0].command, "DForm");
+    assert_eq!(file.bindings[1].scope.tools, ["DForm", "Bend"]);
+    assert_eq!(file.removed[0].command, "DForm");
 }

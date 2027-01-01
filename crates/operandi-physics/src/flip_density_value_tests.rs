@@ -17,11 +17,16 @@ const LAYER: f32 = 0.15;
 /// A tank 0.3 m deep in liquid; a rule gives the particles under
 /// [`LAYER`] density `light` on the first frame, the rest `heavy`.
 fn layers(light: f32, heavy: f32) -> SimSetup {
+    layers_for(light, heavy, FRAMES)
+}
+
+/// [`layers`] over `frames` frames.
+pub(crate) fn layers_for(light: f32, heavy: f32, frames: i32) -> SimSetup {
     let mut desc = tank();
     desc.fills
         .push(block_fill([0.0; 3], [1.0, 2.0 * LAYER, 0.25]));
     let id = desc.id;
-    let mut setup = scene(desc, FRAMES);
+    let mut setup = scene(desc, frames);
     setup.rules = vec![RuleDesc {
         every_substep: false,
         name: DENSITY.into(),

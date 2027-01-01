@@ -29,6 +29,7 @@ pub(crate) enum SelectDialogKind {
     PolygonsByArea,
     RandomSelection,
     NonAdjacent,
+    NonAdjacentVertices,
     EdgesByPolygonAngle,
     ColinearByAngle,
 }
@@ -76,6 +77,7 @@ impl SelectDialogKind {
             Self::PolygonsByArea => "Select Polygons by Area",
             Self::RandomSelection => "Random Selection",
             Self::NonAdjacent => "Select Non-Adjacent Polygons",
+            Self::NonAdjacentVertices => "Select Non-Adjacent Vertices",
             Self::EdgesByPolygonAngle => "Select Edges by Polygon Angle",
             Self::ColinearByAngle => "Select Colinear Points by Angle",
         }
@@ -111,6 +113,14 @@ impl SelectDialogKind {
                 rows.push(deselect());
                 rows
             }
+            Self::NonAdjacentVertices => vec![
+                Row::number("seed", "Seed", Unit::Count, 0.).range(0., u32::MAX as f64),
+                Row::number("number", "Number", Unit::Count, 0.).range(0., u32::MAX as f64)
+                    .tip("Number of vertices to select. Zero uses Percentage"),
+                Row::number("percentage", "Percentage", Unit::Percent, 10.).range(0., 100.)
+                    .when(form::When::NumberZero("number")),
+                deselect(),
+            ],
             Self::NonAdjacent => vec![
                 Row::number("seed", "Seed", Unit::Count, 0.).range(0., u32::MAX as f64),
                 Row::number("number", "Number", Unit::Count, 0.).range(0., u32::MAX as f64)
@@ -255,6 +265,14 @@ impl SelectDialog {
                 keep_sets: v.bool("keep_sets"),
                 ..Default::default()
             }),
+            SelectDialogKind::NonAdjacentVertices => SelectRequest::NonAdjacentVertices {
+                options: operandi_core::non_adjacent_vertices::NonAdjacentVertexOptions {
+                    number: v.number("number").round().clamp(0., u32::MAX as f64) as u32,
+                    percentage: v.number("percentage").clamp(0., 100.),
+                    seed: v.number("seed").round().clamp(0., u32::MAX as f64) as u32,
+                },
+                deselect: v.bool("deselect"),
+            },
             SelectDialogKind::NonAdjacent => SelectRequest::NonAdjacent {
                 options: operandi_core::non_adjacent_selection::NonAdjacentOptions {
                     number: v.number("number").round().clamp(0., u32::MAX as f64) as u32,

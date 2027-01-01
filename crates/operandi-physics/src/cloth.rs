@@ -141,6 +141,9 @@ pub struct ClothDesc {
     /// (`cloth_surface.rs`). Left out when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<crate::cloth_surface::SurfaceTrack>,
+    /// Solvers that add to this cloth (`cloth_extension.rs`), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<crate::cloth_extension::ClothExtensionDesc>,
     /// m/s every free point starts with (a thrown soft ball); pinned and
     /// attached points follow their frame or body instead. Left out while
     /// still.
@@ -225,6 +228,7 @@ impl ClothDesc {
             values: Vec::new(),
             strands: None,
             surface: None,
+            extensions: Vec::new(),
             start_velocity: [0.0; 3],
         }
     }

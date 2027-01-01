@@ -86,7 +86,12 @@ extern "C" {
 /* v54 (render errors): OC_TEST_THROW_*. An error thrown on Cycles' render
  * thread now ends the render with a message; before, it closed the app
  * (patches/render-thread-errors.patch). Pictures are as in v53. */
-#define OC_ABI_VERSION 55
+/* v56 (live viewport reuses light): OcControl.on_live gets each pixel's
+ * distance, and a picture's samples_done. Final renders are as in v55. */
+/* v57 (kernel count): OcControl.on_status at its end, and on_live's message
+ * carries Cycles' own status text while OC_LIVE_RENDERING. Pictures are as
+ * before. */
+#define OC_ABI_VERSION 57
 
 /* v36 (Cycles-only Render item rows, RS-C list): OcSettings
  * max_volume_bounces through guiding_training_samples. */
@@ -1116,13 +1121,23 @@ typedef struct OcControl {
    * call belongs to. With state OC_LIVE_PICTURE, rgba holds the picture
    * shown now: width * height * 4 linear floats, top row first, borrowed
    * for the call; while the camera moves it can be smaller than the view
-   * (Cycles' start resolution), to be stretched over it. Otherwise rgba
-   * is NULL and samples_done / samples_total tell the progress; state
-   * OC_LIVE_DONE means no more work until the next update, and
-   * OC_LIVE_FAILED comes with a message. */
-  void (*on_live)(void *user, uint64_t generation, const float *rgba, uint32_t width,
-                  uint32_t height, uint32_t samples_done, uint32_t samples_total,
-                  uint32_t state, const char *message);
+   * (Cycles' start resolution), to be stretched over it. samples_done is
+   * how many samples it holds. distance (ABI 56) is width * height
+   * floats, each pixel's distance along the view axis (1e10 where nothing
+   * was hit), sent with the first picture of each size and pose and NULL
+   * with later ones, whose distances are the same. Otherwise rgba and
+   * distance are NULL and samples_done / samples_total tell the progress;
+   * state OC_LIVE_DONE means no more work until the next update, and
+   * OC_LIVE_FAILED comes with a message. Before the first sample,
+   * OC_LIVE_RENDERING's message is Cycles' status text (ABI 57), e.g.
+   * "12 / 80 render kernels loaded (...)"; otherwise it is NULL. */
+  void (*on_live)(void *user, uint64_t generation, const float *rgba,
+                  const float *distance, uint32_t width, uint32_t height,
+                  uint32_t samples_done, uint32_t samples_total, uint32_t state,
+                  const char *message);
+  /* Cycles' status text before the first sample (ABI 57), as on_live's
+   * message for the live viewport. Borrowed for the call. */
+  void (*on_status)(void *user, const char *status);
 } OcControl;
 
 /* OcControl.on_live states. */

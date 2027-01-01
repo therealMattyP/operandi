@@ -35,6 +35,12 @@ pub enum DrawError {
     /// A kit colour where the profile takes none: tool guides and widgets
     /// keep the theme's (UIC-331 gives colours to item drawings).
     ColorRefused,
+    /// A ray marched surface where the profile takes none, or one that
+    /// isn't in the item's own space and depth tested.
+    SurfaceRefused,
+    /// A surface that leaves its shader out under an id Operandi doesn't
+    /// hold (the kit sends the text again).
+    UnknownShader,
 }
 
 impl DrawError {
@@ -49,6 +55,12 @@ impl DrawError {
             Self::UnsupportedSpace => "item drawings can't use logical points",
             Self::MeshRefused => "only kit item drawings can have a preview mesh",
             Self::ColorRefused => "only kit item drawings can choose their own colours",
+            Self::SurfaceRefused => {
+                "only kit item drawings can have a ray marched surface, in item_metres and tested"
+            }
+            Self::UnknownShader => {
+                "the surface names a shader id Operandi doesn't hold: send its text"
+            }
         }
     }
 }
@@ -74,6 +86,8 @@ pub struct Profile<'a> {
     pub meshes: bool,
     /// Primitives may carry the kit's own colour (kit item drawings).
     pub colors: bool,
+    /// Ray marched surfaces are allowed (kit item drawings).
+    pub surfaces: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +108,19 @@ pub const MAX_WORLD_COORDINATE: f64 = 1e12;
 pub const MAX_LABEL_BYTES: usize = 256;
 /// The fewest points of a polyline.
 const MIN_POLYLINE_POINTS: usize = 2;
+/// The longest shader text of one ray marched surface, in bytes (1 MiB).
+/// A safety budget, not a hardware limit: an SDF modelling kit's
+/// generator writes about 1.4 KB per shape (9.7 KB for its 7-shape test
+/// scene), so this holds some 700 shapes, while a runaway kit can't
+/// hand naga and the driver megabytes of text to compile.
+pub const MAX_SHADER_BYTES: usize = 1 << 20;
+/// The most numbers of one surface (4 Mi floats, 16 MiB). wgpu's default
+/// `max_storage_buffer_binding_size` is 128 MiB, the WebGPU minimum every
+/// adapter offers, so this binds everywhere with room to spare; it holds
+/// one 160³ distance grid (an SDF kit's Mesh shape) with its other numbers.
+pub const MAX_SURFACE_PARAMS: usize = 1 << 22;
+/// The longest shader id, in bytes.
+pub const MAX_SHADER_ID_BYTES: usize = 64;
 
 impl<'a> Profile<'a> {
     /// A viewport tool's guides (the profile `KitDraw` has had since API 4.0).
@@ -112,6 +139,7 @@ impl<'a> Profile<'a> {
             ring_normal: true,
             meshes: false,
             colors: false,
+            surfaces: false,
         }
     }
 
@@ -145,6 +173,7 @@ impl<'a> Profile<'a> {
             ring_normal: false,
             meshes: false,
             colors: false,
+            surfaces: false,
         }
     }
 
@@ -163,6 +192,7 @@ impl<'a> Profile<'a> {
             ring_normal: true,
             meshes: true,
             colors: true,
+            surfaces: true,
         }
     }
 }
@@ -192,6 +222,20 @@ pub fn byte_size(list: &[DrawPrimitive]) -> usize {
                     }
                     _ => 0,
                 }
+        })
+        .sum()
+}
+
+/// The bytes `list`'s ray marched surfaces hold: their shader text and
+/// numbers. Outside the item's budget (one distance grid is bigger than
+/// it), inside the kit's.
+pub fn surface_bytes(list: &[DrawPrimitive]) -> usize {
+    list.iter()
+        .map(|draw| match &draw.primitive {
+            Primitive::Sdf { shader, params, .. } => {
+                shader.as_ref().map_or(0, String::len) + params.len() * size_of::<f32>()
+            }
+            _ => 0,
         })
         .sum()
 }
@@ -228,6 +272,14 @@ pub fn check(list: &[DrawPrimitive], profile: &Profile<'_>) -> Result<(), DrawEr
         let mesh = matches!(draw.primitive, Primitive::Mesh { .. });
         if mesh && !profile.meshes {
             return Err(DrawError::MeshRefused);
+        }
+        if let Primitive::Sdf { shader, .. } = &draw.primitive {
+            if !profile.surfaces || draw.space != Space::ItemMetres || draw.depth != Depth::Tested {
+                return Err(DrawError::SurfaceRefused);
+            }
+            if shader.is_none() {
+                return Err(DrawError::UnknownShader);
+            }
         }
         if (mesh && draw.depth == Depth::Overlay)
             || draw.depth == Depth::Tested
@@ -284,6 +336,30 @@ fn check_primitive(draw: &DrawPrimitive, profile: &Profile<'_>) -> Result<(), Dr
                 && (colors.is_empty() || colors.len() == points.len())
                 && colors.iter().flatten().all(channel)
         }
+        Primitive::Sdf {
+            shader_id,
+            shader,
+            params,
+            params_packet,
+            bounds,
+        } => {
+            if shader.as_ref().is_some_and(|s| s.len() > MAX_SHADER_BYTES)
+                || params.len() > MAX_SURFACE_PARAMS
+            {
+                return Err(DrawError::Limit);
+            }
+            let [lo, hi] = bounds;
+            !shader_id.is_empty()
+                && shader_id.len() <= MAX_SHADER_ID_BYTES
+                && !shader_id.chars().any(char::is_control)
+                && shader.as_ref().is_some_and(|s| !s.trim().is_empty())
+                && params_packet.is_none()
+                && params.len().is_multiple_of(4)
+                && params.iter().all(|v| v.is_finite())
+                && position(lo)
+                && position(hi)
+                && (0..3).all(|a| lo[a] <= hi[a])
+        }
     };
     valid.then_some(()).ok_or(DrawError::InvalidPrimitive)
 }
@@ -317,7 +393,10 @@ pub fn segments(primitive: &Primitive) -> Vec<[[f64; 3]; 2]> {
             }
             out
         }
-        Primitive::Point { .. } | Primitive::Label { .. } | Primitive::Mesh { .. } => Vec::new(),
+        Primitive::Point { .. }
+        | Primitive::Label { .. }
+        | Primitive::Mesh { .. }
+        | Primitive::Sdf { .. } => Vec::new(),
     }
 }
 
@@ -567,5 +646,103 @@ mod tests {
             check(&[flat], &Profile::widget()),
             Err(DrawError::ColorRefused)
         );
+    }
+
+    fn surface(shader: Option<&str>, params: Vec<f32>) -> Primitive {
+        Primitive::Sdf {
+            shader_id: "tree".into(),
+            shader: shader.map(str::to_owned),
+            params,
+            params_packet: None,
+            bounds: [[-1.; 3], [1.; 3]],
+        }
+    }
+
+    #[test]
+    fn a_surface_is_only_for_item_drawings_in_item_space_and_tested() {
+        let ok = mark(
+            Space::ItemMetres,
+            Depth::Tested,
+            surface(Some("fn x() {}"), vec![0.; 4]),
+        );
+        assert_eq!(
+            check(std::slice::from_ref(&ok), &Profile::item(1 << 20)),
+            Ok(())
+        );
+        // A tool's guides take no item space; in world space a surface is
+        // refused all the same.
+        let mut world = ok.clone();
+        world.space = Space::WorldMetres;
+        assert_eq!(
+            check(&[world], &Profile::tool(&[])),
+            Err(DrawError::SurfaceRefused)
+        );
+        for (space, depth) in [
+            (Space::WorldMetres, Depth::Tested),
+            (Space::ItemMetres, Depth::Overlay),
+        ] {
+            let off = mark(space, depth, surface(Some("fn x() {}"), Vec::new()));
+            assert_eq!(
+                check(&[off], &Profile::item(1 << 20)),
+                Err(DrawError::SurfaceRefused)
+            );
+        }
+        let unknown = mark(Space::ItemMetres, Depth::Tested, surface(None, Vec::new()));
+        assert_eq!(
+            check(&[unknown], &Profile::item(1 << 20)),
+            Err(DrawError::UnknownShader)
+        );
+    }
+
+    #[test]
+    fn a_surface_needs_whole_vec4s_of_finite_numbers_and_an_ordered_box() {
+        let bad = |primitive| {
+            check(
+                &[mark(Space::ItemMetres, Depth::Tested, primitive)],
+                &Profile::item(1 << 20),
+            )
+        };
+        let text = Some("fn x() {}");
+        assert_eq!(
+            bad(surface(text, vec![0.; 3])),
+            Err(DrawError::InvalidPrimitive)
+        );
+        assert_eq!(
+            bad(surface(text, vec![f32::NAN, 0., 0., 0.])),
+            Err(DrawError::InvalidPrimitive)
+        );
+        assert_eq!(
+            bad(surface(Some("  "), Vec::new())),
+            Err(DrawError::InvalidPrimitive)
+        );
+        let mut flipped = surface(text, Vec::new());
+        if let Primitive::Sdf { bounds, .. } = &mut flipped {
+            *bounds = [[1.; 3], [0.; 3]];
+        }
+        assert_eq!(bad(flipped), Err(DrawError::InvalidPrimitive));
+        let mut unread = surface(text, Vec::new());
+        if let Primitive::Sdf { params_packet, .. } = &mut unread {
+            *params_packet = Some([0, 4]);
+        }
+        assert_eq!(
+            bad(unread),
+            Err(DrawError::InvalidPrimitive),
+            "the host reads it first"
+        );
+        let long = "x".repeat(MAX_SHADER_BYTES + 1);
+        assert_eq!(bad(surface(Some(&long), Vec::new())), Err(DrawError::Limit));
+    }
+
+    #[test]
+    fn a_surfaces_text_and_numbers_count_outside_the_items_budget() {
+        let big = mark(
+            Space::ItemMetres,
+            Depth::Tested,
+            surface(Some("fn x() {}"), vec![0.; 1 << 20]),
+        );
+        let list = std::slice::from_ref(&big);
+        assert_eq!(byte_size(list), 64);
+        assert_eq!(surface_bytes(list), 9 + (4 << 20));
+        assert_eq!(check(list, &Profile::item(1 << 20)), Ok(()));
     }
 }

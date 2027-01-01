@@ -162,6 +162,13 @@ pub(super) const COMMANDS: &[Entry] = &[
         .ui()
         .example("operandi.view3d.matcap name:fullmetal")
         .example("operandi.view3d.matcap ?"),
+    script("operandi.view3d.checkerImage", ViewportOptions, "The picture the active view's UV Checker shows, which turns the checker on: a built-in name, or custom with image:<path>; name:custom without image: opens the file chooser. With a UV view active it sets every 3D view; ? reads it.")
+        .operandi()
+        .args(&[arg("name", TEXT, N), opt("image", TEXT, N, None)])
+        .query()
+        .ui()
+        .example("operandi.view3d.checkerImage name:arrows")
+        .example("operandi.view3d.checkerImage ?"),
     script("view3d.gnzAmbientColor", ViewportOptions, "Viewport Properties setting of the active view; ? reads it.")
         .args(&[arg("value", TEXT, N), opt("bgmesh", INT, N, Some("0"))])
         .query()

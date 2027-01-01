@@ -120,6 +120,7 @@ const OWN_DRAGS: &[(Tool, &str, Axis)] = &[
     (Tool::Inset, "inset", Axis::Sideways),
     (Tool::Jitter, "jitter_range", Axis::Sideways),
     (Tool::LinearAlign, "linear_weight", Axis::Sideways),
+    (Tool::OffsetCut, "offset_cut_width", Axis::Sideways),
     (Tool::Push, "shift", Axis::Up),
     (Tool::Quantize, "quantize_step", Axis::Sideways),
     (Tool::RadialAlign, "radial_radius", Axis::Sideways),

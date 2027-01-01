@@ -1,4 +1,4 @@
-//! Bend++ (bend_box.rs, deform_box.rs): fits its box, bends, and behaves
+//! DForm (bend_box.rs, deform_box.rs): fits its box, bends, and behaves
 //! like the other Deform tools round Cancel, undo, falloffs, Symmetry and
 //! several meshes.
 use glam::DVec3;

@@ -22,6 +22,7 @@ pub(crate) struct PathShape<'a> {
     closed: bool,
     spans: usize,
     pull: Option<Pull>,
+    live: bool,
 }
 
 /// A weighted B-Spline as two plain ones over the same spans: the points
@@ -35,16 +36,22 @@ struct Pull {
 impl<'a> PathShape<'a> {
     pub(crate) fn of(curve: &'a PathCurve) -> Self {
         let kind = curve.curve_kind();
+        let spans = curves::span_count(&curve.points, kind, curve.closed);
         Self {
             points: &curve.points,
             kind,
             closed: curve.closed,
-            spans: curves::span_count(&curve.points, kind, curve.closed),
+            spans,
             pull: Pull::of(curve),
+            live: curve.live && spans > 0,
         }
     }
     pub(crate) fn closed(&self) -> bool {
         self.closed
+    }
+    /// Whether lengths along it are measured as the live ops do (CES-03).
+    pub(crate) fn live(&self) -> bool {
+        self.live
     }
     /// Spans of the drawn path (0 when it has too few points).
     pub(crate) fn spans(&self) -> usize {

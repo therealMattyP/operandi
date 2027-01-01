@@ -31,6 +31,11 @@ pub(super) struct NewPoints<'a> {
 }
 
 impl NewPoints<'_> {
+    /// Whether polygon `f`'s new outline crosses itself.
+    pub(super) fn crosses(&self, f: usize, out: &Mesh) -> bool {
+        let at = |id: u32| out.vertices[id as usize];
+        crosses(&self.outline(f), newell(self.mesh, f), at)
+    }
     /// Polygon `f`'s new outline, without the profile rows at strips' ends.
     fn outline(&self, f: usize) -> Vec<u32> {
         let r = &self.mesh.faces[f].vertices;

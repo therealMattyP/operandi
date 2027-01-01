@@ -305,6 +305,7 @@ fn moon(settings: serde_json::Value) -> kit_render::KitRenderer {
         reads_snapshot: true,
         buttons: Vec::new(),
         ignores: Vec::new(),
+        uses: Vec::new(),
     }
 }
 

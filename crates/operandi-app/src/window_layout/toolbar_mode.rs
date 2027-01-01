@@ -77,15 +77,29 @@ impl ToolbarMode {
 pub(crate) enum BarButtons {
     /// The icon alone, the name in the tooltip (Compact's default).
     Icons,
-    /// The icon, then the name (Collapsed's default).
+    /// The icon, then the name, one tool to a row (Collapsed's default).
     IconsText,
-    /// The name alone.
+    /// The name alone, one tool to a row.
     Text,
+    /// Open's own rows, side by side: a choice for Collapsed only (Jason,
+    /// 2026-12-31).
+    Rows,
 }
 
 impl BarButtons {
-    /// In the order the Form Editor lists them.
-    pub(crate) const ALL: [Self; 3] = [Self::Icons, Self::IconsText, Self::Text];
+    /// Every look.
+    const ALL: [Self; 4] = [Self::Icons, Self::IconsText, Self::Text, Self::Rows];
+
+    /// The looks `mode` can have, in the order the Form Editor lists them.
+    /// Compact is one icon wide, so it can't have Open's rows; Open has
+    /// each form's own look.
+    pub(crate) fn choices(mode: ToolbarMode) -> &'static [Self] {
+        match mode {
+            ToolbarMode::Open => &[],
+            ToolbarMode::Compact => &[Self::Icons, Self::IconsText, Self::Text],
+            ToolbarMode::Collapsed => &Self::ALL,
+        }
+    }
 
     /// The name the Form Editor shows.
     pub(crate) fn label(self) -> &'static str {
@@ -93,6 +107,7 @@ impl BarButtons {
             Self::Icons => "Icons only",
             Self::IconsText => "Icons + Text",
             Self::Text => "Text only",
+            Self::Rows => "Same as Open",
         }
     }
 
@@ -102,6 +117,7 @@ impl BarButtons {
             Self::Icons => "icons",
             Self::IconsText => "both",
             Self::Text => "text",
+            Self::Rows => "rows",
         }
     }
 
@@ -112,12 +128,12 @@ impl BarButtons {
             .find(|b| b.word().eq_ignore_ascii_case(word) || b.label().eq_ignore_ascii_case(word))
     }
 
-    /// The forms' icon mode that draws this look.
+    /// The forms' icon mode that draws this look, one tool to a row.
     pub(crate) fn icon_mode(self) -> crate::form::command_form::IconMode {
         use crate::form::command_form::IconMode;
         match self {
             Self::Icons => IconMode::Icon,
-            Self::IconsText => IconMode::Both,
+            Self::IconsText | Self::Rows => IconMode::Both,
             Self::Text => IconMode::Text,
         }
     }
@@ -167,13 +183,13 @@ impl BarButtonStyles {
     /// build doesn't know.
     pub(crate) fn from_file(compact: Option<&str>, collapsed: Option<&str>) -> Self {
         let default = Self::default();
+        let read = |word: Option<&str>, mode| {
+            word.and_then(BarButtons::named)
+                .filter(|look| BarButtons::choices(mode).contains(look))
+        };
         Self {
-            compact: compact
-                .and_then(BarButtons::named)
-                .unwrap_or(default.compact),
-            collapsed: collapsed
-                .and_then(BarButtons::named)
-                .unwrap_or(default.collapsed),
+            compact: read(compact, ToolbarMode::Compact).unwrap_or(default.compact),
+            collapsed: read(collapsed, ToolbarMode::Collapsed).unwrap_or(default.collapsed),
         }
     }
 }
@@ -280,7 +296,7 @@ pub(crate) struct ToolbarState {
     pub(crate) floating: crate::window_layout::floating_props::FloatingProps,
     /// The form being drawn is the tool bar's, in Compact (toolbox_form.rs).
     pub(crate) drawing_compact: bool,
-    /// The form being drawn is Collapsed's pop-out: one tool per row
+    /// The form being drawn is Collapsed's pop-out, one tool per row
     /// (toolbox_form.rs).
     pub(crate) drawing_list: bool,
     /// The form being drawn is Collapsed's pop-out: its buttons show no
@@ -289,6 +305,8 @@ pub(crate) struct ToolbarState {
     /// The form being drawn is in Open and inside its Commands section:
     /// its commands are short command rows (TBH-04, toolbox_rhythm.rs).
     pub(crate) drawing_commands: bool,
+    /// The hold cell being drawn is a centred word (Create's Paste).
+    pub(crate) drawing_words: bool,
     /// A form popover is drawing: buttons go side by side where they fit
     /// (toolbox_columns.rs).
     pub(crate) drawing_columns: bool,
@@ -352,6 +370,7 @@ impl Default for ToolbarState {
             drawing_compact: false,
             drawing_list: false,
             drawing_commands: false,
+            drawing_words: false,
             drawing_columns: false,
             row_grow: None,
             row_grown: false,
@@ -959,7 +978,8 @@ impl Operandi {
     }
 
     /// `operandi.toolbox.buttons mode:<compact|collapsed>
-    /// style:<icons|both|text>` (the maintainer, 2026-11-30).
+    /// style:<icons|both|text|rows>` (the maintainer, 2026-11-30; `rows`
+    /// is Collapsed's only).
     pub(crate) fn bar_buttons_line(&mut self, rest: &str) {
         let parsed = command::tokens(rest)
             .map_err(|e| e.to_string())
@@ -989,9 +1009,14 @@ impl Operandi {
                 return;
             }
         };
-        let Some(look) = style.as_deref().and_then(BarButtons::named) else {
+        let choices = BarButtons::choices(mode);
+        let named = style.as_deref().and_then(BarButtons::named);
+        let Some(look) = named.filter(|look| choices.contains(look)) else {
+            let words: Vec<&str> = choices.iter().map(|c| c.word()).collect();
             self.status = format!(
-                "operandi.toolbox.buttons: style: is icons, both or text, not {}",
+                "operandi.toolbox.buttons: style: is one of {} in {}, not {}",
+                words.join(", "),
+                mode.label(),
                 style.as_deref().unwrap_or("missing")
             );
             return;

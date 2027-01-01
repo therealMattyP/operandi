@@ -579,7 +579,7 @@ impl TipExtra {
         let t = d.length();
         match self {
             TipExtra::Basic => {
-                let w = base.weight(t);
+                let w = base.paint_weight(t);
                 (w > 0.).then_some((w as f32, None))
             }
             TipExtra::Procedural { pattern, tip, bias } => {

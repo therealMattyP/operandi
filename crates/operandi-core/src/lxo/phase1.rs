@@ -55,6 +55,9 @@ pub(super) struct RawItem {
     pub(super) kind: String,
     pub(super) name: String,
     pub(super) visible_name: Option<String>,
+    /// Its own identifier in the file (`UNIQ`), which a Mesh Layer names
+    /// (LMO-09).
+    pub(super) ident: Option<String>,
     pub(super) channels: BTreeMap<String, Value>,
     /// Of an environment and its material: the channels whose value here is
     /// marked as not the one that counts (LEV-31).
@@ -71,6 +74,11 @@ pub(super) struct RawItem {
     pub(super) grad_forms: BTreeMap<String, super::actions::GradForm>,
     /// Item tags (`ITAG`): tag id → text (schematic places, SC-90).
     pub(super) tags: BTreeMap<String, String>,
+    /// Channels kept in a data block (`BCHN`): name → block number (LMO-50).
+    pub(super) blocks: BTreeMap<String, u32>,
+    /// Its lists (`ACHN`): the setting, and the number of the `ARRY` that
+    /// holds the values (LMO-112).
+    pub(super) lists: BTreeMap<String, u32>,
 }
 
 impl RawItem {
@@ -131,6 +139,13 @@ pub(super) struct Extras {
     pub(super) not_utf8: usize,
     /// A dynamics simulation Modo cached with the scene (`BAKE` chunks).
     pub(super) sim_cache: super::sim_cache_import::SimCache,
+    /// The picks of selections on Mesh Operations (`DATA`), by number.
+    pub(super) blocks: BTreeMap<u32, super::mesh_op_selection_import::Picks>,
+    /// The values of the items' lists of numbers (`ARRY`), by number.
+    pub(super) lists: BTreeMap<u32, Vec<f64>>,
+    /// The mesh items some polygons of which were skipped, so the file's
+    /// polygon and edge numbers aren't ours.
+    pub(super) gaps: BTreeSet<u32>,
 }
 
 #[derive(Default)]
@@ -144,6 +159,8 @@ struct Layer {
     /// Global polygon index of each polygon of the latest POLS chunk
     /// (`None` for a skipped polygon type).
     latest: Vec<Option<usize>>,
+    /// Polygons were skipped, so the ones after them have other numbers.
+    gaps: bool,
     /// Per map name: point values (VMAP) and (point, polygon) values (VMAD).
     point_uvs: BTreeMap<String, BTreeMap<u32, DVec2>>,
     corner_uvs: BTreeMap<String, BTreeMap<(u32, usize), DVec2>>,
@@ -301,12 +318,21 @@ fn read_item(
         let mut s = Reader::new(sub.data, sub.offset);
         match &sub.id {
             b"VNAM" => item.visible_name = Some(s.string(c)?),
+            b"UNIQ" => item.ident = Some(s.string(c)?),
             // AF-13: what follows the two times isn't worked out. Only an
             // actor's and its actions' are used; the others stay counted.
             b"TMRK" if matches!(item.kind.as_str(), "group" | "actionclip") => {
                 if let (Ok(start), Ok(end)) = (s.f32(), s.f32()) {
                     item.markers.push([start, end]);
                 }
+            }
+            b"BCHN" => {
+                let name = s.string(c)?;
+                item.blocks.insert(name, s.u32()?);
+            }
+            b"ACHN" => {
+                let name = s.string(c)?;
+                item.lists.insert(name, s.u32()?);
             }
             b"UCHN" => item.user.push(super::user_channels::read(&mut s, c)?),
             b"GRAD" => {
@@ -507,6 +533,14 @@ fn gather(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Result<Gathered> {
             b"ACTN" => {
                 extras.not_utf8 += super::actions::read(ch, &names, &mut extras.actions, c)?;
             }
+            b"DATA" => match super::mesh_op_selection_import::read_block(&mut r, c)? {
+                Some((number, picks)) => _ = extras.blocks.insert(number, picks),
+                None => *skipped_chunks.entry("DATA".into()).or_default() += 1,
+            },
+            b"ARRY" => match super::mesh_op_list_import::read(&mut r, c)? {
+                Some((number, list)) => _ = extras.lists.insert(number, list),
+                None => *skipped_chunks.entry("ARRY".into()).or_default() += 1,
+            },
             b"BAKE" => super::sim_cache_import::read(&mut r, &mut extras.sim_cache, c)?,
             b"3GRP" | b"3SRF" | b"VRTS" if extras.sim_cache.reading_points() => {
                 super::sim_cache_import::read_points(&mut r, &ch.id, &mut extras.sim_cache, c)?;
@@ -518,23 +552,43 @@ fn gather(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Result<Gathered> {
             }
         }
     }
+    let gaps = layers.iter().filter(|l| l.gaps).filter_map(|l| l.item);
+    extras.gaps = gaps.collect();
+    note_skipped(
+        &mut report,
+        extras.not_utf8,
+        (skipped_types, &skipped_chunks, &skipped_records),
+    );
+    Ok((layers, items, extras, report))
+}
+
+/// Lists what was read but not used: polygons, chunks and records, by name.
+fn note_skipped(
+    report: &mut Report,
+    not_utf8: usize,
+    (skipped_types, skipped_chunks, skipped_records): (
+        usize,
+        &BTreeMap<String, usize>,
+        &BTreeMap<String, usize>,
+    ),
+) {
     if report.producer.is_empty() {
         report.producer = "Unknown producer".into();
     }
-    for (id, n) in &skipped_chunks {
+    for (id, n) in skipped_chunks {
         report
             .omissions
             .insert(format!("{id} chunks (not modelling)"), *n);
     }
-    for (id, n) in &skipped_records {
+    for (id, n) in skipped_records {
         report
             .omissions
             .insert(format!("{id} records not imported"), *n);
     }
-    if extras.not_utf8 > 0 {
+    if not_utf8 > 0 {
         report.notes.push(format!(
             "{} text records weren't UTF-8 and were read as Windows-1252",
-            extras.not_utf8
+            not_utf8
         ));
     }
     if skipped_types > 0 {
@@ -543,7 +597,6 @@ fn gather(chunks: &[Chunk<'_>], c: &mut Control<'_>) -> Result<Gathered> {
             skipped_types,
         );
     }
-    Ok((layers, items, extras, report))
 }
 
 fn geometry(
@@ -616,11 +669,23 @@ fn polygons_chunk(
         _ => None,
     };
     layer.latest.clear();
-    if &kind == b"HCRV" && hermite_curves(r, layer, c)? {
+    let curve = match &kind {
+        b"HCRV" => Some(crate::curves::CurveKind::Curve {
+            start_control: false,
+            end_control: false,
+        }),
+        b"LINE" => Some(crate::curves::CurveKind::Line),
+        b"BCRV" => Some(crate::curves::CurveKind::Bezier),
+        _ => None,
+    };
+    if let Some(curve) = curve
+        && curves(r, layer, curve, c)?
+    {
         return Ok(());
     }
     if representation.is_none() {
-        // Curves (BCRV, CURV, BEZR), text, bones and other types
+        layer.gaps = true;
+        // Curves (CURV, BEZR), closed lines, text, bones and other types
         // don't share the face record layout (a B-spline curve
         // stores more after its count), so their records aren't
         // parsed: the whole chunk is skipped and named in the
@@ -818,17 +883,32 @@ fn skip_map_records(
     Ok(())
 }
 
-/// `HCRV` curves (spec lxo-import-anim-rig LXA-140 fixture): per curve a
-/// count, a flags word and that many point indices (provisional reading,
+/// `HCRV` curves (spec lxo-import-anim-rig LXA-140 fixture), `LINE`
+/// polylines and `BCRV` Beziers (lxo-mesh-operations LMO-117 and 138
+/// scenes; a Bezier's points are anchor, handle, handle, anchor): per curve a count, a
+/// flags word and that many point indices (provisional reading,
 /// LXO-AR-Q06). Imported as open curves; returns false (and reads
 /// nothing) when the chunk doesn't fit that layout.
-fn hermite_curves(r: &mut Reader<'_>, layer: &mut Layer, c: &mut Control<'_>) -> Result<bool> {
+fn curves(
+    r: &mut Reader<'_>,
+    layer: &mut Layer,
+    curve: crate::curves::CurveKind,
+    c: &mut Control<'_>,
+) -> Result<bool> {
+    /// The flags of every open line and Bezier seen; what others mean isn't known.
+    const OPEN: u32 = 0x1a00;
     let start = r.pos;
     let mut curves: Vec<Vec<u32>> = Vec::new();
     let fits = (|| -> Result<bool> {
         while !r.done() {
             let n = (r.u16()? & 0x3ff) as usize;
-            let _flags = r.u32()?;
+            let flags = r.u32()?;
+            let hermite = matches!(curve, crate::curves::CurveKind::Curve { .. });
+            // A Bezier span takes three points more.
+            let whole = curve != crate::curves::CurveKind::Bezier || n % 3 == 1;
+            if !(whole && (hermite || flags == OPEN)) {
+                return Ok(false);
+            }
             let mut v = Vec::with_capacity(n);
             for _ in 0..n {
                 let i = r.vx()?;
@@ -839,6 +919,8 @@ fn hermite_curves(r: &mut Reader<'_>, layer: &mut Layer, c: &mut Control<'_>) ->
             }
             if n >= 2 {
                 curves.push(v);
+            } else {
+                layer.gaps = true;
             }
         }
         Ok(true)
@@ -861,10 +943,7 @@ fn hermite_curves(r: &mut Reader<'_>, layer: &mut Layer, c: &mut Control<'_>) ->
         });
         layer.representations.push(PolygonRepresentation::Polyline {
             closed: false,
-            curve: crate::curves::CurveKind::Curve {
-                start_control: false,
-                end_control: false,
-            },
+            curve,
         });
     }
     Ok(true)
@@ -1235,18 +1314,21 @@ fn report_meshes(scene: &Scene, report: &mut Report) {
 
 fn scene(
     layers: Vec<Layer>,
-    items: BTreeMap<u32, RawItem>,
+    mut items: BTreeMap<u32, RawItem>,
     extras: Extras,
     mut report: Report,
     c: &mut Control<'_>,
     preset: bool,
 ) -> Result<Candidate> {
     let (mut by_item, loose) = split_layers(layers, &items, &mut report, preset)?;
+    // Joints, IK goals and the skins' weight-map names (LXA-60/61/80).
+    // A bend's influence isn't a joint's.
+    let bends = super::mesh_op_deformer_import::take_bends(&mut items);
+    let rig_plan = super::rig_import::plan(&items, &extras);
+    items.extend(bends);
     let stacks = transform_stacks(&items);
     super::import_extras::report_skipped(&items, &mut report);
     let mut scene = Scene::default();
-    // Joints, IK goals and the skins' weight-map names (LXA-60/61/80).
-    let rig_plan = super::rig_import::plan(&items, &extras);
     let imported: Vec<u32> = items
         .iter()
         .filter(|(_, i)| scene_kind(&i.kind))

@@ -368,6 +368,11 @@ pub trait OpDef: Send + Sync {
     }
     /// Every value at its default (MO-40: the direct tool's defaults).
     fn defaults(&self) -> serde_json::Value;
+    /// `values` with the ones a file leaves out while they are unchanged,
+    /// for a panel.
+    fn shown(&self, values: serde_json::Value) -> serde_json::Value {
+        values
+    }
     /// Values saved at `version`, checked and upgraded to this version, or
     /// why they don't fit (the op then loads as a placeholder).
     fn read(&self, version: u32, values: &serde_json::Value) -> Result<serde_json::Value>;
@@ -501,6 +506,11 @@ pub trait TypedOp: Serialize + DeserializeOwned + Default + Send + Sync + 'stati
     fn upgrade(version: u32, values: &mut serde_json::Value) {
         let _ = (version, values);
     }
+    /// The values a file leaves out while they are unchanged, and what
+    /// they then are; only those a panel can't tell from being missing.
+    fn unsaved() -> Vec<(&'static str, serde_json::Value)> {
+        Vec::new()
+    }
     fn scene_reads(_values: &serde_json::Value, _scene: &crate::Scene, _item: u64) -> Vec<f64> {
         Vec::new()
     }
@@ -592,6 +602,14 @@ impl<T: TypedOp> OpDef for Typed<T> {
     }
     fn defaults(&self) -> serde_json::Value {
         serde_json::to_value(T::default()).unwrap_or(serde_json::Value::Null)
+    }
+    fn shown(&self, mut values: serde_json::Value) -> serde_json::Value {
+        if let Some(map) = values.as_object_mut() {
+            for (key, value) in T::unsaved() {
+                map.entry(key).or_insert(value);
+            }
+        }
+        values
     }
     fn created(&self, values: &mut serde_json::Value, picked: &[u64]) {
         T::created(values, picked)
@@ -698,6 +716,9 @@ impl OpDef for WithElement {
     }
     fn defaults(&self) -> serde_json::Value {
         self.inner.defaults()
+    }
+    fn shown(&self, values: serde_json::Value) -> serde_json::Value {
+        self.inner.shown(values)
     }
     fn read(&self, version: u32, values: &serde_json::Value) -> Result<serde_json::Value> {
         self.inner.read(version, values)

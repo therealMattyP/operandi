@@ -3,12 +3,14 @@
 
 **Bend** curls the selection into an arc about the action centre, like bending a pipe.
 
+[DForm](dform.md) now has this tool's place on the **Deform** tab. Bend is still here: type `bend` on the command line. Over the UV view, **Control+E** starts it.
+
 ![Bend started on a 2 m column, with its ring and spine](../images/bend.png)
 
 ## How to use
 
 1. Select what you want to change, or nothing to work on the whole mesh.
-2. Click **Bend** in the **Rotate Tools** section of the **Deform** tool tab (key **Control+E**).
+2. Type `bend` on the command line and press **Enter**.
 3. Click in the view to place the tool (and its falloff) there.
 4. Drag the ring to bend. Drag the end of the spine to set how much of the
    mesh bends; click elsewhere to move the centre. A right-click works like

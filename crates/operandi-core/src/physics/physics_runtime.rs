@@ -749,6 +749,7 @@ fn shown_key(state: &State, frame: i64) -> (ShownKey, Vec<u64>) {
         items.extend(setup.mpms.iter().map(|m| m.id.0));
         items.extend(setup.flips.iter().map(|f| f.id.0));
         items.extend(setup.whitewaters.iter().map(|w| w.id.0));
+        items.extend(setup.worlds.iter().map(|w| w.id));
         items.extend(setup.smokes.iter().map(|s| s.id.0));
     }
     (key, items)
@@ -840,7 +841,8 @@ fn motion_at(state: &State, frame: i64) -> MotionParts {
         };
         let v3 = |v: &op::Vec3| DVec3::from_array(v.map(f64::from));
         for c in &view.state.cloths {
-            let velocities = c.velocities.iter().map(v3).collect();
+            let n = surface_points(run, c);
+            let velocities = c.velocities[..n].iter().map(v3).collect();
             parts.cloth.insert(c.cloth.0, Arc::new(velocities));
             parts.seconds.insert(c.cloth.0, seconds);
         }
@@ -975,15 +977,27 @@ fn shapes_at(state: &State, frame: i64) -> Vec<(u64, op::reshape::BodyShape, DVe
 fn shown_shapes(
     scene: &Scene,
     shapes: Vec<(u64, op::reshape::BodyShape, DVec3)>,
+    worlds: Vec<crate::physics::physics_world_shown::WorldMesh>,
 ) -> crate::physics::physics_shown::BodyShapes {
-    let meshes = (shapes.into_iter())
-        .filter_map(|(id, shape, scale)| {
-            let item = scene.item(id)?;
-            let mesh = crate::physics::physics_reshape::shown_mesh(&shape, scale, item);
-            Some((id, Arc::new(mesh)))
-        })
-        .collect();
+    // The worlds' first: a reshaped body's own shape wins.
+    let mut meshes = crate::physics::physics_world_shown::shown_meshes(scene, worlds);
+    let shapes = (shapes.into_iter()).filter_map(|(id, shape, scale)| {
+        let item = scene.item(id)?;
+        let mesh = crate::physics::physics_reshape::shown_mesh(&shape, scale, item);
+        Some((id, Arc::new(mesh)))
+    });
+    meshes.extend(shapes);
     crate::physics::physics_shown::BodyShapes::new(meshes)
+}
+
+/// How many of cloth `c`'s points are its mesh's: all but a solid's
+/// interior points, which the solver adds after them.
+fn surface_points(run: &SolverRun, c: &op::ClothFrame) -> usize {
+    let setup = run.sim.setup();
+    let desc = setup.cloths.iter().find(|d| d.id == c.cloth);
+    desc.map_or(c.positions.len(), |d| d.points.len())
+        .min(c.positions.len())
+        .min(c.velocities.len())
 }
 
 fn cloth_at(state: &State, frame: i64) -> ClothAt {
@@ -1001,18 +1015,21 @@ fn cloth_at(state: &State, frame: i64) -> ClothAt {
             continue;
         };
         for c in &view.state.cloths {
-            let points = c
-                .positions
+            // A solid's interior points come after the mesh's: not shown.
+            let n = surface_points(run, c);
+            let points = c.positions[..n]
                 .iter()
                 .map(|p| DVec3::from_array(p.map(f64::from)))
                 .collect();
             out.0.insert(c.cloth.0, Arc::new(points));
-            let burnt = c.removed();
-            if !burnt.is_empty() || !c.torn.is_empty() {
-                let cut = crate::physics_cloth::ClothCut {
-                    burnt,
-                    torn: c.torn.clone(),
-                };
+            let mut burnt = c.removed();
+            burnt.truncate(n);
+            let torn: Vec<[u32; 2]> = (c.torn.iter())
+                .filter(|t| (t[1] as usize) < n)
+                .copied()
+                .collect();
+            if burnt.iter().any(|&b| b) || !torn.is_empty() {
+                let cut = crate::physics_cloth::ClothCut { burnt, torn };
                 out.1.insert(c.cloth.0, Arc::new(cut));
             }
         }
@@ -1106,7 +1123,42 @@ fn continua_at(
             }
             out.insert(w.whitewater.0, Arc::new(points));
         }
+        // A registered world's points, world space (physics_world.rs).
+        for w in &view.state.worlds {
+            let Some(p) = &w.points else {
+                continue;
+            };
+            let mut points = data(p.ids.clone(), &p.positions, &p.velocities);
+            crate::physics_point_values::apply(&mut points, &p.values);
+            out.insert(w.id, Arc::new(points));
+        }
     }
+}
+
+/// Every registered world's meshes at `frame`, by the item each shows on
+/// (physics_world_shown.rs). Nothing before a solver's first stepped
+/// frame.
+fn world_meshes_at(
+    state: &State,
+    frame: i64,
+) -> Vec<crate::physics::physics_world_shown::WorldMesh> {
+    let mut out = Vec::new();
+    for id in &state.order {
+        let Some(run) = state.runs.get(id) else {
+            continue;
+        };
+        let s = &run.sim.setup().settings;
+        let (start, end) = (i64::from(s.frame_start), i64::from(s.frame_end));
+        if frame <= start {
+            continue;
+        }
+        if let Some(view) = run.sim.frame(frame.min(end) as i32) {
+            out.extend(crate::physics::physics_world_shown::world_meshes(
+                &view.state.worlds,
+            ));
+        }
+    }
+    out
 }
 
 /// Keeps the points of `data` that `keep` holds true for, in order.
@@ -1289,6 +1341,7 @@ impl Editor {
         let mut scene = Box::new(self.scene.clone());
         // The setup is read without the shown simulation.
         scene.physics_poses = Default::default();
+        surface_stacks(self, &mut scene);
         let job = BuildJob {
             scene_number: b.scene.load(Ordering::Relaxed),
             fp,
@@ -1322,7 +1375,15 @@ impl Editor {
             return;
         }
         let started = std::time::Instant::now();
-        apply_all(&mut state, fp, build_all(&self.scene), runtime.budget());
+        let built = match surface_stack_meshes(self, &self.scene) {
+            None => build_all(&self.scene),
+            Some(meshes) => {
+                let mut scene = self.scene.clone();
+                put_meshes(&mut scene, meshes);
+                build_all(&scene)
+            }
+        };
+        apply_all(&mut state, fp, built, runtime.budget());
         runtime.share_budget(&mut state);
         drop(state);
         let b = &runtime.building;
@@ -1371,6 +1432,7 @@ impl Editor {
         let cloth = cloth_at(&state, frame);
         let motion = motion_at(&state, frame);
         let shapes = shapes_at(&state, frame);
+        let world_meshes = world_meshes_at(&state, frame);
         let wakes = crate::physics::physics_water_adapter::wakes_at(
             state
                 .order
@@ -1389,7 +1451,7 @@ impl Editor {
         self.scene.particle_points = particle_points(&self.scene, points);
         self.scene.cloth_points = crate::physics_cloth::ClothPoints::with_cuts(cloth.0, cloth.1);
         self.scene.smoke_files = crate::physics_smoke::SmokeFiles::new(smoke);
-        self.scene.body_shapes = shown_shapes(&self.scene, shapes);
+        self.scene.body_shapes = shown_shapes(&self.scene, shapes, world_meshes);
         self.scene.water_wakes = wakes;
         // The items' places with the bodies where they were just put.
         key.worlds = shown_worlds(&self.scene, &items);
@@ -1445,6 +1507,28 @@ impl Editor {
         }
         self.physics.last_read().domains = out.clone();
         out
+    }
+
+    /// World item `item`'s frame `frame` from its solver's cache
+    /// (physics_world.rs): what a panel or a tool reads of a world beyond
+    /// what the item shows, such as its grids. `None` when the frame isn't
+    /// cached or the runtime is busy stepping.
+    pub fn physics_world_frame(
+        &self,
+        item: u64,
+        frame: i64,
+    ) -> Option<op::solver_world::WorldFrame> {
+        let state = self.physics.try_lock()?;
+        for run in state.runs.values() {
+            let frame = i32::try_from(frame).ok()?;
+            let Some(view) = run.sim.frame(frame) else {
+                continue;
+            };
+            if let Some(w) = view.state.worlds.iter().find(|w| w.id == item) {
+                return Some(w.clone());
+            }
+        }
+        None
     }
 
     /// The physics runtime's revision: changes whenever a cache does.
@@ -2074,6 +2158,45 @@ struct SteppedFrame {
     /// The smoke it stepped, each with its run's setup hash.
     smoke: Vec<(u64, op::SmokeFrame)>,
     progress: JobProgress,
+}
+
+/// The meshes Surface emitters emit from that have a Mesh Stack (live
+/// text, a generator), as their stacks make them now; `None` when there
+/// are none. The emitter then sees the evaluated mesh, as the viewport
+/// does, without Freeze. The setup reads them when it is built.
+fn surface_stack_meshes(e: &crate::Editor, scene: &Scene) -> Option<Vec<(u64, crate::MeshSlot)>> {
+    use crate::physics_particles::EmitterShape;
+    let mut ids: Vec<u64> = (scene.particle_emitters())
+        .filter_map(|i| i.particle_emitter())
+        .filter(|em| em.shape == EmitterShape::Surface)
+        .filter_map(|em| em.surface)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let meshes: Vec<(u64, crate::MeshSlot)> = (ids.into_iter())
+        .filter_map(|id| scene.item(id))
+        .filter(|item| item.mesh_stack.is_some())
+        .filter_map(|item| {
+            let result = e.mesh_stack.current(scene, item)?;
+            Some((item.id, result.mesh.into()))
+        })
+        .collect();
+    (!meshes.is_empty()).then_some(meshes)
+}
+
+/// [`surface_stack_meshes`] put into `scene`.
+fn surface_stacks(e: &crate::Editor, scene: &mut Scene) {
+    if let Some(meshes) = surface_stack_meshes(e, scene) {
+        put_meshes(scene, meshes);
+    }
+}
+
+fn put_meshes(scene: &mut Scene, meshes: Vec<(u64, crate::MeshSlot)>) {
+    for (id, mesh) in meshes {
+        if let Some(item) = scene.item_mut(id) {
+            item.mesh = mesh;
+        }
+    }
 }
 
 #[cfg(test)]

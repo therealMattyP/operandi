@@ -180,6 +180,7 @@ impl Key {
                 sides,
                 always,
                 crowded,
+                picked,
             } = v;
             self.floats(a);
             self.floats(b);
@@ -189,6 +190,7 @@ impl Key {
             self.floats(&sides[1]);
             self.flag(*always);
             self.flag(*crowded);
+            self.0.write_u8(*picked);
         }
     }
     fn backdrops(&mut self, frame: &backdrop_gpu::Frame) {
@@ -272,6 +274,7 @@ impl Key {
             env_picture,
             point_values,
             point_colours,
+            polygon_colours,
             topology,
             kinds,
         } = world;
@@ -385,6 +388,7 @@ impl Key {
         self.word(env_picture.as_ref().map_or(0, |p| p.key));
         self.word(point_values.as_ref().map_or(0, |v| v.generation));
         self.word(point_colours.as_ref().map_or(0, |v| v.generation));
+        self.word(polygon_colours.as_ref().map_or(0, |v| v.generation));
         self.flag(*topology);
         Some(())
     }
@@ -441,6 +445,7 @@ mod tests {
             env_picture: None,
             point_values: None,
             point_colours: None,
+            polygon_colours: None,
             topology: false,
             kinds: Vec::new(),
         }
@@ -558,6 +563,7 @@ mod tests {
                 sides: [[0.; 3]; 2],
                 always: false,
                 crowded: false,
+                picked: 0,
             });
         });
         changed("the light", &|w| {

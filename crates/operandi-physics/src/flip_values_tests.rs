@@ -1,7 +1,8 @@
 //! Values and rules on liquid particles (flip_values.rs): given values
 //! reach every particle, values follow their particle by id while the
-//! liquid reseeds, a rule's velocity moves the liquid, `remove` takes
-//! particles out, and values survive the cache file and a resume.
+//! liquid reseeds, particles the liquid refills itself with take their
+//! neighbours' values, a rule's velocity moves the liquid, `remove`
+//! takes particles out, and values survive the cache file and a resume.
 
 use std::sync::atomic::AtomicBool;
 
@@ -114,4 +115,34 @@ fn liquid_values_are_checked() {
         ..rule("", "a", "1")
     }];
     assert!(Simulation::new(setup).is_err(), "no such liquid");
+}
+
+#[test]
+fn particles_the_liquid_refills_itself_with_take_their_neighbours_values() {
+    // Dye the half of the dam nearest +Z once, on the first frame; then
+    // the dam breaks and the liquid reseeds where it runs thin.
+    let frames = 24;
+    let mut desc = dam();
+    desc.reseed = true;
+    desc.keep_sheets = true;
+    let mut setup = scene(desc, frames);
+    setup.rules = vec![rule("frame <= 1", "dye", "if(@z > 0.125, 1, 0)")];
+    let sim = run(setup, frames);
+    let first = liquid(&sim, 1);
+    let last = liquid(&sim, frames);
+    let dye = last.values.get("dye").expect("dyed");
+    let born: Vec<usize> = (0..last.len())
+        .filter(|&i| last.ids[i] >= first.next_id)
+        .collect();
+    let dyed = born.iter().filter(|&&i| dye[i] == 1.0).count();
+    println!("{} new particles, {dyed} dyed", born.len());
+    assert!(born.len() > 5, "the liquid refilled itself: {}", born.len());
+    // Each takes its neighbour's: about as many new ones are dyed as
+    // old ones, not none.
+    let old_share = dye.iter().filter(|d| **d == 1.0).count() as f32 / dye.len() as f32;
+    let new_share = dyed as f32 / born.len() as f32;
+    assert!(
+        (new_share - old_share).abs() < 0.25,
+        "new {new_share} against all {old_share}"
+    );
 }

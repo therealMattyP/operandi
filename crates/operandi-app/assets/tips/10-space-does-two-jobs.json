@@ -1,6 +1,7 @@
 {
   "title": "Tap for settings, hold for tools",
   "text": "Tap {key:Mini Properties} for Mini Properties: the settings of your tool or item. Hold Space for the Dynamic Toolbox, click a tool, and let go.",
+  "added": "2026-12-25",
   "keys": [
     { "before": "Tap", "action": "Mini Properties", "at": [150, 30] },
     { "before": "Hold", "fixed": "Space", "at": [450, 30], "down": true }

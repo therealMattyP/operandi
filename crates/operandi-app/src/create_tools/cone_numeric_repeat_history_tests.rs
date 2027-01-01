@@ -25,7 +25,7 @@ use operandi_core::{ConeCap, ConeParameters, NumericCone, PolygonRepresentation}
 
 // Tall enough that the Cone panel's Apply sits above the status bar with
 // three rows of primitive cells (the toolbox scrolls on shorter windows).
-// 1100 tall since the Create tab gained its Edit, Merge, Align and Measure
+// 1100 tall since the Main tab gained its Edit, Merge, Align and Measure
 // headers (2026-11-05); at 1000 the Cone panel's Apply needs a scroll.
 // Tall enough for the Create groups, all open, plus the Cone panel (1600
 // since the Cone gained Bulge and Flip Plane rows, 2026-12-03).

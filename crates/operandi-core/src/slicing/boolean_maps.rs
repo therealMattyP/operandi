@@ -5,7 +5,6 @@
 //! A new corner has the value its place had on the uncut side. A point on
 //! the cut line then holds two: the target's, which the point itself keeps,
 //! and the cutter's, which its own polygons' corners keep.
-use crate::boolean::Gathered;
 use crate::geometry::mesh_carry::rebuilt::{Blended, weighted, weighted_values};
 use crate::geometry::mesh_carry::{CornerBlend, OutFace};
 use crate::{Mesh, MeshAttributes};
@@ -32,17 +31,17 @@ struct Cut {
 pub(crate) struct Cuts(Vec<Cut>);
 
 impl Cuts {
-    /// Those of `faces`, the polygons `g` is about to be rebuilt from.
-    pub(crate) fn of(faces: &[OutFace], g: &Gathered) -> Self {
-        if !has_point_maps(&g.combined.attributes) {
+    /// Those of `faces`, the polygons `old` is about to be rebuilt from;
+    /// `cutter` lists the polygons whose values come second.
+    pub(crate) fn of(faces: &[OutFace], old: &Mesh, cutter: &HashSet<usize>) -> Self {
+        if !has_point_maps(&old.attributes) {
             return Self(Vec::new());
         }
-        let cutter: HashSet<usize> = g.drivers.iter().flat_map(|d| &d.faces).copied().collect();
         let mut cuts = Vec::new();
         for (face, f) in faces.iter().enumerate() {
             for (corner, (&point, donor)) in f.vertices.iter().zip(&f.donors).enumerate() {
                 let from = match donor {
-                    Some((f, c)) if g.combined.faces[*f].vertices[*c] == point => continue,
+                    Some((f, c)) if old.faces[*f].vertices[*c] == point => continue,
                     Some(donor) => vec![(*donor, 1.)],
                     None => match f.blends.get(corner) {
                         Some(Some(blend)) => blend.clone(),
@@ -61,12 +60,11 @@ impl Cuts {
         Self(cuts)
     }
 
-    /// Gives the points of `mesh`, just rebuilt from `g`, their values.
-    pub(crate) fn fill(&self, mesh: &mut Mesh, g: &Gathered) {
+    /// Gives the points of `mesh`, just rebuilt from `old`, their values.
+    pub(crate) fn fill(&self, mesh: &mut Mesh, old: &Mesh) {
         if self.0.is_empty() {
             return;
         }
-        let old = &g.combined;
         let sides: Vec<usize> = mesh.faces.iter().map(|f| f.vertices.len()).collect();
         let a = &mut *mesh.attributes;
         let from = &*old.attributes;

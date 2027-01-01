@@ -27,6 +27,8 @@ fn app(ctx: &Context) -> (PathBuf, Operandi) {
     a.run(Command::Drop);
     a.run(Command::Mode(Mode::Polygon));
     a.editor.scene.selection.faces = vec![5].into();
+    // A tab without Bevel and Extrude, which these tests look for by name.
+    a.category = toolbox::Category::Select;
     draw(&mut a, ctx, SIZE, vec![]);
     (root, a)
 }
@@ -98,7 +100,7 @@ fn the_shipped_layouts_have_two_empty_workbenches_and_nothing_else_changes() {
     draw(&mut a, &ctx, SIZE, vec![]);
     assert_eq!(a.layouts.tool_set, toolbox::ToolSet::Workbench);
     assert!(!a.toolbox_rects.contains_key("Category Workbench"));
-    assert!(!a.toolbox_rects.contains_key("Category Create"));
+    assert!(!a.toolbox_rects.contains_key("Category Main"));
     a.category = toolbox::Category::Create;
     draw(&mut a, &ctx, SIZE, vec![]);
     assert!(a.workbench.tab_shown);
@@ -663,7 +665,7 @@ fn workbench_edits_survive_a_restart_and_revert_drops_them() {
     b.execute("operandi.workbench.topBar");
     draw(&mut b, &ctx, SIZE, vec![]);
     let at = b.workbench.rects["toolbar.workbench:Select All"];
-    let tool_controls = b.toolbox_rects["Category Create"];
+    let tool_controls = b.toolbox_rects["Category Main"];
     assert!(at.bottom() < tool_controls.top(), "{at:?}");
     // Revert: the file goes, the shipped (empty) workbench shows, and the
     // workbench undo for it is forgotten.
@@ -691,7 +693,7 @@ fn workbench_edits_survive_a_restart_and_revert_drops_them() {
 fn the_top_workbench_is_a_slim_hideable_row() {
     let ctx = Context::default();
     let (_root, mut a) = app(&ctx);
-    let toolbox_top = |a: &Operandi| a.toolbox_rects["Category Create"].top();
+    let toolbox_top = |a: &Operandi| a.toolbox_rects["Category Main"].top();
     let before = toolbox_top(&a);
     a.execute("operandi.workbench.topBar");
     assert!(a.line_state("operandi.workbench.topBar").unwrap().on);
@@ -775,7 +777,7 @@ fn paint_dump_model_tabs() {
     let size = vec2(SIZE.x, height);
     let mut text = String::new();
     for tab in [
-        "Create",
+        "Main",
         "Select",
         "Deform",
         "Sculpt",

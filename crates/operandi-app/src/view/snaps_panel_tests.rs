@@ -55,7 +55,7 @@ impl Rig {
         let mut rig = Self {
             a,
             ctx,
-            // Tall enough that the Create tab's last button stays above
+            // Tall enough that the Main tab's last button stays above
             // Tool Properties under the in-window menu row (2026-11-22).
             size: vec2(1440., 960.),
         };

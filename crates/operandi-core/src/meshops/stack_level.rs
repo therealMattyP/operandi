@@ -138,6 +138,7 @@ impl StackPort {
 use super::stack_chains;
 pub use super::stack_chains::{StackChain, chain_key};
 use super::stack_values;
+use super::step_switch;
 
 /// One node of a stack level.
 #[derive(Clone, Debug, PartialEq)]
@@ -341,6 +342,7 @@ pub fn build(e: &Editor, item: u64) -> Result<StackGraph, String> {
         ..Default::default()
     };
     let mut unplugged = Vec::new();
+    let driven = step_switch::driven_steps(e, item);
     g.nodes
         .push(chain_node(BASE, "Base Mesh", "base", false, true));
     let mut refs = Refs::default();
@@ -358,7 +360,7 @@ pub fn build(e: &Editor, item: u64) -> Result<StackGraph, String> {
             role: "step",
             kind: Some(op.kind.type_id().to_owned()),
             locked: false,
-            enabled: op.enabled,
+            enabled: driven.get(&op.id).copied().unwrap_or(op.enabled),
             unplugged: op.unplugged,
             past_end: op.past_end && !op.unplugged,
             broken: match statuses.get(i) {

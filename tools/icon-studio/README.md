@@ -110,7 +110,7 @@ scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/sculpt-*
 ### Edge toolbox
 
 [Edge icons](edge-contact-sheet.png) use the satin studio. The renderer
-reads the 24 names from `edge-studios.txt`. Edge Bridge and Set Position
+reads the 25 names from `edge-studios.txt`. Edge Bridge and Set Position
 have their own artwork (`edge-bridge` and `edge-position`) so Polygon can
 keep its versions. The form keeps compact icons on compact rows (UIC-22).
 
@@ -119,6 +119,18 @@ At 32 px each adjoining face contributes a 0.425 px strip of Ink for a
 between points silver and omit hidden edges and rendering triangulation.
 Render at 512 samples without an exterior outline. Both themes use the
 same PNGs and the theme supplies the active button color (UIC-23).
+
+Offset Cut and Boolean use the Gold & Ice studio (UIC-22, UIC-23, UIC-139).
+Use the archived model studio `ink-satin-silver` at 1024 samples with
+`--small-aa --charcoal-outline` for these two icons.
+
+- `edge-offset-cut` shows the new strip around a hole in a silver sphere.
+  The Edge toolbox uses the ice blue scenes under `icons/`. The violet
+  Mesh Stack scenes live under `icons/mesh-stack/` with the same filename.
+  Both use `diagram normal` and their own 16, 20 and 24 point sources.
+  For 14 and 28 px, render the stack's 14 point scene in list mode.
+- `poly-boolean` uses `solid normal`. The sphere meets the box along a
+  modeled edge so the studio draws the join in the same ink as the box.
 
 ### Edit toolbox
 
@@ -457,11 +469,17 @@ active state (UIC-22, UIC-23).
 scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/{select-through,lasso-partial,shortest-path-mode,auto-select}.opscene
 ```
 
-## Bend++
+## DForm
 
-`bend-plus-plus` is Bend's silver elbow with two raised ivory rings
-(maintainer's pick, 2026-12-30; UIC-22, UIC-23). Its installed renders came
-from the Gold & Ice studio, like the physics icons below.
+`bend-plus-plus` is DForm: a six-sided block with a narrow waist that one
+silver ring pulls sideways, and an ivory line with three square handles
+(maintainer's pick, 2027-01-01; UIC-22, UIC-23, UIC-139). The slug keeps the
+tool's old name. The toolbox uses the satin silver scenes under `icons/`,
+the Mesh Stack the violet ones under `icons/mesh-stack/`. The 14 and 16
+point scenes are simplified, so the shape stays clear.
+Rendered like Offset Cut: the archived model studio `ink-satin-silver` at
+1024 samples with `--small-aa --charcoal-outline` and `diagram normal`.
+For 14 and 28 px, render the stack's 14 point scene in list mode.
 
 ## Preset browser
 

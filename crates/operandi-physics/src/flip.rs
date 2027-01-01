@@ -262,6 +262,22 @@ pub struct FlipDesc {
     /// N/m: the surface tension (water is 0.073); 0 is none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub surface_tension: f32,
+    /// N/m: the tension where parts of the liquid with different
+    /// `density` values meet (oil on water is about 0.03); 0 is none
+    /// (`flip_interface.rs`). It pulls the border between them smooth and
+    /// round, so drops of one part merge and the parts settle with one
+    /// clean line between them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub interface_tension: f32,
+    /// Seconds: how readily parts of the liquid with different `density`
+    /// values separate (`flip_interface.rs`). Each particle drifts
+    /// through the mix around it, a lighter one up, a heavier one down,
+    /// at this times gravity times how much lighter or heavier it is than
+    /// the mix, so oil and water unmix again after they are stirred. 0 is
+    /// none: the parts stay mixed where they were stirred, as milk in
+    /// coffee does.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub separation: f32,
     /// Pa·s: the dynamic viscosity (water is 0.001, maple syrup about 0.2,
     /// honey 2 to 10); 0 is none. Solved implicitly on the whole stress
     /// (`flip_viscosity.rs`), so thick liquid folds, coils and holds its
@@ -363,6 +379,8 @@ impl FlipDesc {
             reseed: false,
             keep_sheets: false,
             surface_tension: 0.0,
+            interface_tension: 0.0,
+            separation: 0.0,
             viscosity: 0.0,
             density: WATER_DENSITY,
             narrow_band: 0,
@@ -507,6 +525,11 @@ pub struct FlipFrame {
     /// Format 5 of the cache file's liquid chunk.
     #[serde(default)]
     pub values: crate::values::Values,
+    /// During a step only: the particle each one made in the step was
+    /// made beside (`flip_values::adopt`), whose values it takes. Not
+    /// saved, and no part of the frame's state.
+    #[serde(skip)]
+    pub(crate) kin: crate::flip_values::Kin,
 }
 
 impl FlipFrame {
@@ -643,6 +666,7 @@ impl FlipFrame {
             band_volume: self.band_volume,
             // Taken off for the step (flip_values.rs).
             values: Default::default(),
+            kin: self.kin.clone(),
         }
     }
 
@@ -654,6 +678,7 @@ impl FlipFrame {
         self.affine.append(&mut other.affine);
         self.rest.append(&mut other.rest);
         self.rest_distortion.append(&mut other.rest_distortion);
+        self.kin.0.extend(other.kin.0);
     }
 
     /// Rest layers per particle (0 without rest positions).
@@ -697,7 +722,9 @@ pub(crate) fn validate_flip(f: &FlipDesc, pose_ok: impl Fn(&Pose) -> bool) -> Re
         && f.cfl >= 0.0
         && f.pressure_tolerance.is_finite()
         && f.pressure_tolerance > 0.0;
-    let tension_ok = f.surface_tension.is_finite() && f.surface_tension >= 0.0;
+    let tension_ok = [f.surface_tension, f.interface_tension, f.separation]
+        .iter()
+        .all(|t| t.is_finite() && *t >= 0.0);
     let viscosity_ok = (0.0..=MAX_FLIP_VISCOSITY).contains(&f.viscosity);
     let density_ok = (MIN_LIQUID_DENSITY..=MAX_LIQUID_DENSITY).contains(&f.density);
     if !ratio_ok || !numbers_ok || !tension_ok || !viscosity_ok || !density_ok {

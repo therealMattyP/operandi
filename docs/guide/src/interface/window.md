@@ -36,6 +36,12 @@ the right. The bar along the top sets what you select and how tools behave.
 | 22 | **Modeling aids** | How tools behave. See below |
 | 23 | **Render** and **Preview** | Make a picture of your scene, or see one while you work |
 
+Between the message line and **Command** is the **center bar**. While a tool is
+on, it says how to use it. Point at one of the tool's handles and a short name
+shows beside it, while the center bar says what dragging it does, what **Ctrl**
+adds and how to leave the tool. If the bar is too narrow, point at it to read
+the rest.
+
 On Windows and Linux the menus are in a row at the top of the window. On a Mac they
 are at the top of the screen.
 

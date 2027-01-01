@@ -13,6 +13,7 @@ pub(crate) mod mode_eligibility;
 mod mode_undo_tests;
 pub mod multi_active;
 pub mod non_adjacent_selection;
+pub mod non_adjacent_vertices;
 pub(crate) mod select_between_click;
 pub mod select_conditional;
 pub mod select_element;

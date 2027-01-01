@@ -370,7 +370,7 @@ pub fn evaluate(id: &str, ev: &Eval) -> Option<f64> {
             match math_op(ev.op).name {
                 "subtract" => a - b,
                 "multiply" => a * b,
-                "divide" => a / b,
+                "divide" => divide(a, b),
                 "min" => a.min(b),
                 "max" => a.max(b),
                 "power" => a.powf(b),
@@ -426,12 +426,21 @@ pub fn evaluate(id: &str, ev: &Eval) -> Option<f64> {
     })
 }
 
+/// A divisor this small counts as 0 (RNB-20: measured at this size; where
+/// the limit is isn't known).
+const DIVISOR_ZERO: f64 = 1e-12;
+
+/// Math's Divide: 0 when the divisor is 0 (RNB-20).
+fn divide(a: f64, b: f64) -> f64 {
+    if b.abs() <= DIVISOR_ZERO { 0. } else { a / b }
+}
+
 /// Math Multi: `values` combined from the first to the last; 0 for none.
 fn combine(op: &str, values: &[f64]) -> f64 {
     let step: fn(f64, f64) -> f64 = match op {
         "subtract" => |a, b| a - b,
         "multiply" => |a, b| a * b,
-        "divide" => |a, b| a / b,
+        "divide" => divide,
         "min" => f64::min,
         "max" => f64::max,
         _ => |a, b| a + b,

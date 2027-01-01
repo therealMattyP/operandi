@@ -27,8 +27,9 @@ renderer draws and Cycles doesn't know. Once the kit is on:
   scene snapshot (below) and draws the real material.
 
 A scene with kit materials opens without the kit, too. They render as
-their stand-in, keep their values, can't be edited, and save back
-exactly as they came.
+their stand-in and save back exactly as they came. The kit's values
+can't be edited; the Material's own rows show instead, with a note that
+names the kit.
 
 ## The `[[material]]` table
 
@@ -63,6 +64,8 @@ command = "operandi.shader.create studio.paint"
 | `version` | integer | no | The kind's data version (default 1), saved on each layer. |
 | `color` | three numbers | no | The stand-in Diffuse Color Cycles shows, linear RGB 0 to 1 (default mid grey). |
 | `[[material.field]]` | tables | no | Its values, as [`[[item.field]]`](items.md), plus the kind `color`: exactly three finite, non-negative linear RGB numbers (`default = [0.8, 0.2, 0.1]`, default 0.8 grey), shown as a colour field and set with `item.channel <key> {0.8 0.2 0.1} layer:<id>`. A field may also give a `port` ([Kit nodes and ports](#kit-nodes-and-ports)). |
+| `renderer` | text | no | `<kit id>.<renderer>`, one of this kit's: makes it a [Shading Model](#a-shading-model-of-your-own) of the Material while the scene uses that renderer. Its fields may give `after`, the Material row they sit under (default Shading Model). |
+| `unused` | texts | no | With `renderer`: Material rows to hide while it is chosen. |
 | `output` | text | no | Makes it a **node kind** with an output of this kit port type, `<kit id>.<name>` ([Kit nodes and ports](#kit-nodes-and-ports)). |
 
 Colour fields keep HDR values above 1. Right-click a swatch and choose **Reset to Default** to restore the kit’s colour. You can undo the reset or each separate drag.
@@ -70,6 +73,53 @@ Colour fields keep HDR values above 1. Right-click a swatch and choose **Reset t
 A node graph can also be built from kit nodes on the material board
 (next section). Anything else larger can live in a `text` value (JSON,
 say) that the kit's own panel or view edits.
+
+## A Shading Model of your own
+
+With `renderer`, a `[[material]]` isn't a layer of its own. It is a
+choice in every Material's **Shading Model**, under Operandi's own, while
+the scene uses that renderer:
+
+```toml
+[[renderer]]
+name = "gpu"
+label = "Studio"
+outputs = ["combined"]
+[renderer.helper]
+macos-aarch64 = "bin/studio-helper"
+
+[[material]]
+name = "velvet"
+label = "Velvet"
+renderer = "studio.gpu"
+unused = ["Clearcoat Bump", "Refraction Roughness"]
+
+  [[material.field]]
+  key = "velvet_weight"
+  label = "Velvet Weight"
+  kind = "percent"
+  default = 1.0
+  after = "Diffuse Color"
+```
+
+- The Material keeps its own settings, textures and masks. The kit adds
+  its fields among the Material's rows (`after`) and hides the rows the
+  shader doesn't use (`unused`). Both name rows as Properties shows them.
+- Choosing it is one undo step, and so is each change to a field.
+  Scripts and MCP choose it with `material_set` and
+  `shading_model: "studio.velvet"`.
+- Every other renderer, and Operandi without the kit, shades the
+  Material as Principled with the same settings. The kit's values stay
+  in the scene, and Properties says why they aren't used.
+- The renderer finds the shader and its values in the render snapshot, as
+  the material's [`shader`](ors.md#materials).
+- A field can't have the name of a Material channel (`roughness`),
+  because `item.channel` would set the Material's. It can't take a
+  texture or a `port` yet.
+- One Material at a time: with several selected, the menu has Operandi's
+  own models only.
+
+A manifest with `renderer` doesn't load in an Operandi from before this.
 
 ## Kit nodes and ports
 

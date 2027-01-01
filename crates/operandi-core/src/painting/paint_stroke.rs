@@ -12,10 +12,11 @@
 //!   (clamped onto the triangle), so island borders get paint and filtering
 //!   shows no seam.
 //! - **Stroke mask (PNT-58..60, 70..72).** Each stroke keeps a per-texel
-//!   mask 0..1. Airbrush adds each dab into it (m + (1 − m) × dab), so
-//!   going over a spot builds up; Paintbrush and Eraser take the largest
-//!   dab (max), so overlaps don't darken. A dab's strength is tip weight ×
-//!   Density × pressure × the attenuation ramp × the falloff. The image is
+//!   mask 0..1. Airbrush, Paintbrush and Eraser add each dab into it
+//!   (m + (1 − m) × dab), so going over a spot builds up (PBF-01); Line and
+//!   Clone take the largest dab (max). A dab's strength is tip weight ×
+//!   Density × pressure × the attenuation ramp × the falloff, and about a
+//!   fifth of that for the Airbrush (PBF-02). The image is
 //!   always recomputed from its pixels at the press with mask × Opacity,
 //!   so one stroke never passes Opacity.
 //! - **Blend (PNT-57).** The shader tree's blend formulas (operandi-paint
@@ -101,9 +102,27 @@ impl PaintTool {
             PaintTool::RadialGradient => "operandi.paint.radialGradient",
         }
     }
-    /// Within one stroke, does going over a spot again add more (PNT-70)?
+    /// Within one stroke, does going over a spot again add more (PBF-01)?
+    /// Line and Clone aren't measured and keep the strongest dab (PBF-Q3).
     pub fn builds_up(self) -> bool {
-        self == PaintTool::Airbrush
+        matches!(
+            self,
+            PaintTool::Airbrush | PaintTool::Paintbrush | PaintTool::Eraser
+        )
+    }
+    /// The share of Density × tip weight one brushed dab lays (PBF-02).
+    fn dab_share(self) -> f64 {
+        if self == PaintTool::Airbrush {
+            AIRBRUSH_DAB
+        } else {
+            1.
+        }
+    }
+    /// The gap between dabs at Interpolation Step 100 %, in tip radii: the
+    /// tip's width for the painting brushes (PBF-04), its radius for the
+    /// tools that aren't measured (PBF-Q3).
+    fn step_radii(self) -> f64 {
+        if self.builds_up() { 2. } else { 1. }
     }
     /// Works on the image itself, not through projected dabs (PNT-105).
     pub fn image_space(self) -> bool {
@@ -129,6 +148,13 @@ impl PaintTool {
         }
     }
 }
+
+/// PBF-02: an Airbrush dab's strength at Density 100 %, measured at
+/// Interpolation Step 5 % and Size 10 (PBF-Q1).
+const AIRBRUSH_DAB: f64 = 0.212;
+
+/// Dabs are never closer than this many screen points.
+const MIN_DAB_GAP: f64 = 1.;
 
 /// Line's Shape row (PNT-101).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -268,12 +294,29 @@ impl PaintColor {
     pub fn rgb(&self) -> [f32; 3] {
         self.color.map(|c| (c * self.value) as f32)
     }
+
+    /// The same colour as the numbers an image stores: a swatch's colour
+    /// is linear light, an image with `srgb` set holds sRGB-encoded
+    /// numbers. Its Value is in the colour.
+    fn stored(self, srgb: bool) -> PaintColor {
+        if !srgb {
+            return self;
+        }
+        PaintColor {
+            color: self
+                .color
+                .map(|c| crate::colour_math::linear_to_srgb(c * self.value)),
+            value: 1.,
+            ..self
+        }
+    }
 }
 
 /// One paint tool's settings (PNT-55..63) with its tip (PNT-80, 81).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaintSettings {
-    /// Interpolation Step, a share of the tip size (PNT-47).
+    /// Interpolation Step: the gap between dabs, a share of the tip's
+    /// width (`dab_gap`).
     pub step: f64,
     pub blend: PaintBlend,
     pub opacity: f64,
@@ -293,11 +336,12 @@ pub struct PaintSettings {
     pub curve: crate::paint_inks::CurveConstraint,
 }
 
-/// The paint tools' starting tip: Smooth shape, 10 px (PNT-80, PNT-Q17).
+/// The paint tools' starting tip: the sculpt brushes' default profile
+/// (Fat), 10 px (PNT-80, PBF-05).
 pub fn default_tip() -> Tip {
     Tip {
         kind: TipKind::Smooth,
-        shape: TipShape::Smooth,
+        shape: TipShape::Fat,
         ..Tip::default()
     }
 }
@@ -331,6 +375,21 @@ impl Default for PaintSettings {
 }
 
 impl PaintSettings {
+    /// Screen points between `tool`'s dabs with a tip of `radius` screen
+    /// points (PBF-04), times `share` (the nozzle's spacing jitter).
+    pub fn dab_gap(&self, tool: PaintTool, radius: f64, share: f64) -> f64 {
+        (self.step * tool.step_radii() * radius * share).max(MIN_DAB_GAP)
+    }
+
+    /// The settings with FG and BG as the numbers the painted image stores.
+    fn stored(self, srgb: bool) -> PaintSettings {
+        PaintSettings {
+            fg: self.fg.stored(srgb),
+            bg: self.bg.stored(srgb),
+            ..self
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         let ok = |v: f64, lo: f64, hi: f64| v.is_finite() && (lo..=hi).contains(&v);
         if !ok(self.step, 0.01, 10.) {
@@ -653,6 +712,7 @@ fn texel_visible(
 /// A paint stroke in progress (PNT-45..60).
 pub struct PaintStroke {
     pub tool: PaintTool,
+    /// FG and BG are the numbers the image stores (`PaintSettings::stored`).
     pub settings: PaintSettings,
     pub image: u64,
     view: PaintView,
@@ -683,6 +743,11 @@ pub struct PaintStroke {
     pub clone_offset: Option<DVec2>,
     /// Clone: each painted pixel's source colour.
     source: HashMap<u32, [f32; 4]>,
+    /// The image's colours are stored sRGB-encoded (`image_stores_srgb`).
+    srgb: bool,
+    /// Tips and inks with their own colour: each painted pixel's strongest
+    /// dab so far, whose colour `source` holds.
+    strongest: HashMap<u32, f32>,
     /// Smudge: the last dab's centre (the drag direction, PNT-90).
     last_center: Option<DVec2>,
     /// Smudge: where the colour was last pulled from, and how far apart
@@ -721,6 +786,8 @@ pub struct UvScreen {
 pub struct UvStrokeSetup {
     pub image: u64,
     pub pixels: Arc<PaintImage>,
+    /// `paint::image_stores_srgb` for the image.
+    pub srgb: bool,
     pub uv: UvScreen,
     pub tool: PaintTool,
     pub settings: PaintSettings,
@@ -759,6 +826,7 @@ impl PaintStroke {
         if px.is_empty() {
             return Err(crate::paint::EMPTY_IMAGE.into());
         }
+        let srgb = crate::paint::image_stores_srgb(scene, setup.image, &px);
         let world = scene.world_matrix(setup.item)?;
         let normal_m = glam::DMat3::from_mat4(world).inverse().transpose();
         let map_name = crate::uv_tools::target_uv_map(mesh, setup.uv_map);
@@ -808,7 +876,7 @@ impl PaintStroke {
         let mask = Mask::new(w, h);
         Ok(PaintStroke {
             tool: setup.tool,
-            settings: setup.settings,
+            settings: setup.settings.stored(srgb),
             image: setup.image,
             view,
             current,
@@ -828,6 +896,8 @@ impl PaintStroke {
             changed: false,
             clone_offset: None,
             source: HashMap::new(),
+            srgb,
+            strongest: HashMap::new(),
             last_center: None,
             smudge_from: None,
             texel_spacing: None,
@@ -839,6 +909,17 @@ impl PaintStroke {
             uv: None,
             uv_texel: HashMap::new(),
         })
+    }
+
+    /// Image pixel `pixel`'s colour as a swatch holds it (linear light),
+    /// so painting with it gives the same pixel back.
+    pub fn swatch_color(&self, pixel: u32) -> [f64; 3] {
+        let [r, g, b, _] = self.current.get(pixel as usize).map(f64::from);
+        if self.srgb {
+            [r, g, b].map(crate::colour_math::srgb_to_linear)
+        } else {
+            [r, g, b]
+        }
     }
 
     /// A stroke straight into the image as the UV view shows it (PNT-215):
@@ -854,7 +935,7 @@ impl PaintStroke {
         let (w, h) = (px.width, px.height);
         Ok(PaintStroke {
             tool: setup.tool,
-            settings: setup.settings,
+            settings: setup.settings.stored(setup.srgb),
             image: setup.image,
             view: PaintView::looking(DVec3::Z, DVec3::ZERO, setup.uv.size),
             current: (*px).clone(),
@@ -874,6 +955,8 @@ impl PaintStroke {
             changed: false,
             clone_offset: None,
             source: HashMap::new(),
+            srgb: setup.srgb,
+            strongest: HashMap::new(),
             last_center: None,
             smudge_from: None,
             texel_spacing: None,
@@ -987,7 +1070,7 @@ impl PaintStroke {
     }
 
     /// `dab` with the tip turned by `angle` radians on screen (the
-    /// nozzle's Rotation, PNT-141; Stamp's dragged angle, PNT-132).
+    /// nozzle's Rotation, PNT-141).
     pub fn dab_turned(
         &mut self,
         center: DVec2,
@@ -995,6 +1078,25 @@ impl PaintStroke {
         surface: Option<DVec3>,
         pressure: f64,
         angle: f64,
+    ) {
+        let share = self.tool.dab_share();
+        self.dab_scaled(center, radius, surface, pressure, angle, share);
+    }
+
+    /// One picture placed by a press and drag (Stamp and Text tips,
+    /// PNT-132..134), at full strength with every tool (PBF-Q5).
+    pub fn place_picture(&mut self, center: DVec2, radius: f64, angle: f64) {
+        self.dab_scaled(center, radius, None, 1., angle, 1.);
+    }
+
+    fn dab_scaled(
+        &mut self,
+        center: DVec2,
+        radius: f64,
+        surface: Option<DVec3>,
+        pressure: f64,
+        angle: f64,
+        share: f64,
     ) {
         // PNT-60: the stroke runs out of paint after Attenuation Steps dabs.
         let fade = match self.settings.attenuation {
@@ -1005,7 +1107,7 @@ impl PaintStroke {
         if fade <= 0. {
             return;
         }
-        let strength = (self.settings.density * pressure.clamp(0., 1.) * fade) as f32;
+        let strength = (self.settings.density * share * pressure.clamp(0., 1.) * fade) as f32;
         self.pressure = pressure.clamp(0., 1.);
         if let Some(last) = self.last_center
             && radius > 0.
@@ -1230,13 +1332,16 @@ impl PaintStroke {
         };
         for (k, &(i, dab)) in hits.iter().enumerate() {
             let t = self.texels[i as usize];
-            // A tip with its own colour (Sphere, Image) lays that colour.
+            // A tip with its own colour (Sphere, Image) lays that colour:
+            // the strongest dab's, as the mask can outgrow any one dab
+            // (PBF-Q6).
             if self.tool != PaintTool::Clone
                 && self.tool != PaintTool::Eraser
                 && let Some(Some(c)) = colours.get(k)
             {
-                let m = self.mask.get(t.pixel);
-                if dab > m {
+                let strongest = self.strongest.entry(t.pixel).or_insert(0.);
+                if dab > *strongest {
+                    *strongest = dab;
                     self.source
                         .insert(t.pixel, [c[0], c[1], c[2], self.settings.fg.alpha as f32]);
                 }
@@ -1302,6 +1407,7 @@ impl PaintStroke {
         let slots: Vec<usize> = (0..starts.len() - 1)
             .filter(|&k| starts[k + 1] > starts[k])
             .collect();
+        let mix_in = self.mix_in();
         let masks = self.mask.tiles_mut(&slots);
         let images = self.current.tiles_mut(&slots);
         let (tool, settings) = (self.tool, &self.settings);
@@ -1337,8 +1443,9 @@ impl PaintStroke {
                             [src[0], src[1], src[2]],
                             amount * src[3],
                             has_alpha,
+                            mix_in,
                         ),
-                        None => mix(tool, settings, below, amount, has_alpha),
+                        None => mix(tool, settings, below, amount, has_alpha, mix_in),
                     };
                     image.set(local as usize, out);
                     let (x, y) = (p % width, p / width);
@@ -1634,27 +1741,68 @@ impl PaintStroke {
         Some(w)
     }
 
-    /// PNT-106 Fill: every pixel of the whole image within Fill Tolerance
-    /// of the seed pixel's colour (each RGBA channel), not only the
-    /// connected region, takes the FG colour.
+    /// The pixels joined to `seed` side by side (PBF-07) whose colours are
+    /// all within Fill Tolerance of its colour (each RGBA channel).
+    fn connected(&self, seed: u32) -> Vec<u32> {
+        let (w, h) = (self.base.width, self.base.height);
+        let tol = self.settings.fill_tolerance as f32 + 1e-6;
+        let seed_c = self.base.get(seed as usize);
+        let mut seen = vec![false; self.base.pixel_count()];
+        let mut found = Vec::new();
+        // Whole runs along a row at a time, so a big area never queues
+        // every one of its pixels.
+        let mut starts = vec![seed];
+        while let Some(start) = starts.pop() {
+            let open = |p: u32, seen: &[bool]| {
+                let c = self.base.get(p as usize);
+                !seen[p as usize] && (0..4).all(|k| (c[k] - seed_c[k]).abs() <= tol)
+            };
+            if !open(start, &seen) {
+                continue;
+            }
+            let row = start / w * w;
+            let (mut x0, mut x1) = (start - row, start - row);
+            while x0 > 0 && open(row + x0 - 1, &seen) {
+                x0 -= 1;
+            }
+            while x1 + 1 < w && open(row + x1 + 1, &seen) {
+                x1 += 1;
+            }
+            for p in row + x0..=row + x1 {
+                seen[p as usize] = true;
+                found.push(p);
+            }
+            let above = (row > 0).then(|| row - w);
+            let below = (row / w + 1 < h).then(|| row + w);
+            for next in [above, below].into_iter().flatten() {
+                let mut in_run = false;
+                for p in next + x0..=next + x1 {
+                    let is_open = open(p, &seen);
+                    if is_open && !in_run {
+                        starts.push(p);
+                    }
+                    in_run = is_open;
+                }
+            }
+        }
+        found
+    }
+
+    /// Fill (PNT-106, PBF-07): the connected area under the seed pixel
+    /// takes the FG colour; other areas of the same colour stay.
     pub fn fill(&mut self, seed: u32) {
         let s = self.settings;
-        let seed_c = self.base.get(seed as usize);
-        let tol = s.fill_tolerance as f32 + 1e-6;
         let weights = self.pixel_weights();
         let has_alpha = self.base.format.has_alpha();
         let amount = (s.opacity * s.density * s.fg.alpha) as f32;
-        for p in 0..self.base.pixel_count() {
-            let c = self.base.get(p);
-            if (0..4).any(|k| (c[k] - seed_c[k]).abs() > tol) {
-                continue;
-            }
-            let w = weights.as_ref().map_or(1., |w| w[p]);
+        for p in self.connected(seed) {
+            let c = self.base.get(p as usize);
+            let w = weights.as_ref().map_or(1., |w| w[p as usize]);
             if w <= 0. {
                 continue;
             }
-            let out = mix_color(s.blend, c, s.fg.rgb(), amount * w, has_alpha);
-            self.write(p as u32, out);
+            let out = mix_color(s.blend, c, s.fg.rgb(), amount * w, has_alpha, MixIn::Stored);
+            self.write(p, out);
         }
     }
 
@@ -1682,7 +1830,14 @@ impl PaintStroke {
             let c: [f32; 3] = std::array::from_fn(|k| fg[k] + (bg[k] - fg[k]) * t);
             let alpha = s.fg.alpha as f32 + (s.bg.alpha as f32 - s.fg.alpha as f32) * t;
             let below = self.base.get(p);
-            let out = mix_color(s.blend, below, c, s.opacity as f32 * alpha * w, has_alpha);
+            let out = mix_color(
+                s.blend,
+                below,
+                c,
+                s.opacity as f32 * alpha * w,
+                has_alpha,
+                MixIn::Stored,
+            );
             self.write(p as u32, out);
         }
     }
@@ -1691,7 +1846,7 @@ impl PaintStroke {
     /// stroked with the tip at Interpolation Step.
     pub fn shape(&mut self, a: DVec2, b: DVec2, radius: f64) {
         let pts = self.settings.shape.outline(a, b);
-        let gap = (self.settings.step * radius).max(1.);
+        let gap = self.settings.dab_gap(self.tool, radius, 1.);
         self.dab(pts[0], radius, None, 1.);
         let mut carry = 0.;
         for seg in pts.windows(2) {
@@ -1874,6 +2029,7 @@ impl PaintStroke {
         let amount = self.mask.get(p) * self.settings.opacity as f32;
         let below = self.base.get(p as usize);
         let has_alpha = self.base.format.has_alpha();
+        let mix_in = self.mix_in();
         let out = match self.source.get(&p) {
             // Clone lays the source's colour and alpha.
             Some(src) => mix_color(
@@ -1882,10 +2038,21 @@ impl PaintStroke {
                 [src[0], src[1], src[2]],
                 amount * src[3],
                 has_alpha,
+                mix_in,
             ),
-            None => mix(self.tool, &self.settings, below, amount, has_alpha),
+            None => mix(self.tool, &self.settings, below, amount, has_alpha, mix_in),
         };
         self.write(p, out);
+    }
+
+    /// Partial strength mixes light on an image that stores sRGB (PBF-03);
+    /// Line and Clone aren't measured and mix as before (PBF-Q3).
+    fn mix_in(&self) -> MixIn {
+        if self.srgb && self.tool.builds_up() {
+            MixIn::Light
+        } else {
+            MixIn::Stored
+        }
     }
 
     /// The pixel rectangle changed since the last call (inclusive), for
@@ -1909,6 +2076,31 @@ impl PaintStroke {
     }
 }
 
+/// What partly covering paint mixes: the image's numbers as stored, or
+/// the light its sRGB-encoded numbers stand for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MixIn {
+    Stored,
+    Light,
+}
+
+impl MixIn {
+    /// A stored number as what gets mixed.
+    fn decode(self, v: f32) -> f32 {
+        match self {
+            MixIn::Stored => v,
+            MixIn::Light => crate::colour_math::srgb_to_linear(f64::from(v)) as f32,
+        }
+    }
+    /// Back to a stored number.
+    fn encode(self, v: f32) -> f32 {
+        match self {
+            MixIn::Stored => v,
+            MixIn::Light => crate::colour_math::linear_to_srgb(f64::from(v)) as f32,
+        }
+    }
+}
+
 /// One pixel: `below` with the stroke laid over it at `amount` (mask ×
 /// Opacity).
 pub fn mix(
@@ -1917,6 +2109,7 @@ pub fn mix(
     below: [f32; 4],
     amount: f32,
     has_alpha: bool,
+    mix_in: MixIn,
 ) -> [f32; 4] {
     if amount <= 0. {
         return below;
@@ -1940,16 +2133,20 @@ pub fn mix(
         paint.rgb(),
         amount * paint.alpha as f32,
         has_alpha,
+        mix_in,
     )
 }
 
-/// `color` laid over `below` with blend `mode` at `cover` 0..1.
+/// `color` laid over `below` with blend `mode` at `cover` 0..1. The blend
+/// formula itself works on the stored numbers either way, so full cover
+/// gives the same colour (PBF-Q7).
 pub fn mix_color(
     mode: PaintBlend,
     below: [f32; 4],
     c: [f32; 3],
     cover: f32,
     has_alpha: bool,
+    mix_in: MixIn,
 ) -> [f32; 4] {
     let cover = cover.clamp(0., 1.);
     if cover <= 0. {
@@ -1963,13 +2160,17 @@ pub fn mix_color(
     let mode = mode.blend().unwrap_or(Blend::Normal);
     let below_a = if has_alpha { below[3] } else { 1. };
     let a = cover + below_a * (1. - cover);
+    // Full cover is the blended colour itself: nothing to decode.
+    let mix_in = if cover < 1. { mix_in } else { MixIn::Stored };
     let mut out = [0.; 4];
     for k in 0..3 {
         let b = below[k];
         let f = operandi_paint::blend::full(mode, b, c[k]);
         let blended = f * below_a + c[k] * (1. - below_a);
         out[k] = if a > 0. {
-            (blended * cover + b * below_a * (1. - cover)) / a
+            mix_in.encode(
+                (mix_in.decode(blended) * cover + mix_in.decode(b) * below_a * (1. - cover)) / a,
+            )
         } else {
             0.
         };

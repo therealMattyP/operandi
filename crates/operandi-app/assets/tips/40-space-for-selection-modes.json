@@ -1,5 +1,6 @@
 {
   "title": "Used to Space switching selection modes?",
   "text": "Here, {key:Select Next Mode} steps through Vertices, Edges and Polygons. Want plain Space back? Put Select Next Mode on Space in System > Input Map.",
+  "added": "2026-12-25",
   "keys": [{ "action": "Select Next Mode", "at": [300, 90] }]
 }

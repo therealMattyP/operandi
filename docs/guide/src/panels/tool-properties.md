@@ -14,6 +14,9 @@ on the left. Every tool page in this guide lists its rows.
   **Return** or **Tab**, or click somewhere else; **Esc** puts the old
   value back. Dragging a field's arrows updates it as you drag;
   clicking the right arrow steps it up once, the left arrow down.
+  After a drag, **Move**, **Rotate**, **Scale** and **Transform** keep
+  showing its value. Dragging the same field again goes on from it, and a
+  value you type replaces it.
   Fields take expressions, such as `250 mm` or `1 m/4`.
 - A haul icon to the left of each number: drag on it with a mouse
   button to choose that button and direction for changing the value by

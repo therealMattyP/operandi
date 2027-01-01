@@ -5367,7 +5367,8 @@ chosen for them.
   the centre, 0 at half the radius (`FOLD_CROSSOVER`), +1 at the rim, where
   the tip fades it to nothing. Additive, along the Average normal
   [provisional].
-- **SCB-02 Clay (SCT-Q06, Q07).** The plane is the surface at the press
+- **SCB-02 Clay (SCT-Q06, Q07).** (Since 2027-01-01 this is Clay with Ctrl
+  only; the plain stroke builds up by CLB-01..07.) The plane is the surface at the press
   (sampled with Blender's plane sampler from the press positions) moved
   Level × radius along the Normal Mode direction (Average). Points below
   move toward it by Offset Amount × weight per dab and never past it, so a
@@ -7667,7 +7668,8 @@ reading below is built and marked *provisional* in code.
 - **UV-B07 UV Editor window** (UVT-200): one at a time; its tool strip has
   Move, Rotate, Scale, Transform, Unwrap, Pack and the island buttons
   ("the common UV tools", our pick). *Provisional.*
-- **UV-B05 Checker** (UVT-114, approved Operandi extra, Jason 2026-11-16):
+- **UV-B05 Checker** (UVT-114, Jason 2026-11-16; the reference has one too,
+  with pictures to choose from, rules UVC-05..18, 2027-01-01):
   plain polygons show it through the selected map; a polygon whose
   material reads an image shows it through the map that material names.
   *Provisional.*
@@ -8988,7 +8990,7 @@ readings (numbering continues the spec's PNT-Q list where it named one):
 - **PNT-Q16** Bias is the sculpt tips' Schlick bias.
 - **PNT-Q17** Custom tip profile: a cubic Bézier from the centre (1) to
   the rim (0), handles set by In / Out Weight (length) and Slope (rise).
-  Paint's starting shape is Smooth (sculpt's stays Fat).
+  Paint's starting shape is Fat, as sculpt's (measured, PBF-05, 2027-01-01).
 - **PNT-Q18** Maximum Brush Size is 500 px, a constant (no preference page
   yet); right-drag and the Size row stop there.
 - **PNT-Q19** Live display re-sends the whole image to the GPU at most
@@ -9467,8 +9469,9 @@ extrude, smooth-shift-thicken, split, quadruple and flip case).
   polygons hidden from the relax.
 - **MOQ-54 UV Unwrap and Relax op, provisional.** Unwrap step as the UV
   Unwrap op (MOQ-26), then Relax; Relax Mode default Adaptive.
-- **MOQ-55 Convert UV to Mesh op, provisional.** Result is the layout
-  alone (the command makes a new item).
+- **MOQ-55 Convert UV to Mesh op, answered 2026-12-31** (LXO-MESH-OPERATIONS
+  `p4-uv`): the mesh stays and the layout is added. Steps saved before keep
+  the layout alone (Keep Mesh off). Open: a step with a Selection.
 - **MOQ-56 Create Vertex Map types, provisional.** Weight, UV, Morph, RGB,
   RGBA by position; blank name adds nothing.
 - **MOQ-57 Set Weight blank map, provisional.** Blank Map Name = first
@@ -10046,8 +10049,9 @@ window, or switch layouts. Where should docking begin? Where should a
 closed panel return, and which layout owns a floating group?
 
 *Provisional:* Drag the title strip inside the window to dock. The system
-title bar moves the window. Closing a window holding a dock panel returns
-its contents to the main window's right edge. Windows holding dock panels
+title bar moves the window. Closing a window closes the panels in it (#3166;
+the Window menu opens them again). The Toolbox, Tool Properties and a side
+column's whole group return to the main window instead. Windows holding dock panels
 belong to the layout that owns their panes. Existing palette and
 view-only window behaviours follow LAY-50 through LAY-53.
 
@@ -11403,7 +11407,9 @@ Emboss press (SF-25). 75 of the 146 reference cases match
   lines); pen pressure unchanged; pinch 0.17 and spin 0.062 rad per sample
   at 100 % (fitted to the 25 % dabs only; the 10 % and 100 % cases are off by
   up to 40 %). *Provisional.*
-- **SF-Q6** Fold's and Smooth's own profiles (SF-18, SF-20) were measured
+- **SF-Q6** (Smooth answered 2027-01-01 by SML-05 and SML-06: the tip's curve
+  scales a limit; only Ctrl with Smooth still uses the SF-18 profile.)
+  Fold's and Smooth's own profiles (SF-18, SF-20) were measured
   with the default tip only. Built: with any other tip shape or Bias, both
   follow the tip's curve. *Provisional.*
 - **SF-Q7** Scar: the sideways pull follows SF-18's wide profile (fits the
@@ -12138,6 +12144,9 @@ until Research answers.
   (or twice in one direction) fails the mesh check, so that Copy is
   refused. Should the copy keep the record for the edges it takes (and
   the current UV map when the copy has that map)?
+  The bad-edge half is answered (#3109, 2026-12-31): a tester's scene is
+  mirrored whole in the reference app, so a copy keeps the record for the
+  edges it takes. The UV map choice and Solid Sketch are still open.
 - MC-Q5: a polygon that keeps only some of its corners in such a copy (Cut
   in Vertex mode) keeps its material, part, smoothing, kind and smoothing
   label but leaves its polygon sets and the degenerate-polygon list
@@ -12819,9 +12828,8 @@ Not built; each waits for research (no guessed behaviour):
   light-blue square; Operandi shows the snapping marker, a filled ring)
   and what edge and grid targets show on hover. Only vertex targets mark
   on hover; polygon targets show nothing, as measured.
-- **AS-Q2:** Element's hover highlight in Vertices and Edges mode, and
-  when the pick would be an edge or a point. Only Polygons mode
-  highlights, and only when the pick is a polygon.
+- **AS-Q2 (answered 2026-12-31, ELP-15):** Element's hover highlight. The
+  point, edge or polygon a click would pick lights up, in every mode.
 - **AS-Q3 / AS-08 for Move:** measured "the centre stayed at the placed
   point" after a handle drag. Operandi's Move handle travels with what it
   moved (it never goes back to the selection's middle). Whether Modo's

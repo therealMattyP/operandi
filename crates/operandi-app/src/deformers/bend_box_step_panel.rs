@@ -1,4 +1,4 @@
-//! What a Bend++ step's Properties have besides its rows
+//! What a DForm step's Properties have besides its rows
 //! (`operandi_core::meshop_bend_box`): the buttons the tool's panel has.
 use crate::unavailable::Gate as _;
 use crate::*;
@@ -69,7 +69,7 @@ pub(crate) fn section(
         }
         rows::note(
             ui,
-            "The handles in the view work as the Bend++ tool's do. Double-click the curve to add a ring.",
+            "The handles in the view work as the DForm tool's do. Double-click the curve to add a ring.",
         );
     });
     done

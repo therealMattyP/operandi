@@ -134,6 +134,8 @@ pub struct Principled {
     /// place of `node` when there is one (GST-01..08). Not part of the saved
     /// MaterialX form, which holds the layers alone.
     pub stack: Option<std::sync::Arc<GraphStack>>,
+    /// The kit shader chosen as the Shading Model, for the kit's renderer.
+    pub kit: Option<std::sync::Arc<KitShader>>,
     /// Material values the render's outputs write (material_values.rs),
     /// empty unless asked for with [`Surface::principled_with_values`].
     pub values: Vec<(crate::material_values::MaterialValue, Expr)>,
@@ -221,13 +223,16 @@ impl Principled {
             glass_principled: self.glass_principled,
             node: self.node.clone(),
             stack: self.stack.clone(),
+            kit: self.kit.clone(),
             values: self.values.clone(),
         }
     }
     /// The surface as its MaterialX form holds it: without the graphs'
-    /// stack, which is made again from the layers.
+    /// stack, which is made again from the layers, and a kit's shader,
+    /// which only its renderer knows.
     pub fn without_stack(mut self) -> Principled {
         self.stack = None;
+        self.kit = None;
         self
     }
     /// The surface on a mesh without UVs: a normal map has no tangent
@@ -465,6 +470,12 @@ impl Surface {
             // A Node Material nothing shows of renders as the layers.
             node: self.node.clone().filter(|n| n.coverage != Expr::scalar(0.)),
             stack: self.stack.clone(),
+            kit: self.kit.as_ref().map(|k| {
+                std::sync::Arc::new(KitShader {
+                    inputs: crate::openpbr::kit_inputs(self, k),
+                    ..(**k).clone()
+                })
+            }),
             values: Vec::new(),
         }
     }

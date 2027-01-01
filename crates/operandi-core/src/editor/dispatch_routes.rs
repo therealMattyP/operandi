@@ -91,9 +91,7 @@ impl Editor {
                 .map(|()| None);
         }
         if let Command::AddEdgeLoop { a, b, t } = cmd {
-            return self
-                .add_edge_loop(a, b, t, &Default::default())
-                .map(|()| None);
+            return self.add_edge_loop_whole_ring(a, b, t).map(|()| None);
         }
         if let Command::SetPosition(assignment) = &cmd {
             return self.set_position(assignment.clone()).map(|()| None);

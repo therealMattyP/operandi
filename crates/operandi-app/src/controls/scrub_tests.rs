@@ -125,6 +125,50 @@ fn move_offset_scrubs_live_and_each_drag_undoes_alone() {
     assert!((top_y(&a) - before_y - 0.5).abs() < 1e-9);
 }
 
+/// #3156: the dragged value stays in its field after the release, as after
+/// a drag in the view, and the next drag of the field goes on from it as a
+/// step of its own.
+#[test]
+fn a_scrubbed_transform_value_stays_after_the_release() {
+    for mode in [Mode::Polygon, Mode::Item] {
+        for (tool, key) in [
+            (Tool::Move, "delta1"),
+            (Tool::Rotate, "delta1"),
+            (Tool::Scale, "delta1"),
+            (Tool::Transform, "delta1"),
+        ] {
+            let what = format!("{tool:?} in {mode:?} mode");
+            let ctx = Context::default();
+            let mut a = box_app();
+            a.run(Command::Mode(mode));
+            if mode == Mode::Polygon {
+                a.editor.scene.selection.faces = vec![5].into();
+            }
+            a.activate(tool);
+            let at = start_scrub(&mut a, &ctx, key);
+            let start = a.fields[key].clone();
+            move_to(&mut a, &ctx, at + vec2(30., 0.), Modifiers::NONE);
+            let first = a.fields[key].clone();
+            let moved = a.editor.scene.clone();
+            assert_ne!(first, start, "{what}: the drag changed the value");
+            release(&mut a, &ctx, at + vec2(30., 0.));
+            assert_eq!(a.fields[key], first, "{what}: after the release");
+            assert!(a.editor.scene == moved, "{what}: the release moved it");
+
+            let at = start_scrub(&mut a, &ctx, key);
+            move_to(&mut a, &ctx, at + vec2(20., 0.), Modifiers::NONE);
+            let second = a.fields[key].clone();
+            assert_ne!(second, first, "{what}");
+            release(&mut a, &ctx, at + vec2(20., 0.));
+            assert_eq!(a.fields[key], second, "{what}: after the second");
+            a.run(Command::Undo);
+            assert!(a.editor.scene == moved, "{what}: Undo takes one drag");
+            let _ = draw(&mut a, &ctx, SIZE, vec![]);
+            assert_eq!(a.fields[key], first, "{what}: the first drag's value");
+        }
+    }
+}
+
 /// A press and release on the handle without moving records nothing.
 #[test]
 fn a_click_on_the_handle_changes_nothing() {

@@ -873,26 +873,7 @@ impl Operandi {
         };
         match persistence::load_for_bridge(&path) {
             Ok((scene, changed)) => {
-                self.editor = Editor {
-                    bevel_states: self.editor.bevel_states.clone(),
-                    bevel_state: self.editor.bevel_state.clone(),
-                    bevel_profile: self.editor.bevel_profile.clone(),
-                    scene: scene.clone(),
-                    ..Default::default()
-                };
-                self.keep_tool_memory();
-                // A new editor starts with no simulation cache: read the
-                // file's `<scene>.opsim` again, as opening it does.
-                self.editor.physics_load_cache(&path);
-                self.editor.restore_tool_curves();
-                self.saved = scene;
-                self.clear_fields();
-                self.name = self
-                    .editor
-                    .scene
-                    .active()
-                    .map(|i| i.name.clone())
-                    .unwrap_or_default();
+                self.replace_active_scene(path, scene);
                 self.status = status.into();
                 self.mcp_opened_reply(message, &changed)
             }
@@ -1341,6 +1322,7 @@ fn panel_name(kind: panel_registry::PanelKind) -> &'static str {
         PanelKind::VertexNormalTools => "vertex_normal_tools",
         PanelKind::SmoothingGroups => "smoothing_groups",
         PanelKind::Statistics => "statistics",
+        PanelKind::Tips => "tips",
         PanelKind::RenderPasses => "render_passes",
         PanelKind::BakeItems => "bake_items",
         PanelKind::Shots => "shots",
@@ -1743,6 +1725,9 @@ mod tests {
     #[cfg(feature = "python")]
     #[test]
     fn python_tool_run_error_leaves_no_active_tool() {
+        let _turn = crate::commands::python_ui_tests::TURN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let mut a = app();
         call(&mut a, "primitive_add", json!({"shape": "cube"})).unwrap();
         call(&mut a, "select", json!({"mode": "edge", "edges": [[0, 1]]})).unwrap();
@@ -1781,6 +1766,9 @@ except operandi.CommandError as e:
     #[cfg(feature = "python")]
     #[test]
     fn python_run_distinguishes_unknown_and_app_only_commands() {
+        let _turn = crate::commands::python_ui_tests::TURN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let mut a = app();
         let unknown = call(
             &mut a,

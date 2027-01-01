@@ -41,6 +41,8 @@ mod uv_context_menu;
 mod uv_copy_pick;
 mod uv_falloff;
 mod uv_gpu;
+mod uv_grid;
+mod uv_header;
 mod uv_islands;
 pub(crate) use tool_view::ToolView;
 #[cfg(test)]
@@ -118,6 +120,9 @@ pub(super) struct UvView {
     /// UVT-114 Checker (approved Operandi extra, 2026-11-16): off by
     /// default.
     pub show_checker: bool,
+    /// UVG-04 Fill Grid: the grid covers the whole view instead of -1 to 2.
+    /// Off by default.
+    pub fill_grid: bool,
     /// UVT-110: tint flipped UV polygons yellow (off by default, build
     /// guess).
     pub show_flipped: bool,
@@ -275,6 +280,7 @@ impl Default for UvView {
             show_image: None,
             unread_image: None,
             show_checker: false,
+            fill_grid: false,
             show_flipped: false,
             coverage: std::cell::Cell::new(None),
             drag: None,
@@ -371,12 +377,22 @@ pub(super) fn uv_polygons(
 /// polygons without UVs there. The 3D view tints with exactly these, so
 /// the two views always agree.
 pub(crate) fn polygon_distortion(mesh: &operandi_core::Mesh, map: &str) -> Vec<Option<Color32>> {
-    let polygons = uv_polygons(mesh, map);
-    let mut out = vec![None; mesh.faces.len()];
-    for ((f, _, _), c) in polygons.iter().zip(distortion_colours(mesh, &polygons)) {
-        out[*f as usize] = Some(c);
-    }
-    out
+    use rayon::prelude::*;
+    // Every polygon again at each step of a drag, so nothing is copied
+    // (`uv_polygons`) and every core helps.
+    let rows = mesh.uv_maps.get(map);
+    let areas: Vec<Option<(f64, f64)>> = (mesh.faces.par_iter().enumerate())
+        .map(|(f, face)| {
+            let row = rows?.get(f)?;
+            let mapped = row.len() == face.vertices.len() && row.iter().all(Option::is_some);
+            let uv = |i: usize| row[i].unwrap_or_default();
+            mapped.then(|| polygon_areas(mesh, &face.vertices, uv))
+        })
+        .collect();
+    let total = distortion_total(areas.iter().flatten());
+    (areas.par_iter())
+        .map(|pair| pair.map(|pair| distortion_colour(pair, total)))
+        .collect()
 }
 
 /// The polygons of `mesh` that have UVs in `map`, its seam segments and
@@ -608,42 +624,60 @@ pub(super) fn distortion_colours(
     mesh: &operandi_core::Mesh,
     polygons: &[(u32, Vec<u32>, Vec<DVec2>)],
 ) -> Vec<Color32> {
-    let area3 = |v: &[u32]| {
-        let p: Vec<DVec3> = v.iter().map(|&i| mesh.vertices[i as usize]).collect();
-        (1..p.len().saturating_sub(1))
-            .map(|i| 0.5 * (p[i] - p[0]).cross(p[i + 1] - p[0]).length())
-            .sum::<f64>()
-    };
-    let area_uv = |u: &[DVec2]| {
-        fan(u)
-            .map(|t| 0.5 * (t[1] - t[0]).perp_dot(t[2] - t[0]).abs())
-            .sum::<f64>()
-    };
     let pairs: Vec<(f64, f64)> = polygons
         .iter()
-        .map(|p| (area3(&p.1), area_uv(&p.2)))
+        .map(|(_, points, uv)| polygon_areas(mesh, points, |i| uv[i]))
         .collect();
-    let (t3, tu) = pairs.iter().fold((0.0, 0.0), |s, p| (s.0 + p.0, s.1 + p.1));
-    let total = if t3 > 0.0 { tu / t3 } else { 1.0 };
+    let total = distortion_total(&pairs);
+    pairs
+        .iter()
+        .map(|&pair| distortion_colour(pair, total))
+        .collect()
+}
+
+/// The area in 3D and in UV space of a polygon with `points`, `uv` giving
+/// each corner's place in the map.
+fn polygon_areas(
+    mesh: &operandi_core::Mesh,
+    points: &[u32],
+    uv: impl Fn(usize) -> DVec2,
+) -> (f64, f64) {
+    let p = |i: usize| mesh.vertices[points[i] as usize];
+    let fan = 1..points.len().saturating_sub(1);
+    let area3 = (fan.clone())
+        .map(|i| 0.5 * (p(i) - p(0)).cross(p(i + 1) - p(0)).length())
+        .sum::<f64>();
+    let area_uv = fan
+        .map(|i| 0.5 * (uv(i) - uv(0)).perp_dot(uv(i + 1) - uv(0)).abs())
+        .sum::<f64>();
+    (area3, area_uv)
+}
+
+/// The whole map's UV-to-3D area ratio, from every polygon's `areas`. Added
+/// in order, so both views round alike.
+fn distortion_total<'a>(areas: impl IntoIterator<Item = &'a (f64, f64)>) -> f64 {
+    let sum = |s: (f64, f64), p: &(f64, f64)| (s.0 + p.0, s.1 + p.1);
+    let (t3, tu) = areas.into_iter().fold((0.0, 0.0), sum);
+    if t3 > 0.0 { tu / t3 } else { 1.0 }
+}
+
+/// The colour of a polygon with areas `a3` and `au` (`polygon_areas`), in a
+/// map whose own ratio is `total`.
+fn distortion_colour((a3, au): (f64, f64), total: f64) -> Color32 {
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
         let c = |i: usize| ((a[i] + (b[i] - a[i]) * t) * 255.) as u8;
         Color32::from_rgba_unmultiplied(c(0), c(1), c(2), 150)
     };
-    pairs
-        .iter()
-        .map(|&(a3, au)| {
-            if a3 <= 0.0 || total <= 0.0 {
-                return mix(NEUTRAL, NEUTRAL, 0.);
-            }
-            // Doubling or halving the share is full colour.
-            let r = ((au / a3) / total).max(1e-12).log2().clamp(-1., 1.) as f32;
-            if r < 0. {
-                mix(NEUTRAL, SMALL, -r)
-            } else {
-                mix(NEUTRAL, LARGE, r)
-            }
-        })
-        .collect()
+    if a3 <= 0.0 || total <= 0.0 {
+        return mix(NEUTRAL, NEUTRAL, 0.);
+    }
+    // Doubling or halving the share is full colour.
+    let r = ((au / a3) / total).max(1e-12).log2().clamp(-1., 1.) as f32;
+    if r < 0. {
+        mix(NEUTRAL, SMALL, -r)
+    } else {
+        mix(NEUTRAL, LARGE, r)
+    }
 }
 
 fn point_in_polygon(p: DVec2, poly: &[DVec2]) -> bool {
@@ -1785,6 +1819,8 @@ impl Operandi {
         let geometry = &data.geometry;
         let screen = |q: &[DVec2]| q.iter().map(|&p| uv.to_screen(r, p)).collect::<Vec<Pos2>>();
         let mut hits = Vec::new();
+        // Edges with both of their UV sides inside the outline.
+        let mut whole = std::collections::BTreeSet::new();
         match self.editor.scene.selection.mode {
             Mode::Polygon => {
                 for (f, _, q) in &geometry.polygons {
@@ -1809,11 +1845,14 @@ impl Operandi {
                     for i in 0..v.len() {
                         let j = (i + 1) % v.len();
                         let key = (v[i].min(v[j]), v[i].max(v[j]));
-                        if !seen.contains(&key)
-                            && lasso::eligible(&region, &screen(&[q[i], q[j]]), false)
-                        {
-                            seen.insert(key);
-                            hits.push((Component::Edge(key.0, key.1), *f));
+                        if !lasso::eligible(&region, &screen(&[q[i], q[j]]), false) {
+                            continue;
+                        }
+                        let edge = Component::Edge(key.0, key.1);
+                        if seen.insert(key) {
+                            hits.push((edge, *f));
+                        } else {
+                            whole.insert(key);
                         }
                     }
                 }
@@ -1839,9 +1878,30 @@ impl Operandi {
             });
         }
         if let Some(before) = before {
-            self.remember_uv_edge_picks(map, before, how, hits);
+            self.remember_lasso_sides(map, before, how, hits, &whole);
         }
         self.run(Command::EndSelection { cancel: false });
+    }
+
+    /// The UV sides of lassoed edges. An edge in `whole` had both sides
+    /// inside the outline, so it is selected on both: no side is kept.
+    fn remember_lasso_sides(
+        &mut self,
+        map: String,
+        mut before: operandi_core::Selection,
+        how: ClickHow,
+        hits: Vec<(Component, u32)>,
+        whole: &std::collections::BTreeSet<(u32, u32)>,
+    ) {
+        let (both, one): (Vec<_>, Vec<_>) = hits.into_iter().partition(
+            |(hit, _)| matches!(hit, Component::Edge(a, b) if whole.contains(&(*a, *b))),
+        );
+        if how != ClickHow::Replace && !both.is_empty() {
+            // Forget a side picked earlier.
+            self.remember_uv_edge_picks(map.clone(), before, ClickHow::Remove, both);
+            before = self.editor.scene.selection.clone();
+        }
+        self.remember_uv_edge_picks(map, before, how, one);
     }
 
     /// Keep the UV side on the scene selection so every Move and Sew entry
@@ -1940,99 +2000,6 @@ impl Operandi {
         (uv.zoom <= UV_GPU_MAX_ZOOM)
             .then(|| self.viewport_gpu.as_ref().map(|g| g.state.target_format))
             .flatten()
-    }
-
-    /// The UV view's backdrop: background, the 0-1 tile, Checker, the
-    /// paint image, grid, axes, labels and tile numbers.
-    fn paint_uv_grid(&self, painter: &egui::Painter, r: Rect, uv: &UvView) {
-        use theme::viewport as palette;
-        painter.rect_filled(r, 0., palette::background());
-        let tile = Rect::from_two_pos(uv.to_screen(r, DVec2::ZERO), uv.to_screen(r, DVec2::ONE));
-        painter.rect_filled(tile, 0., palette::background_top());
-        if uv.show_checker {
-            self.paint_uv_checker(painter, r, uv);
-        }
-        // PNT-215: the paint target's image, flat behind the UV map.
-        if self.uv_shows_image(uv) {
-            self.paint_uv_backdrop(painter, tile);
-        }
-        // Grid every 0.1 over the tile (spec §4 Grid, extent 0-1).
-        let grid = Stroke::new(1.0_f32, palette::grid().gamma_multiply(0.35));
-        for k in 0..=10 {
-            let t = k as f64 / 10.;
-            let (a, b) = (
-                uv.to_screen(r, DVec2::new(t, 0.)),
-                uv.to_screen(r, DVec2::new(t, 1.)),
-            );
-            painter.line_segment([a, b], grid);
-            let (a, b) = (
-                uv.to_screen(r, DVec2::new(0., t)),
-                uv.to_screen(r, DVec2::new(1., t)),
-            );
-            painter.line_segment([a, b], grid);
-        }
-        // Axis: U = 0 and V = 0, each in its own colour (UV scheme).
-        let [u_axis, v_axis] = palette::uv_axes();
-        painter.line_segment(
-            [
-                uv.to_screen(r, DVec2::new(-1e4, 0.)),
-                uv.to_screen(r, DVec2::new(1e4, 0.)),
-            ],
-            Stroke::new(1.5_f32, u_axis),
-        );
-        painter.line_segment(
-            [
-                uv.to_screen(r, DVec2::new(0., -1e4)),
-                uv.to_screen(r, DVec2::new(0., 1e4)),
-            ],
-            Stroke::new(1.5_f32, v_axis),
-        );
-        // Labels inside, every 0.5; the UDIM number at the tile's centre.
-        let font = FontId::proportional(11.);
-        let label = palette::label().gamma_multiply(0.8);
-        for k in 0..=2 {
-            let t = k as f64 * 0.5;
-            painter.text(
-                uv.to_screen(r, DVec2::new(t, 0.)) + vec2(3., -3.),
-                Align2::LEFT_BOTTOM,
-                format!("{t}"),
-                font.clone(),
-                label,
-            );
-            if k > 0 {
-                painter.text(
-                    uv.to_screen(r, DVec2::new(0., t)) + vec2(3., 3.),
-                    Align2::LEFT_TOP,
-                    format!("{t}"),
-                    font.clone(),
-                    label,
-                );
-            }
-        }
-        // UVT-112: the tile numbers, each at its tile's centre: 1001
-        // always, the others once more than tile 1001 is in view.
-        let (lo, hi) = (uv.to_uv(r, r.left_bottom()), uv.to_uv(r, r.right_top()));
-        let shows_more = lo.x < 0. || lo.y < 0. || hi.x > 1. || hi.y > 1.;
-        let (u0, u1) = (lo.x.floor().max(0.) as i64, hi.x.ceil().min(10.) as i64);
-        let (v0, v1) = (lo.y.floor().max(0.) as i64, hi.y.ceil().min(99.) as i64);
-        for tu in u0..u1 {
-            for tv in v0..v1 {
-                if (tu, tv) != (0, 0) && !shows_more {
-                    continue;
-                }
-                if (u1 - u0) * (v1 - v0) > 60 {
-                    break;
-                }
-                let centre = uv.to_screen(r, DVec2::new(tu as f64 + 0.5, tv as f64 + 0.5));
-                painter.text(
-                    centre,
-                    Align2::CENTER_CENTER,
-                    format!("{}", 1001 + tu + 10 * tv),
-                    FontId::proportional(28.),
-                    label.gamma_multiply(0.25),
-                );
-            }
-        }
     }
 
     /// The UV polygons: overlay and selection fills, wireframe and seams,
@@ -2247,18 +2214,34 @@ impl Operandi {
         }
     }
 
-    /// UVT-114 Checker in the UV view: the numbered check in every tile in
-    /// sight (up to a few dozen), under the UVs. The image is made once
-    /// and kept by egui.
+    /// The picture behind the UVs: the one on the models, from the first 3D
+    /// view that shows the Checker.
+    fn uv_checker_picture(&self) -> crate::graphics::checker_picture::Picture {
+        self.view_rects
+            .keys()
+            .filter(|&&view| !self.is_uv_view(view))
+            .filter_map(|view| self.displays.get(view))
+            .map(|display| &display.settings.drawing)
+            .find(|drawing| drawing.checker)
+            .map_or_else(Default::default, |drawing| drawing.checker_picture)
+    }
+
+    /// UVT-114 Checker in the UV view: its picture in every tile in sight
+    /// (up to a few dozen), under the UVs. The image is made once and kept
+    /// by egui.
     fn paint_uv_checker(&self, painter: &egui::Painter, r: Rect, uv: &UvView) {
         let ctx = painter.ctx();
-        let id = egui::Id::new("uv-checker-texture");
+        let picture = self.uv_checker_picture();
+        let id = egui::Id::new(("uv-checker-texture", picture));
         let texture = ctx
             .data_mut(|d| d.get_temp::<egui::TextureHandle>(id))
             .unwrap_or_else(|| {
                 let t = ctx.load_texture(
                     "uv-checker",
-                    crate::uv_checker::image(512),
+                    picture
+                        .pixels()
+                        .filter(|_| picture != Default::default())
+                        .map_or_else(|| crate::uv_checker::image(512), |p| p.image()),
                     egui::TextureOptions::LINEAR,
                 );
                 ctx.data_mut(|d| d.insert_temp(id, t.clone()));
@@ -2384,132 +2367,6 @@ impl Operandi {
             square(c, lit(centre, Color32::from_rgb(220, 220, 220)));
         } else {
             painter.circle_filled(c, 3., Color32::from_rgb(220, 220, 220));
-        }
-    }
-
-    /// The UV view's header: the map button and the overlay toggles.
-    fn uv_view_header(&mut self, ui: &mut Ui, r: Rect, uv: &mut UvView) {
-        // The content arrow at the top right (layouts stage 2, LAY-73).
-        let arrow = Rect::from_center_size(
-            pos2(
-                r.right() - 8. - crate::viewport_buttons::ARROW / 2.,
-                r.top() + 17.,
-            ),
-            vec2(crate::viewport_buttons::ARROW, 16.),
-        );
-        let view = self.drawing_view;
-        self.content_arrow(ui, view, arrow);
-        let maps: Vec<String> = self
-            .editor
-            .scene
-            .active()
-            .map(|i| operandi_core::vertex_map_order::ordered_uv_maps(&i.mesh))
-            .unwrap_or_default();
-        let shown = self.uv_view_map(uv);
-        let dot_slot = if self.is_uv_editor(view) {
-            0.
-        } else {
-            panel_dot::VIEW_DOT_SLOT
-        };
-        let header = Rect::from_min_size(
-            r.min + vec2(8. + dot_slot, 6.),
-            vec2(r.width() - 16. - dot_slot, 22.),
-        );
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(header));
-        {
-            let ui = &mut child;
-            ui.horizontal(|ui| {
-                let title = format!("UV: {}", shown.as_deref().unwrap_or("(none)"));
-                // UVS-1 section 4: the map button picks the mesh's selected
-                // map (the same as the UV Maps list) or makes a new one.
-                // UIC-307: the map list works with a tool on.
-                let mut pick: Option<UvMapEdit> = None;
-                crate::controls::dropdown::ComboBox::from_id_salt(("uv-map", self.drawing_view))
-                    .selected_text(title)
-                    .show_ui(ui, |ui| {
-                        // CUM-27: lets go of the map.
-                        if !maps.is_empty()
-                            && ui
-                                .add(egui::Button::selectable(shown.is_none(), "(none)"))
-                                .on_hover_text("Select no UV map; the maps stay")
-                                .clicked()
-                        {
-                            pick = Some(UvMapEdit::LetGo);
-                        }
-                        for m in &maps {
-                            if ui
-                                .add(egui::Button::selectable(shown.as_deref() == Some(m), m))
-                                .clicked()
-                            {
-                                pick = Some(UvMapEdit::Select(m.clone()));
-                            }
-                        }
-                        if !maps.is_empty() {
-                            ui.separator();
-                        }
-                        if ui
-                            .add(egui::Button::new("New Map"))
-                            .on_hover_text("A new, empty UV map; it becomes the selected map")
-                            .clicked()
-                        {
-                            pick = Some(UvMapEdit::New(None));
-                        }
-                    });
-                if let Some(edit) = pick {
-                    self.run(Command::UvMap(edit));
-                }
-                self.uv_show_image_button(ui, uv);
-                crate::theme::lit::toggle(ui, &mut uv.show_overlap, "Overlap")
-                    .on_hover_text("Tint polygons whose UVs overlap another's red");
-                crate::theme::lit::toggle(ui, &mut uv.show_islands, "Islands")
-                    .on_hover_text("Tint each UV island its own soft colour");
-                crate::theme::lit::toggle(ui, &mut uv.show_flipped, "Flipped")
-                    .on_hover_text("Tint UV polygons that face away (wound clockwise) yellow");
-                // UVT-70: the UV Symmetry layer.
-                let sym = self.editor.uv_symmetry;
-                let shown = match sym.axis {
-                    None => "Sym: Off",
-                    Some(operandi_core::uv_edit::UvAxis::U) => "Sym: U",
-                    Some(operandi_core::uv_edit::UvAxis::V) => "Sym: V",
-                };
-                let mut next = None;
-                crate::controls::dropdown::ComboBox::from_id_salt(("uv_symmetry", self.drawing_view))
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for (axis, label) in [
-                            (None, "Off"),
-                            (Some(operandi_core::uv_edit::UvAxis::U), "U"),
-                            (Some(operandi_core::uv_edit::UvAxis::V), "V"),
-                        ] {
-                            if ui.selectable_label(sym.axis == axis, label).clicked() {
-                                next = Some(operandi_core::uv_symmetry::UvSymmetry { axis, ..sym });
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("UV Symmetry: edits in the UV view are mirrored across a U or V line at Center (0.5 to start)");
-                if let Some(s) = next {
-                    self.run(Command::UvSymmetry(s));
-                }
-                crate::theme::lit::toggle(ui, &mut uv.show_distortion, "Distortion")
-                    .on_hover_text(
-                        "Colour polygons by UV size against 3D size: red too small, blue too large",
-                    );
-                // UVT-114: approved Operandi extra (Jason, 2026-11-16).
-                crate::theme::lit::toggle(ui, &mut uv.show_checker, "Checker").on_hover_text(
-                    "A numbered grey and white check, 8 × 8 per tile, behind the UVs; the 3D view's Checker shows it on the model",
-                );
-                // A UV panel stays UV; only a 3D view switched to UV
-                // space can switch back.
-                if !self.is_uv_pane(self.drawing_view)
-                    && ui
-                        .button("3D")
-                        .on_hover_text("Show this view in 3D again (View > UV View)")
-                        .clicked()
-                {
-                    self.uv_views_to_close.push(self.drawing_view);
-                }
-            });
         }
     }
 }

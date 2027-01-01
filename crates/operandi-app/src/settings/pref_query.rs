@@ -24,7 +24,7 @@ impl Operandi {
             return answer;
         }
         if let Some(entry) = color_entry(name) {
-            let color = crate::theme::override_of(entry.id).unwrap_or(entry.default);
+            let color = crate::theme::color(entry.id);
             return Ok(crate::color_theme::hex(color).into());
         }
         if let Some(pref) = find(name) {

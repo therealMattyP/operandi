@@ -10,7 +10,7 @@
 | Button | What it does |
 |---|---|
 | **Boolean...** | **Union**, **Intersect**, **Subtract** or **Add** the active mesh with the driver meshes, or join its own overlapping pieces with **Union All**. |
-| **Solid Drill...** | Cuts the active mesh's polygons where a closed driver passes through them. |
+| **Solid Drill...** | Cuts the active mesh's polygons where the driver passes through them. |
 | **Axis Drill...** | Cuts the active mesh's polygons with the driver's outline pushed straight along an axis. |
 | **Curve Boolean...** | Slices, unites, intersects or subtracts the selected curves with the other curves. |
 
@@ -79,6 +79,23 @@ on it first.
 
 A polygon that isn't flat is cut into flat pieces, one for each way it faces, so the result keeps the shape and can be cut again. A flat polygon stays one polygon for each piece.
 
+## Cutting with single polygons and walls
+
+**Slice** in both drills also takes a driver that isn't a closed shape, such
+as one polygon, a row of walls, or a tube without ends.
+
+- **Axis Drill** looks along the axis. A polygon that stands edge-on is a line
+  from there, and that line is cut through the whole mesh, wherever the
+  polygon stands along the axis.
+- **Solid Drill** cuts only where the driver really passes through the mesh.
+
+A cut that ends in the middle of a polygon gets an extra edge from each loose
+end to the polygon's outline, so what comes out is ordinary polygons.
+
+Walls alone enclose nothing. With **Axis Drill**, **Tunnel** and **Stencil**
+then only cut the lines, and **Core** changes nothing and says so. The other
+operations of **Solid Drill** still need a closed driver.
+
 ## The Axis Drill step
 
 In a [Mesh Stack](../panels/mesh-stack-tool-steps.md), **Axis Drill** has a
@@ -93,6 +110,15 @@ few options the command doesn't:
 **Front Face Only** stops with a message when something covers only part of
 the outline, or when the outline runs through a side of the mesh. An outline
 lying right on a side cuts that side.
+
+## Select the new edges
+
+**Boolean Seam**, on the **Select** tool tab, selects the edges the latest
+Boolean, **Solid Drill** or **Axis Drill** made where the surfaces cross, ready
+for **Edge Bevel**. It works on every selected mesh.
+
+The mesh remembers them while you carry on modeling, and in the saved scene. The next
+Boolean or drill on that mesh replaces them.
 
 ## Subdivision and Catmull-Clark meshes
 

@@ -15,7 +15,7 @@ pub(crate) struct ToolInfo {
     pub names: &'static [&'static str],
 }
 
-pub(crate) const TOOLS: [ToolInfo; 66] = [
+pub(crate) const TOOLS: [ToolInfo; 67] = [
     ToolInfo {
         tool: Tool::Box,
         icon: icons::Icon::Cube,
@@ -197,6 +197,13 @@ pub(crate) const TOOLS: [ToolInfo; 66] = [
         names: &["edge relax"],
     },
     ToolInfo {
+        tool: Tool::OffsetCut,
+        icon: icons::Icon::EdgeOffsetCut,
+        tooltip: "Cut a strip of even polygons along a seam so it bevels cleanly; nothing selected uses the Boolean's seam",
+        command_id: "edge.offsetCut",
+        names: &["offset cut"],
+    },
+    ToolInfo {
         tool: Tool::VertexCreate,
         icon: icons::Icon::VertexCreate,
         tooltip: "Click on the work plane to add points · X/Y/Z edit the last point · Drop keeps them · tool.set prim.makeVertex on",
@@ -308,7 +315,7 @@ pub(crate) const TOOLS: [ToolInfo; 66] = [
         icon: icons::Icon::BendPlusPlus,
         tooltip: "Bends, tapers and twists the selection in a box fitted to it. Drag the ball to bend, a green square to size and a ring to turn; double-click the curve to add a ring",
         command_id: "operandi.bendBox",
-        names: &["bend++"],
+        names: &["dform", "bend++"],
     },
     ToolInfo {
         tool: Tool::SymmetryTool,

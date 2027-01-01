@@ -207,7 +207,7 @@ fn par_t14_combined_families_are_distinct_steps_and_shared_grid() {
     }
     assert_eq!(first.height(), a.toolbox_rects["Cube"].height());
     // TMB-06: the tabs sit inside the bar, under the shared row.
-    assert!(a.toolbox_rects["Category Create"].top() > a.toolbox_rects["Scale"].bottom());
+    assert!(a.toolbox_rects["Category Main"].top() > a.toolbox_rects["Scale"].bottom());
     a.activate(Tool::Transform);
     let n = a.editor.history.undo.len();
     let r = a.viewport_rect;

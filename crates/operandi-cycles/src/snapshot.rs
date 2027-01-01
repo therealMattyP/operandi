@@ -579,6 +579,7 @@ fn material(
             network: None,
             network_notes: Vec::new(),
             light_links: None,
+            shader: None,
             materialx_text: None,
         };
     };
@@ -641,6 +642,7 @@ fn material(
         approximate |= !exact;
         openpbr.insert("geometry_normal".into(), value);
     }
+    let shader = kit_shader(p, scene, images, &mut openpbr, &mut approximate);
     // Bump and Node Materials have no exact flat form; a
     // MaterialX graph's simple inputs (constants, image reads) still give
     // the nearest one.
@@ -688,11 +690,48 @@ fn material(
                     items,
                 }
             }),
+        shader,
         openpbr,
         approximate,
         network,
         network_notes,
     }
+}
+
+/// The kit's Shading Model on `p`, for its renderer: its values here, and in
+/// `openpbr` every OpenPBR input as the Material sets it. One mixed with
+/// another Material leaves the form of the blend.
+fn kit_shader(
+    p: &Principled,
+    scene: &Scene,
+    images: &mut Images,
+    openpbr: &mut BTreeMap<String, Param>,
+    approximate: &mut bool,
+) -> Option<ors::KitShader> {
+    let k = p.kit.as_ref()?;
+    let kind = operandi_core::kits::kit_materials::kind(&k.kind)?;
+    kind.renderer.as_ref()?;
+    if !k.mixed {
+        // The see-through part of index 1 is opacity in the Principled form;
+        // OpenPBR transmits through it.
+        if let Some((_, alpha)) = p.inputs.iter().find(|(i, _)| *i == Input::Alpha) {
+            let (value, _) = flatten(alpha, false, 1.0, "raw", scene, images);
+            openpbr.insert("geometry_opacity".into(), value);
+        }
+        for (param, expr) in &k.inputs {
+            let colour = param.kind() == operandi_core::openpbr::Kind::Color3;
+            let space = if colour { "srgb" } else { "raw" };
+            let (value, exact) = flatten(expr, colour, 1.0, space, scene, images);
+            *approximate |= !exact;
+            openpbr.insert(param.name().to_owned(), value);
+        }
+    }
+    Some(ors::KitShader {
+        version: k.version,
+        values: kind.values_of(&k.values),
+        kind: k.kind.clone(),
+        mixed: k.mixed,
+    })
 }
 
 /// A Node Material's flat form, read from its MaterialX graph as far as

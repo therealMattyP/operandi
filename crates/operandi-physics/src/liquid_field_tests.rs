@@ -2,7 +2,8 @@
 //! and below 0 above it, flow is the liquid's velocity inside and none
 //! outside; a rule reading `depth()` makes particles rise to a pool's
 //! surface and stay there; a Liquid Flow force carries particles inside
-//! the liquid and leaves those outside alone; a resumed run is the same;
+//! the liquid and leaves those outside alone, and carries bodies and
+//! cloth in it too; a resumed run is the same;
 //! a field function of the wrong kind of item is refused.
 
 use std::sync::atomic::AtomicBool;
@@ -169,6 +170,56 @@ fn a_liquid_flow_force_carries_particles_in_the_liquid_only() {
         (outside, [0.0; 3]),
         "outside: untouched"
     );
+}
+
+/// Gravity off, liquid that flows along +X at 0.5 m/s in the tank's low
+/// −X half and doesn't push anything, and a Liquid Flow force reading it.
+fn flowing(frames: i32) -> SimSetup {
+    let mut desc = tank();
+    desc.collide = false;
+    let mut fill = block_fill([0.05, 0.05, 0.05], [0.45, 0.3, 0.2]);
+    fill.velocity = [0.5, 0.0, 0.0];
+    desc.fills.push(fill);
+    let id = desc.id;
+    let mut setup = scene(desc, frames);
+    setup.settings.gravity = [0.0; 3];
+    let kind = ForceKind::LiquidFlow { liquid: id };
+    setup.forces.push(force(1, kind, 20.0, None));
+    setup
+}
+
+#[test]
+fn a_liquid_flow_force_carries_a_body_in_the_liquid() {
+    use crate::test_scenes::{body, collider};
+    let mut setup = flowing(8);
+    let start = [0.15, 0.17, 0.125];
+    setup.bodies.push(body(5, BodyKind::Dynamic, start));
+    let shape = ColliderShape::Sphere { radius: 0.02 };
+    setup.colliders.push(collider(BodyId(5), shape));
+    let sim = run(setup, 8);
+    let at = sim.frame(8).unwrap().state.bodies[0].pose.position;
+    assert!(at[0] > start[0] + 0.05, "carried along: {at:?}");
+    assert!(
+        at[0] < start[0] + 0.5 * 8.0 / 24.0 + 0.02,
+        "no faster than the liquid: {at:?}"
+    );
+}
+
+#[test]
+fn a_liquid_flow_force_carries_cloth_in_the_liquid() {
+    use crate::cloth_tests::grid;
+    let mut setup = flowing(8);
+    let (points, triangles) = grid(5, 0.06, [0.15, 0.17, 0.125], false);
+    let start = points.iter().map(|p| p[0]).sum::<f32>() / points.len() as f32;
+    let mut sheet = ClothDesc::new(ClothId(400), points, triangles);
+    sheet.mass_per_area = 0.3;
+    sheet.thickness = 0.005;
+    sheet.collide = false;
+    setup.cloths.push(sheet);
+    let sim = run(setup, 8);
+    let c = &sim.frame(8).unwrap().state.cloths[0];
+    let x = c.positions.iter().map(|p| p[0]).sum::<f32>() / c.positions.len() as f32;
+    assert!(x > start + 0.05, "carried along: {start} to {x}");
 }
 
 #[test]

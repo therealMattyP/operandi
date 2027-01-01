@@ -15,6 +15,11 @@
    Tool Properties: the loop you just made changes with it.
 6. Click the tool button again to finish.
 
+With polygons selected in Polygon mode, **Add Loop** cuts only those: click an
+edge of one of them. The new edges, the new points and both halves of each
+polygon are selected afterwards, so you can press **2** and go on with the new
+loop.
+
 ## Options
 
 **Position** takes any number, with as many decimals as you type: 99.9 %

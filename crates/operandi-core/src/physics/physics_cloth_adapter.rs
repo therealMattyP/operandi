@@ -134,6 +134,17 @@ fn cloth_desc(
     d.values = crate::physics_values::to_physics(&c.values);
     let guides = weighted_points(mesh, crate::meshop_strand_grow::GUIDES_MAP);
     d.strands = crate::physics_strands::StrandEdit::to_physics(&c.strands, c.bend, guides);
+    if c.solid.on {
+        let solid = op::SolidDesc {
+            cell: c.solid.tet_size as f32,
+            density: c.solid.density as f32,
+            stiffness: c.solid.stiffness as f32,
+            poisson: c.solid.poisson as f32,
+            cage: c.solid.cage,
+            ..op::SolidDesc::new(c.solid.tet_size as f32)
+        };
+        d.extensions.push(solid.extension());
+    }
     d.start_velocity = c.velocity.as_vec3().to_array();
     Ok(d)
 }

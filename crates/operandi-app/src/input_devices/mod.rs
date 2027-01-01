@@ -54,6 +54,7 @@ pub(crate) mod pen_feed;
 #[cfg(target_os = "linux")]
 pub(crate) mod pen_x11;
 pub(crate) mod pointer_art;
+pub(crate) mod pointer_sample;
 #[cfg(test)]
 mod real_key_sweep_tests;
 pub(crate) mod reference_keymap;

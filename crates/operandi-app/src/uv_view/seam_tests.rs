@@ -275,3 +275,47 @@ fn uv_seam_point_layer_refreshes_when_a_different_copy_is_picked() {
         ]
     );
 }
+
+/// #3181: a lasso around one side of a seam picks that side; around both
+/// sides it picks both, also when one side was picked before.
+#[test]
+fn a_lasso_around_both_sides_of_a_seam_aligns_both_islands() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(400., 400.));
+    let uv = UvView::default();
+    let (add, plain) = (egui::Modifiers::SHIFT, egui::Modifiers::NONE);
+    let lasso = |app: &mut Operandi, from: f64, to: f64, mods| {
+        let path = [(from, -0.05), (to, 0.45)].map(|(u, v)| uv.to_screen(rect, DVec2::new(u, v)));
+        app.lasso_style = lasso::Style::Rectangle;
+        app.uv_lasso(rect, &uv, &path, mods);
+    };
+    let side = |app: &Operandi| {
+        let picks = app.editor.scene.selection.uv_edge_picks(MAP);
+        picks.and_then(|picks| picks.face((1, 4)))
+    };
+    for (first, steps, expected) in [
+        ((0.45, 0.55), None, Some(1)),
+        ((0.35, 0.45), None, Some(0)),
+        ((0.35, 0.55), None, None),
+        ((0.35, 0.45), Some((0.35, 0.55)), None),
+    ] {
+        let mut app = strip(false);
+        app.run(Command::Mode(Mode::Edge));
+        lasso(&mut app, first.0, first.1, plain);
+        if let Some((from, to)) = steps {
+            lasso(&mut app, from, to, add);
+        }
+        assert_eq!(app.editor.scene.selection.edges.as_slice(), &[(1, 4)]);
+        assert_eq!(side(&app), expected, "{first:?} then {steps:?}");
+
+        let before = app.editor.scene.active().unwrap().mesh.uv_maps[MAP].clone();
+        app.run(Command::UvOp(operandi_core::uv_ops::UvOp::NudgeTile {
+            du: 1,
+            dv: 0,
+        }));
+        let after = &app.editor.scene.active().unwrap().mesh.uv_maps[MAP];
+        for face in 0..2 {
+            let moves = expected.is_none_or(|picked| picked == face as u32);
+            assert_eq!(after[face] != before[face], moves, "island {face}");
+        }
+    }
+}

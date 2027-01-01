@@ -145,6 +145,9 @@ pub(crate) fn view3d_for_label(label: &str) -> Option<&'static str> {
     if [key::MATCAP, key::MATCAP_IMAGE, key::MATCAP_LOAD].contains(&row.key.as_str()) {
         return Some(MATCAP_COMMAND);
     }
+    if checker_image::KEYS.contains(&row.key.as_str()) {
+        return Some(checker_image::COMMAND);
+    }
     view3d_command(&row.key).map(|(c, _)| c)
 }
 
@@ -172,7 +175,7 @@ fn flipped_grid(current: usize) -> (Value, &'static str) {
 pub(crate) const MATCAP_COMMAND: &str = "operandi.view3d.matcap";
 
 /// Command text for a value: braced when it holds a space.
-fn braced(t: &str) -> String {
+pub(super) fn braced(t: &str) -> String {
     if t.contains(' ') {
         format!("{{{t}}}")
     } else {
@@ -528,6 +531,7 @@ impl Operandi {
         // The Matcap style's command (an Operandi extra).
         if self.advanced_preset_command(text)
             || self.view3d_matcap(text)
+            || self.view3d_checker_image(text)
             || self.view3d_toggle(text)
         {
             return true;

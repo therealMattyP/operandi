@@ -7,15 +7,39 @@
 //!   before any click, on any item. Polygon targets show nothing (AS-02);
 //!   edge and grid targets weren't measured (AS-Q1), so they show nothing
 //!   either. The marker is the snapping marker (SN-08), drawn filled.
-//! - AS-09: under Element in Polygons mode, the polygon a click would pick
-//!   is highlighted on hover, with Snapping on or off, on the active mesh
-//!   only (`element_hover`). Vertices and Edges mode weren't measured
-//!   (AS-Q2) and show nothing yet.
+//! - AS-09, ELP-15..17: under Element, the point, edge or polygon a click
+//!   would pick is highlighted on hover, and only that, whatever the
+//!   selection mode, with Snapping on or off, on the active mesh only
+//!   (`element_hover`).
 //!
 //! Neither shows over the tool's handle, where a press works the tool.
 use super::*;
 use crate::snap_kinds::Kind;
 use operandi_core::{CenterMode, CenterPress, TweakElement};
+
+/// What a click would pick under Element, for the frame that draws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ElementHover {
+    /// Item, polygon, distance: the view's polygon rollover.
+    Polygon(u64, u32, f64),
+    /// The item and its point or edge.
+    Wire(u64, Component),
+}
+
+impl ElementHover {
+    pub(super) fn polygon(self) -> Option<(u64, u32, f64)> {
+        match self {
+            Self::Polygon(item, face, depth) => Some((item, face, depth)),
+            Self::Wire(..) => None,
+        }
+    }
+    pub(super) fn wire(self) -> Option<(u64, Component)> {
+        match self {
+            Self::Wire(item, component) => Some((item, component)),
+            Self::Polygon(..) => None,
+        }
+    }
+}
 
 /// The hover marker's own snap search, kept while the scene stays as it
 /// was (`editor.revision`), so hovering doesn't rebuild it every frame.
@@ -87,8 +111,8 @@ impl Operandi {
         (target, kind)
     }
 
-    /// AS-09: whether the polygon rollover follows Element's pick now:
-    /// a transform tool live under Element, in Polygons mode.
+    /// AS-09, ELP-15: whether the rollover follows Element's pick now: a
+    /// transform tool live under Element, in any selection mode.
     pub(super) fn element_hover_shows(&self) -> bool {
         self.editor
             .session
@@ -96,23 +120,27 @@ impl Operandi {
             .as_ref()
             .is_some_and(|l| l.tool.transforms_items())
             && self.snap_preset.is_none()
+            // An Element falloff takes the press for its own pick (FO-45).
+            && self.element_falloff().is_none()
             && self.editor.action_context.press() == CenterPress::Pick
-            && self.editor.scene.selection.mode == Mode::Polygon
             && self.rollovers_on()
             && self.navigation.is_none()
     }
 
-    /// AS-09: the polygon a click at `hover` would pick under Element, as
-    /// the rollover's (item, polygon, depth). Nothing when the pick would
-    /// be an edge or a point, over another item or empty space, or over
-    /// the tool's handle.
-    pub(super) fn element_hover(&self, hover: Option<Pos2>, r: Rect) -> Option<(u64, u32, f64)> {
+    /// AS-09, ELP-15: the point, edge or polygon a click at `hover` would
+    /// pick under Element. Nothing over another item or empty space, or
+    /// over the tool's handle.
+    pub(super) fn element_hover(&self, hover: Option<Pos2>, r: Rect) -> Option<ElementHover> {
         let at = hover.filter(|&at| r.contains(at) && self.handle_hit(at, r).is_none())?;
         let pick = self.element_pick_active(at, r)?;
-        let TweakElement::Polygon(face) = pick.grab.element else {
-            return None;
-        };
-        let (origin, _) = self.camera.ray(at, r);
-        Some((pick.grab.item, face, origin.distance(pick.at)))
+        let item = pick.grab.item;
+        Some(match pick.grab.element {
+            TweakElement::Polygon(face) => {
+                let (origin, _) = self.camera.ray(at, r);
+                ElementHover::Polygon(item, face, origin.distance(pick.at))
+            }
+            TweakElement::Edge(a, b) => ElementHover::Wire(item, Component::Edge(a, b)),
+            TweakElement::Vertex(v) => ElementHover::Wire(item, Component::Vertex(v)),
+        })
     }
 }

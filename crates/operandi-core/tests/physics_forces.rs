@@ -143,7 +143,7 @@ fn force_settings_edit_check_undo_and_query() {
             &mut e,
             &format!("operandi.physics.force.set attr:bodies value:[{id}]")
         )
-        .contains("isn't a physics body")
+        .contains("isn't a body")
     );
     e.dispatch(Command::Undo).unwrap();
     assert!(f(&e).bodies.is_empty());

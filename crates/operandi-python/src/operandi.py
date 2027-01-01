@@ -218,9 +218,10 @@ def mesh_set(points, polygons=None, item=None, materials=None, parts=None, kinds
 
     Per-polygon data, in the same step and the same shapes as a Python
     Mesh Op's Mesh: materials and parts (one name or None per polygon;
-    None keeps the default material, or no part), kinds ("face", "subdiv",
-    "curve" ... per polygon), uvs ({map name: per polygon a list of (u, v)
-    per corner, or None}), weights / colors / morphs ({map name: {point
+    a None material is Default, or the polygon's own when only points are
+    given; a None part is no part; each new material tag shows in the
+    Shader Tree), kinds ("face", "subdiv", "curve" ... per polygon), uvs
+    ({map name: per polygon a list of (u, v) per corner, or None}), weights / colors / morphs ({map name: {point
     index: value}}) and creases ([(a, b, weight), ...]). Each one given
     replaces what the mesh had of that kind."""
     data = {k: v for k, v in (

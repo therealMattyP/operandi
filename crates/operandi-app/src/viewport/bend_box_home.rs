@@ -1,5 +1,5 @@
-//! Whose bend Bend++'s handles show (`bend_box_view.rs`): the live tool's,
-//! or the Bend++ step's that is picked in the Mesh Stack
+//! Whose bend DForm's handles show (`bend_box_view.rs`): the live tool's,
+//! or the DForm step's that is picked in the Mesh Stack
 //! (`operandi_core::meshop_bend_box`; Jason, 2026-12-30). The tool's box is
 //! in the world and a step's in its mesh's own space.
 use super::pointer_press_gesture::ctrl_only;
@@ -48,7 +48,7 @@ impl ShownBend {
 }
 
 impl Operandi {
-    /// The live Bend++'s settings, or the picked Bend++ step's when no tool
+    /// The live DForm's settings, or the picked DForm step's when no tool
     /// is on.
     pub(crate) fn shown_bend(&self) -> Option<ShownBend> {
         if let Some(live) = &self.editor.session.live {
@@ -106,7 +106,7 @@ impl Operandi {
         done
     }
 
-    /// A press on a handle of the picked Bend++ step; `None` off them.
+    /// A press on a handle of the picked DForm step; `None` off them.
     pub(super) fn bend_step_press(
         &mut self,
         press: &super::pointer_press::Press,

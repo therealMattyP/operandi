@@ -281,4 +281,4 @@ fn weigh(
 
 #[cfg(test)]
 #[path = "falloff_weights_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

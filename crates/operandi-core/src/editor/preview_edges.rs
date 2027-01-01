@@ -229,20 +229,21 @@ impl Editor {
         let edges = scene.selection.edges.clone();
         let item = scene.active().ok_or("Select a mesh for Slide")?;
         let weights = self.falloff_weights(scene, item.id)?;
-        let (mesh, after) = crate::edge_slide_extra(
+        let symmetry = self.active_symmetry();
+        let (mesh, after) = crate::edge_slide::edge_slide_ruled(
             &item.mesh,
             &edges,
             p.shift,
             p.edge_slide_distance,
             weights.as_deref(),
             &p.slide_extras,
+            crate::edge_slide::SideRule::with(symmetry),
         )?;
         let merged = mesh.vertices.len() != item.mesh.vertices.len();
         let mut mesh = mesh;
         if !merged {
             // SYM3-12: the slide direction is mirrored for the
             // partner side.
-            let symmetry = self.active_symmetry();
             let primary = self.symmetry_primary(scene);
             symmetry.mirror_moved(&item.mesh, &mut mesh, primary);
         }
@@ -293,6 +294,33 @@ impl Editor {
         scene.selection.edges.sort_unstable();
         scene.selection.edges.dedup();
         Ok(())
+    }
+
+    /// Offset Cut: along the selected edges, or the mesh's Boolean seam with
+    /// none selected. The seam's edges are selected after, ready to bevel.
+    /// Gives what to say when the strip had to be narrower somewhere.
+    pub(super) fn preview_offset_cut(
+        &self,
+        scene: &mut Scene,
+        p: &Parameters,
+    ) -> Result<Option<String>> {
+        let item = scene.active().ok_or("Select a mesh for Offset Cut")?;
+        let edges = crate::offset_cut::seam_of(&item.mesh, &scene.selection.edges)?;
+        // Width is a world length on the item's own units, as Inset's.
+        let scale = crate::scene::uniform_scale(scene.world_matrix(item.id)?);
+        let settings = crate::offset_cut::OffsetCutSettings {
+            width: p.offset_cut.width / scale,
+            ..p.offset_cut
+        };
+        let output = crate::offset_cut::offset_cut(&item.mesh, &edges, &settings)?;
+        let note = output.narrowed(settings.width).map(|narrowest| {
+            let narrowest = crate::units::format_distance_short(narrowest * scale);
+            format!("There isn't room for the whole Width everywhere: the strip is {narrowest} wide at its narrowest. Keep a bevel under half of that")
+        });
+        scene.active_mut().unwrap().mesh = output.mesh.into();
+        scene.selection.vertices = crate::topology::edge_points(&output.seam).into();
+        scene.selection.edges = output.seam.into();
+        Ok(note)
     }
 
     /// Edge Bevel and Edge Chamfer.

@@ -1,13 +1,17 @@
-//! Screw as a Mesh Stack op (`qk.screws`, GitHub #185): procedural
-//! screws, hex nuts, washers and hex standoffs with an ISO 68-1 thread,
-//! 19 head types, 5 ends, norm-checked lengths, SubD support edges and
-//! raised head markings, added to the op's input.
+//! Screw as a Mesh Stack op (GitHub #185): procedural screws, nuts,
+//! washers, hex standoffs, wing, tee and rivet nuts with an ISO 68-1 (or
+//! sheet metal or wood) thread, 32 head types (an eye bolt among them), 5
+//! ends, norm-checked lengths, partial threads, free resolution down to
+//! low poly, clean quads, packed UVs, SubD support
+//! edges and raised head markings, added to the op's input.
 //!
 //! Ported from Leonard's own Modo kit (Quadratkollektiv) "qk screws" (qk CAD
 //! 1.66.6), contributed by its author; the geometry lives in
-//! `screw_parts.rs`, `screw_heads.rs` and `screw_marks.rs`. The saved
+//! `screw_parts.rs`, `screw_thread.rs`, `screw_heads.rs`,
+//! `screw_shells.rs`, `screw_nuts.rs`, `screw_marks.rs`, with the quad
+//! helpers in `screw_fill.rs` and the UVs in `screw_uv.rs`. The saved
 //! value names are the kit's channel names, so its `item.channel` lines
-//! port. Left out of the port: the kit's modelled OBJ heads (a legacy
+//! port; the values added in Operandi have English names. Left out of the port: the kit's modelled OBJ heads (a legacy
 //! path), its Shader Tree material button and its batch exporter.
 //!
 //! The designation (e.g. "ISO 7380-2 · M3 × 10 · ...") and any norm
@@ -15,20 +19,42 @@
 //! channels).
 use crate::mesh_stack_builtin::{check, choice, distance};
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, OpNote, Typed, TypedOp};
-use crate::screw_parts::{self, CATALOG, PartKind, Piece, SIZES, ScrewParams};
+use crate::screw_fill::CapFill;
+use crate::screw_parts::{self, CATALOG, PartKind, Piece, Resolution, SIZES, ScrewParams};
+use crate::screw_thread::ThreadMode;
 use crate::{Face, Mesh, PolygonRepresentation, Result};
 use glam::{DMat3, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Points per turn for Low, Medium and High.
-const SEGMENTS: [usize; 3] = [24, 48, 96];
+/// The Resolution choice that uses Segments, Flank Points and Head Detail.
+pub const RESOLUTION_CUSTOM: u32 = 3;
+
+/// The parts in the Part choice's order (stored as an index: new ones go
+/// at the end).
+const PARTS: [PartKind; 15] = [
+    PartKind::Screw,
+    PartKind::Nut,
+    PartKind::Washer,
+    PartKind::Standoff,
+    PartKind::LargeWasher,
+    PartKind::ThinNut,
+    PartKind::SquareNut,
+    PartKind::FlangeNut,
+    PartKind::InsertNut,
+    PartKind::AcornNut,
+    PartKind::SpringWasher,
+    PartKind::ToothWasher,
+    PartKind::WingNut,
+    PartKind::TeeNut,
+    PartKind::RivetNut,
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct ScrewOp {
-    /// 0 Screw, 1 Hex Nut, 2 Washer, 3 Hex Standoff, 4 Large Washer.
+    /// An index into [`PARTS`].
     pub bauteil: u32,
     /// Index into the catalog's sizes (`screw_parts::SIZES`).
     pub gewinde: u32,
@@ -45,8 +71,21 @@ pub struct ScrewOp {
     pub oberflaeche: u32,
     /// 0 Tip, 1 Seat, 2 Top of Head at y = 0.
     pub pivot: u32,
-    /// 0 Low, 1 Medium, 2 High.
+    /// 0 Low, 1 Medium, 2 High, 3 Custom.
     pub aufloesung: u32,
+    /// Custom: points around (rounded to a multiple of 6).
+    pub segments: u32,
+    /// Custom: points on each thread flank (0 to 4).
+    pub flank_points: u32,
+    /// Custom: the head's segments, 0 the same as the thread's, 1 twice,
+    /// 2 four times.
+    pub head_detail: u32,
+    /// 0 Helix, 1 Rings, 2 Plain (no thread).
+    pub thread_model: u32,
+    /// 0 Quads, 1 N-Gon, 2 Triangle Fan.
+    pub caps: u32,
+    /// Thread length from the tip in metres; 0 = threaded to the head.
+    pub thread_length: f64,
     /// 0 Off (Polygons), 1 Subdivision, 2 Catmull-Clark.
     pub subd: u32,
     /// 0 None, 1 Strength Class, 2 Maker's Mark, 3 both.
@@ -79,6 +118,12 @@ impl Default for ScrewOp {
             oberflaeche: 0,
             pivot: screw_parts::PIVOT_SEAT,
             aufloesung: 1,
+            segments: 48,
+            flank_points: 1,
+            head_detail: 1,
+            thread_model: 0,
+            caps: 0,
+            thread_length: 0.,
             subd: 0,
             kennzeichnung: 0,
             festigkeitsklasse: String::new(),
@@ -100,13 +145,8 @@ impl ScrewOp {
     /// (SAFE-10).
     pub fn params(&self) -> Result<ScrewParams> {
         let cat = &*CATALOG;
-        let part = match self.bauteil {
-            0 => PartKind::Screw,
-            1 => PartKind::Nut,
-            2 => PartKind::Washer,
-            3 => PartKind::Standoff,
-            4 => PartKind::LargeWasher,
-            _ => return Err("Part must be 0 (Screw) to 4 (Large Washer)".into()),
+        let Some(&part) = PARTS.get(self.bauteil as usize) else {
+            return Err(format!("Part must be 0 to {}", PARTS.len() - 1));
         };
         let Some(&iso) = SIZES.get(self.gewinde as usize) else {
             return Err(format!("Thread must be 0 to {}", SIZES.len() - 1));
@@ -126,9 +166,10 @@ impl ScrewOp {
         if self.pivot > 2 {
             return Err("Pivot must be 0 (Tip) to 2 (Top of Head)".into());
         }
-        let Some(&segments) = SEGMENTS.get(self.aufloesung as usize) else {
-            return Err("Resolution must be 0 (Low) to 2 (High)".into());
-        };
+        let res = self.resolution()?;
+        if !self.thread_length.is_finite() || !(0. ..=10.).contains(&self.thread_length) {
+            return Err("Thread Length must be a number from 0 to 10 m".into());
+        }
         if self.subd > 2 {
             return Err("Subdivision must be 0 (Off) to 2 (Catmull-Clark)".into());
         }
@@ -163,14 +204,54 @@ impl ScrewOp {
             serrated: self.serrated,
             end: self.ende,
             length: self.laenge.max(0.0005),
+            thread_length: self.thread_length,
             pivot: self.pivot,
             norm: self.norm,
-            segments,
+            res,
             uvs: true,
             subd: self.subd > 0,
             marks,
             part,
         })
+    }
+
+    /// The resolution: a preset, or the Custom values; Thread Model and
+    /// Caps apply to every preset.
+    pub fn resolution(&self) -> Result<Resolution> {
+        if self.aufloesung > RESOLUTION_CUSTOM {
+            return Err("Resolution must be 0 (Low) to 3 (Custom)".into());
+        }
+        let mut res = Resolution::preset(self.aufloesung);
+        if self.aufloesung == RESOLUTION_CUSTOM {
+            if !(3..=1024).contains(&self.segments) {
+                return Err("Segments must be 3 to 1024".into());
+            }
+            if self.flank_points > 4 {
+                return Err("Flank Points must be 0 to 4".into());
+            }
+            res.segments = self.segments as usize;
+            res.head_smooth = Resolution::smooth_for(res.segments);
+            res.flank_points = self.flank_points as usize;
+            res.head_factor = match self.head_detail {
+                0 => 1,
+                1 => 2,
+                2 => 4,
+                _ => return Err("Head Detail must be 0 (Same) to 2 (4×)".into()),
+            };
+        }
+        res.mode = match self.thread_model {
+            0 => ThreadMode::Helix,
+            1 => ThreadMode::Rings,
+            2 => ThreadMode::Plain,
+            _ => return Err("Thread Model must be 0 (Helix) to 2 (Plain)".into()),
+        };
+        res.fill = match self.caps {
+            0 => CapFill::Quads,
+            1 => CapFill::NGon,
+            2 => CapFill::Fan,
+            _ => return Err("Caps must be 0 (Quads) to 2 (Triangle Fan)".into()),
+        };
+        Ok(res)
     }
 
     /// The polygons' material: the Material Tag, else the surface preset's.
@@ -250,6 +331,24 @@ impl ScrewOp {
 }
 
 impl TypedOp for ScrewOp {
+    /// 2: the resolution, thread model, caps and thread length values, and
+    /// the parts after the standoff. An older Operandi keeps such a screw
+    /// as a placeholder instead of failing on the values it doesn't know.
+    const VERSION: u32 = 2;
+    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        let get = |k: &str| values.get(k).and_then(serde_json::Value::as_u64);
+        match key {
+            "segments" | "flankPoints" | "headDetail"
+                if get("aufloesung") != Some(u64::from(RESOLUTION_CUSTOM)) =>
+            {
+                Some("Used when Resolution is Custom".into())
+            }
+            "threadLength" if get("bauteil").is_some_and(|b| b != 0) => {
+                Some("Used by screws".into())
+            }
+            _ => None,
+        }
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let (screw, label, warnings) = self.build()?;
         let mut out = if self.ersetzen {
@@ -291,6 +390,16 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                         "Washer (ISO 7089)",
                         "Hex Standoff (Female/Female)",
                         "Large Washer (ISO 7093)",
+                        "Thin Hex Nut (ISO 4035)",
+                        "Square Nut (DIN 562)",
+                        "Hex Flange Nut (ISO 4161)",
+                        "Nylon Insert Lock Nut (DIN 985)",
+                        "Acorn Nut (DIN 1587)",
+                        "Spring Lock Washer (DIN 127 B)",
+                        "Toothed Lock Washer (DIN 6798 A)",
+                        "Wing Nut (DIN 315)",
+                        "Tee Nut, 4 Prongs (DIN 1624)",
+                        "Blind Rivet Nut, Flat Head",
                     ],
                 ),
                 Field::new(
@@ -315,6 +424,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                     ),
                 ),
                 distance("laenge", "Nominal Length"),
+                distance("threadLength", "Thread Length"),
                 choice(
                     "norm",
                     "Norm Check",
@@ -332,7 +442,24 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                 ),
                 Field::new("materialTag", "Material Tag", FieldKind::Text),
                 choice("pivot", "Pivot", &["Tip", "Seat", "Top of Head"]),
-                choice("aufloesung", "Resolution", &["Low", "Medium", "High"]),
+                choice(
+                    "aufloesung",
+                    "Resolution",
+                    &["Low", "Medium", "High", "Custom"],
+                ),
+                Field::new(
+                    "segments",
+                    "Segments",
+                    FieldKind::Count { min: 3, max: 1024 },
+                ),
+                Field::new(
+                    "flankPoints",
+                    "Flank Points",
+                    FieldKind::Count { min: 0, max: 4 },
+                ),
+                choice("headDetail", "Head Detail", &["Same as Thread", "2×", "4×"]),
+                choice("threadModel", "Thread Model", &["Helix", "Rings", "Plain"]),
+                choice("caps", "Caps", &["Quads", "N-Gon", "Triangle Fan"]),
                 choice(
                     "subd",
                     "Subdivision",

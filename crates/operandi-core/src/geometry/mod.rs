@@ -2,6 +2,7 @@
 //! from the crate root with `#[path]`; the root re-exports them, so
 //! `crate::<module>` paths still work.
 
+pub(crate) mod bad_edges;
 pub mod component_modes;
 pub(crate) mod face_reason;
 pub mod fxhash;

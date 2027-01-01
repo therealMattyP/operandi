@@ -257,8 +257,8 @@ fn whitewater_that_reaches_out_is_simulated_with_the_rest() {
         splash(vec![rule("", "tag", to), liquid], 8)
     };
     assert_ne!(
-        ahead("1").hash_without_whitewater(),
-        ahead("2").hash_without_whitewater()
+        ahead("1").hash_without_layers(),
+        ahead("2").hash_without_layers()
     );
     // A smoke source follows it: a change steps everything again.
     assert!(misty(8).whitewater_reaches_out());

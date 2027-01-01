@@ -26,6 +26,9 @@ pub struct TypedMap {
     pub points: BTreeMap<u32, Vec<f64>>,
     pub corners: Vec<Vec<Option<Vec<f64>>>>,
 }
+/// The edge-set key of the Boolean seam (slicing/boolean_seam.rs); the
+/// selection set lists leave it out.
+pub const BOOLEAN_SEAM_KEY: &str = "#booleanseam";
 /// Internal corner record backing a durable polygon id for Rig Clay.
 pub(crate) const CLAY_POLYGON_ID: &str = "operandi.clayPolygonId";
 

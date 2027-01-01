@@ -123,7 +123,8 @@ fn setup(tool: Tool) -> Setup {
             cut.half_y = 0.4;
         }),
         Tool::PolyHaul => Ready(Polygon, |p| p.poly_haul_offset = 0.3),
-        Tool::SmartInset
+        Tool::OffsetCut
+        | Tool::SmartInset
         | Tool::VertexCreate
         | Tool::VertexTear
         | Tool::UvViewProject

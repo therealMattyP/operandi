@@ -81,9 +81,10 @@ fn corner(a: &Operandi) -> Pos2 {
 fn deform_tab_lists_its_rows_in_order() {
     let ctx = Context::default();
     let a = deform_tab(&ctx);
-    // DEFORM-LAYOUT-CORRECTION: the reference's 18 buttons in its order,
-    // unbuilt ones greyed out; flyout faces show Soft Move, Smooth, Soft
-    // Selection Move and Bulge.
+    // DEFORM-LAYOUT-CORRECTION: the reference's buttons in its order,
+    // unbuilt ones greyed out; flyout faces show Soft Move, Smooth and Soft
+    // Selection Move. DForm stands in for Twist, Bend, Taper and Bulge
+    // (Jason, 2026-12-31).
     let order = [
         "Move Tools".to_owned(),
         "Element Move".into(),
@@ -93,16 +94,13 @@ fn deform_tab_lists_its_rows_in_order() {
         "flyout:Smooth".into(),
         "flyout:Soft Selection Move".into(),
         "Rotate Tools".into(),
-        "Twist".into(),
-        "Bend".into(),
-        "Bend++".into(),
+        "DForm".into(),
         "Vortex".into(),
         "Swirl".into(),
         "Scale Tools".into(),
         "Push".into(),
         SCULPT.into(),
-        "Taper".into(),
-        "flyout:Bulge".into(),
+        "Flare".into(),
         "Align Tools".into(),
         "Radial Align".into(),
         "Linear Align".into(),
@@ -114,12 +112,11 @@ fn deform_tab_lists_its_rows_in_order() {
         let (a_rect, b_rect) = (rect(&a, &pair[0]), rect(&a, &pair[1]));
         assert!(a_rect.top() < b_rect.top(), "{} above {}", pair[0], pair[1]);
     }
-    // The faces: Soft Move, Smooth, Soft Selection Move and Bulge.
+    // The faces: Soft Move, Smooth and Soft Selection Move.
     for (flyout, face) in [
         ("Soft Drag", "Soft Drag".to_owned()),
         ("Smooth", "Smooth".into()),
         ("Soft Selection Move", "Soft Selection Move".into()),
-        ("Bulge", "Bulge".into()),
     ] {
         assert_eq!(
             a.toolbox_rects[&face],
@@ -129,6 +126,9 @@ fn deform_tab_lists_its_rows_in_order() {
     }
     // Shear is only in the Soft Drag flyout.
     assert!(!a.form_rects.contains_key("Shear"));
+    for gone in ["Twist", "Bend", "Taper", "Bulge", "flyout:Bulge"] {
+        assert!(!a.form_rects.contains_key(gone), "{gone}");
+    }
     assert!(a.form_rects.contains_key("Ground Align"));
 }
 
@@ -136,12 +136,12 @@ fn deform_tab_lists_its_rows_in_order() {
 fn preset_row_starts_the_preset_and_a_second_click_drops_it() {
     let ctx = Context::default();
     let mut a = deform_tab(&ctx);
-    click(&mut a, &ctx, "Twist");
-    assert_eq!(a.editor.live_tool_label(), Some("Twist"), "{}", a.status);
+    click(&mut a, &ctx, "Swirl");
+    assert_eq!(a.editor.live_tool_label(), Some("Swirl"), "{}", a.status);
     assert_eq!(a.editor.session.live.as_ref().unwrap().tool, Tool::Rotate);
-    assert!(matches!(a.editor.spatial_falloff, Some(Falloff::Linear(_))));
+    assert!(matches!(a.editor.spatial_falloff, Some(Falloff::Radial(_))));
     // Tool Properties shows the preset and its falloff.
-    click(&mut a, &ctx, "Twist");
+    click(&mut a, &ctx, "Swirl");
     assert!(a.editor.session.live.is_none());
     assert!(a.editor.spatial_falloff.is_none());
     // A neutral session leaves no step behind.
@@ -288,14 +288,9 @@ fn soft_drag_flyout_picks_shear_and_keeps_it_on_the_face() {
 }
 
 #[test]
-fn bulge_and_smooth_are_flyouts() {
+fn smooth_is_a_flyout() {
     let ctx = Context::default();
     let mut a = deform_tab(&ctx);
-    right_click(&mut a, &ctx, "flyout:Bulge");
-    assert!(a.form_rects.contains_key("Flare"));
-    click(&mut a, &ctx, "Bulge");
-    assert_eq!(a.editor.live_tool_label(), Some("Bulge"));
-    a.run(Command::Drop);
     right_click(&mut a, &ctx, "flyout:Smooth");
     for key in ["Smooth", "Jitter", "Quantize"] {
         assert!(a.form_rects.contains_key(key), "{key}");
@@ -422,15 +417,15 @@ pub(super) fn screen(a: &Operandi, p: DVec3) -> Pos2 {
 /// centre with the ring there; dragging the ring right bends (BRD-01, see
 /// `bend_ring_follows_a_sideways_drag`); the spine's end drags the spine; a
 /// press elsewhere moves the centre and its drag starts a new bend (BRD-20,
-/// BRD-21); Ctrl+E
-/// and the command line start it too; Cancel gives back the user's centre.
+/// BRD-21);
+/// the command line starts it (DForm has its button and key); Cancel gives back the user's centre.
 #[test]
-fn bend_ring_spine_centre_and_shortcut() {
+fn bend_ring_spine_and_centre() {
     let ctx = Context::default();
     let mut a = deform_tab(&ctx);
     let before = a.editor.scene.active().unwrap().mesh.vertices.clone();
     let user_context = a.editor.action_context;
-    click(&mut a, &ctx, "Bend");
+    a.execute("bend");
     assert_eq!(a.editor.live_tool_label(), Some("Bend"), "{}", a.status);
     assert_eq!(
         a.editor.action_context.center,
@@ -509,7 +504,6 @@ fn bend_ring_spine_centre_and_shortcut() {
     assert_eq!(a.editor.action_context, user_context, "TP-12");
     a.run(Command::Undo);
     assert_eq!(mesh(&a), before);
-    assert!(a.shortcut("Bend").contains("Ctrl+E"));
     a.execute("bend");
     assert_eq!(a.editor.live_tool_label(), Some("Bend"));
     assert_eq!(
@@ -525,7 +519,7 @@ fn bend_ring_spine_centre_and_shortcut() {
 fn bend_ring_follows_a_sideways_drag() {
     let ctx = Context::default();
     let mut a = deform_tab(&ctx);
-    click(&mut a, &ctx, "Bend");
+    a.execute("bend");
     let plane = a.actual_plane();
     a.run(Command::ToolClick {
         point: DVec3::ZERO,
@@ -586,7 +580,7 @@ fn bend_press_snaps_the_centre_to_a_point() {
     let ctx = Context::default();
     let mut a = deform_tab(&ctx);
     a.run(Command::Mode(Mode::Polygon));
-    click(&mut a, &ctx, "Bend");
+    a.execute("bend");
     assert_eq!(a.editor.live_tool_label(), Some("Bend"), "{}", a.status);
     a.snapping.enabled = true;
     // The box corner facing the eye.
@@ -709,7 +703,7 @@ fn hands_on_rows_start_their_presets() {
 fn holding_a_flyout_opens_its_list() {
     let ctx = Context::default();
     let mut a = deform_tab(&ctx);
-    let point = rect(&a, "flyout:Bulge").center();
+    let point = rect(&a, "flyout:Smooth").center();
     draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(point)]);
     draw(
         &mut a,
@@ -721,7 +715,7 @@ fn holding_a_flyout_opens_its_list() {
     for _ in 0..30 {
         draw(&mut a, &ctx, SIZE, vec![]);
     }
-    assert!(a.form_rects.contains_key("Flare"), "the list is open");
+    assert!(a.form_rects.contains_key("Jitter"), "the list is open");
     draw(
         &mut a,
         &ctx,
@@ -730,7 +724,7 @@ fn holding_a_flyout_opens_its_list() {
     );
     assert!(
         a.editor.session.live.is_none(),
-        "the release didn't start Bulge"
+        "the release didn't start Smooth"
     );
 }
 
@@ -746,7 +740,7 @@ fn align_row_lights_from_its_commands() {
     assert!(a.line_state("Quick Align").unwrap().on, "{}", a.status);
     assert!(!a.line_state("Ground Align").unwrap().on);
     assert!(
-        rect(&a, "Quick Align").width() < rect(&a, "Twist").width() / 2. + 1.,
+        rect(&a, "Quick Align").width() < rect(&a, "Swirl").width() / 2. + 1.,
         "half width"
     );
 }
@@ -787,7 +781,7 @@ fn deform_tab_icons_are_distinct() {
             panic!("{other} and {line} share {icon:?}");
         }
     }
-    assert!(seen.len() >= 25, "{}", seen.len());
+    assert!(seen.len() >= 22, "{}", seen.len());
     for icon in [
         icons::Icon::Move,
         icons::Icon::Rotate,
@@ -800,17 +794,14 @@ fn deform_tab_icons_are_distinct() {
     }
 }
 
-/// Presses `button`'s ring facing the Front view and takes the pointer round
+/// Presses `tool`'s ring facing the Front view and takes the pointer round
 /// it: forward by `forward` twelfths of a turn, then back by `back`. Answers
 /// the angle shown after each of the two, the second one let go.
-fn round_the_ring(button: &str, forward: i32, back: i32) -> [f64; 2] {
+fn round_the_ring(tool: &str, forward: i32, back: i32) -> [f64; 2] {
     let ctx = Context::default();
     let mut a = deform_tab(&ctx);
-    if button == "Rotate" {
-        a.activate(Tool::Rotate);
-    } else {
-        click(&mut a, &ctx, button);
-    }
+    a.execute(tool);
+    assert_eq!(a.editor.live_tool_label(), Some(tool), "{}", a.status);
     turn_the_ring(&mut a, &ctx, forward, back)
 }
 

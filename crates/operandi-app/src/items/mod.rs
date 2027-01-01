@@ -81,6 +81,7 @@ pub(crate) mod meshblend_ui;
 pub(crate) mod meshop_stash_ui;
 pub(crate) mod morph_push_tool;
 pub(crate) mod physics_awake;
+pub(crate) mod physics_cloth_solid_ui;
 pub(crate) mod physics_cloth_ui;
 #[cfg(all(test, feature = "physics"))]
 pub(crate) mod physics_cloth_ui_tests;
@@ -121,6 +122,9 @@ pub(crate) mod physics_values_ui;
 pub(crate) mod physics_whitewater_ui;
 #[cfg(all(test, feature = "physics"))]
 pub(crate) mod physics_whitewater_ui_tests;
+pub(crate) mod physics_world_ui;
+#[cfg(all(test, feature = "physics"))]
+mod physics_world_ui_tests;
 pub(crate) mod point_op_ui;
 pub(crate) mod push_apart_ui;
 pub(crate) mod python_meshop_log_ui;

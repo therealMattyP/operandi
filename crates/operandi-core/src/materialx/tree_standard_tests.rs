@@ -9,6 +9,7 @@ use std::path::Path;
 
 fn plain(inputs: Vec<(Input, Expr)>) -> Principled {
     Principled {
+        kit: None,
         inputs,
         shader: Default::default(),
         bump: None,

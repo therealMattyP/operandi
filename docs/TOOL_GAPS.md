@@ -136,7 +136,7 @@ Question IDs (SQ-…, BV-Q…, EX-Q…) point into `docs/SPECIFICATION_QUESTIONS
 | Split Normals | Intermediate hardness levels; normal-map creation and editing. | Missing | M2 packet |
 | Spin / Join / Join Averaged / Collapse / Remove | Quad/ngon spin; unequal or ambiguous pairs; region collapse; boundary and nonplanar removal. | Basic limit | plan "later" |
 | Edges To Curves | Branches, spline/Bezier conversion, curve editing. | Missing | plan "later" |
-| Unbevel | Flat and Square modes; complex strip inference. | Missing | M2 packet |
+| Unbevel | Flat and Square modes; a rounded slab end (parallel sides). | Missing | M2 packet |
 | Edge Subdivide | Percent/Segments options, advanced patterns, difficult junctions. | Missing | M2 packet |
 
 ## 6. Vertex tools

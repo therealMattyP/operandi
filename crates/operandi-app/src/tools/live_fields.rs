@@ -907,6 +907,7 @@ impl Operandi {
                     .note("Each polygon moves along its own normal on new points, joined by side polygons. Nothing selected shifts every polygon.");
             }
             Tool::EdgeRelax => crate::tools::edge_relax_panel::edge_relax_form(p, &mut f),
+            Tool::OffsetCut => crate::tools::offset_cut_panel::offset_cut_form(p, &mut f),
             Tool::VertexCreate
             | Tool::VertexBevel
             | Tool::VertexExtrude
@@ -1876,6 +1877,7 @@ fn edge_bevel_form(
     edge_bevel_shape_fields(p, f, user, bevel, (profiled, round), corner_shape);
     if bevel {
         mitering_style_field(p, f, round);
+        auto_weld_field(f, "Stop the bevel where its new points meet, and join them");
     } else {
         edge_chamfer_fields(f);
     }
@@ -2078,8 +2080,21 @@ fn mitering_style_field(p: &Parameters, f: &mut Form, round: bool) {
     );
 }
 
-/// The options only Edge Chamfer has: Parallel, Stop At Edge, Auto Weld and
-/// Edge End.
+/// Auto Weld, on Edge Bevel and Edge Chamfer alike.
+fn auto_weld_field(f: &mut Form, tip: &str) {
+    f.field(
+        check(
+            "edge_bevel_weld",
+            "Auto Weld",
+            |p| p.edge_bevel.auto_weld,
+            |p, on| p.edge_bevel.auto_weld = on,
+        )
+        .tip(tip),
+    );
+}
+
+/// Parallel, Stop At Edge and Edge End, which only Edge Chamfer has, with
+/// Auto Weld in its place among them.
 fn edge_chamfer_fields(f: &mut Form) {
     use operandi_core::EdgeEnd;
     f.field(
@@ -2099,17 +2114,9 @@ fn edge_chamfer_fields(f: &mut Form) {
             |p, on| p.edge_bevel.stop_at_edge = on,
         )
         .tip("Stop the whole chamfer where its new points first meet, or reach the end of an edge"),
-    )
-    .field(
-        check(
-            "edge_bevel_weld",
-            "Auto Weld",
-            |p| p.edge_bevel.auto_weld,
-            |p, on| p.edge_bevel.auto_weld = on,
-        )
-        .tip("Merge new points that land on another point"),
-    )
-    .field(
+    );
+    auto_weld_field(f, "Merge new points that land on another point");
+    f.field(
         tf::segments(
             "edge-bevel-end",
             "Edge End",
@@ -2726,5 +2733,17 @@ mod edge_profile_tests {
         assert_eq!(grey(false, Square), [true, false, true, true]);
         assert_eq!(grey(true, Round), [false, true, false, false]);
         assert_eq!(grey(true, Square), [false, true, false, false]);
+    }
+
+    /// Edge Bevel's Auto Weld (the maintainer, 2026-12-31) has the same row
+    /// as Edge Chamfer's, usable from the start.
+    #[test]
+    fn auto_weld_is_on_both_tools() {
+        for bevel in [false, true] {
+            let mut f = Form::new();
+            edge_bevel_form(&Parameters::default(), &mut f, bevel, &[]);
+            let row = f.field_mut("edge_bevel_weld").expect("an Auto Weld row");
+            assert!(row.disabled_tip.is_none());
+        }
     }
 }

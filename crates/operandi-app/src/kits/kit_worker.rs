@@ -162,6 +162,12 @@ impl Operandi {
         if name == "operandi.kit.itemDraw" {
             return Some(self.kit_item_draw_query(rest));
         }
+        if name == "operandi.kit.itemRedraw" {
+            return Some(self.kit_item_redraw(rest));
+        }
+        if name == "operandi.kit.surfaces" {
+            return Some(self.kit_surfaces_command(rest));
+        }
         if name == "operandi.kit.reload" {
             self.restart_worker_kits();
             return None;

@@ -559,7 +559,8 @@ pub(crate) fn check_mirrorable(mesh: &Mesh) -> Result<()> {
     let simple = a.typed_maps.is_empty()
         && a.vertex_sets.is_empty()
         && a.polygon_sets.is_empty()
-        && a.edge_sets.is_empty()
+        // The Boolean seam stays with the originals.
+        && (a.edge_sets.keys()).all(|k| k == crate::geometry::mesh_attributes::BOOLEAN_SEAM_KEY)
         && a.point_uvs.is_empty()
         && a.corner_weights.is_empty()
         && a.corner_colors.is_empty()

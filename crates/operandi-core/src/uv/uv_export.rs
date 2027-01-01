@@ -103,6 +103,21 @@ pub fn uv_layout(mesh: &Mesh, map: &str, format: LayoutFormat, size: f64) -> Res
 /// Convert UVs to Mesh (UVT-120): a flat mesh with a point per UV position
 /// (U to X, V to Y) and a polygon per mapped polygon, which keeps the map.
 pub fn uvs_to_mesh(mesh: &Mesh, map: &str) -> Result<Mesh> {
+    uv_mesh(mesh, map, LayoutPoints::ByPolygon)
+}
+
+/// How a UV layout's points are numbered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayoutPoints {
+    /// As the polygons first use them.
+    ByPolygon,
+    /// In the order of the mesh points they come from (a point on a UV seam
+    /// gives several in a row).
+    BySource,
+}
+
+/// [`uvs_to_mesh`] with its points numbered as `points` says.
+pub(crate) fn uv_mesh(mesh: &Mesh, map: &str, points: LayoutPoints) -> Result<Mesh> {
     let rows = mesh
         .uv_maps
         .get(map)
@@ -111,6 +126,8 @@ pub fn uvs_to_mesh(mesh: &Mesh, map: &str) -> Result<Mesh> {
     let mut ids = std::collections::HashMap::new();
     let mut out = Mesh::default();
     let mut new_rows = Vec::new();
+    // The mesh point each layout point comes from.
+    let mut source = Vec::new();
     for (f, face) in mesh.faces.iter().enumerate() {
         let Some(row) = rows.get(f).filter(|r| r.iter().all(Option::is_some)) else {
             continue;
@@ -126,6 +143,7 @@ pub fn uvs_to_mesh(mesh: &Mesh, map: &str) -> Result<Mesh> {
                 let p = p.unwrap();
                 *ids.entry(key(v, p)).or_insert_with(|| {
                     out.vertices.push(DVec3::new(p.x, p.y, 0.));
+                    source.push(v);
                     out.vertices.len() as u32 - 1
                 })
             })
@@ -139,6 +157,20 @@ pub fn uvs_to_mesh(mesh: &Mesh, map: &str) -> Result<Mesh> {
     }
     if out.faces.is_empty() {
         return Err("The map has no mapped polygons to convert".into());
+    }
+    if points == LayoutPoints::BySource {
+        let mut order: Vec<usize> = (0..source.len()).collect();
+        order.sort_by_key(|&i| source[i]);
+        let mut place = vec![0; order.len()];
+        for (new, &old) in order.iter().enumerate() {
+            place[old] = new as u32;
+        }
+        out.vertices = order.iter().map(|&i| out.vertices[i]).collect();
+        for face in out.faces.iter_mut() {
+            for v in &mut face.vertices {
+                *v = place[*v as usize];
+            }
+        }
     }
     out.uv_maps.insert(map.to_owned(), new_rows);
     out.attributes.current_uv_map = Some(map.to_owned());

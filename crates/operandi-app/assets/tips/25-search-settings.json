@@ -1,6 +1,7 @@
 {
   "title": "Search your settings",
   "text": "Click the magnifying glass in Properties or Preferences and type part of a name. Matches from every tab show in one list, ready to change.",
+  "added": "2026-12-31",
   "news": true,
   "tryIt": "propertiesSearch"
 }

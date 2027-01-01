@@ -39,6 +39,7 @@ fn stroke(tool: PaintTool, size: f64) -> PaintStroke {
     s.tip.size = size;
     PaintStroke::begin_uv(UvStrokeSetup {
         image: 1,
+        srgb: true,
         pixels: black(256),
         uv: view(),
         tool,
@@ -93,6 +94,7 @@ fn blur_runs_on_uv_pixels() {
     }
     let mut b = PaintStroke::begin_uv(UvStrokeSetup {
         image: 1,
+        srgb: true,
         pixels: Arc::new(px),
         uv: view(),
         tool: PaintTool::Blur,
@@ -130,37 +132,41 @@ fn probe_big_texture_stroke_cost() {
     }))
     .unwrap();
     let image = e.paint.last_image.unwrap();
-    let t = std::time::Instant::now();
-    let mut st = PaintStroke::begin(StrokeSetup {
-        scene: &e.scene,
-        item: e.scene.selection.item.unwrap(),
-        image,
-        pixels: e.scene.paint.buffers[&image].clone(),
-        uv_map: None,
-        view: PaintView::looking(
-            glam::DVec3::new(0., 0., 4.),
-            glam::DVec3::ZERO,
-            DVec2::new(1000., 800.),
-        ),
-        tool: PaintTool::Paintbrush,
-        settings: PaintSettings::default(),
-        symmetry: Symmetry::default(),
-        falloff: None,
-        lasso: None,
-    })
-    .unwrap();
-    let begin = t.elapsed();
-    let t = std::time::Instant::now();
-    for k in 0..50 {
-        st.dab(DVec2::new(400. + k as f64 * 4., 400.), 30., None, 1.);
+    // Line keeps the strongest dab and mixes stored numbers, as the
+    // Paintbrush did before it built up in linear light (PBF-01, 03).
+    for tool in [PaintTool::Line, PaintTool::Paintbrush, PaintTool::Airbrush] {
+        let t = std::time::Instant::now();
+        let mut st = PaintStroke::begin(StrokeSetup {
+            scene: &e.scene,
+            item: e.scene.selection.item.unwrap(),
+            image,
+            pixels: e.scene.paint.buffers[&image].clone(),
+            uv_map: None,
+            view: PaintView::looking(
+                glam::DVec3::new(0., 0., 4.),
+                glam::DVec3::ZERO,
+                DVec2::new(1000., 800.),
+            ),
+            tool,
+            settings: PaintSettings::default(),
+            symmetry: Symmetry::default(),
+            falloff: None,
+            lasso: None,
+        })
+        .unwrap();
+        let begin = t.elapsed();
+        let t = std::time::Instant::now();
+        for k in 0..50 {
+            st.dab(DVec2::new(400. + k as f64 * 4., 400.), 30., None, 1.);
+        }
+        let dabs = t.elapsed();
+        let t = std::time::Instant::now();
+        let px = std::sync::Arc::new(st.pixels().clone());
+        let copy = t.elapsed();
+        eprintln!(
+            "{tool:?}: begin {begin:?} 50 dabs {dabs:?} copy {copy:?} texels {} {}",
+            st.reachable(),
+            px.width
+        );
     }
-    let dabs = t.elapsed();
-    let t = std::time::Instant::now();
-    let px = std::sync::Arc::new(st.pixels().clone());
-    let copy = t.elapsed();
-    eprintln!(
-        "begin {begin:?} 50 dabs {dabs:?} copy {copy:?} texels {} {}",
-        st.reachable(),
-        px.width
-    );
 }

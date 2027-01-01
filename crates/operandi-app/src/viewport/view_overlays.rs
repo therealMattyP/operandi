@@ -7,6 +7,8 @@ use crate::input_devices::mode_pointer;
 
 /// The flat base's height handle: a square this many points across.
 const HEIGHT_HANDLE_SIZE: f32 = 9.;
+/// Between the tool's instructions and the Sculpt HUD under them, points.
+const HINT_GAP: f32 = 4.;
 const HEIGHT_HANDLE_COLOR: Color32 = Color32::from_rgb(80, 200, 90);
 /// Edge Insert's sliding readout sits up and right of the pointer.
 const EDGE_INSERT_LABEL_OFFSET: Vec2 = vec2(12., -14.);
@@ -245,60 +247,32 @@ impl Operandi {
                 painter.add(Shape::line(closed, Stroke::new(1_f32, colour)));
             }
         }
-        // Points still without a mirror partner, as small yellow
-        // squares (at most 10,000 drawn): the Symmetry Tool's, and the
-        // unpaired warning when a tool starts (section 8).
-        if self.editor.session.live.is_some()
-            && self.viewport_preferences.show_asymmetries
-            && let Some(item) = self.editor.scene.active()
-            && let Ok(world) = self.editor.scene.world_matrix(item.id)
-        {
-            let colour = palette::selection();
-            for &v in self.editor.symmetry_unpaired.iter().take(10_000) {
-                if let Some(q) = item
-                    .mesh
-                    .vertices
-                    .get(v as usize)
-                    .and_then(|&p| project(world.transform_point3(p)))
-                {
-                    painter.rect_filled(Rect::from_center_size(q, vec2(6., 6.)), 0., colour);
-                }
-            }
-        }
+        self.draw_unpaired_points(painter, r);
     }
 
-    /// How to finish or leave the active tool, with the user's own keys
-    /// (tool_exit_hint.rs); live tools lead with what they do.
+    /// The tool's instructions inside the view, for a layout without the
+    /// center bar (center_bar.rs).
     pub(super) fn draw_tool_hint_line(&self, painter: &Painter, r: Rect) {
-        // How to finish or leave the active tool, with the user's own
-        // keys (tool_exit_hint.rs); live tools lead with what they do.
-        let exit = self.tool_exit_hint();
-        let lead = self.editor.session.live.as_ref().map(|l| {
-            if matches!(l.tool, Tool::Bevel | Tool::TwistBevel | Tool::Extrude) {
-                "Handles edit this stage · Shift-click continues on caps"
-            } else {
-                "Live tool · drag handles or edit properties"
-            }
-        });
-        let line = match (lead, exit) {
-            (Some(lead), Some(exit)) => Some(format!("{lead} · {exit}")),
-            (Some(lead), None) => Some(lead.to_owned()),
-            (None, exit) => exit,
-        };
-        if let Some(line) = line {
-            let font = FontId::proportional(11.);
-            let line = painter.layout_no_wrap(line, font, palette::label());
-            let at = r.left_bottom() + vec2(100., -16. - line.size().y);
-            // It gives way while the value strip stands on it (UIC-332).
-            let area = Rect::from_min_size(at, line.size());
-            let left = self.opacity_beside_value_strip(area);
-            if left > 0. {
-                painter.galley_with_override_text_color(
-                    at,
-                    line,
-                    palette::label().gamma_multiply(left),
-                );
-            }
+        let line = self.tool_instructions(None);
+        if self.layouts.mixed_dock || line.is_empty() {
+            return;
+        }
+        let font = FontId::proportional(11.);
+        let line = painter.layout_no_wrap(line, font, palette::label());
+        let mut at = r.left_bottom() + vec2(100., -16. - line.size().y);
+        // Above the Sculpt HUD, which stays.
+        if let Some(hud) = self.sculpt_hud_over(Rect::from_min_size(at, line.size())) {
+            at.y = hud.top() - HINT_GAP - line.size().y;
+        }
+        // It gives way while the value strip stands on it (UIC-332).
+        let area = Rect::from_min_size(at, line.size());
+        let left = self.opacity_beside_value_strip(area);
+        if left > 0. {
+            painter.galley_with_override_text_color(
+                at,
+                line,
+                palette::label().gamma_multiply(left),
+            );
         }
     }
 
@@ -647,20 +621,20 @@ impl Operandi {
             r,
             response.hover_pos().filter(|_| self.navigation.is_none()),
         );
-        // UIC-05: Bend's and Bend++'s handles say what dragging them does.
+        // UIC-05: Bend's and DForm's handles say what dragging them does.
         if let Some(text) = response
             .hover_pos()
             .filter(|_| self.navigation.is_none())
             .and_then(|p| self.bend_tooltip(p, r).or(self.bend_box_tooltip(p, r)))
         {
-            response.clone().on_hover_text(text);
+            self.show_handle_tip(response, r, text);
         }
         if let Some(text) = response
             .hover_pos()
             .filter(|_| self.navigation.is_none())
             .and_then(|p| self.primitive_slice_tooltip(p, r))
         {
-            response.clone().on_hover_text(text);
+            self.show_handle_tip(response, r, text);
         }
         // MN-09.1: falloff, camera/light, Tweak and Click to Start.
         if let Some(text) = response
@@ -668,7 +642,7 @@ impl Operandi {
             .filter(|_| self.navigation.is_none())
             .and_then(|p| self.other_handle_tip(p, r))
         {
-            response.clone().on_hover_text(text);
+            self.show_handle_tip(response, r, text);
         }
         self.draw_slice(
             painter,
@@ -715,7 +689,7 @@ impl Operandi {
             r,
             response.hover_pos().filter(|_| self.navigation.is_none()),
         ) {
-            response.clone().on_hover_text(tip);
+            self.show_handle_tip(response, r, tip);
         }
         // AAX-08: Automatic's axis handle, over the tool's handles.
         self.draw_axis_handle(
@@ -728,14 +702,14 @@ impl Operandi {
             r,
             response.hover_pos().filter(|_| self.navigation.is_none()),
         ) {
-            response.clone().on_hover_text(tip);
+            self.show_handle_tip(response, r, tip);
         }
         if let Some(tip) = self.draw_solid_sketch(
             painter,
             r,
             response.hover_pos().filter(|_| self.navigation.is_none()),
         ) {
-            response.clone().on_hover_text(tip);
+            self.show_handle_tip(response, r, tip);
         }
         self.draw_symmetry_guides(painter, r);
         self.draw_pen_draft(painter, r);

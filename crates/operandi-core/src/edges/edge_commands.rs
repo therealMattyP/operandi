@@ -114,7 +114,7 @@ impl EdgeCommand {
     }
 }
 
-fn unit(v: DVec3, what: &str) -> Result<DVec3> {
+pub(crate) fn unit(v: DVec3, what: &str) -> Result<DVec3> {
     if !v.is_finite() || v.length() < 1e-12 {
         Err(format!("Degenerate {what}"))
     } else {
@@ -155,7 +155,7 @@ pub fn edge_command_geometry(
         EdgeCommand::FillQuads => fill_quads(mesh, &ordered, false),
         EdgeCommand::FillQuadsGrid => fill_quads(mesh, &ordered, true),
         EdgeCommand::ToCurves => to_curves(mesh, &ordered),
-        EdgeCommand::Unbevel => unbevel(mesh, &ordered),
+        EdgeCommand::Unbevel => crate::edges::unbevel::unbevel(mesh, &ordered),
         EdgeCommand::SplitNormals => split_normals(mesh, &ordered),
     }
 }
@@ -387,8 +387,28 @@ pub(crate) fn weld_traced(
             keep_small,
             keep_flat: false,
         },
+        NewBadEdges::Refuse,
         what,
     )
+}
+
+/// `weld` for the copy tools' Merge Vertices: every copied point joins the
+/// one it lands on, however many polygons that puts on an edge (BED-03,
+/// BED-04).
+pub(crate) fn weld_copies(
+    mesh: &Mesh,
+    groups: &[(Vec<u32>, DVec3)],
+    what: &str,
+) -> Result<(Mesh, Vec<Option<u32>>)> {
+    weld_options(
+        mesh,
+        groups,
+        |members| members.iter().min().copied(),
+        Squashed::default(),
+        NewBadEdges::Keep,
+        what,
+    )
+    .map(Welded::mesh_and_points)
 }
 
 /// A welded mesh.
@@ -415,13 +435,21 @@ pub(crate) fn weld_keeping(
     keep: impl Fn(&[u32]) -> Option<u32>,
     what: &str,
 ) -> Result<(Mesh, Vec<Option<u32>>)> {
-    weld_options(mesh, groups, keep, Squashed::default(), what).map(Welded::mesh_and_points)
+    weld_options(
+        mesh,
+        groups,
+        keep,
+        Squashed::default(),
+        NewBadEdges::Refuse,
+        what,
+    )
+    .map(Welded::mesh_and_points)
 }
 
 /// `weld` for Join: a polygon the join folds flat stays, marked as meant,
 /// as Spin keeps one. Joining two edges in line on a regular grid always
-/// makes one.
-fn weld_joined(
+/// makes one. Edge Bevel's Auto Weld takes such polygons out itself.
+pub(crate) fn weld_joined(
     mesh: &Mesh,
     groups: &[(Vec<u32>, DVec3)],
     what: &str,
@@ -435,6 +463,7 @@ fn weld_joined(
         groups,
         |members| members.iter().min().copied(),
         squashed,
+        NewBadEdges::Refuse,
         what,
     )
     .map(Welded::mesh_and_points)
@@ -449,6 +478,14 @@ struct Squashed {
     keep_flat: bool,
 }
 
+/// What a weld does when it puts three or more polygons on one edge, or
+/// two facing opposite ways.
+#[derive(Clone, Copy)]
+enum NewBadEdges {
+    Refuse,
+    Keep,
+}
+
 fn weld_options(
     mesh: &Mesh,
     groups: &[(Vec<u32>, DVec3)],
@@ -457,6 +494,7 @@ fn weld_options(
         keep_small,
         keep_flat,
     }: Squashed,
+    new_bad_edges: NewBadEdges,
     what: &str,
 ) -> Result<Welded> {
     let mut to: Vec<u32> = (0..mesh.vertices.len() as u32).collect();
@@ -550,6 +588,12 @@ fn weld_options(
             if !healed.is_polyline(f) && healed.normal(f) == DVec3::ZERO {
                 healed.attributes.degenerate_faces.insert(f as u32);
             }
+        }
+    }
+    match new_bad_edges {
+        NewBadEdges::Refuse => healed.keep_bad_edges_of(mesh, |v| Some(to[v as usize])),
+        NewBadEdges::Keep => {
+            healed.attributes.extrude_edge_uses = crate::interchange::edge_exceptions(&healed);
         }
     }
     healed
@@ -1822,112 +1866,6 @@ fn to_curves(mesh: &Mesh, edges: &[(u32, u32)]) -> Result<(Mesh, Vec<(u32, u32)>
         }
     }
     Ok((finish(out, "Edges To Curves")?, selection))
-}
-
-fn unbevel(mesh: &Mesh, edges: &[(u32, u32)]) -> Result<(Mesh, Vec<(u32, u32)>)> {
-    let chosen: BTreeSet<(u32, u32)> = edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
-    // Strip quads: two opposite edges selected, the other two not.
-    let mut cross: BTreeSet<(u32, u32)> = BTreeSet::new();
-    let mut strips = BTreeSet::new();
-    for (fi, f) in mesh.faces.iter().enumerate() {
-        let v = &f.vertices;
-        if v.len() != 4 || mesh.is_polyline(fi) {
-            continue;
-        }
-        for s in 0..2 {
-            let e = |k: usize| edge_key(v[(s + k) % 4], v[(s + k + 1) % 4]);
-            if chosen.contains(&e(0))
-                && chosen.contains(&e(2))
-                && !chosen.contains(&e(1))
-                && !chosen.contains(&e(3))
-            {
-                strips.insert(fi);
-                cross.insert(e(1));
-                cross.insert(e(3));
-            }
-        }
-    }
-    if strips.is_empty() {
-        return Err("Unbevel: select the two edge loops on either side of a bevel".into());
-    }
-    let in_strip = |x: u32, y: u32| {
-        strips.iter().any(|&f| {
-            let vs = &mesh.faces[f].vertices;
-            (0..4).any(|i| edge_key(vs[i], vs[(i + 1) % 4]) == edge_key(x, y))
-        })
-    };
-    let p = |v: u32| mesh.vertices[v as usize];
-    // The side edge leaving a strip point (not on any strip polygon).
-    let side = |u: u32| -> Result<DVec3> {
-        let mut found: Option<u32> = None;
-        for e in mesh.edges() {
-            let w = if e.0 == u {
-                e.1
-            } else if e.1 == u {
-                e.0
-            } else {
-                continue;
-            };
-            if !in_strip(u, w) && !chosen.contains(&e) {
-                if found.is_some_and(|x| x != w) {
-                    return Err("Unbevel needs one side edge at each bevel point".to_string());
-                }
-                found = Some(w);
-            }
-        }
-        if let Some(w) = found {
-            return unit(p(u) - p(w), "Unbevel side");
-        }
-        // Inside corner of one neighbouring polygon (e.g. a bevelled cap):
-        // continue outward along the corner bisector in its plane.
-        let rails: Vec<u32> = chosen
-            .iter()
-            .filter_map(|&(x, y)| (x == u).then_some(y).or((y == u).then_some(x)))
-            .collect();
-        let [r0, r1] = rails[..] else {
-            return Err("Unbevel needs one side edge at each bevel point".into());
-        };
-        let owner = (0..mesh.faces.len())
-            .find(|&f| {
-                let vs = &mesh.faces[f].vertices;
-                !strips.contains(&f)
-                    && (0..vs.len())
-                        .any(|i| edge_key(vs[i], vs[(i + 1) % vs.len()]) == edge_key(u, r0))
-                    && (0..vs.len())
-                        .any(|i| edge_key(vs[i], vs[(i + 1) % vs.len()]) == edge_key(u, r1))
-            })
-            .ok_or("Unbevel needs one side edge at each bevel point")?;
-        let vs = &mesh.faces[owner].vertices;
-        let normal = mesh.normal(owner);
-        let i = vs.iter().position(|&x| x == u).unwrap_or(0);
-        let (prev, next) = (vs[(i + vs.len() - 1) % vs.len()], vs[(i + 1) % vs.len()]);
-        let n1 = unit(normal.cross(p(next) - p(u)), "Unbevel corner")?;
-        let n2 = unit(normal.cross(p(u) - p(prev)), "Unbevel corner")?;
-        unit(-(n1 + n2), "Unbevel corner")
-    };
-    let mut groups = Vec::new();
-    for &(u, v) in &cross {
-        let (du, dv) = (side(u)?, side(v)?);
-        let r = p(u) - p(v);
-        let b = du.dot(dv);
-        let den = 1. - b * b;
-        if den < 1e-9 {
-            return Err("Unbevel sides are parallel; there is no edge to restore".into());
-        }
-        let t = (b * dv.dot(r) - du.dot(r)) / den;
-        let s = (dv.dot(r) - b * du.dot(r)) / den;
-        groups.push((vec![u, v], (p(u) + du * t + p(v) + dv * s) * 0.5));
-    }
-    let (out, remap) = weld(mesh, &groups, "Unbevel")?;
-    let mut sharp: BTreeSet<(u32, u32)> = BTreeSet::new();
-    for &(a, b) in &chosen {
-        if let (Some(x), Some(y)) = (remap[a as usize], remap[b as usize])
-            && x != y
-        {
-            sharp.insert(edge_key(x, y));
-        }
-    }
-    Ok((finish(out, "Unbevel")?, sharp.into_iter().collect()))
 }
 
 fn split_normals(mesh: &Mesh, edges: &[(u32, u32)]) -> Result<(Mesh, Vec<(u32, u32)>)> {

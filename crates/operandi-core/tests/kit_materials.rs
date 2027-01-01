@@ -78,6 +78,24 @@ output = "matkit.texture"
 name = "falloff"
 label = "Falloff"
 output = "matkit.falloff"
+
+# Fields named like settings every Material (roughness) or layer (opacity)
+# has of its own (#3185).
+[[material]]
+name = "glossy"
+label = "Glossy"
+
+  [[material.field]]
+  key = "roughness"
+  label = "Roughness"
+  kind = "percent"
+  default = 0.25
+
+  [[material.field]]
+  key = "opacity"
+  label = "Opacity"
+  kind = "percent"
+  default = 0.75
 "#;
 
 /// Turns the test kit on. Every test that needs kit materials uses this
@@ -176,6 +194,67 @@ fn item_channel_sets_and_reads_a_kit_material_value() {
     assert_eq!(values(&e)["coat"], json!(true));
     let read = line(&mut e, &format!("item.channel flakes ? layer:{id}")).unwrap();
     assert_eq!(read.as_deref(), Some("0.5"));
+}
+
+/// #3185: a kit's field wins over the stand-in Material's setting of the
+/// same name, for setting and for reading.
+#[test]
+fn item_channel_prefers_a_kit_field_to_the_stand_ins_setting() {
+    kit_on();
+    let mut e = Editor::default();
+    line(&mut e, "operandi.shader.create matkit.glossy").unwrap();
+    let node = |e: &Editor| {
+        let nodes = &e.scene.shader_tree.nodes;
+        nodes
+            .iter()
+            .find(|n| {
+                n.extras
+                    .kit
+                    .as_ref()
+                    .is_some_and(|k| k.kind == "matkit.glossy")
+            })
+            .unwrap()
+            .clone()
+    };
+    let before = node(&e);
+    let id = before.id;
+    for (key, default, set) in [("roughness", "0.25", "0.5"), ("opacity", "0.75", "0.6")] {
+        let ask = format!("item.channel {key} ? layer:{id}");
+        assert_eq!(line(&mut e, &ask).unwrap().as_deref(), Some(default));
+        line(&mut e, &format!("item.channel {key} {set} layer:{id}")).unwrap();
+        assert_eq!(line(&mut e, &ask).unwrap().as_deref(), Some(set));
+    }
+    let mut after = node(&e);
+    let kit = after.extras.kit.as_mut().unwrap();
+    assert_eq!(kit.values, json!({"roughness": 0.5, "opacity": 0.6}));
+    kit.values = before.extras.kit.as_ref().unwrap().values.clone();
+    assert_eq!(after, before, "the stand-in Material is unchanged");
+
+    // A setting the kit has no field for is still the stand-in's.
+    line(&mut e, &format!("item.channel metallic 0.5 layer:{id}")).unwrap();
+    let NodeKind::Material(m) = &node(&e).kind else {
+        panic!("a Material layer");
+    };
+    assert_eq!(m.metallic, 0.5);
+
+    // Saved before the kit had the field: its default, not the stand-in's.
+    let edit = |e: &mut Editor, change: &dyn Fn(&mut kit_item::KitItem)| {
+        let nodes = &mut e.scene.shader_tree.nodes;
+        let layer = nodes.iter_mut().find(|n| n.id == id).unwrap();
+        change(layer.extras.kit.as_mut().unwrap());
+    };
+    let ask = format!("item.channel roughness ? layer:{id}");
+    edit(&mut e, &|k| k.values = json!({"opacity": 0.6}));
+    assert_eq!(line(&mut e, &ask).unwrap().as_deref(), Some("0.25"));
+
+    // Without the kit the value can be read but not set (KIT-1).
+    edit(&mut e, &|k| {
+        k.kind = "matkit.gone".into();
+        k.values = json!({"roughness": 0.4});
+    });
+    assert_eq!(line(&mut e, &ask).unwrap().as_deref(), Some("0.4"));
+    let set = line(&mut e, &format!("item.channel roughness 0.5 layer:{id}"));
+    assert!(set.unwrap_err().contains("isn't installed"));
 }
 
 #[test]

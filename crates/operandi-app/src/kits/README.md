@@ -10,6 +10,7 @@ protocols are in core's [`kits/`](../../../operandi-core/src/kits/README.md).
 - `kit_commands.rs`: `operandi.kit.*` and start-up loading.
 - `kit_command_run.rs`: running kit commands.
 - `kit_command_state.rs`: greying and lighting a kit's own commands.
+- `kit_updates.rs`: opt-in renderer kit checks and download offers in Preferences.
 - `kit_manager.rs`: installing `.opkit` packages without typing.
 - `kit_ui.rs`: kit menus and panels, described as data.
 - `kit_forms.rs`: kits' own forms in Operandi's menus, toolbox and pies

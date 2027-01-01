@@ -1,5 +1,6 @@
 {
   "title": "One button for every analysis view",
   "text": "Right-click the bar chart above a 3D view and tick what you want to see: weights, UVs, curvature. Then click it, or press {key:Toggle Analysis Views}, to switch the whole set off and on.",
+  "added": "2026-12-28",
   "news": true
 }

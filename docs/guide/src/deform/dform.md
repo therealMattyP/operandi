@@ -1,14 +1,14 @@
-<!-- help-ids: Bend++, operandi.bendBox, deform.bendBox.item ; template: tool ; since: 0.1.0 -->
-# Bend++
+<!-- help-ids: DForm, Bend++, operandi.bendBox, deform.bendBox.item ; template: tool ; since: 0.1.0 -->
+# DForm
 
-**Bend++** bends, tapers, bulges and twists the selection inside a box that fits itself round it. A curve runs up the middle of the box, with a **ring** at each end; you can add more rings between them. Every part has its own handle.
+**DForm** bends, tapers, bulges and twists the selection inside a box that fits itself round it. A curve runs up the middle of the box, with a **ring** at each end; you can add more rings between them. Every part has its own handle.
 
-Bend++ is a trial. It sits beside [Bend](bend.md), which works as before.
+DForm has taken the place of [Bend](bend.md), [Taper](taper.md), [Twist](twist.md) and [Bulge](bulge.md) on the tool tab. Those tools still work: type their name on the command line. DForm was first called Bend++, and that name still works in Find, shortcuts and scripts.
 
 ## How to use
 
 1. Select what you want to change, or nothing to work on the whole mesh.
-2. Click **Bend++** in the **Rotate Tools** section of the **Deform** tool tab, right below **Bend**. Its handles show at once.
+2. Click **DForm** in the **Rotate Tools** section of the **Deform** tool tab, or press **Control+E**. Its handles show at once.
 3. Drag the handles:
    - **The ball** past the end of the box: drag it the way you want it to lean. This is **Strength**.
    - **The bottom ring's line**: drag it to turn the way it bends. This is **Direction**; the arrow in the ring shows it.
@@ -41,7 +41,7 @@ The mesh is shaded where the current ring acts. With a ring on one of the ends c
 
 ### Only part of a mesh
 
-Select points, edges or polygons first: the box fits round them and nothing else moves. Polygons next to the selection stretch to follow; a falloff makes that softer. To pick something else while the tool is on, hold **Q**, pick, and let go: Bend++ starts again on the new selection.
+Select points, edges or polygons first: the box fits round them and nothing else moves. Polygons next to the selection stretch to follow; a falloff makes that softer. To pick something else while the tool is on, hold **Q**, pick, and let go: DForm starts again on the new selection.
 
 A bend is only as smooth as the mesh: give the bent part enough edge loops.
 
@@ -77,11 +77,11 @@ Bend too tightly for how wide the mesh is and its inner side goes through itself
 
 A falloff works as with the other Deform tools: each point goes its share of the way.
 
-## Bend++ in the Mesh Stack
+## DForm in the Mesh Stack
 
-To keep a bend you can change or animate later, add **Bend++** from the **Deformers** folder of the [Mesh Stack](../panels/mesh-stack-tool-steps.md#deformer-steps) instead. The mesh itself stays as it was, and the step bends whatever comes out of the steps below it.
+To keep a bend you can change or animate later, add **DForm** from the **Deformers** folder of the [Mesh Stack](../panels/mesh-stack-tool-steps.md#deformer-steps) instead. The mesh itself stays as it was, and the step bends whatever comes out of the steps below it.
 
-1. Select the mesh, click **Add Operator…** and pick **Deformers > Bend++**. The box fits itself round the mesh.
+1. Select the mesh, click **Add Operator…** and pick **Deformers > DForm**. The box fits itself round the mesh.
 2. With the step picked and no tool on, the same handles show in the view. Drag them as with the tool; double-click the curve to add a ring.
 3. Away from the handles the same drags work too: the left button bends, the middle and right ones do the rings. Press **Q** to turn those off and select things again; the handles stay.
 

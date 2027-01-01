@@ -1,4 +1,4 @@
-//! Bend++ shades the mesh where its current ring acts: strongest level with
+//! DForm shades the mesh where its current ring acts: strongest level with
 //! the ring, fading out at the rings beside it (Jason, 2026-12-30). It uses
 //! the falloff shading's colors and its switch, View > Show Falloffs, and
 //! gives way to a real falloff's own shading.
@@ -17,7 +17,7 @@ impl RingReachMemo {
 }
 
 impl Operandi {
-    /// The current ring's reach as surface shading; `None` when Bend++ isn't
+    /// The current ring's reach as surface shading; `None` when DForm isn't
     /// live or the shading is off.
     pub(super) fn ring_reach_tint(&self) -> Option<FalloffTint> {
         let memo = &self.ring_reach_memo.0;

@@ -26,6 +26,7 @@ The app side (commands, Kit Manager, Kits menu, panels) is in
   own menus and bars (`[[form]]`, `[[keymap]]`) and to Properties
   (`[[properties]]`).
 - `kit_material_map.rs`: Material Ref fields stored per exact tag in a renderer setting.
+- `kit_get/updates.rs`: match an installed renderer kit to a newer GitHub package.
 - `kit_render.rs`, `renderer_channels.rs` (settings as channels), `render_snapshot.rs` ("ORS"), `kit_live.rs`,
   `live_delta.rs`, `render_renderer.rs`: kit renderers and helper
   protocol 2.

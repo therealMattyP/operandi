@@ -43,6 +43,8 @@ const MIN_CELL_WIDTH: f32 = 60.;
 const CELL_GAP: f32 = 10.;
 /// From the view's bottom edge to the strip, points.
 const BOTTOM_GAP: f32 = 14.;
+/// Over the Sculpt HUD the gap is smaller by this much, points.
+const HUD_OVERLAP: f32 = 8.;
 /// The panel's corners and the room inside its edge, points.
 const PANEL_RADIUS: f32 = 6.;
 const PANEL_MARGIN: egui::Margin = egui::Margin::symmetric(8, 6);
@@ -416,12 +418,17 @@ impl Operandi {
         let count = values.len() as f32;
         let room = (view.width() - 40. - CELL_GAP * (count - 1.)) / count;
         let cell = CELL_WIDTH.min(room.max(MIN_CELL_WIDTH));
+        // Above the Sculpt HUD, which has the view's bottom centre.
+        let bottom = self
+            .sculpt_hud_rect()
+            .filter(|hud| view.contains(hud.center()))
+            .map_or(view.bottom(), |hud| hud.top() + HUD_OVERLAP);
         egui::Area::new(Id::new("value-strip"))
             .order(egui::Order::Foreground)
             .interactable(interactable)
             .constrain_to(view)
             .pivot(Align2::CENTER_BOTTOM)
-            .fixed_pos(view.center_bottom() - vec2(0., BOTTOM_GAP))
+            .fixed_pos(pos2(view.center().x, bottom - BOTTOM_GAP))
             .show(ctx, |ui| {
                 ui.multiply_opacity(alpha);
                 egui::Frame::new()

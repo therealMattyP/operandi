@@ -449,7 +449,7 @@ fn mb_q9_ctrl_boundary_adds_to_the_edges_already_selected() {
     assert_eq!(a.editor.scene.selection.edges.len(), 7);
 }
 
-/// The Create tab's seven primitives (layouts stage 3 batch 7: their
+/// The Main tab's seven primitives (layouts stage 3 batch 7: their
 /// primitive-quick variants live in toolbox.create.json).
 const PRIMITIVES: [&str; 7] = [
     "Cube",
@@ -492,9 +492,26 @@ fn create_panel() -> (Operandi, Context) {
     (a, ctx)
 }
 
-/// Clicks the Create tab's button running `line` with `mods` held.
+/// Clicks the Main tab's button running `line` with `mods` held.
 fn click_cell(a: &mut Operandi, ctx: &Context, line: &str, mods: Modifiers) {
-    let p = button_by_line(a, line).center();
+    // Ellipsoid is in Sphere's list (Jason, 2026-12-31).
+    if line == "Ellipsoid" {
+        let sphere = button_by_line(a, "Sphere").center();
+        hover(a, ctx, sphere, Modifiers::NONE);
+        let right = |pressed| Event::PointerButton {
+            pos: sphere,
+            pressed,
+            modifiers: Modifiers::NONE,
+            button: PointerButton::Secondary,
+        };
+        frame(a, ctx, Modifiers::NONE, vec![right(true), right(false)]);
+        frame(a, ctx, Modifiers::NONE, vec![]);
+        frame(a, ctx, Modifiers::NONE, vec![]);
+    }
+    let p = match a.form_rects.get("hold-row:Ellipsoid") {
+        Some(row) if line == "Ellipsoid" => row.center(),
+        _ => button_by_line(a, line).center(),
+    };
     hover(a, ctx, p, Modifiers::NONE);
     frame(
         a,
@@ -566,8 +583,8 @@ fn mb_q8_primitive_keys_are_read_at_press_and_labels_swap_while_typing() {
         |out: &FullOutput| crate::button_badge::icon_count(&ctx, out, icons::Icon::ListMesh);
     let plain = badges(&frame(&mut a, &ctx, Modifiers::NONE, vec![]));
     let out = frame(&mut a, &ctx, Modifiers::SHIFT, vec![]);
-    // Seven primitives (Ellipsoid's is the teapot) and Text's Plane Item.
-    assert_eq!(badges(&out) - plain, 8);
+    // Six primitives and Text's Plane Item (Ellipsoid is in a list).
+    assert_eq!(badges(&out) - plain, 7);
     let (label, tip) = a.form_button_for_test(toolbox_form::CREATE_FORM, "Cone");
     assert_eq!(label, "Cone Item");
     assert!(tip.starts_with("Cone Item"), "{tip}");

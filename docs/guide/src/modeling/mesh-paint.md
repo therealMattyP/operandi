@@ -10,7 +10,7 @@
 1. Select the mesh to paint onto in the **Items list**.
 2. Keep the mesh to copy visible but not selected: it is the *background*
    mesh.
-3. Click **Mesh Paint** in the **Measure** section of the **Create** tool tab.
+3. Click **Mesh Paint** in the **Clone** section of the **Duplicate** tool tab.
 4. Click, or drag, on the selected mesh. Copies of the background mesh land
    on its surface. They show from the moment you press: in **Slide** the
    copy follows the pointer, in **Strokes** they build up as you drag, and

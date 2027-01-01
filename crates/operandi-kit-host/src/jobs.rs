@@ -90,7 +90,7 @@ impl Workers {
     }
 
     /// Starts the next kit job: a kit that is going first, then the oldest in
-    /// the queue.
+    /// the queue. `None` too while another script keeps Python busy.
     pub fn start_next_job(&mut self) -> Option<(KitJob, Result<Script>)> {
         if let Some(kit) = self.leaving.iter_mut().find(|kit| !kit.stopping) {
             kit.stopping = true;
@@ -106,6 +106,12 @@ impl Workers {
                 // Its program stopped after it asked; the Kit Manager says why.
                 Some(_) => continue,
             };
+            // This process's Python is at something else: the job waits. A
+            // live picture's or a frame's, thrown away, would never end.
+            if matches!(&started, Err(e) if e == operandi_python::BUSY) {
+                kit_jobs::put_back(job);
+                return None;
+            }
             return Some((job, started));
         }
     }

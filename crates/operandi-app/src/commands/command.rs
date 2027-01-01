@@ -63,7 +63,7 @@ pub(crate) const DUPLICATE_SELECTION_ATTR: &str = "duplicateSelection";
 /// `tool.set` ids, named as in the name map (command_names.rs, which also
 /// turns the old Operandi ids into these). The second field is the
 /// command-line name the id starts.
-pub(crate) const IDS: [(&str, &str); 75] = [
+pub(crate) const IDS: [(&str, &str); 76] = [
     ("prim.cube", "cube"),
     ("prim.sphere", "sphere"),
     ("prim.cylinder", "cylinder"),
@@ -87,6 +87,8 @@ pub(crate) const IDS: [(&str, &str); 75] = [
     // Tool audit Tier 1. Operandi's own IDs: the gap list doesn't name them.
     ("poly.inset", "inset"),
     ("poly.shift", "shift"),
+    // Offset Cut (GitHub #928, our own tool).
+    ("edge.offsetCut", "offset cut"),
     // Taz' Smart Inset kit (beyond Modo): Operandi's own ID.
     ("poly.smartInset", "smart inset"),
     // M2 Edge tools.
@@ -122,7 +124,7 @@ pub(crate) const IDS: [(&str, &str); 75] = [
     ("xfrm.linearAlign", "linear align"),
     ("vertMap.setColor", "vertex color"),
     ("xfrm.bend", "bend"),
-    ("operandi.bendBox", "bend++"),
+    ("operandi.bendBox", "dform"),
     // Symmetry's repair tool (symmetry-2026-11-13 section 9). Operandi's own
     // ID until the name map gives one (SYM3-Q16).
     ("operandi.symmetry.tool", "symmetry tool"),
@@ -1860,7 +1862,7 @@ mod tests {
     }
     #[test]
     fn catalog_is_unique_and_complete() {
-        assert_eq!(IDS.len(), 75);
+        assert_eq!(IDS.len(), 76);
         assert_eq!(ATTRS.len(), 8);
         for (i, (name, _)) in IDS.iter().enumerate() {
             assert_eq!(id(name), Some(i));

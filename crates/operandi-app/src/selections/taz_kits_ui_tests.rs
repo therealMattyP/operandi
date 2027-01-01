@@ -32,6 +32,7 @@ fn conditional_selection_runs_from_the_command_line_or_opens_its_dialog() {
         "operandi.select.edgeDirection",
         "operandi.select.random",
         "operandi.select.nonAdjacent",
+        "operandi.select.nonAdjacentVertices",
         "operandi.select.edgePolygonAngle",
         "operandi.select.vertexColinearAngle",
     ] {

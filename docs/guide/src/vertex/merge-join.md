@@ -31,6 +31,9 @@ A [falloff](../deform/index.md) decides which points the Merge Tool takes:
 points it doesn't reach are left out, and every point it does reach merges as
 usual, however weak it is there.
 
+**Merge** also works on meshes where three polygons share an edge or a polygon
+faces the wrong way.
+
 ## Points on the same polygon
 
 You can join two points that are corners of the same polygon, even when no

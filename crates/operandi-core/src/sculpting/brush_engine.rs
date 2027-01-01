@@ -199,6 +199,32 @@ impl Tip {
         };
         bias(self.bias, base)
     }
+
+    /// `weight` as the paint tools use it: the same, but for the Hard tip,
+    /// whose painted edge is measured (PBF-06). The sculpt brushes keep
+    /// theirs, which isn't (PBF-Q4).
+    pub fn paint_weight(&self, t: f64) -> f64 {
+        if self.kind != TipKind::Hard {
+            return self.weight(t);
+        }
+        if !(t.is_finite() && t <= 1.) {
+            return 0.;
+        }
+        let inner = self.paint_hard_core();
+        let t = t.max(0.);
+        let base = if t <= inner {
+            1.
+        } else {
+            (1. - t) / (1. - inner)
+        };
+        bias(self.bias, base)
+    }
+
+    /// PBF-06: how far out, 0..1 of the radius, a painted Hard tip stays
+    /// at full strength: 1 - 2 x Soft Border.
+    pub fn paint_hard_core(&self) -> f64 {
+        (1. - 2. * self.soft_border).clamp(0., 1.)
+    }
 }
 
 /// Schlick's bias: a gamma-like bend that keeps 0 and 1 in place; `b` 0.5

@@ -114,6 +114,18 @@ To save a copy under a new name, choose **File > Save As…**. To close the
 scene, choose **File > Close Scene** (**Ctrl+W**). If the scene has unsaved
 changes, Operandi asks before closing it.
 
+### Go back to the saved scene
+
+Choose **File > Revert** to put the scene back to its last saved version. If
+that would lose changes or undo steps, Operandi asks first: **OK** goes back,
+**Cancel** keeps everything as it is. You can't undo it.
+
+Only the scene you're working on goes back, and your views stay where they
+are. **Revert** is grey until the scene has been saved once. If the file is
+missing or can't be read, Operandi says so and your scene stays as it was.
+
+### Rename a scene
+
 To rename the scene, double-click its name at the top of the **Items**
 list, or right-click it and choose **Rename…**. A scene's name is its file
 name, so a saved scene's file is renamed in its folder. A scene that was

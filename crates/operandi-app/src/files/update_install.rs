@@ -7,7 +7,9 @@
 //!    Windows folder holding `Operandi.exe`, or the Linux AppImage file. A
 //!    development build, a copy macOS runs from a temporary place (App
 //!    Translocation) or a folder Operandi can't write to can't update
-//!    itself; the prompt then falls back to the browser, as before.
+//!    itself; the prompt then falls back to the browser and says why. On
+//!    Windows a folder only an administrator may change (Program Files)
+//!    still works: Windows asks for permission (update_admin.rs).
 //! 2. The download (`start`), on a thread, by the system's `curl` from the
 //!    release's fixed GitHub address (no user data sent). The file must
 //!    have GitHub's SHA-256 (`Asset::sha256`) and match it, or nothing is
@@ -63,18 +65,32 @@ pub struct Place {
     /// The `.app` bundle, the folder holding `Operandi.exe`, or the
     /// AppImage file.
     pub path: PathBuf,
+    /// Windows: only an administrator may change the folder it's in, so
+    /// the swap asks for permission first (update_admin.rs).
+    pub admin: bool,
 }
 
 /// This copy's place, or why it can't update itself.
 pub fn this_place() -> Result<Place, String> {
     let exe = std::env::current_exe().map_err(|e| format!("Operandi can't find itself ({e})"))?;
-    let place = place_for(
+    let mut place = place_for(
         Platform::current(),
         &exe,
         std::env::var_os("APPIMAGE").map(PathBuf::from),
     )?;
-    writable_beside(&place.path)?;
+    if let Err((kind, why)) = writable_beside(&place.path) {
+        place.admin = asks_admin(place.platform, kind);
+        if !place.admin {
+            return Err(why);
+        }
+    }
     Ok(place)
+}
+
+/// Whether a folder that refused a file (`kind`) can still be updated by
+/// asking for an administrator's permission: Windows only.
+fn asks_admin(platform: Platform, kind: std::io::ErrorKind) -> bool {
+    platform == Platform::Windows && kind == std::io::ErrorKind::PermissionDenied
 }
 
 /// `exe`'s place on `platform` (`appimage`: Linux's `$APPIMAGE`).
@@ -109,22 +125,31 @@ pub fn place_for(
             .filter(|p| p.is_absolute() && p.file_name().is_some())
             .ok_or(NOT_APPIMAGE)?,
     };
-    Ok(Place { platform, path })
+    Ok(Place {
+        platform,
+        path,
+        admin: false,
+    })
 }
 
 /// Whether Operandi may create files beside `path` (where the swap
 /// happens): a quick test file, removed at once.
-fn writable_beside(path: &Path) -> Result<(), String> {
-    let parent = path.parent().ok_or(DEV_BUILD)?;
+fn writable_beside(path: &Path) -> Result<(), (std::io::ErrorKind, String)> {
+    let parent = path
+        .parent()
+        .ok_or((std::io::ErrorKind::NotFound, DEV_BUILD.to_owned()))?;
     let probe = parent.join(format!(".operandi-update-check-{}", std::process::id()));
     match std::fs::write(&probe, b"") {
         Ok(()) => {
             let _ = std::fs::remove_file(&probe);
             Ok(())
         }
-        Err(e) => Err(format!(
-            "Operandi can't write to {} ({e}), so it can't replace itself there",
-            parent.display()
+        Err(e) => Err((
+            e.kind(),
+            format!(
+                "Operandi can't write to {} ({e}), so it can't replace itself there",
+                parent.display()
+            ),
         )),
     }
 }
@@ -136,8 +161,12 @@ fn writable_beside(path: &Path) -> Result<(), String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Staged {
     pub place: Place,
-    /// The new copy, unpacked (bundle, folder or AppImage).
+    /// The new copy, unpacked (bundle, folder or AppImage). With
+    /// `place.admin`, the checked zip: the administrator's part unpacks it
+    /// itself.
     pub new: PathBuf,
+    /// The download's SHA-256, lowercase hex.
+    pub sha256: String,
     /// Where the new copy goes: `place.path`, or on the Mac a test build's
     /// new name beside it (`final_path`).
     pub final_path: PathBuf,
@@ -284,13 +313,18 @@ fn prepare(
     run_until_canceled(curl, "curl", watch).map_err(|e| format!("the download failed: {e}"))?;
     step(watch, "Checking the download…")?;
     check_file(file, asset)?;
-    step(watch, "Unpacking the update…")?;
-    let new = unpack(place.platform, file, &work.join("new"))?;
+    let new = if place.admin {
+        file.to_path_buf()
+    } else {
+        step(watch, "Unpacking the update…")?;
+        unpack(place.platform, file, &work.join("new"))?
+    };
     let final_path = final_path(&place, &new);
     Ok(Staged {
         place,
         new,
         final_path,
+        sha256: asset.sha256.clone().unwrap_or_default(),
         work: work.to_path_buf(),
     })
 }
@@ -550,7 +584,7 @@ pub fn takes_new_name(old: &str, new: &str) -> bool {
 
 /// The old copy's name while the new one moves in: beside it, so the move
 /// is a rename on the same disk.
-fn backup_path(place: &Place) -> PathBuf {
+pub(super) fn backup_path(place: &Place) -> PathBuf {
     let mut name = place.path.file_name().unwrap_or_default().to_os_string();
     name.push(".previous");
     place.path.with_file_name(name)
@@ -562,7 +596,7 @@ fn sh_quote(text: &Path) -> String {
 }
 
 /// `text` as one single-quoted PowerShell string.
-fn ps_quote(text: &Path) -> String {
+pub(super) fn ps_quote(text: &Path) -> String {
     format!("'{}'", text.to_string_lossy().replace('\'', "''"))
 }
 
@@ -657,9 +691,9 @@ if ($ok) {{
 }}
 if ($ok) {{
     Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
-    Set-Content -LiteralPath $result -Value ('ok ' + $target)
+    Set-Content -Encoding UTF8 -LiteralPath $result -Value ('ok ' + $target)
 }} else {{
-    Set-Content -LiteralPath $result -Value ('failed ' + $why + ' Close every Operandi window and anything open in its folder, then check for updates again.')
+    Set-Content -Encoding UTF8 -LiteralPath $result -Value ('failed ' + $why + ' Close every Operandi window and anything open in its folder, then check for updates again.')
 }}
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 if ({relaunch}) {{ Start-Process -FilePath (Join-Path $target 'Operandi.exe') }}
@@ -677,7 +711,7 @@ if ({relaunch}) {{ Start-Process -FilePath (Join-Path $target 'Operandi.exe') }}
 }
 
 /// How many times the Windows helper tries to move the old folder aside.
-const WINDOWS_MOVE_TRIES: u32 = 60;
+pub(super) const WINDOWS_MOVE_TRIES: u32 = 60;
 
 /// Writes the helper into the update's folder and starts it on its own,
 /// so it outlives Operandi. Called as Operandi quits.
@@ -687,6 +721,12 @@ pub fn spawn_helper(staged: &Staged, relaunch: bool, updates: &Path) -> std::io:
         .map(|_| ())
 }
 
+/// Windows PowerShell reads a script without this mark in the PC's old
+/// code page, which garbles a folder such as `C:\Users\José`.
+fn with_bom(script: &str) -> String {
+    format!("\u{feff}{script}")
+}
+
 /// The helper, ready to start: its script written, its folder set.
 fn helper_command(staged: &Staged, relaunch: bool, updates: &Path) -> std::io::Result<Command> {
     let result = updates.join(RESULT_FILE);
@@ -694,7 +734,12 @@ fn helper_command(staged: &Staged, relaunch: bool, updates: &Path) -> std::io::R
     let pid = std::process::id();
     let mut command = if staged.place.platform == Platform::Windows {
         let script = staged.work.join("install.ps1");
-        std::fs::write(&script, ps_script(staged, pid, relaunch, &result))?;
+        let text = if staged.place.admin {
+            super::update_admin::outer_script(staged, pid, relaunch, &result)
+        } else {
+            ps_script(staged, pid, relaunch, &result)
+        };
+        std::fs::write(&script, with_bom(&text))?;
         let mut c = Command::new("powershell.exe");
         c.args([
             "-NoProfile",
@@ -749,6 +794,8 @@ pub fn take_result(updates: &Path) -> Option<Result<String, String>> {
     let _ = std::fs::remove_file(&report);
     clear_leftovers(updates, LEFTOVER_AGE);
     let text = text?;
+    // PowerShell's UTF-8 files start with a mark (see `with_bom`).
+    let text = text.trim_start_matches('\u{feff}');
     let line = text.lines().next().unwrap_or("").trim();
     Some(match line.split_once(' ') {
         Some(("ok", path)) => Ok(path.to_owned()),
@@ -795,8 +842,10 @@ mod tests {
         let place = Place {
             platform,
             path: path.into(),
+            admin: false,
         };
         Staged {
+            sha256: "0".repeat(64),
             final_path: final_path(&place, Path::new(new)),
             place,
             new: new.into(),
@@ -850,6 +899,15 @@ mod tests {
         assert_eq!(linux.unwrap().path, appimage);
         let plain = place_for(Platform::Linux, Path::new("/usr/bin/operandi"), None);
         assert_eq!(plain, Err(NOT_APPIMAGE.into()));
+    }
+
+    #[test]
+    fn a_folder_only_an_administrator_may_change_asks_on_windows() {
+        use std::io::ErrorKind::{PermissionDenied, StorageFull};
+        assert!(asks_admin(Platform::Windows, PermissionDenied));
+        assert!(!asks_admin(Platform::Windows, StorageFull));
+        assert!(!asks_admin(Platform::Mac, PermissionDenied));
+        assert!(!asks_admin(Platform::Linux, PermissionDenied));
     }
 
     #[test]
@@ -972,6 +1030,9 @@ mod tests {
             take_result(&updates),
             Some(Ok(app.to_string_lossy().into_owned()))
         );
+        // Windows PowerShell's report starts with a byte order mark.
+        std::fs::write(&result, "\u{feff}failed no room\r\n").unwrap();
+        assert_eq!(take_result(&updates), Some(Err("no room".into())));
         assert!(!s.work.exists(), "the helper clears its own folder");
         assert!(!result.exists(), "the report is read once");
         assert_eq!(take_result(&updates), None);

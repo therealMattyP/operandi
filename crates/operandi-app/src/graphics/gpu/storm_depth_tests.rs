@@ -33,6 +33,7 @@ fn picture(perspective: bool) -> ViewportPicture {
         pixel_size: 1,
         hide_overlays: false,
         own_sky: false,
+        light: None,
     }
 }
 

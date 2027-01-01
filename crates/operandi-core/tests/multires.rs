@@ -235,6 +235,61 @@ fn delete_higher_and_apply() {
     assert_eq!(level(&e, id), None);
 }
 
+/// Several levels at once are the same as one after another, in one step.
+#[test]
+fn levels_can_be_added_together() {
+    let (mut one_by_one, a) = cube();
+    run(&mut one_by_one, "operandi.multires.subdivide").unwrap();
+    run(&mut one_by_one, "operandi.multires.subdivide").unwrap();
+    let (mut e, id) = cube();
+    let steps = e.history.undo.len();
+    run(&mut e, "operandi.multires.subdivide levels:2").unwrap();
+    assert_eq!(level(&e, id), Some((2, 2)));
+    assert_eq!(mesh(&e, id), mesh(&one_by_one, a));
+    assert_eq!(e.history.undo.len(), steps + 1);
+    // Too many refuses and leaves the levels as they were.
+    assert!(run(&mut e, "operandi.multires.subdivide levels:5").is_err());
+    assert!(run(&mut e, "operandi.multires.subdivide levels:0").is_err());
+    assert_eq!(level(&e, id), Some((2, 2)));
+}
+
+/// BHD-13, BHD-14: turning multiresolution off gives the base back without
+/// the detail, as one undo step; only sculpted detail counts as detail.
+#[test]
+fn off_goes_back_to_the_base_and_undo_restores_everything() {
+    let has_detail = |e: &Editor, id| multires::has_detail(e.scene.item(id).unwrap());
+    let (mut e, id) = cube();
+    let plain = mesh(&e, id);
+    assert!(run(&mut e, "operandi.multires.off").is_err());
+    run(&mut e, "operandi.multires.subdivide").unwrap();
+    run(&mut e, "operandi.multires.subdivide").unwrap();
+    assert!(!has_detail(&e, id), "levels alone are not detail");
+    nudge(&mut e, id, 3, DVec3::new(0., 0.1, 0.2));
+    assert!(has_detail(&e, id));
+    // Detail on a level above the one shown counts too.
+    run(&mut e, "operandi.multires.level level:1").unwrap();
+    assert!(has_detail(&e, id));
+    let sculpted = mesh(&e, id);
+    let steps = e.history.undo.len();
+    run(&mut e, "operandi.multires.off").unwrap();
+    assert_eq!(level(&e, id), None);
+    assert_eq!(mesh(&e, id), plain);
+    assert!(!has_detail(&e, id));
+    assert_eq!(e.history.undo.len(), steps + 1);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(level(&e, id), Some((1, 2)));
+    assert_eq!(mesh(&e, id), sculpted);
+    assert!(has_detail(&e, id));
+    // Work on the base itself stays: it isn't detail.
+    run(&mut e, "operandi.multires.deleteHigher").unwrap();
+    run(&mut e, "operandi.multires.level level:0").unwrap();
+    nudge(&mut e, id, 0, DVec3::new(0.3, 0., 0.));
+    let base = mesh(&e, id);
+    assert!(!has_detail(&e, id));
+    run(&mut e, "operandi.multires.off").unwrap();
+    assert_eq!(mesh(&e, id), base);
+}
+
 #[test]
 fn refusals_name_their_reason() {
     let mut e = Editor::default();

@@ -6,7 +6,7 @@
 ## How to use
 
 1. Select what you want to resize, or nothing to work on the whole active mesh.
-2. Open **Snaps and Precision** on the **Create** tool tab, then click **Absolute Scaling** under **Commands**. The **Absolute** window opens; click the button again to close it.
+2. Open **Snaps and Precision** on the **Main** tool tab, then click **Absolute Scaling** under **Commands**. The **Absolute** window opens; click the button again to close it.
 3. Click **Grab Size** to fill the fields with the selection's current size.
 4. Type the sizes you want, then click **Uniform Scale**, **Explicit Scale** or **Reference Scale**.
 

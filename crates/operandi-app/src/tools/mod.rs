@@ -66,6 +66,7 @@ pub(crate) mod mini_properties;
 #[cfg(test)]
 pub(crate) mod mini_properties_tests;
 pub(crate) mod numeric_draft;
+pub(crate) mod offset_cut_panel;
 #[cfg(test)]
 pub(crate) mod perf_big_scenes_tests;
 #[cfg(test)]

@@ -24,6 +24,7 @@ fn row(name: &str, place: String, line: String) -> CommandRow {
     CommandRow {
         name: name.trim_end_matches('…').to_owned(),
         place,
+        also: String::new(),
         keys: line.clone(),
         line,
         icon: None,

@@ -22,7 +22,14 @@
 //! Invert on (the extrude presets) gives polygons facing out of the swept
 //! solid; the source counts as the first Clone copy; a closed sweep path
 //! returns to its start with its caps as set.
+//!
+//! The steps in a Mesh Stack (`PathCurve::live`) measure lengths, space
+//! Automatic's sections and hold the polygons their own, measured way
+//! (CURVE-EXTRUDE-SECTIONS, CES-xx): `live_lengths`, automatic.rs and
+//! live_start.rs.
+mod automatic;
 pub mod from_curve;
+mod live_start;
 mod point_values;
 mod shape;
 pub mod stretch;
@@ -33,6 +40,8 @@ use crate::duplicate::{Copies, WeldAt, copy_faces, reverse_corners, source_faces
 use crate::ring_shape::{Ring, RingShape, admit_flat_polygons};
 use crate::{Mesh, Mode, Result, Scene};
 use glam::{DMat4, DQuat, DVec2, DVec3};
+use live_start::LiveStart;
+pub use live_start::{SWEEP_PIVOTS, SweepPivot};
 pub(crate) use shape::PathShape;
 use std::collections::{BTreeMap, BTreeSet};
 pub use stretch::{PathStretch, Piece};
@@ -120,6 +129,11 @@ pub struct PathCurve {
     /// Sections evenly spaced along the curve's length instead of its
     /// parameter.
     pub by_length: bool,
+    /// The path of a step in a Mesh Stack: lengths along it (CES-03) and
+    /// what the swept polygons turn about (CES-40) are the reference's. Set
+    /// by the steps while they run, never saved.
+    #[serde(skip)]
+    pub live: bool,
     /// Leave the path behind as a curve polygon in the mesh.
     pub create_curve_polygon: bool,
     /// Degrees of roll for every section, on top of `banks`.
@@ -183,6 +197,9 @@ pub struct SweepEffector {
     /// The live op's Angle, degrees: the profile turns about the path's
     /// direction, right-hand rule (measured, research path_curveextrude_*).
     pub angle: f64,
+    /// The live op's Pivot; the tools have none.
+    #[serde(skip)]
+    pub pivot: SweepPivot,
     /// Curve Cage: a swept B-Spline or Bezier sweeps the straight lines
     /// between its points instead of the smooth curve (ESR-04, ESR-08).
     pub cage: bool,
@@ -197,6 +214,7 @@ impl Default for SweepEffector {
             facing_free: false,
             uvs: SweepUvs::None,
             angle: 0.,
+            pivot: SweepPivot::default(),
             cage: false,
         }
     }
@@ -425,16 +443,13 @@ pub fn sections(tool: &PathTool, sweep: bool) -> Result<Vec<Section>> {
         if !(s.smoothing_angle.is_finite() && s.smoothing_angle > 0.) {
             return Err("Smoothing Angle must be above 0°".into());
         }
-        let counts = shape.adaptive_counts(s.smoothing_angle.to_radians());
-        let mut u = vec![0.];
-        for (i, &n) in counts.iter().enumerate() {
-            let n = n.max(1);
-            u.extend((1..=n).map(|k| i as f64 + k as f64 / n as f64));
-        }
-        if piece != Piece::Whole {
-            u = stretch::automatic(&shape, piece.ends(), &u);
-        }
         let round = matches!(piece, Piece::Whole | Piece::Loop { .. });
+        let angle = s.smoothing_angle.to_radians();
+        let mut u = if shape.live() {
+            automatic::places(&shape, piece.ends(), round, angle)
+        } else {
+            tool_steps(&shape, piece, angle)
+        };
         if !sweep && c.closed && round {
             u.pop();
         }
@@ -497,27 +512,92 @@ pub fn sections(tool: &PathTool, sweep: bool) -> Result<Vec<Section>> {
         .collect())
 }
 
+/// The direct tools' Automatic: each span cut evenly, so that no step turns
+/// by more than `angle` (CX-11).
+fn tool_steps(shape: &PathShape, piece: Piece, angle: f64) -> Vec<f64> {
+    let mut u = vec![0.];
+    for (i, n) in shape.adaptive_counts(angle).into_iter().enumerate() {
+        let n = n.max(1);
+        u.extend((1..=n).map(|k| i as f64 + k as f64 / n as f64));
+    }
+    if piece == Piece::Whole {
+        u
+    } else {
+        stretch::automatic(shape, piece.ends(), &u)
+    }
+}
+
 /// Parameters for even length fractions along the curve (By Length).
 pub(crate) fn by_length(shape: &PathShape, fractions: &[f64]) -> Vec<f64> {
-    const FINE: usize = 64;
-    let total = shape.spans() * FINE;
-    let us: Vec<f64> = (0..=total).map(|k| k as f64 / FINE as f64).collect();
-    let ps: Vec<DVec3> = us.iter().map(|&u| shape.point_at(u)).collect();
-    let mut lengths = vec![0.];
-    for w in ps.windows(2) {
-        lengths.push(lengths.last().unwrap() + w[0].distance(w[1]));
+    let list = LengthList::of(shape);
+    fractions.iter().map(|&f| list.param(f)).collect()
+}
+
+/// Steps per span the live ops measure a path's length with (CES-03).
+const LIVE_STEPS: usize = 400;
+
+/// Parameters along the curve and the path's length up to each.
+struct LengthList {
+    params: Vec<f64>,
+    lengths: Vec<f64>,
+}
+impl LengthList {
+    fn of(shape: &PathShape) -> Self {
+        const FINE: usize = 64;
+        let steps = if shape.live() { LIVE_STEPS } else { FINE };
+        let params: Vec<f64> = (0..=shape.spans() * steps)
+            .map(|k| k as f64 / steps as f64)
+            .collect();
+        let lengths = if shape.live() {
+            live_lengths(shape)
+        } else {
+            let ps: Vec<DVec3> = params.iter().map(|&u| shape.point_at(u)).collect();
+            let mut lengths = vec![0.];
+            for w in ps.windows(2) {
+                lengths.push(lengths.last().unwrap() + w[0].distance(w[1]));
+            }
+            lengths
+        };
+        Self { params, lengths }
     }
-    let full = *lengths.last().unwrap();
-    fractions
-        .iter()
-        .map(|&f| {
-            let want = f * full;
-            let k = lengths.partition_point(|&l| l < want).clamp(1, total);
-            let (l0, l1) = (lengths[k - 1], lengths[k]);
-            let t = if l1 > l0 { (want - l0) / (l1 - l0) } else { 0. };
-            us[k - 1] + t * (us[k] - us[k - 1])
-        })
-        .collect()
+    /// The parameter at the fraction `f` of the path's length.
+    fn param(&self, f: f64) -> f64 {
+        let (us, lengths) = (&self.params, &self.lengths);
+        let last = us.len() - 1;
+        let want = f * lengths[last];
+        let k = lengths.partition_point(|&l| l < want).clamp(1, last);
+        let (l0, l1) = (lengths[k - 1], lengths[k]);
+        let t = if l1 > l0 { (want - l0) / (l1 - l0) } else { 0. };
+        us[k - 1] + t * (us[k] - us[k - 1])
+    }
+    /// The fraction of the path's length up to entry `k`.
+    fn share(&self, k: usize) -> f64 {
+        let all = self.lengths[self.lengths.len() - 1];
+        if all > 0. { self.lengths[k] / all } else { 1. }
+    }
+}
+
+/// The live ops' lengths, with the reference's own small error (CES-03):
+/// the list runs two steps behind, and the step that ends where a span
+/// starts counts with that span's own first step.
+fn live_lengths(shape: &PathShape) -> Vec<f64> {
+    let mut ps = shape.sample(LIVE_STEPS);
+    if shape.closed() {
+        ps.push(ps[0]);
+    }
+    let last = ps.len() - 1;
+    let step = |j: usize| {
+        if j.is_multiple_of(LIVE_STEPS) {
+            ps[j].distance(ps[j + 1])
+        } else {
+            ps[j - 1].distance(ps[j])
+        }
+    };
+    let mut lengths = vec![0., 0.];
+    for k in 2..=last {
+        lengths.push(lengths[k - 1] + step(k - 2));
+    }
+    lengths
 }
 
 /// Pen sections: each point, facing the average of its two segments at an
@@ -715,7 +795,13 @@ pub fn sweep_shaped(
     if path.len() < 2 {
         return Err("The path needs at least two sections".into());
     }
+    let groups = regions(mesh, &picked);
+    // Polygons joined to others stay where they are, each group on its own.
+    let live =
+        (tool.curve.live && !picked.is_empty() && !groups.iter().any(|g| is_attached(mesh, g)))
+            .then(|| LiveStart::new(mesh, &picked, path[0].tangent, &tool.sweep));
     let mut b = SweepBuild {
+        live,
         out: mesh.clone(),
         end_caps: Vec::new(),
         reversed: Vec::new(),
@@ -737,7 +823,7 @@ pub fn sweep_shaped(
                 Piece::Whole | Piece::Loop { .. }
             ),
     };
-    for group in &regions(mesh, &picked) {
+    for group in &groups {
         sweep_group(mesh, group, &path, tool, &mut b)?;
     }
     for &f in &swept_curves {
@@ -792,6 +878,8 @@ struct SweepBuild {
     rings: Vec<Ring>,
     /// The last section joins back onto the first (EC-27).
     ring: bool,
+    /// How a step in a Mesh Stack holds the polygons; `None` for the tools.
+    live: Option<LiveStart>,
 }
 
 /// The polygons' boundary edges (used by one of them), in each polygon's
@@ -818,6 +906,14 @@ fn boundary_of(mesh: &Mesh, group: &[u32]) -> Vec<(u32, u32, u32)> {
     boundary
 }
 
+/// Whether `group` is joined to polygons outside it.
+fn is_attached(mesh: &Mesh, group: &[u32]) -> bool {
+    let counts = mesh.edge_counts();
+    boundary_of(mesh, group)
+        .iter()
+        .any(|&(a, b, _)| counts.get(&(a.min(b), a.max(b))).is_some_and(|&n| n > 1))
+}
+
 /// Where one swept shape's points go at each section.
 struct Placement<'a> {
     path: &'a [Section],
@@ -830,6 +926,9 @@ struct Placement<'a> {
     normal: DVec3,
     /// [`SweepBuild::rings`].
     rings: Vec<Ring>,
+    /// How a step holds the shape (CES-40..47); `None` for the tools, whose
+    /// Angle turns it about the path.
+    live: Option<LiveStart>,
 }
 impl<'a> Placement<'a> {
     /// The placement of `group`'s polygons (or a curve), out of a selection
@@ -841,6 +940,9 @@ impl<'a> Placement<'a> {
         tool: &'a PathTool,
         build: &SweepBuild,
     ) -> Self {
+        if let Some(live) = build.live {
+            return Self::live(mesh, group, path, tool, build, live);
+        }
         let centre = centre_of(mesh, group);
         let normal = group
             .iter()
@@ -871,6 +973,35 @@ impl<'a> Placement<'a> {
             offset,
             normal,
             rings: build.rings.clone(),
+            live: None,
+        }
+    }
+    /// The same for a step in a Mesh Stack: every group moves with the
+    /// others as one stiff piece (CES-45).
+    fn live(
+        mesh: &Mesh,
+        group: &[u32],
+        path: &'a [Section],
+        tool: &'a PathTool,
+        build: &SweepBuild,
+        live: LiveStart,
+    ) -> Self {
+        let turns = turns(tool, path, live.facing);
+        let normal: DVec3 = group.iter().map(|&f| mesh.normal(f as usize)).sum();
+        let offset = if tool.steps.start_at_source {
+            live.centre - path[0].position
+        } else {
+            DVec3::ZERO
+        };
+        Self {
+            path,
+            tool,
+            centre: live.centre,
+            offset,
+            normal: unit_or(turns[0] * (live.angle * normal), path[0].tangent),
+            turns,
+            rings: build.rings.clone(),
+            live: Some(live),
         }
     }
     /// Where the shape's point `q` sits at section `k`.
@@ -881,7 +1012,11 @@ impl<'a> Placement<'a> {
         let sweep = &self.tool.sweep;
         let widen = corner_widening(self.tool, self.path, k);
         let ring = self.rings.get(k).copied().unwrap_or(Ring::PLAIN);
-        let spin = DQuat::from_axis_angle(tangent, sweep.angle.to_radians() + ring.twist);
+        let (q, angle) = match self.live {
+            Some(live) => (live.turned(q), 0.),
+            None => (q, sweep.angle.to_radians()),
+        };
+        let spin = DQuat::from_axis_angle(tangent, angle + ring.twist);
         let scale = scale_at(sweep.size, k, self.path.len()) * ring.scale;
         let r = spin * (self.turns[k] * ((q - self.centre) * scale));
         let r = widen.map_or(r, |(w, f)| r + w * (r.dot(w) * (f - 1.)));
@@ -902,10 +1037,7 @@ fn sweep_group(
     let boundary = boundary_of(mesh, group);
     // A group joined to other polygons keeps the mesh's winding and has
     // no start cap: its walls start from the hole it leaves.
-    let counts = mesh.edge_counts();
-    let attached = boundary
-        .iter()
-        .any(|&(a, b, _)| counts.get(&(a.min(b), a.max(b))).is_some_and(|&n| n > 1));
+    let attached = is_attached(mesh, group);
     // A closed sweep uses its seam twice. Sharing that seam with the
     // source's neighbours would make those edges nonmanifold (EC-Q901).
     let detached_ring = attached && b.ring;

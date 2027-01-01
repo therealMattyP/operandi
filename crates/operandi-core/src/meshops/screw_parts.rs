@@ -1,20 +1,28 @@
-//! The Screw op's geometry core (`meshop_screw.rs`): the catalog, the
-//! ISO thread body and how a screw, nut, washer or standoff is put
-//! together from it.
+//! The Screw op's geometry core (`meshop_screw.rs`): the catalog and how
+//! a screw is put together from a thread body (`screw_thread.rs`), a head
+//! (`screw_heads.rs`, `screw_shells.rs`) and its markings. Nuts and
+//! washers are built in `screw_nuts.rs`.
 //!
 //! Ported from Leonard's own Modo kit (Quadratkollektiv) "qk screws" (qk CAD
 //! 1.66.6, `screws/lib/screw_core.py`), contributed by its author
 //! (GitHub #185). Coordinates as in the kit: Y is the screw axis, metres.
-//! All the shapes are built as one closed, watertight body.
+//! All the shapes are built as one closed, watertight body of quads (and a
+//! few triangles where a point ends on the axis), with packed UVs.
+use crate::screw_fill::{
+    CapFill, collapse_tiny_edges, halving_band, orient_consistently, ring_quads,
+};
 use crate::screw_heads::{self, HeadMesh};
+use crate::screw_shells::{self, HexHead};
+use crate::screw_thread::{
+    Body, BodySpec, Cap, EnvPoint, ThreadForm, ThreadMode, build_iso_body, env_length, envelope,
+};
+use crate::screw_uv::{CHART_HEAD, CHART_MARK, CHART_SHANK};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
-use std::f64::consts::PI;
 use std::sync::LazyLock;
 
-/// A build that can't go ahead (unknown size, part not made in a size).
-pub type ScrewError = String;
+pub use crate::screw_thread::ScrewError;
 
 // ==========================================================================
 // Catalog (screw_catalog.json, the kit's own data file)
@@ -27,10 +35,26 @@ pub struct Size {
     pub p: f64,
     pub sw_innen: f64,
     pub torx: String,
+    /// Core diameter d1 in mm, for thread forms other than ISO metric.
+    pub kern: Option<f64>,
+    /// Flank half angle in degrees (ISO metric: 30).
+    pub flanke: Option<f64>,
 }
-
-/// One envelope point `[dy / d or null, r / d or "w"]` (see [`envelope`]).
-pub type EnvPoint = (Option<f64>, Value);
+impl Size {
+    /// The thread's profile in metres.
+    pub fn form(&self) -> ThreadForm {
+        let p = self.p * 1e-3;
+        let mut form = ThreadForm::metric(p);
+        if let Some(d1) = self.kern {
+            form.depth = 0.5 * (self.d - d1) * 1e-3;
+            form.crest = 1. / 16.;
+        }
+        if let Some(a) = self.flanke {
+            form.half_angle = a.to_radians();
+        }
+        form
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct IsoTop {
@@ -58,11 +82,20 @@ pub struct Procedural {
     #[serde(default)]
     pub kreuz_mm: HashMap<String, f64>,
     pub raendel: Option<[f64; 4]>,
+    /// A square neck under the head (carriage bolts): [side, height] in
+    /// thread diameters.
+    pub vierkant: Option<[f64; 2]>,
+    /// Shoulder screws: [shoulder diameter, thread length] in mm by
+    /// thread size. The nominal length is the shoulder's.
+    #[serde(default)]
+    pub schulter_mm: HashMap<String, [f64; 2]>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct HexSpec {
-    pub masse_mm: HashMap<String, [f64; 2]>,
+    /// [across flats s, height k] or, for a flange head, [s, k, flange
+    /// diameter dc, flange thickness c], in mm.
+    pub masse_mm: HashMap<String, Vec<f64>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,6 +114,14 @@ pub struct Head {
     pub laenge_mm: HashMap<String, [f64; 2]>,
     pub prozedural: Option<Procedural>,
     pub sechskant: Option<HexSpec>,
+    /// A lifting eye: [ring inner diameter d2, outer diameter d3, collar
+    /// diameter d4, collar height e, overall height h] in mm by size.
+    pub oese: Option<EyeSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EyeSpec {
+    pub masse_mm: HashMap<String, [f64; 5]>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,13 +164,30 @@ pub struct Catalog {
     pub scheiben_gross: PartTable<[f64; 3]>,
     pub abstandsbolzen: PartTable<f64>,
     pub materialien: Vec<Material>,
+    pub muttern_flach: PartTable<[f64; 2]>,
+    pub muttern_sicherung: PartTable<[f64; 3]>,
+    pub muttern_flansch: PartTable<[f64; 4]>,
+    pub hutmuttern: PartTable<[f64; 4]>,
+    pub vierkantmuttern: PartTable<[f64; 2]>,
+    pub federringe: PartTable<[f64; 3]>,
+    /// d1, d2, s in mm and the number of teeth.
+    pub zahnscheiben: PartTable<[f64; 4]>,
+    /// [hub diameter at the bottom, at the top, span e, height h, wing
+    /// thickness g, hub height m] in mm.
+    pub fluegelmuttern: PartTable<[f64; 6]>,
+    /// [flange diameter, barrel diameter, height, flange thickness, prong
+    /// length, prong width] in mm.
+    pub einschlagmuttern: PartTable<[f64; 6]>,
+    /// [shank diameter, head diameter, head height, length] in mm.
+    pub nietmuttern: PartTable<[f64; 4]>,
 }
 
 /// The thread sizes in the catalog's order. The op stores an index into
 /// it, so new sizes go at the end (as in the kit).
 pub const SIZES: &[&str] = &[
     "M1", "M2", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M2.5", "ST2.9", "ST3.5", "ST3.9",
-    "ST4.2", "ST4.8",
+    "ST4.2", "ST4.8", "M16", "M20", "ST2.2", "ST5.5", "ST6.3", "W3.0", "W3.5", "W4.0", "W4.5",
+    "W5.0", "W6.0",
 ];
 
 pub static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
@@ -185,6 +243,8 @@ pub enum Piece {
     Marking,
     Nut,
     Washer,
+    Shank,
+    Insert,
 }
 impl Piece {
     pub fn name(self) -> &'static str {
@@ -195,12 +255,17 @@ impl Piece {
             Self::Marking => "Marking",
             Self::Nut => "Nut",
             Self::Washer => "Washer",
+            Self::Shank => "Shank",
+            Self::Insert => "Insert",
         }
     }
 }
 
-/// A polygon mesh: points, polygons, UVs per corner and a piece per
-/// polygon (the kit's `Part`).
+/// A polygon mesh: points, polygons, UVs per corner, a piece and a UV
+/// chart group per polygon (the kit's `Part`). Until [`unwrap`] runs, a
+/// corner's UV holds only its profile length (second value).
+///
+/// [`unwrap`]: crate::screw_uv::unwrap
 #[derive(Clone, Debug, Default)]
 pub struct Part {
     pub points: Vec<[f64; 3]>,
@@ -208,6 +273,7 @@ pub struct Part {
     pub uvs: Vec<[f64; 2]>,
     pub poly_uvs: Vec<Vec<Option<u32>>>,
     pub piece: Vec<Piece>,
+    pub chart: Vec<u16>,
 }
 impl Part {
     pub fn ymin(&self) -> f64 {
@@ -239,32 +305,44 @@ impl Part {
                     .collect(),
             );
             self.piece.push(piece.unwrap_or(other.piece[i]));
+            self.chart.push(other.chart[i]);
         }
+    }
+    /// Adds a polygon; `hints` are its corners' profile lengths.
+    pub fn push_poly(&mut self, poly: Vec<u32>, hints: Option<&[f64]>, piece: Piece, chart: u16) {
+        let ids = match hints {
+            Some(h) => h
+                .iter()
+                .map(|&s| {
+                    self.uvs.push([0., s]);
+                    Some(self.uvs.len() as u32 - 1)
+                })
+                .collect(),
+            None => vec![None; poly.len()],
+        };
+        self.polys.push(poly);
+        self.poly_uvs.push(ids);
+        self.piece.push(piece);
+        self.chart.push(chart);
+    }
+    /// Adds a polygon with its corners' unrolled coordinates in metres
+    /// (for the [`crate::screw_uv::CHART_SWEPT`] group).
+    pub fn push_poly_uv(&mut self, poly: Vec<u32>, uv: &[[f64; 2]], piece: Piece, chart: u16) {
+        let ids = uv
+            .iter()
+            .map(|&t| {
+                self.uvs.push(t);
+                Some(self.uvs.len() as u32 - 1)
+            })
+            .collect();
+        self.polys.push(poly);
+        self.poly_uvs.push(ids);
+        self.piece.push(piece);
+        self.chart.push(chart);
     }
     pub fn flip(&mut self) {
         self.polys.iter_mut().for_each(|p| p.reverse());
         self.poly_uvs.iter_mut().for_each(|t| t.reverse());
-    }
-    /// A part from a head or shell builder's lists, all one piece.
-    pub fn from_lists(
-        points: Vec<[f64; 3]>,
-        polys: Vec<Vec<u32>>,
-        uvs: Vec<[f64; 2]>,
-        poly_uvs: Vec<Vec<u32>>,
-        piece: Piece,
-    ) -> Self {
-        let piece = vec![piece; polys.len()];
-        let poly_uvs = poly_uvs
-            .into_iter()
-            .map(|t| t.into_iter().map(Some).collect())
-            .collect();
-        Self {
-            points,
-            polys,
-            uvs,
-            poly_uvs,
-            piece,
-        }
     }
 }
 
@@ -293,7 +371,14 @@ pub fn merge_exact(mesh: Part) -> Part {
         uvs: mesh.uvs,
         ..Default::default()
     };
-    for ((poly, puv), piece) in mesh.polys.iter().zip(&mesh.poly_uvs).zip(&mesh.piece) {
+    let mut keep_chart = Vec::with_capacity(mesh.polys.len());
+    for (((poly, puv), piece), &chart) in mesh
+        .polys
+        .iter()
+        .zip(&mesh.poly_uvs)
+        .zip(&mesh.piece)
+        .zip(&mesh.chart)
+    {
         let mut vi: Vec<u32> = Vec::with_capacity(poly.len());
         let mut ti = Vec::with_capacity(poly.len());
         for (&v, &t) in poly.iter().zip(puv) {
@@ -311,10 +396,12 @@ pub fn merge_exact(mesh: Part) -> Part {
         if distinct(&vi) < 3 {
             continue;
         }
+        keep_chart.push(chart);
         out.polys.push(vi);
         out.poly_uvs.push(ti);
         out.piece.push(*piece);
     }
+    out.chart = keep_chart;
     out
 }
 
@@ -351,575 +438,6 @@ pub fn clean_quad<T: Copy>(corners: &[(u32, T)]) -> Option<Vec<(u32, T)>> {
 }
 
 // ==========================================================================
-// ISO thread (procedural)
-// ==========================================================================
-
-/// A piecewise linear envelope `[(dy, r)]` in metres. Catalog values are
-/// multiples of d; `r == "w"` is just under the root diameter, `dy ==
-/// null` a 45° ramp from the previous point.
-pub fn envelope(points: &[EnvPoint], d: f64, r_root: f64) -> Vec<(f64, f64)> {
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for (dy, r) in points {
-        let mut rr = match r {
-            Value::String(s) if s == "w" => 0.97 * r_root,
-            v => v.as_f64().unwrap_or(0.5) * d,
-        };
-        // The end face must lie inside the thread's root, or the clamped
-        // end ring zigzags between root and envelope and can't be capped.
-        // The kit's coarse ST pitches hit this with the dog point and the
-        // threaded pin (open edges in qk screws 3.0 too); there the face
-        // takes the "w" radius instead.
-        if out.is_empty() && rr > r_root {
-            rr = 0.97 * r_root;
-        }
-        let dd = match dy {
-            Some(dy) => dy * d,
-            None => match out.last() {
-                None => 0.,
-                Some(&(a, ra)) => a + (rr - ra).max(0.),
-            },
-        };
-        out.push((dd, rr));
-    }
-    out
-}
-
-fn env_eval(env: Option<&[(f64, f64)]>, dy: f64) -> f64 {
-    let Some(env) = env else {
-        return f64::INFINITY;
-    };
-    if dy <= env[0].0 {
-        return env[0].1;
-    }
-    for w in env.windows(2) {
-        let ((a, ra), (b, rb)) = (w[0], w[1]);
-        if dy <= b {
-            if b - a < 1e-15 {
-                return rb;
-            }
-            return ra + (rb - ra) * (dy - a) / (b - a);
-        }
-    }
-    f64::INFINITY
-}
-
-fn env_length(env: &[(f64, f64)]) -> f64 {
-    env.last().map_or(0., |e| e.0)
-}
-
-/// How a thread body's end is closed.
-#[derive(Clone, Debug)]
-pub enum Cap {
-    Flat,
-    /// A cup point: a cone of radius `r`, `depth` deep.
-    Cup {
-        r: f64,
-        depth: f64,
-    },
-    /// A hex socket (set screws): across flats `sw`, `depth` deep.
-    HexSocket {
-        sw: f64,
-        depth: f64,
-    },
-}
-
-/// An internal thread (nut, standoff): radius between `r_lo` and `r_hi`,
-/// countersink radius `r_c` at both faces, normals towards the axis, both
-/// ends left open.
-#[derive(Clone, Copy, Debug)]
-pub struct Internal {
-    pub r_lo: f64,
-    pub r_hi: f64,
-    pub r_c: f64,
-    pub tan_c: f64,
-}
-
-pub struct BodySpec<'a> {
-    pub d: f64,
-    pub p: f64,
-    pub y0: f64,
-    pub y1: f64,
-    pub segments: usize,
-    pub bottom_env: Option<&'a [EnvPoint]>,
-    pub top_env: Option<&'a [EnvPoint]>,
-    pub runout_to: Option<f64>,
-    pub bottom_cap: Option<Cap>,
-    pub top_cap: Option<Cap>,
-    pub uvs: bool,
-    pub end_len: f64,
-    pub top_len: f64,
-    pub top_piece: Piece,
-    pub collar_radius: Option<f64>,
-    pub subd: bool,
-    pub internal: Option<Internal>,
-}
-impl BodySpec<'_> {
-    fn new(d: f64, p: f64, y0: f64, y1: f64, segments: usize) -> Self {
-        BodySpec {
-            d,
-            p,
-            y0,
-            y1,
-            segments,
-            bottom_env: None,
-            top_env: None,
-            runout_to: None,
-            bottom_cap: None,
-            top_cap: None,
-            uvs: true,
-            end_len: 0.,
-            top_len: 0.,
-            top_piece: Piece::Thread,
-            collar_radius: None,
-            subd: false,
-            internal: None,
-        }
-    }
-}
-
-/// A thread body and, when its top was left open, the top ring to weld a
-/// head to (point ids in angle order, with their angles).
-pub struct Body {
-    pub part: Part,
-    pub top_ring: Option<(Vec<u32>, Vec<f64>)>,
-}
-
-const THREAD_DEPTH: f64 = 0.61343; // 17/24 H, external thread d3
-
-/// The values every step of [`build_iso_body`] shares: the thread's
-/// profile rows, its envelopes and the angles of its columns.
-struct ThreadFrame<'s, 'a> {
-    s: &'s BodySpec<'a>,
-    n: usize,
-    r_root: f64,
-    depth: f64,
-    /// Profile rows per pitch (u, rel).
-    profile: Vec<(f64, f64)>,
-    bot: Option<Vec<(f64, f64)>>,
-    top: Option<Vec<(f64, f64)>>,
-    run_a: Option<f64>,
-    r_coll: f64,
-    th: Vec<f64>,
-    cs: Vec<f64>,
-    sn: Vec<f64>,
-}
-
-impl<'s, 'a> ThreadFrame<'s, 'a> {
-    fn new(s: &'s BodySpec<'a>) -> Self {
-        let n = s.segments;
-        let (d, p) = (s.d, s.p);
-        let r_maj = 0.5 * d;
-        let mut depth = THREAD_DEPTH * p;
-        let mut r_root = r_maj - depth;
-        if let Some(int) = s.internal {
-            r_root = int.r_lo;
-            depth = int.r_hi - int.r_lo;
-        }
-        let profile = thread_profile(p, depth, s.subd);
-        let bot = s
-            .bottom_env
-            .filter(|e| !e.is_empty())
-            .map(|e| envelope(e, d, r_root));
-        let top = s
-            .top_env
-            .filter(|e| !e.is_empty())
-            .map(|e| envelope(e, d, r_root));
-        let run_a = s.runout_to.map(|r| r - 2.5 * p);
-        let r_coll = r_maj.max(s.collar_radius.unwrap_or(0.));
-        let th: Vec<f64> = (0..n).map(|j| 2. * PI * j as f64 / n as f64).collect();
-        let cs: Vec<f64> = th.iter().map(|t| t.cos()).collect();
-        let sn: Vec<f64> = th.iter().map(|t| t.sin()).collect();
-        ThreadFrame {
-            s,
-            n,
-            r_root,
-            depth,
-            profile,
-            bot,
-            top,
-            run_a,
-            r_coll,
-            th,
-            cs,
-            sn,
-        }
-    }
-
-    /// The thread's radius at height `cy` for profile depth `rel`, cut by
-    /// the run-out, the envelopes or (inside) the countersinks.
-    fn radius(&self, cy: f64, rel: f64) -> f64 {
-        let s = self.s;
-        let (y0, y1) = (s.y0, s.y1);
-        let mut r = self.r_root + rel * self.depth;
-        if let Some(int) = s.internal {
-            let c = int.r_c - (cy - y0).min(y1 - cy) * int.tan_c;
-            return if c > r { c } else { r };
-        }
-        if let (Some(run_a), Some(runout_to)) = (self.run_a, s.runout_to)
-            && cy > run_a
-        {
-            let lo = self.r_root
-                + (self.r_coll - self.r_root) * ((cy - run_a) / (runout_to - run_a)).min(1.);
-            if r < lo {
-                r = lo;
-            }
-        }
-        let hb = env_eval(self.bot.as_deref(), cy - y0);
-        if r > hb {
-            r = hb;
-        }
-        if self.top.is_some() {
-            let ht = env_eval(self.top.as_deref(), y1 - cy);
-            if r > ht {
-                r = ht;
-            }
-        }
-        r
-    }
-
-    fn point(&self, j: usize, y: f64, r: f64) -> [f64; 3] {
-        [r * self.cs[j], y, -r * self.sn[j]]
-    }
-}
-
-/// Profile rows per pitch (u, rel): crest at u = 0, 60° flanks, with
-/// SubD support rows at crest and root when `subd`.
-fn thread_profile(p: f64, depth: f64, subd: bool) -> Vec<(f64, f64)> {
-    let tan30 = 30f64.to_radians().tan();
-    let c0 = p / 16.;
-    let f0 = c0 + depth * tan30; // start of the root
-    let f1 = p - f0;
-    let c1 = p - c0;
-    let rel_at = |u: f64| {
-        if u <= c0 || u >= c1 {
-            1.
-        } else if u < f0 {
-            1. - (u - c0) / (f0 - c0)
-        } else if u <= f1 {
-            0.
-        } else {
-            (u - f1) / (c1 - f1)
-        }
-    };
-    let sub = 2;
-    let mut us = vec![c0];
-    us.extend((1..=sub).map(|i| c0 + (f0 - c0) * i as f64 / (sub as f64 + 1.)));
-    us.extend([f0, 0.5 * p, f1]);
-    us.extend((1..=sub).map(|i| f1 + (c1 - f1) * i as f64 / (sub as f64 + 1.)));
-    us.push(c1);
-    if subd {
-        let e = 0.035 * p; // SubD support edges at crest and root
-        us.extend([c0 + e, f0 - e, f0 + e, f1 - e, f1 + e, c1 - e]);
-    }
-    let mut us: Vec<f64> = us.into_iter().map(|u| round_to(u, 15)).collect();
-    us.sort_by(f64::total_cmp);
-    us.dedup();
-    us.iter().map(|&u| (u, rel_at(u))).collect()
-}
-
-/// The thread's helical grid of points, equal points merged.
-struct ThreadGrid {
-    key_index: HashMap<[u64; 3], u32>,
-    points: Vec<[f64; 3]>,
-    grid: Vec<Vec<u32>>,
-    /// Rows that get side quads.
-    k_rows: usize,
-}
-
-fn thread_grid(f: &ThreadFrame) -> ThreadGrid {
-    let s = f.s;
-    let (n, p, y0, y1) = (f.n, s.p, s.y0, s.y1);
-    let rr = f.profile.len();
-    let ya = y0 - 2. * p;
-    let pitches = ((y1 - y0) / p).ceil() as usize + 4;
-    let k_rows = pitches * rr;
-    let rows = k_rows + rr + 2;
-    let mut key_index: HashMap<[u64; 3], u32> = HashMap::new();
-    let mut points: Vec<[f64; 3]> = Vec::new();
-    let mut grid: Vec<Vec<u32>> = Vec::with_capacity(rows);
-    for k in 0..rows {
-        let (q, si) = (k / rr, k % rr);
-        let (u, rel) = f.profile[si];
-        let base_y = ya + q as f64 * p + u;
-        let mut row = Vec::with_capacity(n);
-        for j in 0..n {
-            let yy = base_y + p * j as f64 / n as f64;
-            let cy = yy.clamp(y0, y1);
-            let pt = f.point(j, cy, f.radius(cy, rel));
-            let idx = *key_index.entry(point_key(pt)).or_insert_with(|| {
-                points.push(pt);
-                points.len() as u32 - 1
-            });
-            row.push(idx);
-        }
-        grid.push(row);
-    }
-    ThreadGrid {
-        key_index,
-        points,
-        grid,
-        k_rows,
-    }
-}
-
-/// The thread's side: quads between neighbouring rows, with cylindrical
-/// UVs and their pieces.
-fn thread_side(f: &ThreadFrame, g: &ThreadGrid) -> Part {
-    let s = f.s;
-    let (n, d, y0, y1) = (f.n, s.d, s.y0, s.y1);
-    let rr = f.profile.len();
-    let vid = |k: usize, j: usize| {
-        if j >= n {
-            g.grid[k + rr][j - n]
-        } else {
-            g.grid[k][j]
-        }
-    };
-    let mut body = Part {
-        points: g.points.clone(),
-        ..Default::default()
-    };
-    let mut uv_index: HashMap<(u32, u64), u32> = HashMap::new();
-    for k in 0..g.k_rows {
-        for j in 0..n {
-            let u0 = j as f64 / n as f64;
-            let u1 = (j + 1) as f64 / n as f64;
-            let quad = [
-                (vid(k, j), u0),
-                (vid(k, j + 1), u1),
-                (vid(k + 1, j + 1), u1),
-                (vid(k + 1, j), u0),
-            ];
-            let Some(corners) = clean_quad(&quad) else {
-                continue;
-            };
-            let cy = corners
-                .iter()
-                .map(|c| body.points[c.0 as usize][1])
-                .sum::<f64>()
-                / corners.len() as f64;
-            let piece = if cy < y0 + s.end_len {
-                Piece::End
-            } else if s.top_len != 0. && cy > y1 - s.top_len {
-                s.top_piece
-            } else {
-                Piece::Thread
-            };
-            let mut ids = Vec::with_capacity(corners.len());
-            for &(v, uu) in &corners {
-                ids.push(s.uvs.then(|| {
-                    *uv_index.entry((v, uu.to_bits())).or_insert_with(|| {
-                        body.uvs.push([uu, body.points[v as usize][1] / (PI * d)]);
-                        body.uvs.len() as u32 - 1
-                    })
-                }));
-            }
-            body.polys.push(corners.iter().map(|c| c.0).collect());
-            body.poly_uvs.push(ids);
-            body.piece.push(piece);
-        }
-    }
-    body
-}
-
-/// The ring of existing points at height `y` and radius `r`, if every
-/// column has one.
-fn thread_ring(f: &ThreadFrame, g: &ThreadGrid, y: f64, r: f64) -> Option<Vec<u32>> {
-    (0..f.n)
-        .map(|j| g.key_index.get(&point_key(f.point(j, y, r))).copied())
-        .collect()
-}
-
-fn new_point(body: &mut Part, p: [f64; 3]) -> u32 {
-    body.points.push(p);
-    body.points.len() as u32 - 1
-}
-
-/// The polygons that close the ring `rg` (at `y`, radius `r`) as `spec`
-/// says; `sign` points away from the body.
-fn cap_polys(
-    f: &ThreadFrame,
-    body: &mut Part,
-    rg: &[u32],
-    y: f64,
-    r: f64,
-    spec: &Cap,
-    sign: f64,
-) -> Vec<Vec<u32>> {
-    let n = f.n;
-    let mut cap: Vec<Vec<u32>> = Vec::new();
-    match spec {
-        Cap::Flat if f.s.subd => {
-            // SubD: concentric quad rings with a support edge, no n-gon.
-            let mut prev = rg.to_vec();
-            for k in [1. - 0.06, 0.62, 0.3] {
-                let rr = r * k;
-                let cur: Vec<u32> = (0..n).map(|j| new_point(body, f.point(j, y, rr))).collect();
-                for j in 0..n {
-                    let j1 = (j + 1) % n;
-                    cap.push(vec![prev[j], prev[j1], cur[j1], cur[j]]);
-                }
-                prev = cur;
-            }
-            let ctr = new_point(body, [0., y, 0.]);
-            for j in 0..n {
-                cap.push(vec![prev[j], prev[(j + 1) % n], ctr]);
-            }
-        }
-        Cap::Flat => cap.push(rg.to_vec()),
-        Cap::Cup { r: ri, depth } => {
-            let inner: Vec<u32> = (0..n)
-                .map(|j| new_point(body, f.point(j, y, *ri)))
-                .collect();
-            let ctr = new_point(body, [0., y - sign * depth, 0.]);
-            for j in 0..n {
-                let j1 = (j + 1) % n;
-                cap.push(vec![rg[j], rg[j1], inner[j1], inner[j]]);
-                cap.push(vec![inner[j], inner[j1], ctr]);
-            }
-        }
-        Cap::HexSocket { sw, depth: t } => {
-            let hexr: Vec<f64> =
-                f.th.iter()
-                    .map(|t| 0.5 * sw / ((t % (PI / 3.)) - PI / 6.).cos())
-                    .collect();
-            let top_ring: Vec<u32> = (0..n)
-                .map(|j| new_point(body, f.point(j, y, hexr[j])))
-                .collect();
-            let bot_ring: Vec<u32> = (0..n)
-                .map(|j| new_point(body, f.point(j, y - sign * t, hexr[j])))
-                .collect();
-            let cone = 0.5 * sw / (PI / 6.).cos() * 31f64.to_radians().tan();
-            let ctr = new_point(body, [0., y - sign * (t + cone), 0.]);
-            for j in 0..n {
-                let j1 = (j + 1) % n;
-                cap.push(vec![rg[j], rg[j1], top_ring[j1], top_ring[j]]);
-                cap.push(vec![top_ring[j], top_ring[j1], bot_ring[j1], bot_ring[j]]);
-                cap.push(vec![bot_ring[j], bot_ring[j1], ctr]);
-            }
-        }
-    }
-    cap
-}
-
-/// Closes the body at `y` (radius `r`) as `spec` says, running against
-/// the side's `directed` edges.
-#[allow(clippy::too_many_arguments)]
-fn add_cap(
-    f: &ThreadFrame,
-    g: &ThreadGrid,
-    directed: &std::collections::HashSet<(u32, u32)>,
-    body: &mut Part,
-    y: f64,
-    r: f64,
-    spec: &Option<Cap>,
-    sign: f64,
-    piece: Piece,
-) -> Result<(), ScrewError> {
-    let Some(spec) = spec else {
-        return Ok(());
-    };
-    if r <= 1e-12 {
-        return Ok(());
-    }
-    let Some(rg) = thread_ring(f, g, y, r) else {
-        return Err(format!("Thread end not closed (y={y:.4})"));
-    };
-    let mut cap = cap_polys(f, body, &rg, y, r, spec, sign);
-    // The cap runs its ring edges against the side.
-    if directed.contains(&(rg[0], rg[1])) {
-        cap.iter_mut().for_each(|c| c.reverse());
-    }
-    let d = f.s.d;
-    for c in cap {
-        let ids = c
-            .iter()
-            .map(|&v| {
-                f.s.uvs.then(|| {
-                    let q = body.points[v as usize];
-                    body.uvs
-                        .push([0.5 + q[0] / (2. * d), 0.5 + q[2] / (2. * d)]);
-                    body.uvs.len() as u32 - 1
-                })
-            })
-            .collect();
-        body.polys.push(c);
-        body.poly_uvs.push(ids);
-        body.piece.push(piece);
-    }
-    Ok(())
-}
-
-/// Turns the body so it faces out (in, for an internal thread); works for
-/// open bodies too.
-fn face_body_out(body: &mut Part, internal: bool) {
-    let mut score = 0.;
-    for poly in &body.polys {
-        let [a, b, c] = [0, 1, 2].map(|i| body.points[poly[i] as usize]);
-        let nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]);
-        let nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        score += nx * a[0] + nz * a[2];
-    }
-    if (score < 0.) != internal {
-        body.flip();
-    }
-}
-
-/// A closed thread body from `y0` (tip) to `y1`.
-///
-/// A helical grid: row k is a profile point, column j an angle. Point (k,
-/// N) is the same as (k+R, 0), so the screw surface runs on without a seam.
-/// At the ends the points are clamped to y0/y1 and pulled to one radius by
-/// the envelope; exact duplicates then merge into a clean ring that is
-/// closed with a cap.
-pub fn build_iso_body(s: &BodySpec) -> Result<Body, ScrewError> {
-    let f = ThreadFrame::new(s);
-    let g = thread_grid(&f);
-    let mut body = thread_side(&f, &g);
-    // The side's directed edges, so caps run against them.
-    let mut directed: std::collections::HashSet<(u32, u32)> = Default::default();
-    for poly in &body.polys {
-        for i in 0..poly.len() {
-            directed.insert((poly[i], poly[(i + 1) % poly.len()]));
-        }
-    }
-    let r_bot = f.radius(s.y0, 0.);
-    let r_top = f.radius(s.y1, 1.);
-    add_cap(
-        &f,
-        &g,
-        &directed,
-        &mut body,
-        s.y0,
-        r_bot,
-        &s.bottom_cap,
-        -1.,
-        Piece::End,
-    )?;
-    add_cap(
-        &f,
-        &g,
-        &directed,
-        &mut body,
-        s.y1,
-        r_top,
-        &s.top_cap,
-        1.,
-        s.top_piece,
-    )?;
-    face_body_out(&mut body, s.internal.is_some());
-    let top_ring = if s.top_cap.is_none() {
-        thread_ring(&f, &g, s.y1, r_top).map(|rg| (rg, f.th.clone()))
-    } else {
-        None
-    };
-    Ok(Body {
-        part: body,
-        top_ring,
-    })
-}
-
-// ==========================================================================
 // Parameters / result
 // ==========================================================================
 
@@ -927,6 +445,105 @@ pub const NORM_OFF: u32 = 0;
 pub const NORM_SNAP: u32 = 2;
 pub const PIVOT_SEAT: u32 = 1;
 pub const PIVOT_TOP: u32 = 2;
+
+/// A carriage bolt head's bore, in thread diameters: inside the square
+/// neck's flats so the band between them has width everywhere.
+const NECK_BORE: f64 = 0.42;
+/// The short slope from the square neck's foot down to the shank, in
+/// thread diameters.
+const NECK_DROP: f64 = 0.05;
+
+/// A shoulder screw's shoulder radius and thread length (metres).
+pub fn shoulder_of(head: &Head, iso: &str) -> Option<(f64, f64)> {
+    let s = head.prozedural.as_ref()?.schulter_mm.get(iso)?;
+    Some((0.5 * s[0] * 1e-3, s[1] * 1e-3))
+}
+
+/// The square neck under a carriage bolt's head: from the head's bore
+/// ring (`head`, at `y_head`) out to the square, down its walls and in
+/// to a round ring of radius r at `y_foot`, which it returns.
+fn build_neck(
+    body: &mut Part,
+    head: &[u32],
+    side: f64,
+    r: f64,
+    (y_head, y_neck, y_foot): (f64, f64, f64),
+) -> Vec<u32> {
+    let angles: Vec<f64> = head
+        .iter()
+        .map(|&v| {
+            let p = body.points[v as usize];
+            (-p[2]).atan2(p[0])
+        })
+        .collect();
+    let mut ring = |rad: &dyn Fn(f64) -> f64, y: f64| -> Vec<u32> {
+        angles
+            .iter()
+            .map(|&th| {
+                let q = rad(th);
+                body.points.push([q * th.cos(), y, -q * th.sin()]);
+                body.points.len() as u32 - 1
+            })
+            .collect()
+    };
+    let square = |th: f64| crate::screw_shells::polygon_radius(side, th, 4);
+    let top = ring(&square, y_head);
+    let foot = ring(&square, y_neck);
+    let round = ring(&|_| r, y_foot);
+    for q in ring_quads(head, &top) {
+        body.push_poly(q, None, Piece::Head, CHART_HEAD);
+    }
+    for (a, b) in [(&top, &foot), (&foot, &round)] {
+        for q in ring_quads(a, b) {
+            body.push_poly(q, None, Piece::Shank, CHART_SHANK);
+        }
+    }
+    round
+}
+
+/// How finely a part is built.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Resolution {
+    /// Points around (thread, shank; nuts and washers too). A multiple of
+    /// 6, at least 6.
+    pub segments: usize,
+    /// Points on each thread flank between crest and root (0 to 4).
+    pub flank_points: usize,
+    /// The head has this many times the segments (1, 2 or 4), joined to
+    /// the thread by quad bands that halve the count.
+    pub head_factor: usize,
+    pub mode: ThreadMode,
+    /// How flat ends and the drive's drill cone are closed.
+    pub fill: CapFill,
+    /// Points the head's curved profile gets per catalog point (1 to 3).
+    pub head_smooth: usize,
+}
+impl Resolution {
+    /// The Low, Medium and High presets.
+    pub fn preset(i: u32) -> Self {
+        let (segments, flank_points) = match i {
+            0 => (24, 0),
+            2 => (96, 2),
+            _ => (48, 1),
+        };
+        Self {
+            segments,
+            flank_points,
+            head_factor: 2,
+            mode: ThreadMode::Helix,
+            fill: CapFill::Quads,
+            head_smooth: Self::smooth_for(segments),
+        }
+    }
+    /// Rounder head profiles as the segments go up.
+    pub fn smooth_for(segments: usize) -> usize {
+        match segments {
+            0..=24 => 1,
+            25..=48 => 2,
+            _ => 3,
+        }
+    }
+}
 
 /// What to build (the kit's `ScrewParams`, nominal length mode only).
 #[derive(Clone, Debug, PartialEq)]
@@ -937,9 +554,11 @@ pub struct ScrewParams {
     pub end: u32,
     /// Nominal length in metres (seat to tip; set screws: overall).
     pub length: f64,
+    /// Thread length b in metres from the tip; 0 = threaded to the head.
+    pub thread_length: f64,
     pub pivot: u32,
     pub norm: u32,
-    pub segments: usize,
+    pub res: Resolution,
     pub uvs: bool,
     pub subd: bool,
     /// Text on top and text opposite; empty = none.
@@ -954,6 +573,16 @@ pub enum PartKind {
     Washer,
     Standoff,
     LargeWasher,
+    ThinNut,
+    SquareNut,
+    FlangeNut,
+    InsertNut,
+    AcornNut,
+    SpringWasher,
+    ToothWasher,
+    WingNut,
+    TeeNut,
+    RivetNut,
 }
 
 pub struct ScrewResult {
@@ -978,8 +607,29 @@ pub fn g(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-fn norm_label(norm: &str) -> String {
+pub fn norm_label(norm: &str) -> String {
     norm.replace("aehnl.", "similar to")
+}
+
+/// Points around: a multiple of 6, at least 6.
+pub fn segments_for(segments: usize) -> usize {
+    6.max(((segments as f64 / 6.).round() as usize) * 6)
+}
+
+/// Orients the finished part, gives it its UVs (or none) and moves it so
+/// the pivot sits at y = 0.
+pub fn finish(mesh: &mut Part, uvs: bool, shift: f64) {
+    collapse_tiny_edges(mesh);
+    orient_consistently(mesh);
+    if uvs {
+        crate::screw_uv::unwrap(mesh);
+    } else {
+        mesh.uvs.clear();
+        mesh.poly_uvs = mesh.polys.iter().map(|q| vec![None; q.len()]).collect();
+    }
+    if shift != 0. {
+        mesh.points.iter_mut().for_each(|q| q[1] += shift);
+    }
 }
 
 pub fn build_screw(prm: &ScrewParams) -> Result<ScrewResult, ScrewError> {
@@ -989,10 +639,8 @@ pub fn build_screw(prm: &ScrewParams) -> Result<ScrewResult, ScrewError> {
         return Err(format!("Unknown thread size {}", prm.iso));
     };
     if prm.part != PartKind::Screw {
-        return build_nut_or_washer(prm, cat, &mut warnings);
+        return crate::screw_nuts::build_nut_or_washer(prm, cat, &mut warnings);
     }
-    let d = size.d * 1e-3;
-    let p = size.p * 1e-3;
     let head = cat.head(prm.head);
     let mut end = cat.end(prm.end);
     let serrated = prm.serrated && head.serrated;
@@ -1017,25 +665,20 @@ pub fn build_screw(prm: &ScrewParams) -> Result<ScrewResult, ScrewError> {
         }
         warnings.push(msg);
     }
-    let (mut mesh, tip, seat, top) =
-        build_iso(prm, head, end, serrated, d, p, size, cat, &mut warnings)?;
-    if !prm.uvs {
-        mesh.uvs.clear();
-        mesh.poly_uvs = mesh.polys.iter().map(|q| vec![None; q.len()]).collect();
-    }
+    let (mut mesh, tip, seat, top) = build_iso(prm, head, end, serrated, size, cat, &mut warnings)?;
     let shift = match prm.pivot {
         PIVOT_SEAT => -seat,
         PIVOT_TOP => -top,
         _ => -tip,
     };
-    if shift != 0. {
-        mesh.points.iter_mut().for_each(|q| q[1] += shift);
-    }
+    finish(&mut mesh, prm.uvs, shift);
     let total = top - tip;
-    let nominal = seat - tip;
+    // A shoulder screw is named by its shoulder's length.
+    let shoulder = shoulder_of(head, prm.iso);
+    let nominal = seat - tip - shoulder.map_or(0., |s| s.1);
     let norm = norm_label(&cat.norm_of(head, end));
     let label = format!(
-        "{}{} × {}  ·  {}{}  ·  {}  ·  overall {:.2} mm",
+        "{}{} × {}  ·  {}{}{}  ·  {}  ·  overall {:.2} mm",
         if norm.is_empty() || norm == "-" {
             String::new()
         } else {
@@ -1045,6 +688,7 @@ pub fn build_screw(prm: &ScrewParams) -> Result<ScrewResult, ScrewError> {
         mm(nominal * 1e3),
         head_name(head),
         if serrated { " serrated" } else { "" },
+        shoulder.map_or(String::new(), |s| format!(", shoulder Ø{}", g(2e3 * s.0))),
         end_name(&end.key),
         total * 1e3
     );
@@ -1115,94 +759,102 @@ fn bottom_cap(end: &End, d: f64) -> Cap {
     }
 }
 
-/// Points per turn: a multiple of 6, at least 12.
-pub fn segments_for(segments: usize) -> usize {
-    12.max(((segments as f64 / 6.).round() as usize) * 6)
+/// A thread body's spec with the part's size, form and resolution.
+fn body_spec<'a>(prm: &ScrewParams, size: &Size, y0: f64, y1: f64) -> BodySpec<'a> {
+    let (d, p) = (size.d * 1e-3, size.p * 1e-3);
+    let mut s = BodySpec::new(d, p, y0, y1, segments_for(prm.res.segments));
+    s.form = size.form();
+    s.mode = prm.res.mode;
+    s.flank_points = prm.res.flank_points.min(4);
+    s.fill = prm.res.fill;
+    s.subd = prm.subd;
+    s
 }
 
-fn head_rays(n: usize) -> usize {
-    match n {
-        24 => 144,
-        48 => 192,
-        96 => 288,
-        n if n <= 72 => 192,
-        _ => 288,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn build_iso(
     prm: &ScrewParams,
     head: &Head,
     end: &End,
     serrated: bool,
-    d: f64,
-    p: f64,
     size: &Size,
     cat: &Catalog,
     warnings: &mut Vec<String>,
 ) -> Result<(Part, f64, f64, f64), ScrewError> {
-    let n = segments_for(prm.segments);
-    let r_maj = 0.5 * d;
-    let r_root = r_maj - THREAD_DEPTH * p;
+    let (d, p) = (size.d * 1e-3, size.p * 1e-3);
+    let r_root = 0.5 * d - size.form().depth;
     let bottom_env = &end.huelle;
     let end_env_len = env_length(&envelope(bottom_env, d, r_root));
-    let bcap = bottom_cap(end, d);
     if head.typ == "made" {
-        // Set screw / threaded pin: the thread body with a shaped top.
-        let default_top: Vec<EnvPoint> = vec![
-            (Some(0.), Value::String("w".into())),
-            (None, Value::from(0.5)),
-        ];
-        let spec = head.iso_oben.as_ref();
-        let top_env = spec.and_then(|s| s.huelle.as_ref()).unwrap_or(&default_top);
-        let top_len = env_length(&envelope(top_env, d, r_root));
-        let mut ln = target_nominal(prm, cat, head, warnings);
-        let min_len = end_env_len + top_len + p;
-        if ln < min_len {
-            warnings.push(format!(
-                "Length raised to the minimum {:.2} mm",
-                min_len * 1e3
-            ));
-            ln = min_len;
-        }
-        let top_cap = if spec.and_then(|s| s.antrieb.as_deref()) == Some("sechskant") {
-            let sw = size.sw_innen * 1e-3;
-            let t = (spec.and_then(|s| s.antrieb_tiefe_d).unwrap_or(0.45) * d).min(0.6 * ln);
-            Cap::HexSocket { sw, depth: t }
-        } else {
-            Cap::Flat
-        };
-        if !prm.marks.0.trim().is_empty() || !prm.marks.1.trim().is_empty() {
-            warnings.push("Markings only on screws with a head".into());
-        }
-        let mut s = BodySpec::new(d, p, 0., ln, n);
-        s.bottom_env = Some(bottom_env);
-        s.top_env = Some(top_env);
-        s.bottom_cap = Some(bcap);
-        s.top_cap = Some(top_cap);
-        s.uvs = prm.uvs;
-        s.end_len = end_env_len;
-        s.top_len = top_len.max(p);
-        s.top_piece = Piece::Head;
-        s.subd = prm.subd;
-        let body = build_iso_body(&s)?;
-        return Ok((body.part, 0., ln, ln));
+        return build_set_screw(prm, head, end, size, cat, end_env_len, warnings);
     }
-    let hmesh = procedural_head(prm.iso, head, serrated, head_rays(n), prm.subd)?;
-    build_iso_welded(
-        prm,
+    let n = segments_for(prm.res.segments);
+    let rays = n * prm.res.head_factor.clamp(1, 4).next_power_of_two().min(4);
+    let fill = prm.res.fill;
+    let hmesh = procedural_head(
+        prm.iso,
         head,
-        &hmesh,
-        d,
-        p,
-        n,
-        end,
-        bcap,
-        end_env_len,
-        cat,
-        warnings,
-    )
+        serrated,
+        rays,
+        prm.subd,
+        fill,
+        prm.res.head_smooth,
+    )?;
+    warnings.extend(hmesh.notes.iter().cloned());
+    let _ = p;
+    build_iso_welded(prm, head, &hmesh, size, end, end_env_len, cat, warnings)
+}
+
+/// Set screw / threaded pin: the thread body with a shaped top.
+fn build_set_screw(
+    prm: &ScrewParams,
+    head: &Head,
+    end: &End,
+    size: &Size,
+    cat: &Catalog,
+    end_env_len: f64,
+    warnings: &mut Vec<String>,
+) -> Result<(Part, f64, f64, f64), ScrewError> {
+    let (d, p) = (size.d * 1e-3, size.p * 1e-3);
+    let r_root = 0.5 * d - size.form().depth;
+    let default_top: Vec<EnvPoint> = vec![
+        (Some(0.), Value::String("w".into())),
+        (None, Value::from(0.5)),
+    ];
+    let spec = head.iso_oben.as_ref();
+    let top_env = spec.and_then(|s| s.huelle.as_ref()).unwrap_or(&default_top);
+    let top_len = env_length(&envelope(top_env, d, r_root));
+    let mut ln = target_nominal(prm, cat, head, warnings);
+    let min_len = end_env_len + top_len + p;
+    if ln < min_len {
+        warnings.push(format!(
+            "Length raised to the minimum {:.2} mm",
+            min_len * 1e3
+        ));
+        ln = min_len;
+    }
+    let top_cap = if spec.and_then(|s| s.antrieb.as_deref()) == Some("sechskant") {
+        let sw = size.sw_innen * 1e-3;
+        let t = (spec.and_then(|s| s.antrieb_tiefe_d).unwrap_or(0.45) * d).min(0.6 * ln);
+        Cap::HexSocket { sw, depth: t }
+    } else {
+        Cap::Flat
+    };
+    if !prm.marks.0.trim().is_empty() || !prm.marks.1.trim().is_empty() {
+        warnings.push("Markings only on screws with a head".into());
+    }
+    if prm.thread_length > 0. {
+        warnings.push("Set screws are threaded end to end".into());
+    }
+    let mut s = body_spec(prm, size, 0., ln);
+    s.bottom_env = Some(&end.huelle);
+    s.top_env = Some(top_env);
+    s.bottom_cap = Some(bottom_cap(end, d));
+    s.top_cap = Some(top_cap);
+    s.end_len = end_env_len;
+    s.top_len = top_len.max(p);
+    s.top_piece = Piece::Head;
+    let body = build_iso_body(&s)?;
+    Ok((body.part, 0., ln, ln))
 }
 
 /// A head built from the catalog (hex head or a procedural head).
@@ -1212,33 +864,57 @@ fn procedural_head(
     serrated: bool,
     rays: usize,
     subd: bool,
+    fill: CapFill,
+    smooth: usize,
 ) -> Result<HeadMesh, ScrewError> {
     let cat = &*CATALOG;
     let size = &cat.groessen[iso];
     let d = size.d * 1e-3;
+    if let Some(eye) = &head.oese {
+        let Some(&[d2, d3, d4, e, h]) = eye.masse_mm.get(iso) else {
+            return Err(format!("The eye bolt isn't made in {iso}"));
+        };
+        let eye = crate::screw_eye_bolt::Eye {
+            d2: d2 * 1e-3,
+            d3: d3 * 1e-3,
+            d4: d4 * 1e-3,
+            e: e * 1e-3,
+            h: h * 1e-3,
+        };
+        return Ok(crate::screw_eye_bolt::build_eye_head(eye, d, 0.5 * d, rays));
+    }
     if let Some(hex) = &head.sechskant {
-        let Some(&[sw, k]) = hex.masse_mm.get(iso) else {
+        let dims = hex.masse_mm.get(iso).filter(|v| v.len() >= 2);
+        let Some(v) = dims else {
             return Err(format!("The hex head isn't made in {iso}"));
         };
-        return Ok(screw_heads::build_hex_head(
-            sw * 1e-3,
-            k * 1e-3,
+        let h = HexHead {
+            s: v[0] * 1e-3,
+            k: v[1] * 1e-3,
+            flange: (v.len() >= 4).then(|| (v[2] * 1e-3, v[3] * 1e-3)),
+        };
+        return Ok(screw_shells::build_hex_head(
+            h,
             d,
             0.5 * d,
             rays,
             subd,
+            fill,
         ));
     }
     let Some(spec) = &head.prozedural else {
         return Err(format!("Head '{}' has no procedural shape", head.key));
     };
+    if !spec.schulter_mm.is_empty() && !spec.schulter_mm.contains_key(iso) {
+        return Err(format!("The shoulder screw isn't made in {iso}"));
+    }
     let serr = serrated && head.serrated;
     let (a, b) = match spec.antrieb.as_deref() {
         Some("sechskant") => {
             let a = spec.sw_mm.get(iso).copied().unwrap_or(0.8 * size.d);
             (a, a)
         }
-        Some("kreuz") => {
+        Some("kreuz") | Some("pozi") => {
             let a = spec.kreuz_mm.get(iso).copied().unwrap_or(size.d);
             (a, 0.13 * a) // half the bar width
         }
@@ -1252,53 +928,90 @@ fn procedural_head(
         }
     };
     let scale = spec.skalierung.get(iso).copied().unwrap_or(1.);
+    // The bore the shank (or the shoulder, or the square neck) leaves.
+    let hole_r = match (spec.schulter_mm.get(iso), spec.vierkant) {
+        (Some(&[ds, _]), _) => 0.5 * ds * 1e-3,
+        (None, Some(_)) => NECK_BORE * d,
+        (None, None) => 0.5 * d,
+    };
     Ok(screw_heads::build_head(
         spec,
         d,
         (a * 1e-3, b * 1e-3),
-        0.5 * d,
+        hole_r,
         serr,
-        rays,
-        subd,
+        screw_heads::HeadDetail {
+            rays,
+            subd,
+            fill,
+            smooth,
+        },
         scale,
     ))
 }
 
-/// Joins two closed rings (each in angle order) with triangles.
-fn zipper(ring_a: &[u32], ang_a: &[f64], ring_b: &[u32], ang_b: &[f64]) -> Vec<[u32; 3]> {
-    let (na, nb) = (ring_a.len(), ring_b.len());
-    let two_pi = 2. * PI;
-    let mut tris = Vec::with_capacity(na + nb);
-    let (mut i, mut k) = (0, 0);
-    while i < na || k < nb {
-        let na_next = if i + 1 < na { ang_a[i + 1] } else { two_pi };
-        let nb_next = if k + 1 < nb { ang_b[k + 1] } else { two_pi };
-        if k >= nb || (i < na && na_next <= nb_next) {
-            tris.push([ring_a[i % na], ring_a[(i + 1) % na], ring_b[k % nb]]);
-            i += 1;
+/// Joins the ring `lower` (n points at y0, from angle 0) to `upper` (n ×
+/// 2^k points at y1) on a cylinder of radius `r`: plain quads, or halving
+/// bands with their middle points.
+fn join_rings(body: &mut Part, lower: &[u32], upper: &[u32], r: f64, (y0, y1): (f64, f64)) {
+    let levels = (upper.len() / lower.len()).trailing_zeros() as usize;
+    let mut cur = lower.to_vec();
+    for l in 0..levels {
+        let (ya, yb) = (
+            y0 + (y1 - y0) * l as f64 / levels as f64,
+            y0 + (y1 - y0) * (l + 1) as f64 / levels as f64,
+        );
+        let count = 2 * cur.len();
+        let ring_at = |body: &mut Part, k: usize, y: f64, of: usize| -> u32 {
+            let th = 2. * std::f64::consts::PI * k as f64 / of as f64;
+            body.points.push([r * th.cos(), y, -r * th.sin()]);
+            body.points.len() as u32 - 1
+        };
+        let fine: Vec<u32> = if l + 1 == levels {
+            upper.to_vec()
         } else {
-            tris.push([ring_a[i % na], ring_b[(k + 1) % nb], ring_b[k % nb]]);
-            k += 1;
+            (0..count).map(|k| ring_at(body, k, yb, count)).collect()
+        };
+        let mids: Vec<u32> = (0..cur.len() / 2)
+            .map(|t| ring_at(body, 4 * t + 2, 0.5 * (ya + yb), count))
+            .collect();
+        for q in halving_band(&cur, &fine, &mids) {
+            body.push_poly(q, None, Piece::Shank, CHART_SHANK);
+        }
+        cur = fine;
+    }
+    if levels == 0 {
+        for q in ring_quads(lower, upper) {
+            body.push_poly(q, None, Piece::Shank, CHART_SHANK);
         }
     }
-    tris
 }
 
-/// A procedural head and the thread as one closed body.
+/// A ring of `n` points, radius `r`, at height `y`.
+fn shank_ring(body: &mut Part, n: usize, r: f64, y: f64) -> Vec<u32> {
+    (0..n)
+        .map(|j| {
+            let th = 2. * std::f64::consts::PI * j as f64 / n as f64;
+            body.points.push([r * th.cos(), y, -r * th.sin()]);
+            body.points.len() as u32 - 1
+        })
+        .collect()
+}
+
+/// A procedural head and the thread (and the plain shank of a partly
+/// threaded screw) as one closed body.
 #[allow(clippy::too_many_arguments)]
 fn build_iso_welded(
     prm: &ScrewParams,
     head: &Head,
     hmesh: &HeadMesh,
-    d: f64,
-    p: f64,
-    n: usize,
+    size: &Size,
     end: &End,
-    bcap: Cap,
     end_env_len: f64,
     cat: &Catalog,
     warnings: &mut Vec<String>,
 ) -> Result<(Part, f64, f64, f64), ScrewError> {
+    let (d, p) = (size.d * 1e-3, size.p * 1e-3);
     let seat_l = hmesh.seat;
     // Countersunk heads: the nominal length includes the cone (as the
     // norms say), and the "seat" is the flush edge. senk_hoehe is that
@@ -1307,8 +1020,20 @@ fn build_iso_welded(
         s.senk_hoehe.unwrap_or(0.) * d * s.skalierung.get(prm.iso).copied().unwrap_or(1.)
     });
     let hpart = &hmesh.part;
+    let shoulder = shoulder_of(head, prm.iso);
+    let neck = head.prozedural.as_ref().and_then(|s| s.vierkant);
+    // The square neck and the slope below it.
+    let neck_len = neck.map_or(0., |n| (n[1] + NECK_DROP) * d);
+    let levels = (hmesh.ring.len() / segments_for(prm.res.segments)).trailing_zeros();
+    // A short shank ring between thread and fillet holds the bands.
+    let gap = 0.03 * d * f64::from(levels.max(1));
     let mut ln = target_nominal(prm, cat, head, warnings);
-    let min_len = end_env_len + 3. * p;
+    if let Some((_, b)) = shoulder {
+        ln += b; // the nominal length is the shoulder's
+    }
+    // At least three pitches of thread above the end's shape.
+    let min_len = (end_env_len + 3. * p)
+        .max(end_env_len + 3. * p - hmesh.ring_y + seat_l + senk + gap + neck_len);
     if ln < min_len {
         warnings.push(format!(
             "Length raised to the minimum {:.2} mm",
@@ -1317,57 +1042,63 @@ fn build_iso_welded(
         ln = min_len;
     }
     let dy = ln - seat_l - senk; // seat (or flush edge) at y = ln
-    let gap = 0.02 * d; // a short shank ring between thread and fillet
-    let y1 = hmesh.ring_y + dy - gap;
-    let mut s = BodySpec::new(d, p, 0., y1, n);
+    let y_head = hmesh.ring_y + dy;
+    let y_foot = y_head - neck_len;
+    let y1 = y_foot - gap;
+    // Partly threaded: the thread stops at b, a plain shank (or the
+    // shoulder) runs on.
+    let b = shoulder.map_or(prm.thread_length, |s| s.1);
+    let y_thread = if shoulder.is_some() {
+        b.min(y1 - p)
+    } else if b > 0. && b < y1 - 3. * p {
+        b.max(end_env_len + 3. * p)
+    } else {
+        if b > 0. {
+            warnings.push("Thread length reaches the head: threaded to the head".into());
+        }
+        y1
+    };
+    let mut s = body_spec(prm, size, 0., y_thread);
     s.bottom_env = Some(&end.huelle);
-    s.runout_to = Some(y1);
-    s.bottom_cap = Some(bcap);
-    s.uvs = prm.uvs;
+    s.runout_to = Some(y_thread);
+    s.bottom_cap = Some(bottom_cap(end, d));
     s.end_len = end_env_len;
-    s.subd = prm.subd;
-    let body = build_iso_body(&s)?;
-    let Some((ring_a, ang_a)) = body.top_ring else {
+    let Body {
+        part: mut body,
+        top_ring,
+        ..
+    } = build_iso_body(&s)?;
+    let Some(mut ring_a) = top_ring else {
         return Err("Thread top not closed".into());
     };
-    let mut body = body.part;
+    let r = shoulder.map_or(0.5 * d, |s| s.0);
+    if y_thread < y1 {
+        // The shank: one row of quads up to the band.
+        let n = ring_a.len();
+        if shoulder.is_some() {
+            // The shoulder's flat end, out from the thread.
+            let ring_e = shank_ring(&mut body, n, r, y_thread);
+            for q in ring_quads(&ring_a, &ring_e) {
+                body.push_poly(q, None, Piece::Shank, CHART_HEAD);
+            }
+            ring_a = ring_e;
+        }
+        let ring_s = shank_ring(&mut body, n, r, y1);
+        for q in ring_quads(&ring_a, &ring_s) {
+            body.push_poly(q, None, Piece::Shank, CHART_SHANK);
+        }
+        ring_a = ring_s;
+    }
     let base = body.points.len() as u32;
     body.append(hpart, Some(Piece::Head), dy);
-    let ring_b: Vec<u32> = hmesh.ring.iter().map(|i| base + i).collect();
-    let mut tris = zipper(&ring_a, &ang_a, &ring_b, &hmesh.ring_angles);
-    // Face the same way as the neighbours.
-    let mut directed: std::collections::HashSet<(u32, u32)> = Default::default();
-    for poly in &body.polys {
-        for i in 0..poly.len() {
-            directed.insert((poly[i], poly[(i + 1) % poly.len()]));
-        }
+    let mut ring_b: Vec<u32> = hmesh.ring.iter().map(|i| base + i).collect();
+    let mut y_b = y_head;
+    if let Some([side, h]) = neck {
+        let ys = (y_head, y_head - h * d, y_foot);
+        ring_b = build_neck(&mut body, &ring_b, side * d, r, ys);
+        y_b = y_foot;
     }
-    let t0 = tris[0];
-    if directed.contains(&(t0[0], t0[1]))
-        || directed.contains(&(t0[1], t0[2]))
-        || directed.contains(&(t0[2], t0[0]))
-    {
-        tris.iter_mut().for_each(|t| t.reverse());
-    }
-    let with_uvs = prm.uvs && !body.uvs.is_empty();
-    for t in tris {
-        let ids = if with_uvs {
-            // Cylindrical UVs for the joining band.
-            t.iter()
-                .map(|&v| {
-                    let [x, y, z] = body.points[v as usize];
-                    body.uvs
-                        .push([((-z).atan2(x) / (2. * PI)).rem_euclid(1.), y / (PI * d)]);
-                    Some(body.uvs.len() as u32 - 1)
-                })
-                .collect()
-        } else {
-            vec![None; 3]
-        };
-        body.polys.push(t.to_vec());
-        body.poly_uvs.push(ids);
-        body.piece.push(Piece::Thread);
-    }
+    join_rings(&mut body, &ring_a, &ring_b, r, (y1, y_b));
     add_marks(
         &mut body,
         prm,
@@ -1383,7 +1114,7 @@ fn build_iso_welded(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_marks(
+pub fn add_marks(
     body: &mut Part,
     prm: &ScrewParams,
     top: &[(f64, f64)],
@@ -1418,134 +1149,15 @@ fn add_marks(
     let (pts, polys) =
         crate::screw_marks::build_marks([texts[0], texts[1]], top, band, slot_half, d);
     if !polys.is_empty() {
-        let n = polys.len();
-        let marks = Part {
+        let mut marks = Part {
             points: pts,
-            poly_uvs: polys.iter().map(|q| vec![None; q.len()]).collect(),
-            polys,
-            uvs: Vec::new(),
-            piece: vec![Piece::Marking; n],
+            ..Default::default()
         };
+        for q in polys {
+            marks.push_poly(q, None, Piece::Marking, CHART_MARK);
+        }
         body.append(&marks, Some(Piece::Marking), dy);
     }
-}
-
-// ==========================================================================
-// Nut / washer / standoff
-// ==========================================================================
-
-fn build_nut_or_washer(
-    prm: &ScrewParams,
-    cat: &Catalog,
-    warnings: &mut Vec<String>,
-) -> Result<ScrewResult, ScrewError> {
-    let size = &cat.groessen[prm.iso];
-    let d = size.d * 1e-3;
-    let p = size.p * 1e-3;
-    let n = segments_for(prm.segments);
-    let rays = match n {
-        24 => 144,
-        96 => 288,
-        _ => 192,
-    };
-    let (mut mesh, height, label, dims);
-    match prm.part {
-        PartKind::Nut | PartKind::Standoff => {
-            let (sw, m, norm, name) = if prm.part == PartKind::Nut {
-                let spec = &cat.muttern;
-                let Some(&[sw, m]) = spec.masse_mm.get(prm.iso) else {
-                    return Err(format!("The hex nut isn't made in {}", prm.iso));
-                };
-                (sw * 1e-3, m * 1e-3, spec.norm.clone(), "Hex Nut")
-            } else {
-                // Standoff: the nut's hex shell with an internal thread,
-                // as long as the Length value.
-                let spec = &cat.abstandsbolzen;
-                let Some(&sw) = spec.masse_mm.get(prm.iso) else {
-                    return Err(format!("The hex standoff isn't made in {}", prm.iso));
-                };
-                (
-                    sw * 1e-3,
-                    prm.length.max(1.5 * d),
-                    "Hex, female/female".to_string(),
-                    "Hex Standoff",
-                )
-            };
-            let r_c = 0.54 * d;
-            let mut s = BodySpec::new(d, p, 0., m, n);
-            s.uvs = prm.uvs;
-            s.subd = prm.subd;
-            s.internal = Some(Internal {
-                r_lo: 0.5 * d - 0.5413 * p,
-                r_hi: 0.5 * d + 0.03 * p,
-                r_c,
-                tan_c: 60f64.to_radians().tan(),
-            });
-            let mut body = build_iso_body(&s)?.part;
-            let sh = screw_heads::build_nut_shell(sw, m, r_c, n, prm.subd);
-            body.append(&sh.part, None, 0.);
-            mesh = merge_exact(body); // weld the countersink rings point for point
-            height = m;
-            let marks = &prm.marks;
-            if !marks.0.trim().is_empty() || !marks.1.trim().is_empty() {
-                add_marks(
-                    &mut mesh,
-                    prm,
-                    &sh.top,
-                    Some(sh.band),
-                    None,
-                    d,
-                    0.,
-                    warnings,
-                );
-            }
-            dims = format!(
-                "SW {} · {} {} mm",
-                g(sw * 1e3),
-                if prm.part == PartKind::Nut { "m" } else { "L" },
-                g(round_to(m * 1e3, 6))
-            );
-            label = format!("{norm}  ·  {name} {}  ·  {dims}", prm.iso);
-        }
-        PartKind::Washer | PartKind::LargeWasher => {
-            let (spec, name) = if prm.part == PartKind::LargeWasher {
-                (&cat.scheiben_gross, "Large Washer")
-            } else {
-                (&cat.scheiben, "Washer")
-            };
-            let Some(&[d1, d2, h]) = spec.masse_mm.get(prm.iso) else {
-                return Err(format!(
-                    "The {} isn't made in {}",
-                    name.to_lowercase(),
-                    prm.iso
-                ));
-            };
-            let w = screw_heads::build_washer(d1 * 1e-3, d2 * 1e-3, h * 1e-3, rays, prm.subd);
-            mesh = w.part;
-            height = h * 1e-3;
-            dims = format!("d1 {} · d2 {} · h {} mm", g(d1), g(d2), g(h));
-            if !prm.marks.0.trim().is_empty() || !prm.marks.1.trim().is_empty() {
-                warnings.push("Washers aren't marked".into());
-            }
-            label = format!("{}  ·  {name} {}  ·  {dims}", spec.norm, prm.iso);
-        }
-        PartKind::Screw => unreachable!("screws are built by build_iso"),
-    }
-    let _ = &dims;
-    if !prm.uvs {
-        mesh.uvs.clear();
-        mesh.poly_uvs = mesh.polys.iter().map(|q| vec![None; q.len()]).collect();
-    }
-    if prm.pivot == PIVOT_TOP {
-        mesh.points.iter_mut().for_each(|q| q[1] -= height);
-    }
-    Ok(ScrewResult {
-        mesh,
-        total: height,
-        nominal: height,
-        label,
-        warnings: std::mem::take(warnings),
-    })
 }
 
 // ==========================================================================
@@ -1573,6 +1185,19 @@ pub fn head_name(head: &Head) -> &'static str {
         "kreuz_linsen" => "Phillips Pan Head Screw",
         "kreuz_senk" => "Phillips Countersunk Screw",
         "raendel" => "Knurled Thumb Screw",
+        "schlitz_zylinder" => "Slotted Cheese Head Screw",
+        "schlitz_linsen" => "Slotted Pan Head Screw",
+        "schlitz_senk" => "Slotted Countersunk Screw",
+        "schlitz_linsensenk" => "Slotted Raised Countersunk Screw",
+        "pozi_linsen" => "Pozidriv Pan Head Screw",
+        "pozi_senk" => "Pozidriv Countersunk Screw",
+        "sechskant_flansch" => "Hex Flange Bolt",
+        "inbus_flach" => "Hex Socket Low Head Cap Screw",
+        "inbus_flansch" => "Hex Socket Flange Button Head Screw",
+        "kreuz_trompete" => "Drywall Screw (Phillips Bugle Head)",
+        "schloss" => "Carriage Bolt",
+        "passschraube" => "Hex Socket Shoulder Screw",
+        "ringschraube" => "Lifting Eye Bolt",
         _ => "Screw",
     }
 }

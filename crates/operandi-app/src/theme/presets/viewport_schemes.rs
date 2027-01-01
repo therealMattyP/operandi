@@ -99,6 +99,7 @@ macro_rules! ui_v16 {
             // light green doesn't); selected rows keep the light one.
             (ItemsRenderCamera, 0x0E5208),
             (ItemsTreeLines, 0x545C64),
+            (ItemsArrows, 0x404850),
             (ItemsGlyphs, 0x404850),
             // View header buttons (section 4).
             (ViewportHeaderButton, 0x515151),

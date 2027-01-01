@@ -2655,6 +2655,9 @@ pub struct Progress {
     /// Group D: a render after the main one ("Unshadowed pass"), whose
     /// pictures don't replace the main render's in-progress picture.
     pub step: Option<&'static str>,
+    /// Render kernels (Cycles' graphics card programs) loaded so far, of how
+    /// many. Only while Cycles waits for them, which only a Mac does.
+    pub kernels: Option<(u32, u32)>,
 }
 
 /// Steers a render from another thread and receives its progress and
@@ -2749,6 +2752,16 @@ impl RenderControl {
             live.progress.samples_done = done.min(total);
             live.progress.samples_total = total;
             live.progress.paused = paused;
+            if done > 0 {
+                live.progress.kernels = None;
+            }
+        }
+    }
+    /// Cycles' status text before the first sample. The render calls it; a
+    /// caller's tests may too.
+    pub fn report_cycles_status(&self, status: &str) {
+        if let Ok(mut live) = self.live.lock() {
+            live.progress.kernels = live::kernels_loaded(status);
         }
     }
     /// A kit renderer's progress: `fraction` (0..1) of `total` samples.
@@ -2813,6 +2826,25 @@ impl RenderControl {
             live.preview.extend_from_slice(rgba);
             live.progress.preview_generation += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod kernel_count_tests {
+    use super::RenderControl;
+
+    #[test]
+    fn a_render_counts_loaded_kernels_until_its_first_sample() {
+        let control = RenderControl::default();
+        assert_eq!(control.progress().kernels, None);
+        control.report_cycles_status("12 / 80 render kernels loaded (a note)");
+        control.report_progress(0, 8, false);
+        assert_eq!(control.progress().kernels, Some((12, 80)));
+        control.report_cycles_status("Sample 0/8");
+        assert_eq!(control.progress().kernels, None);
+        control.report_cycles_status("80 / 80 render kernels loaded");
+        control.report_progress(1, 8, false);
+        assert_eq!(control.progress().kernels, None);
     }
 }
 
@@ -4554,7 +4586,10 @@ mod abi {
     /// v53: OcMesh curve_* (strands as Cycles hair) and OcSurface.hair.
     /// v54: an error thrown on Cycles' render thread ends the render with a
     /// message instead of closing the app; OC_TEST_THROW_* commands.
-    pub const OC_ABI_VERSION: u32 = 55;
+    /// v56: OcControl.on_live hands over distances and samples.
+    /// v57: OcControl.on_status, and on_live's message: Cycles' status text
+    /// before the first sample.
+    pub const OC_ABI_VERSION: u32 = 57;
 
     /// One shared struct: its name, its size here and its size in the library.
     pub struct StructSize {
@@ -5060,6 +5095,7 @@ mod ffi {
             Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u64, u64)>,
         /// Live viewport pictures and progress (ABI 43, `live.rs`).
         on_live: Option<crate::live::OnLive>,
+        on_status: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     }
 
     impl OcControl {
@@ -5077,6 +5113,7 @@ mod ffi {
                     .and_then(Option::as_ref)
                     .map(|_| on_device as _),
                 on_live: None,
+                on_status: Some(on_status),
             }
         }
     }
@@ -5113,6 +5150,17 @@ mod ffi {
         // whole oc_render call, and callbacks only run during that call.
         let control = unsafe { &*(user as *const RenderControl) };
         control.report_progress(done, total, paused != 0);
+    }
+
+    unsafe extern "C" fn on_status(user: *mut c_void, status: *const c_char) {
+        if status.is_null() {
+            return;
+        }
+        // SAFETY: as in `on_progress`; the status is a NUL-terminated text
+        // borrowed for the call.
+        let (control, status) =
+            unsafe { (&*(user as *const RenderControl), CStr::from_ptr(status)) };
+        control.report_cycles_status(&status.to_string_lossy());
     }
 
     unsafe extern "C" fn on_preview(user: *mut c_void, rgba: *const f32, width: u32, height: u32) {
@@ -10360,6 +10408,8 @@ mod replica_render_tests;
 mod snapshot_bake_tests;
 #[cfg(test)]
 mod snapshot_displacement_tests;
+#[cfg(test)]
+mod snapshot_kit_shader_tests;
 #[cfg(test)]
 mod snapshot_light_tests;
 #[cfg(test)]

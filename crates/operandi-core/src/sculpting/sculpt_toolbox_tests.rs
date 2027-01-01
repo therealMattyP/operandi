@@ -177,16 +177,17 @@ fn a_fold_line_digs_down() {
 }
 
 #[test]
-fn clay_builds_to_its_level_and_no_higher() {
-    // Acceptance 4: Level 10 % of a 0.2 m radius stops at 0.02 m.
+fn clay_builds_past_its_level_and_slows_down() {
+    // CLB-03, CLB-06: each dab aims Level above the surface as it is now,
+    // so 400 dabs pass Level (0.02 m) and near 0.35 of the 0.2 m radius.
     let (mut scene, id) = scene_with(grid(N));
     let many: Vec<Dab> = (0..400)
         .map(|k| dab(0.0001 * (k % 2) as f64, 0., 0.))
         .collect();
     let p = stroke(&mut scene, id, setup(SculptBrush::Clay), &many);
     let z = p[at(20, 20)].z;
-    assert!((z - 0.02).abs() < 1e-3, "centre {z}");
-    assert!(p.iter().all(|q| q.z <= 0.02 + 1e-9));
+    assert!(z > 0.05 && z <= 0.07 + 1e-9, "centre {z}");
+    assert!(p.iter().all(|q| q.z <= 0.07 + 1e-9));
     // Level 0 % changes nothing on a flat grid.
     let (mut scene, id) = scene_with(grid(N));
     let mut s0 = setup(SculptBrush::Clay);

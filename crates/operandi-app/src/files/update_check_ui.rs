@@ -15,6 +15,9 @@ const TITLE: &str = "Update Available";
 const READY_TITLE: &str = "Update Ready";
 const READY_MESSAGE: &str = "The update is downloaded. OK restarts Operandi to install it; \
      scenes with changes ask to be saved first. Cancel installs it the next time you quit.";
+/// Added when only an administrator may change Operandi's folder.
+const READY_ADMIN: &str = "\n\nOperandi is in a folder only an administrator may change, so \
+     Windows asks for permission first.";
 /// The manual check's report title: the command's name (UIC-81).
 const REPORT_TITLE: &str = "Check for Updates";
 /// `open_dialog`'s name for both.
@@ -36,6 +39,20 @@ fn size_line(got: u64, total: u64) -> String {
     } else {
         format!("{} MB", got / MB)
     }
+}
+
+/// Update Ready's text; `admin`: Windows will ask for permission.
+fn ready_message(admin: bool) -> String {
+    format!("{READY_MESSAGE}{}", if admin { READY_ADMIN } else { "" })
+}
+
+/// The report when this copy can't replace itself and the download went
+/// to the browser instead.
+fn cannot_install(opened: &str, why: &str) -> String {
+    format!(
+        "{opened}, because this copy of Operandi can't update itself: {why}.\n\nTo update by \
+         hand, quit Operandi and put the downloaded copy in its place."
+    )
 }
 
 impl Operandi {
@@ -189,10 +206,12 @@ impl Operandi {
                 format!("Couldn't open the browser ({e}); the link is on the clipboard")
             }
         };
-        self.status = match why_not {
-            Some(why) => format!("{opened}. Operandi can't install it itself: {why}"),
-            None => opened,
-        };
+        if let Some(why) = why_not {
+            // A dialog, not only the status line: people were left with a
+            // zip and no word about it (Jason, 2026-12-31).
+            self.update_check.show = Some(Show::Report(cannot_install(&opened, &why)));
+        }
+        self.status = opened;
     }
 
     /// The download's end, and its progress on the status line while its
@@ -299,7 +318,10 @@ impl Operandi {
     /// scenes ask first, UIC-96: Cancel there keeps working), Cancel
     /// leaves the update to install at the next quit.
     fn ready_prompt(&mut self, ctx: &Context) {
-        match self.show_confirm(ctx, READY_TITLE, READY_MESSAGE, &[]) {
+        let admin = matches!(&self.update_check.installer,
+            Installer::Ready(staged) if staged.place.admin);
+        let message = ready_message(admin);
+        match self.show_confirm(ctx, READY_TITLE, &message, &[]) {
             form::Outcome::Ok => {
                 self.update_check.show = None;
                 self.update_check.restart = Some(0);
@@ -438,6 +460,14 @@ mod tests {
         // Skip This Build through the setter.
         a.execute("pref.value updates.skipped v0.2.0");
         assert_eq!(a.update_check.prefs.skipped, "v0.2.0", "{}", a.status);
+    }
+
+    #[test]
+    fn the_dialogs_say_what_windows_will_ask_and_why_it_went_to_the_browser() {
+        assert_eq!(ready_message(false), READY_MESSAGE);
+        assert!(ready_message(true).contains("Windows asks for permission"));
+        let report = cannot_install("Opened the download page in your browser", "no room");
+        assert!(report.contains("can't update itself: no room."), "{report}");
     }
 
     #[test]

@@ -41,6 +41,8 @@ pub enum PanelKind {
     /// The Statistics panel (statistics_ui.rs): counts by group, +/− to
     /// select them.
     Statistics,
+    /// The tips, kept open as a panel (tips_window, UIC-334).
+    Tips,
     /// A file's parts to pick before a kit imports it
     /// (kit_structure_ui.rs, docs/KITS.md "Choosing parts").
     ImportStructure,
@@ -247,6 +249,12 @@ pub static REGISTRY: &[PanelType] = &[
         name: "Statistics",
         category: Category::Info,
         draw: |a, ui, rect| a.statistics_panel(ui, rect),
+    },
+    PanelType {
+        kind: PanelKind::Tips,
+        name: "Tips",
+        category: Category::Info,
+        draw: |a, ui, rect| a.tips_panel(ui, rect),
     },
     PanelType {
         kind: PanelKind::ToolPresets,
@@ -737,6 +745,7 @@ mod tests {
             PanelKind::VertexNormalTools,
             PanelKind::SmoothingGroups,
             PanelKind::Statistics,
+            PanelKind::Tips,
             PanelKind::ImportStructure,
             PanelKind::RenderPasses,
             PanelKind::BakeItems,

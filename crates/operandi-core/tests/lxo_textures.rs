@@ -225,6 +225,10 @@ impl File {
             .extend_from_slice(&(d.len() as u16).to_be_bytes());
         self.references.extend(d);
     }
+    /// Any other top-level chunk.
+    pub(super) fn chunk(&mut self, id: &[u8; 4], data: &[u8]) {
+        chunk(&mut self.items, id, data);
+    }
     pub(super) fn bytes(&self) -> Vec<u8> {
         let mut body = b"LXOB".to_vec();
         let mut d = Vec::new();

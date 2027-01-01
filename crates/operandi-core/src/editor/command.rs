@@ -354,7 +354,7 @@ pub enum Command {
     ResetVertexMerge,
     /// Bend back to Angle 0 and Spine (0, 1 m, 0) (BN-47).
     ResetBend,
-    /// Bend++'s box back round what the tool edits (deform_box.rs).
+    /// DForm's box back round what the tool edits (deform_box.rs).
     FitDeformBox,
     SketchExtrudeOnce(Vec<DVec3>),
     ResetBevel,

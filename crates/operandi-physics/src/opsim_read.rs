@@ -22,13 +22,13 @@ use crate::flip::FlipFrame;
 use crate::mpm::MpmFrame;
 use crate::opsim::{
     BODY_VALUES_FORMAT, CLOTHS_FORMAT, CLOTHS_FORMAT_NO_RODS, CLOTHS_FORMAT_NO_TEARS,
-    CLOTHS_FORMAT_NO_VALUES, CODEC_STORED, CODEC_ZSTD, FLAG_ASLEEP, FLAG_ONLY_WHITEWATER,
-    FLAG_STALE, FLIPS_FORMAT, FLIPS_FORMAT_NO_AFFINE, FLIPS_FORMAT_NO_INTERIOR,
+    CLOTHS_FORMAT_NO_VALUES, CODEC_STORED, CODEC_ZSTD, FLAG_ASLEEP, FLAG_ONLY_LAYERS, FLAG_STALE,
+    FLAG_WHITEWATER_KEPT, FLIPS_FORMAT, FLIPS_FORMAT_NO_AFFINE, FLIPS_FORMAT_NO_INTERIOR,
     FLIPS_FORMAT_NO_REST, FLIPS_FORMAT_NO_VALUES, MAGIC, MPMS_FORMAT, MPMS_FORMAT_NO_REST,
     MPMS_FORMAT_NO_VALUES, PARTICLES_FORMAT, PARTICLES_FORMAT_NO_VALUES, PATH_CPU, PATH_GPU,
     SHAPES_FORMAT, SMOKES_FORMAT, SMOKES_FORMAT_DENSE, TAG_BODY_VALUES, TAG_BROKEN, TAG_CHECKPOINT,
-    TAG_CONSTRAINT_VALUES, TAG_FRAMES, TAG_MADE_BY, TAG_SHAPES, VERSION, WHITEWATERS_FORMAT,
-    WHITEWATERS_FORMAT_NO_VALUES, WORLDS_FORMAT,
+    TAG_CONSTRAINT_VALUES, TAG_FRAMES, TAG_LAYERS, TAG_MADE_BY, TAG_SHAPES, VERSION,
+    WHITEWATERS_FORMAT, WHITEWATERS_FORMAT_NO_VALUES, WORLDS_FORMAT,
 };
 use crate::particles::ParticleFrame;
 use crate::results::{BodyState, Contact, FrameState};
@@ -174,6 +174,15 @@ impl CacheFile {
         }
         cache.trim();
         Ok(made_by)
+    }
+
+    /// The block's layer hashes (`TAG_LAYERS`), when the file has them.
+    pub(crate) fn layer_hashes(&mut self, head: &BlockHead) -> Result<Option<[u64; 2]>> {
+        let Some(chunk) = head.chunks.iter().find(|c| c.tag == TAG_LAYERS) else {
+            return Ok(None);
+        };
+        let mut raw = self.raw(chunk)?;
+        Ok(Some([raw.u64()?, raw.u64()?]))
     }
 
     /// A chunk's raw bytes, unpacked as they are read.
@@ -419,7 +428,8 @@ fn read_frames<R: Read>(src: &mut Source<R>, cache: &mut SimCache, keep: &Keep) 
         };
         let mut cached = CachedFrame::new(solved, stale || keep.stale);
         // Under another setup the whole frame is stale, whatever it was.
-        cached.only_whitewater = stale && !keep.stale && flags & FLAG_ONLY_WHITEWATER != 0;
+        cached.only_layers = stale && !keep.stale && flags & FLAG_ONLY_LAYERS != 0;
+        cached.whitewater_stale = cached.only_layers && flags & FLAG_WHITEWATER_KEPT == 0;
         cache.frames.insert(frame, cached);
     }
     Ok(())
@@ -618,19 +628,21 @@ fn read_kind<R: Read>(
             }
         }
         Kind::Worlds if format == WORLDS_FORMAT => {
-            each_pair::<crate::solver_world::WorldFrame, _, _>(
-                &mut pairs,
-                what,
-                |frame, list: Vec<crate::solver_world::WorldFrame>| {
-                    if list
-                        .iter()
-                        .any(|w| w.grids.iter().any(|g| !g.is_consistent()))
-                    {
-                        return format_error("a world's grid holds the wrong number of cells");
-                    }
-                    put(cache, keep, frame, |state| state.worlds = list)
-                },
-            )
+            use crate::solver_world::FrameBytes;
+            let mut dropped = Vec::new();
+            each_pair::<FrameBytes, _, _>(&mut pairs, what, |frame, list: Vec<FrameBytes>| {
+                let read: Vec<_> = list.iter().filter_map(FrameBytes::unpack).collect();
+                if read.len() < list.len() {
+                    dropped.push(frame);
+                }
+                put(cache, keep, frame, |state| state.worlds = read)
+            })?;
+            // A world frame that doesn't read is made again where it can
+            // be (a kit world's, from the frames around it).
+            for frame in dropped {
+                cache.mark_layers_stale_at(frame);
+            }
+            Ok(())
         }
         _ => Ok(()), // a later format
     }
@@ -934,6 +946,7 @@ impl From<FlipFrameNoValues> for FlipFrame {
             grid_size: f.grid_size,
             band_volume: f.band_volume,
             values: Default::default(),
+            kin: Default::default(),
         }
     }
 }

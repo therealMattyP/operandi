@@ -544,8 +544,9 @@ fn active_tab() -> panel::Tab {
     active_shading.push(check(
         key::CHECKER,
         "Show UV Checker",
-        "A numbered check through the selected UV map: stretched UVs show as stretched squares (whole view)",
+        "A check through the selected UV map: stretched UVs show as stretched squares (whole view)",
     ));
+    active_shading.extend(checker_image::rows());
     PanelTab::new(
         Tab::Active.label(),
         vec![
@@ -708,6 +709,7 @@ pub(super) fn panel_values(
         Value::Number(f64::from(d.ambient_intensity)),
     );
     v.set(key::AMBIENT_COLOR, Value::Colour(linear(d.ambient_color)));
+    checker_image::fill(&mut v, d.checker_picture);
     v.set(key::MATCAP, Value::Choice(d.matcap.menu_index()));
     v.set(
         key::MATCAP_IMAGE,

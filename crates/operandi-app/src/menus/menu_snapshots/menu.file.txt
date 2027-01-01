@@ -7,6 +7,7 @@ Open… {key o}
   Clear Menu (greyed: No recent scenes yet)
 Save {key s}
 Save As… {key S}
+Revert (greyed: The scene was never saved, so there is nothing to revert to)
 > Current
   [x] Untitled
 ---
@@ -77,6 +78,7 @@ Open… {key o}
   Clear Menu (greyed: No recent scenes yet)
 Save {key s}
 Save As… {key S}
+Revert (greyed: The scene was never saved, so there is nothing to revert to)
 > Current
   [x] Untitled •
 ---
@@ -147,6 +149,7 @@ Open… {key o}
   Clear Menu (greyed: No recent scenes yet)
 Save {key s}
 Save As… {key S}
+Revert (greyed: The scene was never saved, so there is nothing to revert to)
 > Current
   [x] Untitled •
   Untitled (2)
@@ -218,6 +221,7 @@ Open… {key o}
   Clear Menu (greyed: No recent scenes yet)
 Save {key s}
 Save As… {key S}
+Revert (greyed: The scene was never saved, so there is nothing to revert to)
 > Current
   [x] Untitled •
 ---
@@ -288,6 +292,7 @@ Open… {key o}
   Clear Menu (greyed: No recent scenes yet)
 Save {key s}
 Save As… {key S}
+Revert (greyed: The scene was never saved, so there is nothing to revert to)
 > Current
   [x] Untitled •
 ---
@@ -358,6 +363,7 @@ Open… {key o}
   Clear Menu (greyed: No recent scenes yet)
 Save {key s}
 Save As… {key S}
+Revert (greyed: The scene was never saved, so there is nothing to revert to)
 > Current
   [x] Untitled •
 ---
@@ -428,6 +434,7 @@ Open… (greyed: Finish the open dialog, menu or drag first) {key o}
   Clear Menu (greyed: Finish the open dialog, menu or drag first)
 Save (greyed: Finish the open dialog, menu or drag first) {key s}
 Save As… (greyed: Finish the open dialog, menu or drag first) {key S}
+Revert (greyed: Finish the open dialog, menu or drag first)
 > Current
   [x] Untitled • (greyed: Finish the open dialog, menu or drag first)
 ---
@@ -498,6 +505,7 @@ Open… {key o}
   Clear Menu (greyed: No recent scenes yet)
 Save {key s}
 Save As… {key S}
+Revert (greyed: The scene was never saved, so there is nothing to revert to)
 > Current
   [x] Untitled •
 ---

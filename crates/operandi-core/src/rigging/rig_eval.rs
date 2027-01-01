@@ -806,7 +806,8 @@ type ChannelsStage = (
 );
 
 /// Evaluates the links and modifiers in dependency order on a copy of the
-/// scene.
+/// scene. A modifier that's off gives 0 (RNB-25, RGM-50), before the others:
+/// a wire that is on to the same channel wins.
 fn channels_stage(scene: &Scene, broken: &BTreeSet<u64>) -> ChannelsStage {
     let pieces: Vec<&Piece> = scene
         .animation
@@ -815,34 +816,54 @@ fn channels_stage(scene: &Scene, broken: &BTreeSet<u64>) -> ChannelsStage {
         .iter()
         .filter(|p| channel_piece(p) && p.flag("enable") && !broken.contains(&p.id))
         .collect();
-    if pieces.is_empty() {
+    let off: Vec<&Piece> = (scene.animation.rig.pieces.iter())
+        .filter(|p| !p.flag("enable") && crate::rig::modifier(&p.kind).is_some())
+        .collect();
+    if pieces.is_empty() && off.is_empty() {
         return Default::default();
     }
     let order = channel_graph::evaluation_order(scene, &pieces);
     let mut working = scene.clone();
     let mut driven = Vec::new();
-    for i in order {
-        let p = pieces[i];
-        let Some(v) = channel_value(&working, p) else {
+    for (p, on) in
+        (off.into_iter().map(|p| (p, false))).chain(order.iter().map(|&i| (pieces[i], true)))
+    {
+        let value = if on {
+            channel_value(&working, p)
+        } else {
+            Some(0.)
+        };
+        let Some(v) = value else {
             continue;
         };
         if crate::rig::modifier(&p.kind).is_some() {
             working.animation.rig.outputs.insert(p.id, v);
         }
-        if let Some(out) = output(p)
-            && crate::animation::write(&mut working, &out, v).is_ok()
-        {
-            driven.push((out, v));
+        let v = finite(v);
+        if let Some(out) = output(p) {
+            let v = crate::step_switch::rig_value(&working, p, &out, v);
+            if crate::animation::write(&mut working, &out, v).is_ok() {
+                driven.push((out, v));
+            }
         }
     }
-    let outputs = std::mem::take(&mut working.animation.rig.outputs);
+    let mut outputs = std::mem::take(&mut working.animation.rig.outputs);
+    for v in outputs.values_mut() {
+        *v = finite(*v);
+    }
     (Some(working), driven, outputs)
 }
 
+/// What a driven channel and the panels get from a formula with no answer
+/// (infinite or not a number): 0, as Math gives (RNB-20, 23). Between
+/// modifiers the number goes on as it is (RNB-21).
+fn finite(v: f64) -> f64 {
+    if v.is_finite() { v } else { 0. }
+}
+
 /// What a wired input reads while the rig is worked out. `None` when it
-/// comes from a modifier that gives no value (it is off, on a loop, or
-/// divides by zero): the reader then does as if the wire weren't there, so
-/// every channel and input that modifier feeds keeps its own value (NG-24).
+/// comes from a modifier on a loop, which gives no value: the reader then
+/// does as if the wire weren't there.
 fn wired_value(scene: &Scene, key: &ChannelKey) -> Option<f64> {
     if crate::rig::is_modifier_output(scene, key) {
         return scene.animation.rig.outputs.get(&key.item).copied();
@@ -874,7 +895,7 @@ fn channel_value(scene: &Scene, p: &Piece) -> Option<f64> {
                     .find(|(n, _)| n == name)
                     .and_then(|(_, k)| wired_value(scene, k))
             };
-            crate::rig::modifier_value(p, &value, scene).filter(|v| v.is_finite())
+            crate::rig::modifier_value(p, &value, scene)
         }
         _ => None,
     }

@@ -1,4 +1,4 @@
-//! Bend++ (`operandi.bendBox`, Jason 2026-12-29): a pilot of a box-driven
+//! DForm (`operandi.bendBox`, Jason 2026-12-29): a pilot of a box-driven
 //! Bend beside the ordinary one (`bend.rs`, which it leaves alone). If
 //! testers like it, it replaces Bend and takes its name.
 //!
@@ -69,7 +69,7 @@ pub enum BendOrigin {
     CenterS,
 }
 
-/// Bend++'s settings, in world space.
+/// DForm's settings, in world space.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct BendBoxOptions {
@@ -90,7 +90,7 @@ pub struct BendBoxOptions {
 impl BendBoxOptions {
     pub fn validate(&self) -> Result<()> {
         if !(self.strength.is_finite() && self.direction.is_finite()) {
-            return Err("Bend++ values must be finite".into());
+            return Err("DForm values must be finite".into());
         }
         self.rings.validate()?;
         self.area.validate()
@@ -605,7 +605,7 @@ pub(crate) fn move_points(
 ) -> Result<()> {
     let determinant = world.determinant();
     if determinant.abs() < 1e-18 || !determinant.is_finite() {
-        return Err("Bend++ needs an invertible item transform".into());
+        return Err("DForm needs an invertible item transform".into());
     }
     let local = world.inverse();
     for &v in points {

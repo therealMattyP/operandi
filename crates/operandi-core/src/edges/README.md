@@ -32,6 +32,7 @@ Chamfer Edit and the one-shot edge commands.
 - `edge_chamfer_stop.rs`: Edge Chamfer's Stop At Edge, the Offset at which
   the whole chamfer is held.
 - `chamfer.rs`: Chamfer Edit (rework an existing bevel's width and shape).
+- `unbevel.rs`: Unbevel (UNB-xx): takes a bevel back into a sharp edge.
 
 ## Testing
 

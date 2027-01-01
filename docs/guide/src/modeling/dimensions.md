@@ -8,7 +8,8 @@
 ## How to use
 
 1. Select the meshes you want to measure in the **Items list**.
-2. Click **Dimensions** in the **Measure** section of the **Create** tool tab.
+2. Click **Measure** in the **Edit and Measure** section of the **Main** tool
+   tab, then pick **Dimensions**.
 3. Pick vertices, edges or polygons to measure those components across the
    active meshes. With no components picked, **Dimensions** measures the
    whole meshes together. The sizes appear along the edges of one box in

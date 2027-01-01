@@ -1,4 +1,4 @@
-//! Bend++ as a Mesh Stack step (`deform.bendBox.item`, Jason 2026-12-30):
+//! DForm as a Mesh Stack step (`deform.bendBox.item`, Jason 2026-12-30):
 //! the tool's bend, its box fitted to the mesh, and rings whose rows show
 //! the current one.
 use crate::mesh_stack_tools::{add, add_falloff, ok, with_base};

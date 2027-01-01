@@ -19,6 +19,7 @@
 //! centre placement uses, so it lasts, resets and undoes exactly like a
 //! press-placed centre (UIC-318, UIC-320).
 use super::*;
+use crate::handle_tips::HandleTip;
 
 /// The gap between the centre square's grab area and where each arm
 /// starts, in pixels: the arms start just outside the square, which keeps
@@ -148,6 +149,13 @@ impl Operandi {
             .map(|(_, axis)| axis)
     }
 
+    /// The arm a plain press at `pos` takes: the centre square keeps its own
+    /// press, and so its own tooltip.
+    pub(super) fn center_grip_press(&self, pos: Pos2, r: Rect) -> Option<usize> {
+        self.center_grip_hit(pos, r)
+            .filter(|_| !self.free_handle_hit(pos, r))
+    }
+
     /// The arm being dragged, if the cross is.
     fn center_grip_dragged(&self) -> Option<usize> {
         match self.navigation.as_ref()?.kind {
@@ -164,9 +172,9 @@ impl Operandi {
         painter: &Painter,
         r: Rect,
         hover: Option<Pos2>,
-    ) -> Option<String> {
+    ) -> Option<HandleTip> {
         let dragged = self.center_grip_dragged();
-        let hovered = hover.and_then(|p| self.center_grip_hit(p, r));
+        let hovered = hover.and_then(|p| self.center_grip_press(p, r));
         let hot = dragged.or(hovered);
         for arm in self.center_grip_arms(r) {
             let colour = if hot == Some(arm.axis) {
@@ -179,9 +187,10 @@ impl Operandi {
             }
         }
         let axis = hovered.filter(|_| dragged.is_none())?;
-        Some(format!(
-            "Drag to move the handle itself along {}; the model stays put",
-            ["X", "Y", "Z"][axis]
+        let axis = ["X", "Y", "Z"][axis];
+        Some(HandleTip::new(
+            format!("Move Handle {axis}"),
+            format!("Drag: move the handle itself along {axis}; the model stays put"),
         ))
     }
 

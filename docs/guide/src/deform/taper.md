@@ -3,12 +3,14 @@
 
 **Taper** scales with a straight falloff: one end scales fully, the other stays as it is.
 
+[DForm](dform.md) now has this tool's place on the **Deform** tab. Taper is still here: type `taper` on the command line. The [UV tab](../uv/uv-tab.md) still has its button.
+
 ![A 2 m column tapered to 0.4 of its width at the top with Taper](../images/taper.png)
 
 ## How to use
 
 1. Select what you want to change, or nothing to work on the whole mesh.
-2. Click **Taper** in the **Scale Tools** section of the **Deform** tool tab.
+2. Type `taper` on the command line and press **Enter**.
 3. Click or right-click in the view to place the tool (and its falloff) there.
 4. Drag the scale handles, or type **Scale Factor**.
 5. Drag the falloff's ends to choose which end scales.

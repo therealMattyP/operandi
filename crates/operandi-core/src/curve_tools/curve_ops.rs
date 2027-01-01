@@ -18,6 +18,7 @@ use crate::path_tools::{self, PathKind, PathStretch, PathTool, ScalePivot};
 use crate::{Face, Mesh, PolygonRepresentation, Result};
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// The Bezier circle constant: handles at this fraction of the radius make
@@ -348,6 +349,41 @@ pub struct PathOp {
     /// curve sweeps the lines between its points. Older scenes read off.
     #[serde(default)]
     pub cage: bool,
+    /// The clone ops' Sources, as on the other clone ops.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<u64>,
+    /// What becomes of Curve Extrude's source: 0 Extruded (the sweep starts
+    /// on it, as built and in older scenes), [`KEEP`] or [`REMOVE`]. With
+    /// those two the sweep has points of its own (LMO-147, 150).
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub source: u32,
+    /// Curve Extrude's Pivot: what sits on the path, an index into
+    /// [`path_tools::SWEEP_PIVOTS`] (CES-41). Older scenes read Center.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub pivot: u32,
+}
+/// Whether a scene has a Curve Extrude step with a Pivot other than Center.
+pub(crate) fn has_pivots(scene: &crate::Scene) -> bool {
+    has_setting(scene, "pivot")
+}
+/// Whether a scene has a Curve Extrude step with a Source choice.
+pub(crate) fn has_source_choices(scene: &crate::Scene) -> bool {
+    has_setting(scene, "source")
+}
+/// Whether a Curve Extrude step saves `key`, which it only does when it isn't
+/// at its first choice.
+fn has_setting(scene: &crate::Scene, key: &str) -> bool {
+    (scene.items.iter())
+        .filter_map(|item| item.mesh_stack.as_ref())
+        .flat_map(|stack| &stack.ops)
+        .any(|op| op.kind.type_id() == CURVE_EXTRUDE && op.kind.values().get(key).is_some())
+}
+const CURVE_EXTRUDE: &str = "curve.extrude.item";
+/// A sweep step's Source choices beside the one as built.
+pub(crate) const KEEP: u32 = 1;
+pub(crate) const REMOVE: u32 = 2;
+fn is_first(choice: &u32) -> bool {
+    *choice == 0
 }
 fn on() -> bool {
     true
@@ -413,12 +449,17 @@ impl PathOp {
             uvs: NEW_SWEEP_UVS,
             angle: 0.,
             cage: false,
+            sources: vec![],
+            source: 0,
+            pivot: 0,
         }
     }
     /// Vertex Only, applied as the other clone ops do.
     fn effector(&self) -> EffectorRows {
         EffectorRows {
             vertex_only: self.vertex_only,
+            sources: self.sources.clone(),
+            world: false,
         }
     }
     /// Refuses a Scale Pivot no choice names.
@@ -429,6 +470,12 @@ impl PathOp {
         .check()?;
         if self.uvs as usize >= SWEEP_UVS.len() {
             return Err("Sweep UVs must be 0 (None), 1 (U) or 2 (V)".into());
+        }
+        if self.source > REMOVE {
+            return Err("Source must be 0 (Extruded), 1 (Keep) or 2 (Remove)".into());
+        }
+        if self.pivot as usize >= path_tools::SWEEP_PIVOTS.len() {
+            return Err("Pivot must be 0 (Center) to 9 (Origin)".into());
         }
         crate::mesh_stack_builtin::finite(&[self.angle], "Angle")
     }
@@ -442,6 +489,7 @@ impl PathOp {
         t.curve.points = self.points.iter().map(|&p| DVec3::from_array(p)).collect();
         t.curve.closed = self.closed;
         t.curve.by_length = self.by_length;
+        t.curve.live = true;
         t.curve.bank = self.bank;
         t.curve.twist = self.twist;
         t.curve.stretch = PathStretch {
@@ -465,6 +513,9 @@ impl PathOp {
             .copied()
             .unwrap_or_default();
         t.sweep.angle = self.angle.to_degrees();
+        t.sweep.pivot = path_tools::SWEEP_PIVOTS
+            .get(self.pivot as usize)
+            .map_or_else(Default::default, |&(_, pivot)| pivot);
         t.sweep.cage = self.cage;
         t.corner_scale = self.corner;
         // The live op's Invert doesn't depend on the source's facing
@@ -568,20 +619,37 @@ impl TypedOp for CurveExtrudeOp {
             .into_iter()
             .filter(PathTool::has_path)
             .collect();
-        let Some((first, more)) = tools.split_first() else {
+        let Some((first, mut copied)) = tools.split_first() else {
             return Ok(ctx.input.clone());
         };
         let faces = ctx.chosen_or_all()?;
-        let r = crate::path_tools::sweep_geometry(ctx.input, &faces, first)?;
-        let mut out = r.mesh;
-        let mut caps: Vec<u32> = r.end_caps.clone();
-        let mut sides: Vec<u32> = (r.first_new..out.faces.len() as u32)
-            .filter(|f| !caps.contains(f))
-            .filter(|&f| !out.is_polyline(f as usize))
-            .collect();
+        let mut out = ctx.input.clone();
+        let mut swept = Cow::Borrowed(ctx.input);
+        let (mut caps, mut sides) = (Vec::new(), Vec::new());
+        if self.0.source == KEEP {
+            copied = &tools;
+            // A curve goes, but its points stay, and only the lines
+            // between them are swept (LMO-151, 152).
+            swept = Cow::Owned(lines_of_curves(ctx.input));
+            let curves = faces.iter().map(|&f| f as usize);
+            out.remove_faces(&curves.filter(|&f| ctx.input.is_polyline(f)).collect())?;
+        } else if self.0.source == REMOVE {
+            copied = &tools;
+            out.remove_faces(&faces.iter().map(|&f| f as usize).collect())?;
+            out = without_freed_points(ctx.input, out)?;
+        } else {
+            let r = crate::path_tools::sweep_geometry(ctx.input, &faces, first)?;
+            out = r.mesh;
+            caps.extend(&r.end_caps);
+            sides.extend(
+                (r.first_new..out.faces.len() as u32)
+                    .filter(|f| !r.end_caps.contains(f))
+                    .filter(|&f| !out.is_polyline(f as usize)),
+            );
+        }
         // Every further curve sweeps its own copy of the source (EC-26).
-        for t in more {
-            let (copy, copy_faces) = source_copy(ctx.input, &faces)?;
+        for t in copied {
+            let (copy, copy_faces) = source_copy(&swept, &faces)?;
             let r = crate::path_tools::sweep_geometry(&copy, &copy_faces, t)?;
             let base = out.faces.len() as u32;
             let made = r.mesh.faces.len() as u32;
@@ -598,6 +666,29 @@ impl TypedOp for CurveExtrudeOp {
         ctx.tag(&mut out, "sides", sides);
         Ok(out)
     }
+}
+
+/// `mesh`, made from `before` by taking polygons away, without the points
+/// that only those used. Its first points must still be `before`'s.
+pub(crate) fn without_freed_points(before: &Mesh, mesh: Mesh) -> Result<Mesh> {
+    let (then, now) = (before.used_points(), mesh.used_points());
+    let stays = |&v: &usize| now[v] || !then.get(v).copied().unwrap_or(true);
+    let kept: Vec<usize> = (0..mesh.vertices.len()).filter(stays).collect();
+    if kept.len() == mesh.vertices.len() {
+        return Ok(mesh);
+    }
+    crate::mesh_cleanup::remap_points(&mesh, &kept)
+}
+
+/// `mesh` with its smooth curves as the lines between their points.
+pub(crate) fn lines_of_curves(mesh: &Mesh) -> Mesh {
+    let mut lines = mesh.clone();
+    for kind in &mut lines.attributes.representations {
+        if let PolygonRepresentation::Polyline { curve, .. } = kind {
+            *curve = CurveKind::Line;
+        }
+    }
+    lines
 }
 
 /// A mesh of just `faces` of `mesh` (their polygons, or their curves when
@@ -646,26 +737,36 @@ fn clone_run(op: &PathOp, ctx: &OpContext, pen: bool) -> Result<Mesh> {
         }
     }
     tools.retain(PathTool::has_path);
+    if tools.is_empty() {
+        return Ok(ctx.input.clone());
+    }
+    let source = op.effector().original(ctx)?;
+    // Copies of a Source hang on the point this mesh's own would, always at
+    // its bottom (LMO-132).
+    let mut placed_like = source.faces.clone();
+    if source.from_sources {
+        placed_like = (0..ctx.input.faces.len()).collect();
+        for t in &mut tools {
+            t.clone.pivot = ScalePivot::Bottom;
+        }
+    }
     let Some(t) = tools.first() else {
         return Ok(ctx.input.clone());
     };
-    let source: Vec<usize> = ctx
-        .chosen_or_all()?
-        .into_iter()
-        .map(|f| f as usize)
-        .collect();
     // One set of copies per curve, all from the same source (EC-26).
     let mut placed = Vec::new();
     for one in &tools {
         placed.extend(crate::path_tools::clone_transforms(
-            ctx.input, &source, one,
+            ctx.input,
+            &placed_like,
+            one,
         )?);
     }
     let r = crate::duplicate::copy_faces(
-        ctx.input,
-        &source,
+        &source.mesh,
+        &source.faces,
         &placed,
-        &t.clone.copies,
+        &source.copies(&t.clone.copies),
         crate::duplicate::WeldAt::Original,
         t.clone.copies.distance,
     )?;
@@ -787,14 +888,35 @@ fn path_fields(sweep: bool, pen: bool) -> Vec<Field> {
                 FieldKind::Choice(vec!["None".into(), "U".into(), "V".into()]),
             ),
         ),
+        shown(
+            sweep,
+            field(
+                "pivot",
+                "Pivot",
+                FieldKind::Choice(
+                    (path_tools::SWEEP_PIVOTS.iter())
+                        .map(|(name, _)| (*name).into())
+                        .collect(),
+                ),
+            ),
+        ),
         shown(sweep, field("angle", "Angle", FieldKind::Angle)),
         shown(sweep, field("cage", "Curve Cage", FieldKind::Check)),
+        shown(
+            sweep,
+            field(
+                "source",
+                "Source",
+                FieldKind::Choice(["Extruded", "Keep", "Remove"].map(Into::into).to_vec()),
+            ),
+        ),
         // Corner Scale: Pen Clone, and Curve Extrude on a Pen path.
         shown(
             sweep || pen,
             field("corner", "Corner Scale", FieldKind::Check),
         ),
         // The clone effector's rows (MFP settings list), on the clone ops.
+        shown(!sweep, field("sources", "Sources", FieldKind::Items)),
         shown(!sweep, field("vertexOnly", "Vertex Only", FieldKind::Check)),
         shown(
             !sweep,
@@ -891,7 +1013,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
         ),
         Arc::new(
             Typed::<CurveExtrudeOp>::new(
-                "curve.extrude.item",
+                CURVE_EXTRUDE,
                 "Curve Extrude",
                 "Duplicate",
                 true,

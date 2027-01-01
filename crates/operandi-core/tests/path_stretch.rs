@@ -206,17 +206,19 @@ fn ec21_the_live_op_sweeps_only_the_stretch_of_its_path_item() {
         )
     };
     // Start at Source on: the stretch's start sits on the
-    // quad, so the sweep runs 1 m up from it.
+    // quad, so the sweep runs 1 m up from it, give or take the reference's
+    // own error in measuring the path (CES-03: up to 0.65 % of its length).
+    const CLOSE: f64 = 2e-3;
     let (lo, hi) = span(&shown(&e));
-    assert!(lo.abs() < 1e-6 && (hi - 1.).abs() < 1e-6, "{lo} {hi}");
+    assert!(lo.abs() < 1e-6 && (hi - 1.).abs() < CLOSE, "{lo} {hi}");
     // A longer stretch re-runs it; undo puts it back.
     let values = json!({ "end": 1. }).as_object().unwrap().clone();
     e.dispatch(Command::MeshOpSet { op, values }).unwrap();
     let (_, hi) = span(&shown(&e));
-    assert!((hi - 1.5).abs() < 1e-6, "{hi}");
+    assert!((hi - 1.5).abs() < CLOSE, "{hi}");
     e.dispatch(Command::Undo).unwrap();
     let (_, hi) = span(&shown(&e));
-    assert!((hi - 1.).abs() < 1e-6, "{hi}");
+    assert!((hi - 1.).abs() < CLOSE, "{hi}");
 }
 
 /// A closed 1 m square Pen path round the origin's corner: 4 m round.

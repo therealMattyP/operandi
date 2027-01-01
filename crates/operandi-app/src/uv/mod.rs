@@ -5,6 +5,9 @@
 pub(crate) mod planar_texture_ui;
 pub(crate) mod uv_brush_drop;
 pub(crate) mod uv_checker;
+#[cfg(test)]
+pub(crate) mod uv_checker_tests;
+pub(crate) mod uv_checker_ui;
 pub(crate) mod uv_dialogs;
 #[cfg(test)]
 pub(crate) mod uv_dialogs_tests;

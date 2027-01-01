@@ -129,8 +129,13 @@ development build only on Windows/Linux; a Mac `.app` anywhere works.
    still open. Note what macOS said in the PR.
 9. Turn **Install Updates** off: Update Available ends "OK downloads it."
    again and OK goes to the browser.
-10. Can't-install cases (each falls back to the browser and the status
-    line says why): a Mac copy opened straight from Downloads after
-    unzipping in Safari (macOS runs it from a temporary place); a Windows
-    copy under `C:\Program Files`; on Linux the binary run outside the
+10. Can't-install cases (each falls back to the browser and a message
+    says why): a Mac copy opened straight from Downloads after
+    unzipping in Safari (macOS runs it from a temporary place); on Linux the binary run outside the
     AppImage.
+11. **Windows, a copy under `C:\Program Files`:** Update Ready adds that
+    Windows asks for permission. OK, then **Yes** on Windows' question:
+    the new copy opens by itself, and Task Manager > Details (Elevated
+    column) says No for it. Once more with **No**: the old copy opens and
+    says Windows didn't get permission. Nothing named `.previous` or
+    `.update` is left beside the folder either time.

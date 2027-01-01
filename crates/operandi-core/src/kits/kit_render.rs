@@ -86,6 +86,8 @@ pub struct KitRenderer {
     pub live_command: Option<String>,
     /// Shared rows of the Render item it doesn't use ([`IGNORABLE_ROWS`]).
     pub ignores: Vec<String>,
+    /// Cycles' own rows of the Render item it does use ([`USABLE_ROWS`]).
+    pub uses: Vec<String>,
     /// Each frame's render snapshot is written for it (`snapshot = "none"`
     /// says no).
     pub reads_snapshot: bool,
@@ -107,6 +109,11 @@ pub struct KitRenderer {
 
 /// The Render item's rows a renderer may say it doesn't use (`ignores`).
 pub const IGNORABLE_ROWS: &[&str] = &["samples"];
+/// Transparent Background, as a renderer names it in `uses`.
+pub const TRANSPARENT_BACKGROUND: &str = "transparent_background";
+/// Cycles' own rows a renderer may say it uses too (`uses`). The snapshot
+/// carries each one's value whether or not it does.
+pub const USABLE_ROWS: &[&str] = &[TRANSPARENT_BACKGROUND];
 
 impl KitRenderer {
     /// Whether this frame is one somebody watches ([`PREVIEWS_ENV`]).
@@ -118,6 +125,11 @@ impl KitRenderer {
     /// Whether it says it doesn't use the Render item's `row`.
     pub fn ignores(&self, row: &str) -> bool {
         self.ignores.iter().any(|r| r == row)
+    }
+
+    /// Whether it says it uses `row`, one of Cycles' own.
+    pub fn uses(&self, row: &str) -> bool {
+        self.uses.iter().any(|r| r == row)
     }
 
     /// What the Renderer choice shows.
@@ -327,6 +339,7 @@ pub fn load(kits: &[FoundKit], state: &KitState, cache_root: &Path) -> LoadRepor
                 command: decl.command.clone(),
                 live_command: decl.live_command.clone(),
                 ignores: decl.ignores.clone(),
+                uses: decl.uses.clone(),
                 reads_snapshot: decl.snapshot != "none",
                 helper,
                 timeout: Duration::from_secs(decl.timeout_seconds),
@@ -407,6 +420,8 @@ struct Listed {
     /// Words this Operandi doesn't know do nothing.
     #[serde(default)]
     ignores: Vec<String>,
+    #[serde(default)]
+    uses: Vec<String>,
 }
 fn listed_supported() -> bool {
     true
@@ -567,6 +582,11 @@ fn parse_list(declared: &KitRenderer, text: &str) -> Result<Vec<KitRenderer>> {
                 declared.ignores.clone()
             } else {
                 l.ignores
+            },
+            uses: if l.uses.is_empty() {
+                declared.uses.clone()
+            } else {
+                l.uses
             },
             ..declared.clone()
         });

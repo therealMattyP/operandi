@@ -17,7 +17,9 @@ mod diffuse;
 mod face_looks;
 mod graph_views;
 pub(crate) mod looked_up_colours;
+pub(crate) mod looked_up_distortion;
 pub(crate) mod looked_up_weights;
+mod picked_strokes;
 mod picture_reads;
 pub(crate) mod triangle_counts;
 pub(crate) use face_looks::FaceLooks;
@@ -36,6 +38,8 @@ use std::sync::Arc;
 
 use crate::graphics::fill_cone::{self, Cone};
 use crate::graphics::fill_index::{FillIndexer, Indexed, IndexedRun};
+use picked_strokes::with_neighbours;
+pub use picked_strokes::{PICKED_ACROSS, PickedStrokes};
 
 /// A filled-triangle corner in world space: its smooth-shading normal
 /// (the polygon's own for faceted polygons; the shader makes its flat
@@ -72,7 +76,8 @@ pub struct WorldVertex {
 /// `weight` is its point's or polygon's number, and `distortion`'s alpha
 /// says which (`of_point`, `of_polygon`); the vertex stage looks the weight
 /// up (gpu/point_values.rs) and sets that alpha to 0, so it never shows as
-/// distortion.
+/// distortion. An edited mesh's corners hold no distortion colour either
+/// (`Tints::distortion_looked_up`), but their polygon's number.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tint {
     pub weight: [u8; 4],
@@ -97,6 +102,9 @@ impl Tint {
     pub const POINT: u8 = 1;
     pub const POLYGON: u8 = 2;
     pub const OF_MAP: u8 = 2;
+    /// The same alpha when `distortion`'s colour is itself a polygon's number
+    /// (looked_up_distortion.rs), beside a weight the corner carries.
+    pub const OF_DISTORTION: u8 = 5;
     /// A corner whose weight the graphics card looks up for point `point`,
     /// on a polygon of colour `own`.
     fn of_point(point: u32, own: Color32) -> Tint {
@@ -214,6 +222,9 @@ pub struct Tints {
     /// The same for the `vertex_map` style's colours
     /// (`Resident::colours_looked_up`).
     pub colours_looked_up: Option<u64>,
+    /// The item whose corners name their polygons for the `distortion`
+    /// colours (`Resident::distortion_looked_up`).
+    pub distortion_looked_up: Option<u64>,
 }
 impl Tints {
     /// What item `id`'s geometry carries: the falloff tint only belongs
@@ -232,6 +243,13 @@ impl Tints {
             self.vertex_map = None;
         } else {
             self.colours_looked_up = None;
+        }
+        // A falloff's corners have no distortion colour (`numbered_tint`).
+        if self.falloff.is_some() || self.distortion_looked_up == Some(id) {
+            self.distortion = false;
+        }
+        if self.falloff.is_some() || self.distortion_looked_up != Some(id) {
+            self.distortion_looked_up = None;
         }
         self
     }
@@ -289,6 +307,10 @@ pub struct EdgeVertex {
     /// Sharp or open, but one of so many close together that it fades like
     /// any other stroke (wire_crowd.rs).
     pub crowded: bool,
+    /// In a wire that is the selection's outlines too (picked_strokes.rs),
+    /// how many of the polygons it stands for are selected, or
+    /// `PICKED_ACROSS`.
+    pub picked: u8,
 }
 
 /// Whether stroke `e` is one Fade Wireframe on Small Polygons keeps however
@@ -381,7 +403,16 @@ fn stroke_uses(
             sides: feature.sides,
             always: feature.always,
             crowded: false,
+            picked: 0,
         });
+    }
+}
+
+/// Says which selected polygons the last stroke of `out` outlines
+/// (`EdgeVertex::picked`).
+fn mark_picked(out: &mut [EdgeVertex], picked: u8) {
+    for corner in out.iter_mut().rev().take(STROKE_CORNERS) {
+        corner.picked = picked;
     }
 }
 
@@ -424,6 +455,9 @@ pub struct ItemGeometry {
     /// with every polygon selected, more than its fill and wire together
     /// (a tester's scene on a 12 GB card, 2026-12-05).
     pub highlight_strokes: Vec<EdgeVertex>,
+    /// The highlight of a big mesh being edited: which of its `strokes` are
+    /// outlines too, and both lists above empty.
+    pub picked: Option<PickedStrokes>,
     /// Per cage polygon, its block in `highlight` (empty when it isn't
     /// selected), so a drag rewrites only the moved polygons' sides.
     pub highlight_ranges: Vec<std::ops::Range<usize>>,
@@ -3617,6 +3651,8 @@ pub struct Resident {
     point_values: crate::gpu::point_values::PointValuesMemo,
     /// The Vertex Map style's colour per point last sent (`point_colours`).
     point_colours: crate::gpu::point_values::PointValuesMemo,
+    /// The UV distortion colour per polygon last sent (`distortion_colours`).
+    polygon_colours: crate::gpu::point_values::PointValuesMemo,
     /// The last `gpu_materials` snapshot: from which looks and table
     /// version.
     gpu_materials: Option<(u64, u64, Arc<GpuMaterials>)>,
@@ -5228,14 +5264,18 @@ impl Resident {
                 || VertexMap::of(old, Some(fill)) == VertexMap::of(&item.mesh, Some(fill))
         });
         // UV distortion is against the whole map's ratio, so any mesh
-        // change can recolour every polygon: rebuild.
+        // change can recolour every polygon: rebuild, where the corners
+        // carry the colours.
         if !weights_kept || !map_kept || (key.tints.distortion && entry.key.mesh != key.mesh) {
             return None;
         }
         let mut dirty = operandi_core::subdivision::dirty_faces(old, &item.mesh)?;
         let uv_dirty = uv_dirty_faces(old, &item.mesh)?;
         let look_dirty = look_dirty_faces(old, &item.mesh)?;
-        let changed = selection_changes(&entry.key.selected, &key.selected, polygons(item))?;
+        let mut changed = selection_changes(&entry.key.selected, &key.selected, polygons(item))?;
+        if entry.geometry.picked.is_some() && !changed.is_empty() {
+            changed = with_neighbours(changed, &item.mesh.side_mates(), &item.mesh);
+        }
         if !changed.is_empty() || !uv_dirty.is_empty() || !look_dirty.is_empty() {
             dirty.extend(uv_dirty);
             dirty.extend(look_dirty);
@@ -6343,6 +6383,9 @@ struct Source<'a> {
     piece_normals_computed: std::cell::Cell<u64>,
     /// Locked and hidden geometry (element_state.rs), when there is any.
     protection: Option<Held<'a, operandi_core::Protection>>,
+    /// The wire says which of its strokes are selected polygons' outlines
+    /// (`EdgeVertex::picked`).
+    picks: bool,
     /// LCK-25 Show Locked Mesh Items.
     show_locked: bool,
     /// The mesh's selected UV map (UVE-1 section 1): polygons without a
@@ -6361,6 +6404,8 @@ struct Source<'a> {
     /// HT-6: each polygon's distortion tint, worked out on first use when
     /// shown.
     distortion: Option<std::cell::OnceCell<Vec<[u8; 4]>>>,
+    /// The card looks those up: corners name their polygon.
+    distortion_by_number: bool,
 }
 /// A `Source` input it either worked out itself (on the drawing thread,
 /// through the core's per-thread topology memo) or was lent by the
@@ -6389,6 +6434,7 @@ struct LentInputs<'a> {
     point_faces: &'a operandi_core::topology_cache::PointFaces,
     mates: &'a operandi_core::topology_cache::SideMates,
     protection: Option<&'a operandi_core::Protection>,
+    picks: bool,
     /// A full build's world points and polygon (and piece) normals.
     full: Option<FullInputs<'a>>,
 }
@@ -6590,13 +6636,14 @@ impl<'a> Source<'a> {
                 map.get(&v).copied().unwrap_or(0.)
             }))
         });
+        if self.distortion_by_number {
+            let distortion = looked_up_distortion::numbered(f);
+            return Tint { weight, distortion };
+        }
         let distortion = self.distortion.as_ref().map_or([0; 4], |cell| {
             let all = cell.get_or_init(|| {
                 self.checker_map.as_deref().map_or_else(Vec::new, |map| {
-                    crate::uv_view::polygon_distortion(mesh, map)
-                        .into_iter()
-                        .map(|c| c.map_or([0; 4], Tint::colour))
-                        .collect()
+                    looked_up_distortion::polygon_colours(mesh, map)
                 })
             });
             all.get(f).copied().unwrap_or([0; 4])
@@ -6735,6 +6782,7 @@ impl<'a> Source<'a> {
                 Some(l) => l.protection.map(Held::Lent),
                 None => operandi_core::Protection::of(&item.mesh, &item.elements).map(Held::Owned),
             },
+            picks: lent.is_some_and(|l| l.picks),
             show_locked: show_locked(),
             checker_map: operandi_core::uv_maps::current_map(&item.mesh),
             checker: false,
@@ -6742,13 +6790,17 @@ impl<'a> Source<'a> {
             falloff: shown.falloff == Some(item.id),
             by_number: [shown.falloff, shown.looked_up].contains(&Some(item.id)),
             distortion: None,
+            distortion_by_number: shown.distortion_looked_up == Some(item.id),
         };
-        source.checker = shown.checker;
+        // UVC-05: no UV map selected, no picture.
+        source.checker = shown.checker && !operandi_core::uv_maps::none_selected(&item.mesh);
         source.weights = shown
             .weights
             .as_ref()
             .and_then(|name| item.mesh.attributes.point_weights.get(name));
-        source.distortion = shown.distortion.then(std::cell::OnceCell::new);
+        // Not under a falloff, nor where the card looks the colours up.
+        source.distortion = (shown.distortion && !source.falloff && !source.distortion_by_number)
+            .then(std::cell::OnceCell::new);
         if full {
             if let Some(f) = lent.and_then(|l| l.full) {
                 source.face_normals = Some(Held::Lent(f.faces));
@@ -7150,6 +7202,9 @@ impl<'a> Source<'a> {
                     1.,
                     always,
                 );
+                if self.picks {
+                    mark_picked(edges, u8::from(self.state(f).0));
+                }
             }
         }
     }
@@ -7233,6 +7288,18 @@ impl<'a> Source<'a> {
                 uses,
                 feature,
             );
+            if self.picks {
+                // A stroke for both polygons outlines either.
+                let across =
+                    (self.mates.of(f, i)).is_some_and(|(g, _)| uses > 1. && self.state(g).0);
+                let picked = match (self.state(f).0, across) {
+                    (true, true) => 2,
+                    (true, false) => 1,
+                    (false, true) => PICKED_ACROSS,
+                    (false, false) => 0,
+                };
+                mark_picked(edges, picked);
+            }
         }
     }
 
@@ -7665,7 +7732,7 @@ fn build(
     per_stroke: bool,
     index: bool,
 ) -> ItemGeometry {
-    let source = Source::patched(
+    let mut source = Source::patched(
         item,
         matrix,
         selection,
@@ -7676,6 +7743,8 @@ fn build(
         true,
         None,
     );
+    // A big mesh being edited: its wire is its highlight too.
+    source.picks = per_stroke && !index && patches.is_none() && picked_strokes::wanted();
     let mut out = ItemGeometry {
         diffuse_tag: source.diffuse_tag.clone(),
         built: matrix,
@@ -7683,7 +7752,7 @@ fn build(
     };
     let faces = polygons(item);
     let parallel =
-        patches.is_none() && faces >= PARALLEL_BUILD && !tints().distortion && all_cores();
+        patches.is_none() && faces >= PARALLEL_BUILD && source.distortion.is_none() && all_cores();
     if parallel {
         let ways = Ways { per_stroke, index };
         build_in_parallel(
@@ -7704,7 +7773,9 @@ fn build(
             out.edge_ranges.push(edge_start..out.edges.len());
         }
     }
-    (out.highlight, out.highlight_ranges) = source.highlight();
+    if !source.picks {
+        (out.highlight, out.highlight_ranges) = source.highlight();
+    }
     // (A parallel build's runs found these as they went.)
     if !parallel {
         out.clear = source.any_clear_in(0..faces);
@@ -7741,6 +7812,7 @@ fn build(
     }
     if per_stroke {
         crate::graphics::wire_crowd::mark(&mut out.strokes, 1);
+        out.picked = source.picks.then(|| PickedStrokes::of(&out.strokes));
     } else {
         crate::graphics::wire_crowd::mark(&mut out.edges, STROKE_CORNERS);
     }
@@ -7837,6 +7909,7 @@ fn build_in_parallel(
         point_faces: &source.point_faces,
         mates: &source.mates,
         protection: source.protection.as_deref(),
+        picks: source.picks,
         full: Some(FullInputs {
             world: source
                 .world
@@ -8074,7 +8147,7 @@ fn patch(
     dirty: &[usize],
     same_selection: bool,
 ) -> Option<PatchWork> {
-    let source = Source::patched(
+    let mut source = Source::patched(
         item,
         matrix,
         selection,
@@ -8085,6 +8158,7 @@ fn patch(
         false,
         None,
     );
+    source.picks = geometry.picked.is_some();
     // Untouched corners of a patch must keep the same source of colour.
     if geometry.diffuse_tag != source.diffuse_tag {
         return None;
@@ -8144,16 +8218,19 @@ fn patch(
     // a brush or drag over a big selection stays as cheap as without one;
     // a block that changed size rebuilds it.
     // (A wire kept per stroke keeps its highlight so too, without blocks:
-    // made again when a selected polygon moved.)
+    // made again when a selected polygon moved. One that is the highlight
+    // too was rewritten above: only which strokes are is counted again.)
     let per_stroke = !geometry.strokes.is_empty();
     let mut highlight = !same_selection
-        || if per_stroke {
+        || if source.picks {
+            false
+        } else if per_stroke {
             dirty.iter().any(|&f| source.state(f).0)
         } else {
             geometry.highlight_ranges.len() != polygons(item)
         };
     let mut highlight_ranges = Vec::new();
-    if !highlight {
+    if !highlight && !source.picks {
         let mut unused = Vec::new();
         for &f in dirty.iter().filter(|&&f| source.state(f).0) {
             edges.clear();
@@ -8168,7 +8245,10 @@ fn patch(
             highlight_ranges.push(range);
         }
     }
-    if highlight {
+    if let Some(picked) = geometry.picked.as_mut().filter(|_| highlight) {
+        let blocks = dirty.iter().map(|&f| geometry.edge_ranges[f].clone());
+        picked.recount(&geometry.strokes, blocks);
+    } else if highlight {
         (geometry.highlight, geometry.highlight_ranges) = source.highlight();
         highlight_ranges.clear();
         if per_stroke {
@@ -8262,6 +8342,7 @@ fn patch_in_parallel(
         point_faces: &source.point_faces,
         mates: &source.mates,
         protection: source.protection.as_deref(),
+        picks: source.picks,
         full: None,
     };
     let state = DrawState::here();
@@ -8800,6 +8881,7 @@ mod tests {
                 sides: [[0., 0., 1.], [0., 0., 1.]],
                 always,
                 crowded: false,
+                picked: 0,
             }
         };
         // Three and a bit clusters; every 100th stroke never fades.
@@ -8961,11 +9043,11 @@ mod tests {
         }
     }
 
-    /// A mesh whose wire is kept one record per stroke keeps its selected
-    /// polygons' highlight that way too: the same strokes, a sixth of the
-    /// records, and nothing left in the six-corner list.
+    /// A mesh being edited whose wire is kept one record per stroke keeps no
+    /// list of its selected polygons' outlines: its wire says which of its
+    /// strokes they are.
     #[test]
-    fn a_per_stroke_mesh_keeps_its_highlight_per_stroke() {
+    fn a_per_stroke_mesh_keeps_its_highlight_in_its_wire() {
         let mut scene = operandi_core::Scene::default();
         scene.new_mesh().unwrap();
         scene.items[0].mesh = Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 1).unwrap().into();
@@ -8988,15 +9070,9 @@ mod tests {
         set_per_stroke_from(None);
         assert!(!corners.highlight.is_empty() && corners.highlight_strokes.is_empty());
         assert!(strokes.highlight.is_empty() && strokes.highlight_ranges.is_empty());
-        assert_eq!(
-            strokes.highlight_strokes,
-            one_record_per_stroke(&corners.highlight)
-        );
-        assert_eq!(
-            strokes.highlight_strokes.len() * STROKE_CORNERS,
-            corners.highlight.len()
-        );
-        assert!(strokes.highlight_strokes.iter().all(|e| e.width == 2.));
+        assert!(strokes.highlight_strokes.is_empty());
+        let picked = strokes.picked.as_ref().map(|p| p.count() as usize);
+        assert_eq!(picked, Some(corners.highlight.len() / STROKE_CORNERS));
     }
 
     #[test]
@@ -10828,6 +10904,7 @@ mod tests {
         let plain = |edges: &[EdgeVertex]| -> Vec<EdgeVertex> {
             let uncrowded = |e: &EdgeVertex| EdgeVertex {
                 crowded: false,
+                picked: 0,
                 ..*e
             };
             edges.iter().map(uncrowded).collect()

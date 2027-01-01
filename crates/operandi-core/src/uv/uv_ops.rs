@@ -235,6 +235,8 @@ use crate::geometry::polygon_maths::signed_area;
 /// islands.
 struct Uvs<'a> {
     mesh: &'a Mesh,
+    /// The map's name, so an edge picked on one UV side counts only there.
+    map: &'a str,
     rows: &'a Rows,
     used: Vec<bool>,
     /// UV position id of each used corner.
@@ -244,7 +246,7 @@ struct Uvs<'a> {
 }
 
 impl<'a> Uvs<'a> {
-    fn new(mesh: &'a Mesh, rows: &'a Rows, hidden: &[bool]) -> Self {
+    fn new(mesh: &'a Mesh, map: &'a str, rows: &'a Rows, hidden: &[bool]) -> Self {
         let used: Vec<bool> = mesh
             .faces
             .iter()
@@ -300,6 +302,7 @@ impl<'a> Uvs<'a> {
             .collect();
         Self {
             mesh,
+            map,
             rows,
             used,
             pos,
@@ -315,10 +318,15 @@ impl<'a> Uvs<'a> {
     }
     /// Polygons of the selection (UVT-02): selected polygons, polygons
     /// touching selected points or edges; all usable ones when nothing is
-    /// selected.
+    /// selected. An edge picked on one side of a UV seam (#3181) counts
+    /// only for the polygon it was picked on.
     fn selected_faces(&self, s: &Selection) -> Vec<usize> {
         let on_points: BTreeSet<u32> = s.vertices.iter().copied().collect();
         let on_edges: BTreeSet<(u32, u32)> = s.edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
+        let picks = s.uv_edge_picks(self.map);
+        let edge_counts = |f: usize, e: (u32, u32)| {
+            on_edges.contains(&e) && picks.and_then(|p| p.face(e)).is_none_or(|p| p == f as u32)
+        };
         let picked: Vec<usize> = (0..self.mesh.faces.len())
             .filter(|&f| self.used[f])
             .filter(|&f| {
@@ -326,8 +334,9 @@ impl<'a> Uvs<'a> {
                 match s.mode {
                     Mode::Polygon => s.faces.contains(&(f as u32)),
                     Mode::Vertex => v.iter().any(|p| on_points.contains(p)),
-                    Mode::Edge => (0..v.len())
-                        .any(|i| on_edges.contains(&edge_key(v[i], v[(i + 1) % v.len()]))),
+                    Mode::Edge => {
+                        (0..v.len()).any(|i| edge_counts(f, edge_key(v[i], v[(i + 1) % v.len()])))
+                    }
                     Mode::Item | Mode::Center | Mode::Pivot => false,
                 }
             })
@@ -487,7 +496,7 @@ pub fn sample_texel_command(
     }
     let map = crate::uv_maps::need_selected_map(mesh)?;
     let rows = &mesh.uv_maps[&map];
-    let u = Uvs::new(mesh, rows, &e.uv_hidden());
+    let u = Uvs::new(mesh, &map, rows, &e.uv_hidden());
     let faces: Vec<usize> = u
         .selected_islands(selection)
         .into_values()
@@ -820,7 +829,7 @@ impl crate::Editor {
         let map =
             crate::uv_maps::need_selected_map(&mesh).map_err(|why| format!("{label}: {why}"))?;
         let rows = mesh.uv_maps[&map].clone();
-        let u = Uvs::new(&mesh, &rows, &hidden);
+        let u = Uvs::new(&mesh, &map, &rows, &hidden);
         let mut out = rows.clone();
         let mut new_selection: Option<Selection> = None;
         // Edges left selected by a command that also changes the UVs.
@@ -1435,7 +1444,8 @@ fn orient(u: &Uvs<'_>, out: &mut Rows, faces: &[usize], choice: AxisChoice) {
 }
 
 /// Quick Align's reference (UVT-54) in an island: the first selected edge
-/// in it, or the line between its first two selected points.
+/// in it, or the line between its first two selected points. An edge picked
+/// on another island's side of a seam is no reference here (#3181).
 fn reference_segment(u: &Uvs<'_>, s: &Selection, faces: &[usize]) -> Option<(DVec2, DVec2)> {
     let mesh = u.mesh;
     let corner_of = |p: u32| {
@@ -1444,8 +1454,13 @@ fn reference_segment(u: &Uvs<'_>, s: &Selection, faces: &[usize]) -> Option<(DVe
             Some((f, c))
         })
     };
+    let picks = s.uv_edge_picks(u.map);
     match s.mode {
         Mode::Edge => s.edges.iter().find_map(|&(a, b)| {
+            let side = picks.and_then(|p| p.face(edge_key(a, b)));
+            if side.is_some_and(|f| !faces.contains(&(f as usize))) {
+                return None;
+            }
             faces.iter().find_map(|&f| {
                 let v = &mesh.faces[f].vertices;
                 let ca = v.iter().position(|&x| x == a)?;

@@ -882,6 +882,7 @@ fn left_out(item: &str, mesh: &crate::Mesh, modern: bool, notes: &mut BTreeSet<S
             "edge selection set",
             (a.edge_sets.keys())
                 .filter(|k| *k != crate::hard_edge_map::HARD_EDGE_KEY)
+                .filter(|k| *k != crate::geometry::mesh_attributes::BOOLEAN_SEAM_KEY)
                 .collect(),
         ),
         ("work plane bookmark", bookmarks.iter().collect()),

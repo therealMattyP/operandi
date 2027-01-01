@@ -104,6 +104,7 @@ pub(super) fn may_be_marked(
         || geometry.released
         || !geometry.highlight.is_empty()
         || !geometry.highlight_strokes.is_empty()
+        || geometry.picked.as_ref().is_some_and(|p| p.count() > 0)
 }
 
 impl ViewportGpu {

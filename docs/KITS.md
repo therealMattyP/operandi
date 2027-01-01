@@ -67,10 +67,12 @@ when it has a command: kit commands and Python run any command line.
 | Entries in the Kits menu | Yes | `[[menu]]` | `kits/kit_manifest.rs` |
 | Panels | Yes | `[[panel]]` | `kits/kit_manifest.rs` |
 | Views | Yes | `[[view]]` | `kits/kit_manifest.rs` |
+| Update source for a renderer kit | Yes | `[kit]` | [`update_repo`](guide/src/kits/packaging.md#renderer-kit-updates) in `kits/kit_manifest.rs` |
 | Outside renderers | Yes | `[[renderer]]` | `kits/kit_render.rs` |
 | Hydra render-delegate plug-ins | Yes | `[hydra]` | `kits/kit_hydra.rs` |
 | Item kinds | Yes | `[[item]]` | `kits/kit_items.rs` |
 | Shader Tree materials | Yes | `[[material]]` | `kits/kit_materials.rs` |
+| Shading Models of the Material | Yes | `[[material]]` | `materials/shading_panel/kit_shading.rs` |
 | Material board nodes and port types | Yes | `[[material]]` | `nodes/kit_links.rs` |
 | Worker runtimes | Yes | `[runtime]` | `kits/kit_worker_package.rs` |
 | Channel drivers and Schematic channel modifiers | Yes | `[[channel_driver]]` | `kits/kit_driver_package.rs` |
@@ -148,9 +150,11 @@ row's code has moved. It can't notice new state by itself.
 | Preferences | `pref()` | `preferences_changed` | `pref.value` | - |
 | A kit's own settings | `settings.get()` | `settings_changed` | `settings.set()` | - |
 | Paint tool and brush settings | `paint()` | `paint_changed` | `operandi.paint.set` | - |
+| The Sculpt HUD, shown or hidden | `enabled()` | - | `operandi.sculpt.hud` | No event. |
 | Render settings | `render_settings_get()` | `render_settings_changed` | `render_settings_set()` | - |
 | Shot list, with each shot's passes and actions | `operandi.shot.exportCsv` | - | `operandi.shot.set` | No event. The list is read as a CSV file; the entered shot can't be read. |
 | Render in progress and finished | `render_status()` | `render_started`, `render_finished` | `render` | No event for progress: ask again. The finished picture is read from its file. |
+| Renderer kit updates in Preferences | - | - | `operandi.kit.get` | No event or query. Only the user can opt into daily checks or confirm an update. |
 | A live renderer's progress in a 3D view | - | - | - | No event. The line in the view shows it, and scripts can't read it. Its on and off is a preference. |
 | Undo history | `history()` | `history_changed` | `undo()` | - |
 | Macro recorder, on or off | `enabled()` | - | `macro.record` | No event. The recorded lines can't be read; `macro.saveRecorded` writes them to a file. |
@@ -300,6 +304,7 @@ They now live here:
 | `crates/operandi-app/src/kits/kit_ui.rs` | The Kits menu, kit panels as palettes |
 | `crates/operandi-app/src/kits/kit_view.rs` | Kit views (`[[view]]`) in view areas |
 | `crates/operandi-python/` | Kits' Python parts, the `operandi` module |
+| `crates/operandi-app/src/graphics/kit_raymarch_gpu.rs` | The ray marched surfaces (`sdf`) of kit item drawings in the 3D view (sphere tracing, half resolution while moving) |
 | [operandi-kit-plasticity](https://github.com/operandi3d/operandi-kit-plasticity), [operandi-kit-octane](https://github.com/operandi3d/operandi-kit-octane) | Bridge kits with Python parts, panels and views (API 2), in their own repositories |
 | `assets/macos/opkit-document-type.plist` | The `.opkit` file type on macOS |
 | `scripts/package-kit.sh` | Packaging |

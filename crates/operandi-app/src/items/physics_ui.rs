@@ -112,6 +112,9 @@ pub(crate) fn control_command(tab: &str, label: &str) -> Option<&'static str> {
         crate::items::physics_surface_ui::SURFACE_TAB if label != "Name" => {
             Some("operandi.physics.surface.set")
         }
+        crate::items::physics_world_ui::WORLD_TAB if label != "Name" => {
+            Some("operandi.physics.world.set")
+        }
         crate::items::physics_whitewater_ui::WHITEWATER_TAB if label != "Name" => {
             Some("operandi.physics.whitewater.set")
         }
@@ -267,6 +270,8 @@ pub(crate) fn physics_answers(r: &mut crate::command_handlers::Commands) {
         ))
     })
     .unwrap_or_else(|e| panic!("{e}"));
+    r.answer("operandi.physics.world.add", |_, _| state(built()))
+        .unwrap_or_else(|e| panic!("{e}"));
     r.answer("operandi.physics.solver.add", |_, _| state(built()))
         .unwrap_or_else(|e| panic!("{e}"));
     for line in [

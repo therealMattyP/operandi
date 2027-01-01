@@ -22,6 +22,8 @@ pub(super) struct Tip {
     /// `{key:Action}` in the title and text is that action's key.
     pub title: String,
     pub text: String,
+    /// The day it was added ("2026-12-31"): the newest shows first.
+    pub added: String,
     /// Shows once after the update, also with the tips turned off.
     #[serde(default)]
     pub news: bool,

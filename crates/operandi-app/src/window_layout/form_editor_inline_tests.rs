@@ -40,7 +40,7 @@ fn drag(a: &mut Operandi, ctx: &Context, from: Pos2, to: Pos2) {
     frames(a, ctx, 1);
 }
 
-/// Opening the Create tab draws its rows' buttons, each a cell of its own
+/// Opening the Main tab draws its rows' buttons, each a cell of its own
 /// that a click selects, and the row is named by what is in it.
 #[test]
 fn the_create_tab_shows_its_rows_buttons_and_a_click_selects_one() {
@@ -51,7 +51,7 @@ fn the_create_tab_shows_its_rows_buttons_and_a_click_selects_one() {
     frames(&mut a, &ctx, 3);
     assert_eq!(
         crate::workbench::control_name(&form(&a, "toolbox.create").controls[1]),
-        "Row: Cube, Sphere, Ellipsoid…"
+        "Row: Cube, Button Stack: Sphere, Ellipsoid, Cylinder…"
     );
     for cell in [
         "toolbox.create#1#0",
@@ -116,13 +116,10 @@ fn a_button_moves_from_one_row_to_another() {
     let root = data_root();
     let (mut a, _ctx) = app(&root);
     a.execute("operandi.form.move from:0 to:1 form:toolbox.create#1 toForm:toolbox.create#2");
-    assert_eq!(
-        lines(&form(&a, "toolbox.create#1")),
-        ["Sphere", "Ellipsoid", "Cone"]
-    );
+    assert_eq!(lines(&form(&a, "toolbox.create#1")), ["Cylinder", "Torus"]);
     assert_eq!(
         lines(&form(&a, "toolbox.create#2")),
-        ["Cylinder", "Cube", "Torus", "Capsule", "Text"]
+        ["Cone", "Cube", "Capsule", "Text"]
     );
     assert_eq!(
         a.form_editor.selected,
@@ -133,7 +130,7 @@ fn a_button_moves_from_one_row_to_another() {
     assert!(a.status.contains("within one form"), "{}", a.status);
     a.execute("operandi.form.move from:1 to:0 form:toolbox.create toForm:toolbox.create#1");
     assert!(a.status.contains("inside itself"), "{}", a.status);
-    assert_eq!(lines(&form(&a, "toolbox.create#1")).len(), 3);
+    assert_eq!(form(&a, "toolbox.create#1").controls.len(), 3);
 }
 
 /// Dragging a button on the canvas onto a button of another row moves it
@@ -146,17 +143,17 @@ fn dragging_a_button_onto_another_row_moves_it_there() {
     a.execute("operandi.form.select form:toolbox.create");
     frames(&mut a, &ctx, 3);
     let cube = a.form_editor.rects["toolbox.create#1#0"].center();
-    // The left half of Cylinder: Cube lands before it.
-    let cylinder = a.form_editor.rects["toolbox.create#2#0"];
+    // The left half of Cone: Cube lands before it.
+    let cone = a.form_editor.rects["toolbox.create#2#0"];
     drag(
         &mut a,
         &ctx,
         cube,
-        cylinder.center() - vec2(cylinder.width() / 4., 0.),
+        cone.center() - vec2(cone.width() / 4., 0.),
     );
     assert_eq!(
         lines(&form(&a, "toolbox.create#2"))[..2],
-        ["Cube".to_owned(), "Cylinder".to_owned()],
+        ["Cube".to_owned(), "Cone".to_owned()],
         "{}",
         a.status
     );
@@ -214,8 +211,7 @@ fn a_rows_grip_selects_the_whole_row() {
     );
     a.execute("operandi.form.delete index:2 form:toolbox.create");
     assert!(
-        !crate::workbench::control_name(&form(&a, "toolbox.create").controls[2])
-            .contains("Cylinder"),
+        !crate::workbench::control_name(&form(&a, "toolbox.create").controls[2]).contains("Cone"),
         "the row went"
     );
 }

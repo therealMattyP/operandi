@@ -34,6 +34,7 @@
 ## Tips
 
 - On a scaled item, the distances you type are in the mesh's own units: 0.2 on an item scaled by 2 looks like 0.4 in the scene. Dragging still follows the pointer.
+- **Thicken** also works where three polygons share an edge or a polygon faces the wrong way: each side gets its own thickness, in the direction it faces. **Smooth Shift** without **Thicken** still refuses such a mesh.
 
 ## Related
 

@@ -2,6 +2,7 @@
 //! rings, plane circles and the free square, with their tooltips. Was a
 //! section of `view_ui` (untangle batch 7).
 use super::*;
+use crate::handle_tips::HandleTip;
 
 /// How pale Transform's centre disc is with Translate off (TX-Q6): faint
 /// next to the full-white square, so it reads as "no move part".
@@ -25,11 +26,12 @@ impl Operandi {
             }
             let hovered = response
                 .hover_pos()
+                .filter(|p| self.center_grip_press(*p, r).is_none())
                 .is_some_and(|p| self.handle_hit(p, r) == Some(axis));
             // MN-09.2: the tooltip shows while hovered, not mid-drag.
             if hovered && self.navigation.is_none() {
                 let text = self.handle_tooltip(axis, &label);
-                response.clone().on_hover_text(text);
+                self.show_handle_tip(response, r, text);
             }
             let dragging = self.navigation.as_ref().is_some_and(|g| match &g.kind {
                 input::GestureKind::Handle(id, _, tool) => {
@@ -168,59 +170,36 @@ impl Operandi {
 
     /// What a handle's tooltip says: its tool and role, and what Ctrl does
     /// on it (MN-09.1, PH-10).
-    fn handle_tooltip(&self, axis: usize, label: &str) -> String {
-        let primitive_side = axis >= 3
-            && self
-                .editor
-                .session
-                .live
-                .as_ref()
-                .is_some_and(|l| l.tool.is_primitive());
+    fn handle_tooltip(&self, axis: usize, label: &str) -> HandleTip {
+        let tool = self.editor.session.live.as_ref().map(|l| l.tool);
+        // PH-10: a plane circle says what it does (UIC-05).
+        if let Some(t) = tool.filter(|_| is_plane_handle(axis)) {
+            return Self::plane_handle_tooltip(self.plane_tool(t), axis);
+        }
+        if let Some(Tool::Kit(tool)) = tool {
+            return kit_tool_handles::tooltip(tool, axis);
+        }
         // What Ctrl does on this handle; it is read at the press
         // (HM-01/12a).
-        let tool = self.editor.session.live.as_ref().map(|l| l.tool);
         let family = match tool {
             Some(Tool::Transform | Tool::EdgeExtend) if axis < 9 => Some(axis / 3),
-            Some(Tool::Rotate) if axis < 3 => Some(1),
+            Some(Tool::Rotate) if axis < 3 || axis == FREE_HANDLE => Some(1),
             Some(Tool::Scale) if axis < 3 => Some(2),
             _ => None,
         };
-        let ctrl_hint = if primitive_side {
-            ". Ctrl-drag: move the whole shape without resizing. Hold Ctrl as you press; it can't be added mid-drag."
-        } else if axis == FREE_HANDLE {
-            ". Ctrl-drag: keep to the work-plane axis you head toward first (Rotate: snap to Rotation Snap Angle)."
+        let ctrl = if axis >= 3 && tool.is_some_and(Tool::is_primitive) {
+            "Ctrl-drag: move the whole shape (hold Ctrl before you press)"
         } else {
             match family {
-                Some(1) => ". Ctrl-drag: turn in steps of Rotation Snap Angle.",
-                Some(2) => ". Ctrl-drag: scale all three axes equally.",
+                Some(1) => crate::handle_tips::CTRL_TURNS,
+                Some(2) => "Ctrl-drag: scale all axes equally",
+                _ if axis == FREE_HANDLE => {
+                    "Ctrl-drag: keep to the work-plane axis you head toward first"
+                }
                 _ => "",
             }
         };
-        // PH-10: a plane circle's tooltip says what it does (UIC-05).
-        match tool.filter(|_| is_plane_handle(axis)) {
-            Some(t) => Self::plane_handle_tooltip(self.plane_tool(t), axis),
-            // MN-09.1: the other tools' handles say what they
-            // are and what a drag changes.
-            None if tool.is_some_and(|t| {
-                !t.transforms_items()
-                    && !t.is_primitive()
-                    && t.card().handles.kind != HandleKind::None
-            }) =>
-            {
-                let t = tool.unwrap();
-                if let Tool::Kit(tool) = t {
-                    return kit_tool_handles::tooltip(tool, axis);
-                }
-                format!(
-                    "{}{ctrl_hint}",
-                    crate::handle_tips::live_tool_tip(t, t.card().handles.kind, axis)
-                )
-            }
-            None => format!(
-                "{} {label}{ctrl_hint}",
-                tool.map(|t| t.label()).unwrap_or("Handle")
-            ),
-        }
+        crate::handle_tips::live_tool_tip(tool, axis, label).and(ctrl)
     }
 
     /// The free handle: a small square where the axes meet.

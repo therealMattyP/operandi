@@ -1,4 +1,4 @@
-//! Where a Shift-click on a Create tab shape puts its new mesh item, and
+//! Where a Shift-click on a Main tab shape puts its new mesh item, and
 //! what it is called (measured rules PCL-20..27).
 use glam::DVec3;
 use operandi_core::camera_light::LightKind;

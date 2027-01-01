@@ -78,6 +78,7 @@ Required, once.
 | `authors` | list of text | 1 | no | `["Ada Lovelace <ada@example.org>"]`. |
 | `description` | text | 1 | no | One or two sentences. |
 | `homepage` | text | 1 | no | Where people find updates and report problems. |
+| `update_repo` | text | 3 | no | Public GitHub `owner/repository` for [renderer kit updates](packaging.md#renderer-kit-updates). Older builds reject this field. |
 | `notice` | text | any | no | A known issue people should read before they turn the kit on, in one or two sentences. The install and Turn On Kit dialogs show it as "Note: ...". Operandi releases before December 2026 refuse a kit with it (`unknown field`). |
 | `min_operandi` | text | any | no | The oldest Operandi release the kit works with (`"0.2.0"`); see [Which Operandi](#which-operandi-min_operandi). |
 
@@ -494,6 +495,8 @@ materials](materials.md).
 | `label` | text | yes | The new layer's name and its Properties heading. |
 | `version` | integer | no | Default 1; saved on each layer. |
 | `color` | three numbers | no | The stand-in colour Cycles shows, linear RGB 0 to 1; default `[0.5, 0.5, 0.5]`. |
+| `renderer` | text | no | `<kit id>.<renderer>`, one of this kit's: makes it a [Shading Model](materials.md#a-shading-model-of-your-own) of the Material while the scene uses that renderer. Its fields may give `after`, the Material row they sit under (default Shading Model). |
+| `unused` | texts | no | With `renderer`: Material rows to hide while it is chosen. |
 | `[[material.field]]` | tables | no | See [field kinds](#field-kinds). |
 
 ## [hydra]

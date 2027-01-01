@@ -60,6 +60,7 @@ pub(crate) mod kit_tool_commands;
 #[cfg(all(test, feature = "python"))]
 pub(crate) mod kit_tutorial_tests;
 pub(crate) mod kit_ui;
+pub(crate) mod kit_updates;
 pub(crate) mod kit_view;
 pub(crate) mod kit_widget;
 pub(crate) mod kit_worker;

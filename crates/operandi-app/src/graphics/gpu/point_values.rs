@@ -18,9 +18,10 @@
 //! A weight map being edited is drawn the same way (HT-5,
 //! gpu_scene/looked_up_weights.rs), and so are the Vertex Map style's colours,
 //! from a second list with a colour, four bytes, per point
-//! (gpu_scene/looked_up_colours.rs).
+//! (gpu_scene/looked_up_colours.rs). A third has UV distortion's colour per
+//! polygon (gpu_scene/looked_up_distortion.rs).
 use super::*;
-use crate::gpu_scene::{FalloffTint, Tint, VertexMapFill, looked_up_colours};
+use crate::gpu_scene::{FalloffTint, Tint, VertexMapFill, looked_up_colours, looked_up_distortion};
 use operandi_core::{Item, MeshAttributes, Shared};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +30,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) const BINDING: u32 = view_colour::BINDING + 1;
 /// The same of the list of colours.
 pub(crate) const COLOURS_BINDING: u32 = BINDING + 1;
+/// And of the list of colours by polygon.
+pub(crate) const POLYGONS_BINDING: u32 = COLOURS_BINDING + 1;
 /// Values in one row of the list, and the most rows: the picture size every
 /// card has (wgpu's default limit, which the app asks for).
 const SIDE: usize = 8192;
@@ -80,6 +83,8 @@ enum ListedMap {
     /// The Vertex Map style's colours, in the theme's
     /// (`theme::viewport_generation`).
     Colours(VertexMapFill, u64),
+    /// HT-6: the polygons' UV distortion in the mesh's selected map.
+    Distortion,
 }
 
 impl MadeOf {
@@ -193,6 +198,32 @@ impl PointValuesMemo {
         Some(self.keep(from, cage, points.concat().into(), polygons.concat().into()))
     }
 
+    /// The UV distortion colours of `item`'s polygons in its selected map,
+    /// listed by polygon number; `None` without a map.
+    pub fn distortion(&mut self, item: &Item) -> Option<PointValues> {
+        // Packed meshes are asked without opening them: unchanged since the
+        // list was made.
+        if let Some(Made { from, values, .. }) = &self.0
+            && let MadeOf::Map {
+                item: id, stamp, ..
+            } = from
+            && (*id, *stamp) == (item.id, item.mesh.stamp())
+        {
+            return Some(values.clone());
+        }
+        let name = operandi_core::uv_maps::current_map(&item.mesh)?;
+        let colours = looked_up_distortion::polygon_colours(&item.mesh, &name);
+        let from = MadeOf::Map {
+            item: item.id,
+            map: ListedMap::Distortion,
+            stamp: item.mesh.stamp(),
+            points: item.mesh.vertices.len(),
+            // Moved points change it, so its attributes staying says nothing.
+            attributes: None,
+        };
+        Some(self.keep(from, None, colours.concat().into(), Default::default()))
+    }
+
     /// The list last made, when it is `map` of `item` as it is now.
     fn kept(&mut self, item: &Item, map: &ListedMap, cage: Option<&Item>) -> Option<PointValues> {
         let made = self.0.as_mut()?;
@@ -260,6 +291,7 @@ fn averages(mesh: &operandi_core::Mesh, at: &(impl Fn(u32) -> f64 + Sync)) -> Ar
 pub(super) struct PointLists {
     pub values: PointList,
     pub colours: PointList,
+    pub polygons: PointList,
 }
 
 impl PointLists {
@@ -267,14 +299,18 @@ impl PointLists {
         Self {
             values: PointList::placeholder(device, wgpu::TextureFormat::R8Unorm),
             colours: PointList::placeholder(device, wgpu::TextureFormat::Rgba8Unorm),
+            polygons: PointList::placeholder(device, wgpu::TextureFormat::Rgba8Unorm),
         }
     }
-    pub fn bindings(&self) -> [wgpu::BindGroupEntry<'_>; 2] {
-        [(BINDING, &self.values), (COLOURS_BINDING, &self.colours)].map(|(binding, list)| {
-            wgpu::BindGroupEntry {
-                binding,
-                resource: wgpu::BindingResource::TextureView(&list.view),
-            }
+    pub fn bindings(&self) -> [wgpu::BindGroupEntry<'_>; 3] {
+        [
+            (BINDING, &self.values),
+            (COLOURS_BINDING, &self.colours),
+            (POLYGONS_BINDING, &self.polygons),
+        ]
+        .map(|(binding, list)| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(&list.view),
         })
     }
 }
@@ -373,8 +409,8 @@ fn size_of(values: &PointValues, value_bytes: usize) -> [u32; 3] {
     [width as u32, most.div_ceil(width) as u32, layers]
 }
 
-pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 2] {
-    [BINDING, COLOURS_BINDING].map(|binding| wgpu::BindGroupLayoutEntry {
+pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+    [BINDING, COLOURS_BINDING, POLYGONS_BINDING].map(|binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::VERTEX,
         ty: wgpu::BindingType::Texture {
@@ -393,8 +429,10 @@ pub(super) fn world_shader() -> String {
     include_str!("point_values.wgsl")
         .replace("{binding}", &BINDING.to_string())
         .replace("{colours_binding}", &COLOURS_BINDING.to_string())
+        .replace("{polygons_binding}", &POLYGONS_BINDING.to_string())
         .replace("{map_point}", &format!("{}u", looked_up_colours::POINT))
         .replace("{polygon}", &format!("{}u", Tint::POLYGON))
+        .replace("{of_distortion}", &format!("{}u", Tint::OF_DISTORTION))
         .replace("{of_map}", &format!("{}u", Tint::OF_MAP))
         .replace("{none}", &format!("{NONE}.0"))
 }
@@ -409,6 +447,7 @@ impl ViewportGpu {
         let resized = [
             (&mut lists.values, &world.point_values),
             (&mut lists.colours, &world.point_colours),
+            (&mut lists.polygons, &world.polygon_colours),
         ]
         .map(|(list, values)| {
             let (resized, bytes) =

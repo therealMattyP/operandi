@@ -96,7 +96,7 @@ fn every_assignment_changes_its_numbers_and_only_those() {
     let ctx = Context::default();
     let px = feel::WHOLE_STEP_PX;
     let mut greyed = Vec::new();
-    // Picking another Bend++ ring shows that one's numbers: it has its own
+    // Picking another DForm ring shows that one's numbers: it has its own
     // test (bend_box_step_tests.rs).
     let own_test = operandi_core::meshop_bend_box::BEND_BOX_ID;
     for row in (haul::meshop_table().iter()).filter(|row| row.tool != own_test) {

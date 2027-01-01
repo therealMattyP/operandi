@@ -12,9 +12,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[opt("path", ArgType::Path, N, None), opt("replace", BOOL, N, Some("false"))])
         .example("operandi.kit.install path:/nonexistent/off_import-1.0.0.zip")
         .side_effect(),
-    script("operandi.kit.get", Files, "Downloads the newest release of a renderer kit Operandi knows (id:, such as arnold) for this computer from its GitHub releases, checks its SHA-256 and shows the Install Kit dialog; install:true installs it and turns it on without asking. Gets only the kit: the renderer itself (Arnold) comes from its maker. Not undoable.")
+    script("operandi.kit.get", Files, "Checks an enabled renderer kit for a newer release with check:true, or downloads the offered update for confirmation with update:true. With neither, gets a catalogue kit (such as arnold). Only catalogue installs allow install:true to turn it on without asking. Checks SHA-256. Not undoable.")
         .operandi()
-        .args(&[arg("id", TEXT, N), opt("install", BOOL, N, Some("false"))])
+        .args(&[arg("id", TEXT, N), opt("install", BOOL, N, Some("false")), opt("check", BOOL, N, Some("false")), opt("update", BOOL, N, Some("false"))])
         .example("operandi.kit.get id:arnold")
         .side_effect(),
     script("operandi.kit.libraryFolder", Files, "Sets the folder of a library a renderer kit needs you to install yourself (pref:, such as arnold_folder for Arnold): path:<folder>, or auto:true to find it in the usual install places again. With neither it asks for the folder. Saved in Preferences > Rendering; the kits load again. Not undoable.")
@@ -38,6 +38,17 @@ pub(super) const COMMANDS: &[Entry] = &[
         .example("operandi.kit.itemDraw item:12")
         .query()
         .quiet(),
+    script("operandi.kit.itemRedraw", Files, "Asks a running kit for a kit item's own drawing again (item:<id>), for a change Operandi can't see, such as a result the kit finished working out. The scene doesn't change. Not undoable.")
+        .operandi()
+        .args(&[arg("item", INT, N)])
+        .example("operandi.kit.itemRedraw item:12")
+        .ui()
+        .quiet(),
+    script("operandi.kit.surfaces", Files, "Lets a kit (id:) draw its ray marched surfaces again (on:true) after a graphics driver reset kept them off, or keeps them off (on:false). Its items show their boxes while off. Saved; not undoable.")
+        .operandi()
+        .args(&[arg("id", TEXT, N), opt("on", BOOL, N, Some("true"))])
+        .example("operandi.kit.surfaces id:sdf_kit on:true")
+        .side_effect(),
     script("operandi.kit.disable", Files, "Turns a kit off (id:): its file types leave File > Import; scenes that used it still open. Not undoable.")
         .operandi()
         .args(&[arg("id", TEXT, N)])

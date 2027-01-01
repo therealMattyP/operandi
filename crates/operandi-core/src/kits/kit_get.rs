@@ -13,6 +13,8 @@
 //! network); everything here is plain data, testable offline.
 use crate::Result;
 
+pub mod updates;
+
 /// A kit Operandi offers to get.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GettableKit {

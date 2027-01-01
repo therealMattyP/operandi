@@ -844,6 +844,7 @@ pub fn read(text: &str) -> Result<Principled> {
         glass_principled: false,
         node: None,
         stack: None,
+        kit: None,
         values: Vec::new(),
     };
     let mut see_through: Option<SeeThroughKind> = None;

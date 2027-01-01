@@ -235,6 +235,7 @@ pub(crate) fn reseed(
         particles.affine.resize(particles.len(), [0.0; 9]);
     }
     let room = (desc.max_particles as usize).saturating_sub(particles.len());
+    let first = particles.len();
     for p in spots.into_iter().take(room) {
         let g = grid_point(d, p);
         particles.push(p, velocity_at(d, vel, g), desc.rest.as_ref());
@@ -242,6 +243,7 @@ pub(crate) fn reseed(
             *last = affine_at(d, vel, g);
         }
     }
+    crate::flip_values::adopt(d, particles, first);
 }
 
 /// A particle of each voxel that gains some, when there are thin bodies:

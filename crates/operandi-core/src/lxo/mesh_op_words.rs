@@ -59,6 +59,7 @@ const WORDS: &[Words] = &[
     ("mode", &["uv.relax.item"], "spring lscm adaptive abf"),
     ("mode", &["boolean.meshop.item"], "union intersect subtract add unionAll"),
     ("pinning", &[], "u v"),
+    ("pivot", &["curve.extrude.item"], "centercenter lefttop centertop righttop leftcenter rightcenter leftbottom centerbottom rightbottom origin"),
     ("polType", &[], "face subdiv psubdiv"),
     ("polygonTag", &[], "material part smoothingGroup selectionSet"),
     ("polygon_type", &[], "face subd psub"),
@@ -71,6 +72,7 @@ const WORDS: &[Words] = &[
     ("region", &[], "normalized nearest udim manual tiles polygonTag"),
     ("relaxmode", &[], "spring lscm adaptive abf"),
     ("scalePivot", &[], "center top bottom left right front back"),
+    ("select", &["xfrm.push.item"], "averaged selection normalmap"),
     ("seam", &[], "select seamvmap pickvmap"),
     ("searchMode", &[], "closest x y z vector curve"),
     ("sepa", &[], "entire polygon island"),
@@ -135,6 +137,10 @@ pub(super) fn from_word(op: &str, key: &str, word: &str) -> Option<u32> {
 pub(super) fn from_number(op: &str, key: &str, n: f64) -> Option<u32> {
     if n < 0. || n.fract() != 0. {
         return None;
+    }
+    // Only this number of the sweep's Pivot is known (LMO-132).
+    if (op, key) == ("curve.extrude.item", "pivot") {
+        return (n == 5.).then_some(0);
     }
     let Some(mut list) = words(op, key) else {
         return Some(n as u32);

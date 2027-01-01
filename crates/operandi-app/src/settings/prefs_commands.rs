@@ -794,7 +794,7 @@ impl Operandi {
         }
         if let Some(entry) = color_entry(name) {
             if value == "?" {
-                let c = crate::theme::override_of(entry.id).unwrap_or(entry.default);
+                let c = crate::theme::color(entry.id);
                 self.status = crate::color_theme::hex(c);
             } else if value.eq_ignore_ascii_case("default") {
                 crate::theme::set_override(entry.id, None);

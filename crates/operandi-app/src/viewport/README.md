@@ -28,7 +28,7 @@ The owner file `../viewport.rs` declares the files and shared helpers.
     HUD, tool overlays, handles and drafts over the scene.
 - `handles.rs`, `handle_drag.rs`, `plane_handles.rs`: the live tool's
   handles and dragging them. Tool-specific handles: `*_handles.rs`,
-  `bend_view.rs`, `bend_box_view.rs` (Bend++), `bend_box_home.rs` (whose bend it shows: the tool's or a Mesh Stack step's), `bend_ring_shading.rs` (its ring shading), `deform_box_view.rs` (the box it works in), `tweak_view.rs`, `tweak_through.rs` (Always Raycast off), `element_handle.rs`
+  `bend_view.rs`, `bend_box_view.rs` (DForm), `bend_box_home.rs` (whose bend it shows: the tool's or a Mesh Stack step's), `bend_ring_shading.rs` (its ring shading), `deform_box_view.rs` (the box it works in), `tweak_view.rs`, `tweak_through.rs` (Always Raycast off), `element_handle.rs`
   (Element Move's handle). `edge_weight_labels.rs`: Edge
   Weight's Show Weight labels (SW-10).
 - `center_drag.rs`, `right_press_center.rs`: placing the Action Center
@@ -52,7 +52,10 @@ The owner file `../viewport.rs` declares the files and shared helpers.
   kits. `falloff_weights.rs`: the weights the views shade by, kept until
   something changes, and the mesh sizes they stop at.
   `falloff_marks_gpu.rs`: their dots and Show Edge lines, drawn by the
-  graphics card when there are many.
+  graphics card when there are many. `unpaired_points.rs`: Symmetry's
+  points without a mirror partner, drawn the same way. `stack_ghost.rs`: the
+  Mesh Stack's Shade ghost, also drawn by it. `selection_normals.rs`: Show
+  Selection Normals' dashed lines, the same way.
 - `base_memo.rs`: values computed once per drag (`BaseMemo`).
 
 ## Testing

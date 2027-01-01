@@ -37,9 +37,8 @@ exported.
 - Each `color` line has the color's `id` and its `value` as a hex color
   (`#rrggbb`, the same numbers the color fields show).
 - A color the file leaves out keeps Operandi's default. Colors that follow
-  another one by default (such as **Curves**, which follows the wire
-  color, and the colors that follow **Accent**) are left out unless you
-  changed them, so they keep following after import.
+  another one by default (such as the colors that follow **Accent**) are left
+  out unless you changed them, so they keep following after import.
 - Colors this version of Operandi doesn't know, for example from a newer
   version, are skipped. The status line says how many.
 - You can edit the file in any text editor.

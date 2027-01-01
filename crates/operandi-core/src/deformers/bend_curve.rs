@@ -1,4 +1,4 @@
-//! Bend++'s curve: one arc from each ring to the next, all equally tight, or
+//! DForm's curve: one arc from each ring to the next, all equally tight, or
 //! many short ones where a ring's Falloff makes the bend come in slowly.
 //! Each ring can turn the way the bend leans from there on (Jason,
 //! 2026-12-30), so a ring turned half round makes an S. The arcs follow on

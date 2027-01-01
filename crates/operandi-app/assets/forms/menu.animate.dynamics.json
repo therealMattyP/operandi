@@ -13,6 +13,7 @@
     { "form": "menu.animate.dynamics.cloth" },
     { "form": "menu.animate.dynamics.materials" },
     { "form": "menu.animate.dynamics.smoke" },
+    { "form": "menu.animate.dynamics.water" },
     { "divider": "" },
     { "command": "operandi.physics.solver.add", "label": "Add Dynamics Solver" },
     { "divider": "" },

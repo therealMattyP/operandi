@@ -27,6 +27,7 @@
 //! axis colours: red about X, green about Y, blue about Z; Jason chose
 //! these over the documented reverse, Q12).
 use crate::form::Unit;
+use crate::handle_tips::HandleTip;
 use crate::tool_form::{self as tf, ToolFields, ToolForm};
 use crate::*;
 use operandi_core::SketchEdit;
@@ -813,7 +814,7 @@ impl Operandi {
         painter: &Painter,
         r: Rect,
         hover: Option<Pos2>,
-    ) -> Option<String> {
+    ) -> Option<HandleTip> {
         let session = self.editor.session.solid_sketch.as_ref()?;
         let centres = session.world_centres();
         let project = |p: DVec3| self.camera.project(p, r).map(|(q, _)| q);
@@ -884,16 +885,17 @@ impl Operandi {
             painter.circle_filled(q, radius, dark);
         }
         hovered.map(|h| {
-            match h {
-                HandleHit::SizeX => "Size X · drag to stretch the node along its run",
-                HandleHit::SizeY => "Size Y · drag to stretch the node across its run",
-                HandleHit::SizeZ => "Size Z · drag to stretch the node across its run",
-                HandleHit::Twist => "Twist · drag left or right to spin its cross-section",
-                HandleHit::Ring(_) => {
-                    "Rotate · drag left or right to turn the node and swing its branch"
-                }
-            }
-            .to_string()
+            let (name, how) = match h {
+                HandleHit::SizeX => ("Size X", "Drag: stretch the node along its run"),
+                HandleHit::SizeY => ("Size Y", "Drag: stretch the node across its run"),
+                HandleHit::SizeZ => ("Size Z", "Drag: stretch the node across its run"),
+                HandleHit::Twist => ("Twist", "Drag left or right: spin its cross-section"),
+                HandleHit::Ring(_) => (
+                    "Rotate",
+                    "Drag left or right: turn the node and swing its branch",
+                ),
+            };
+            HandleTip::new(name, how)
         })
     }
 

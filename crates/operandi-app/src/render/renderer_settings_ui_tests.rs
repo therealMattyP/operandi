@@ -1,6 +1,6 @@
 //! A kit renderer's settings on the Render item (renderer_settings_ui.rs):
 //! its own tabs, drop-downs, greyed rows, units and the item's name.
-use crate::render_item_ui::{SETTINGS_TAB, TABS};
+use crate::render_item_ui::{FRAME_TAB, SETTINGS_TAB, TABS};
 use crate::render_item_ui_tests::{click, field_rects, renderer_panel};
 use crate::shading_panel::ShaderKey;
 use crate::*;
@@ -109,6 +109,41 @@ fn maximum_quality_greys_out_for_a_renderer_with_its_own_samples() {
     assert_eq!(live, grey, "rows never move (UIC-92)");
     a.execute("operandi.render.renderer name:cycles");
     assert_eq!(why(&a), None);
+    kit_render::set_kit_renderers(Vec::new());
+}
+
+#[test]
+fn transparent_background_is_live_for_a_renderer_that_uses_it() {
+    use kit_render::TRANSPARENT_BACKGROUND;
+    let _turn = crate::render_kit_tests::TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (mut a, ctx) = panel();
+    a.properties_tab = FRAME_TAB.into();
+    let row = "Transparent Background";
+    let why = |a: &Operandi| {
+        crate::render_item_ui::cycles_row_unused(&a.editor.scene.render, TRANSPARENT_BACKGROUND)
+    };
+    let on = |a: &Operandi| a.editor.scene.render.cycles.transparent_background;
+    let grey = field_rects(&mut a, &ctx)[row];
+    assert_eq!(why(&a), Some(crate::render_item_ui::CYCLES_ONLY));
+    click(&mut a, &ctx, grey.center());
+    assert!(!on(&a), "a grey row takes no click");
+    let mut renderer = kit_render::renderer("fake.fast").unwrap();
+    renderer.uses = vec![TRANSPARENT_BACKGROUND.into()];
+    kit_render::set_kit_renderers(vec![renderer]);
+    assert_eq!(why(&a), None);
+    let live = field_rects(&mut a, &ctx)[row];
+    assert_eq!(live, grey, "rows never move (UIC-92)");
+    click(&mut a, &ctx, live.center());
+    assert!(on(&a));
+    // The snapshot doesn't carry the rows under it, so they stay grey.
+    let glass = field_rects(&mut a, &ctx)["Transparent Glass"];
+    click(&mut a, &ctx, glass.center());
+    assert!(!a.editor.scene.render.cycles.transparent_glass);
+    a.execute("operandi.render.renderer name:cycles");
+    assert_eq!(why(&a), None);
+    assert!(on(&a), "the row keeps its value");
     kit_render::set_kit_renderers(Vec::new());
 }
 

@@ -319,6 +319,24 @@ const UNWEIGHED: &[&str] = &[
     "scatter.clone.item",
 ];
 
+/// Operations whose result keeps every point, so a falloff weighs each
+/// point's move ([`ToolChain::weigh`]).
+const MOVES_POINTS: &[&str] = &["edge.relax.item", "edge.slide.item"];
+
+/// Whether a falloff has its full say on every result of an op of type
+/// `type_id`: it weighs itself, it only moves points, or falloffs are known
+/// to change nothing in it. The others may add or remove points, and are
+/// then not shaped.
+pub fn is_shaped(type_id: &str) -> bool {
+    let weighs = |d: std::sync::Arc<dyn crate::meshop_types::OpDef>| d.applies_falloff_weights();
+    SHAPED.contains(&type_id)
+        || UNWEIGHED.contains(&type_id)
+        || MOVES_POINTS.contains(&type_id)
+        || type_id.starts_with("deform.")
+        || type_id.starts_with("xfrm.")
+        || crate::meshop_types::op_def(type_id).is_some_and(weighs)
+}
+
 /// How a falloff row combines with the weight of the rows below it (F-4,
 /// Operandi's own). The bottom row that's on starts the result, so its
 /// Blend is unused. Saved by name, so the variants' order doesn't matter

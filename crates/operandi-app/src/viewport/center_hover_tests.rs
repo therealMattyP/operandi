@@ -1,7 +1,8 @@
 //! GitHub #1844 (spec ac-snap-memory-1844): what the pointer shows before
 //! a click places or picks the Action Center. AS-02: Automatic's snap
-//! marker on a vertex on hover; AS-09: Element's polygon highlight on
-//! hover, on the active mesh only.
+//! marker on a vertex on hover; AS-09, ELP-15: Element's point, edge or
+//! polygon highlight on hover, on the active mesh only.
+use super::center_hover::ElementHover;
 use super::*;
 use crate::tests::{draw, pointer};
 
@@ -177,26 +178,99 @@ fn selection_marks_nothing() {
     assert_eq!(rig.a.snap_marker, None);
 }
 
-/// AS-09: under Element, with a transform tool live in Polygons mode,
-/// the active mesh's polygon under the pointer is the rollover, with
-/// Snapping on or off. Another item or empty space shows nothing.
+/// AS-09, ELP-15: under Element, with a transform tool live, what a click
+/// would pick is the rollover in every selection mode, with Snapping on or
+/// off: the point, the edge or the polygon, and only that. The click then
+/// picks it. Another item or empty space shows nothing.
 #[test]
-fn element_highlights_the_active_meshs_polygon_on_hover() {
-    let mut rig = Rig::new(None, Tool::Move);
-    let r = rig.a.viewport_rect;
-    for snapping in [false, true] {
-        rig.a.snapping.enabled = snapping;
-        assert!(rig.a.element_hover_shows());
-        let on_mesh = rig.screen(DVec3::new(6., 6., 0.));
-        rig.hover(on_mesh);
-        let hover = rig.a.element_hover(Some(on_mesh), r);
-        assert_eq!(hover.map(|h| (h.0, h.1)), Some((rig.mesh, 0)), "{snapping}");
-        let on_other = rig.screen(DVec3::new(14., 2., 2.));
-        assert_eq!(rig.a.element_hover(Some(on_other), r), None, "other item");
-        let empty = rig.screen(DVec3::new(-10., 14., 0.));
-        assert_eq!(rig.a.element_hover(Some(empty), r), None, "empty space");
+fn element_highlights_what_a_click_would_pick_in_every_mode() {
+    for mode in [Mode::Vertex, Mode::Edge, Mode::Polygon, Mode::Item] {
+        for snapping in [false, true] {
+            let mut rig = Rig::new(None, Tool::Move);
+            rig.a.editor.scene.selection.mode = mode;
+            rig.a.snapping.enabled = snapping;
+            let r = rig.a.viewport_rect;
+            assert!(rig.a.element_hover_shows(), "{mode:?}");
+            let shown = |rig: &mut Rig, p: DVec3| {
+                let at = rig.screen(p);
+                rig.hover(at);
+                rig.a.element_hover(Some(at), r)
+            };
+            let point = shown(&mut rig, DVec3::new(8., 8., 0.));
+            let vertex = ElementHover::Wire(rig.mesh, Component::Vertex(2));
+            assert_eq!(point, Some(vertex), "{mode:?}");
+            let edge = shown(&mut rig, DVec3::new(8., 3., 0.));
+            let Some(ElementHover::Wire(_, Component::Edge(a, b))) = edge else {
+                panic!("{mode:?}: {edge:?}");
+            };
+            assert_eq!((a.min(b), a.max(b)), (1, 2), "{mode:?}");
+            let face = shown(&mut rig, DVec3::new(6., 6., 0.)).and_then(|e| e.polygon());
+            assert_eq!(face.map(|f| (f.0, f.1)), Some((rig.mesh, 0)), "{mode:?}");
+            assert_eq!(shown(&mut rig, DVec3::new(14., 2., 2.)), None, "other item");
+            assert_eq!(shown(&mut rig, DVec3::new(-10., 14., 0.)), None, "empty");
+            rig.click(rig.screen(DVec3::new(8., 8., 0.)));
+            assert_eq!(rig.center(), DVec3::new(8., 8., 0.), "{mode:?}");
+        }
     }
-    // The selection rollover stays off for other Action Centers.
+    // The rollover stays off for other Action Centers.
     let rig = Rig::new(Some(CenterMode::Automatic), Tool::Rotate);
     assert!(!rig.a.element_hover_shows());
+}
+
+/// ELP-15/16: the point and the edge draw in the rollover colour, also in
+/// Polygons mode, where the ordinary rollover lights only polygons.
+#[test]
+fn element_draws_the_hovered_point_and_edge_in_polygons_mode() {
+    let mut rig = Rig::new(None, Tool::Move);
+    let rollover = palette::rollover();
+    let marks = |rig: &mut Rig, p: DVec3| {
+        let at = rig.screen(p);
+        rig.hover(at);
+        let out = draw(&mut rig.a, &rig.ctx, SIZE, vec![]);
+        let (mut points, mut lines) = (0, 0);
+        for clipped in &out.shapes {
+            match &clipped.shape {
+                Shape::Circle(c) if c.fill == rollover => points += 1,
+                Shape::LineSegment { stroke, .. } if stroke.color == rollover => lines += 1,
+                _ => {}
+            }
+        }
+        (points, lines)
+    };
+    assert_eq!(marks(&mut rig, DVec3::new(8., 8., 0.)), (1, 0), "point");
+    assert_eq!(marks(&mut rig, DVec3::new(8., 3., 0.)), (0, 1), "edge");
+    assert_eq!(marks(&mut rig, DVec3::new(6., 6., 0.)), (0, 0), "polygon");
+}
+
+/// ELP-20, ELP-21: a solid view picks only what shows. A Wireframe view
+/// also reaches points at the back, picks nothing in the middle of a
+/// polygon, and takes the front one of two lined-up points.
+#[test]
+fn element_reaches_the_back_in_a_wireframe_view_only() {
+    let mut rig = Rig::new(None, Tool::Move);
+    // An 8 m quad in front, and one behind it, 4 m across, whose lower left
+    // corner is right behind the front one's.
+    let mut mesh = square(DVec3::ZERO, 8.);
+    let back = square(DVec3::new(0., 0., -3.), 4.);
+    mesh.vertices.extend(back.vertices.iter().copied());
+    mesh.faces.push(quad([4, 5, 6, 7]));
+    rig.a.editor.scene.active_mut().unwrap().mesh = mesh.into();
+    rig.a.editor.revision += 1;
+    let r = rig.a.viewport_rect;
+    let behind = rig.screen(DVec3::new(4., 4., -3.));
+    let middle = rig.screen(DVec3::new(6., 6., 0.));
+    let corner = rig.screen(DVec3::ZERO);
+    let picked = |rig: &Rig, at| rig.a.element_pick_active(at, r).map(|p| p.grab.element);
+    assert_eq!(
+        picked(&rig, behind),
+        Some(TweakElement::Polygon(0)),
+        "solid"
+    );
+    rig.a.display.settings.active.style = view_display::Style::Wireframe;
+    assert!(rig.a.wireframe_view());
+    assert_eq!(picked(&rig, behind), Some(TweakElement::Vertex(6)));
+    assert_eq!(picked(&rig, middle), None, "inside a polygon");
+    let front = rig.a.element_pick_active(corner, r).unwrap();
+    assert_eq!(front.grab.element, TweakElement::Vertex(0), "front point");
+    assert!(front.more.is_empty(), "one element");
 }

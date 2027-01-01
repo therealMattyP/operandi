@@ -257,6 +257,17 @@ fn before_typing_it_offers_recent_commands_and_the_modes_own() {
     assert!(own.iter().all(|r| r.name != "Triple"), "listed once");
 }
 
+/// DForm was Bend++, and has the tool bar place of Bend, Taper, Twist and
+/// Bulge (2026-12-31): all those names find it.
+#[test]
+fn an_older_name_finds_a_renamed_tool() {
+    let mut t = Test::opened(Mode::Polygon);
+    for text in ["dform", "bend++", "bend", "taper", "twist", "bulge"] {
+        t.search(text);
+        t.row("Commands", "DForm");
+    }
+}
+
 #[test]
 fn a_tool_that_finds_its_edges_itself_keeps_the_polygon_selection() {
     let mut t = two_polygons();

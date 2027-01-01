@@ -508,6 +508,58 @@ pub fn driven_rows(tree: &crate::shader_tree::ShaderTree, node: NodeId) -> Vec<&
     out
 }
 
+/// The OpenPBR inputs of a Material whose Shading Model is a kit's: those
+/// Cycles' Principled leaves out, folds into another or reads differently.
+/// The rest are the Principled inputs. A clear surface bends and reflects
+/// with its Refractive Index, as OpenPBR has one index for both.
+pub(crate) fn kit_inputs(
+    s: &crate::shader_eval::Surface,
+    kit: &crate::shader_eval::KitShader,
+) -> Vec<(Param, Expr)> {
+    use Param::*;
+    let c = |ch: Ch| s.get(ch).clone();
+    let amount = c(Ch::TransparentAmount);
+    let clear = amount != Expr::scalar(0.);
+    let (ior, weight) = if clear || s.use_refractive_index {
+        (c(Ch::RefractiveIndex), Expr::scalar(1.))
+    } else {
+        (
+            Expr::scalar(1.5),
+            Expr::times(c(Ch::SpecularAmount), Expr::scalar(2.)),
+        )
+    };
+    let depth = c(Ch::AbsorptionDistance);
+    let mut out = vec![
+        (BaseColor, c(Ch::DiffuseColor)),
+        (BaseMetalness, c(Ch::Metallic)),
+        (SpecularIor, ior),
+        (SpecularWeight, weight),
+        (TransmissionWeight, amount),
+        (TransmissionDepth, depth.clone()),
+        (TransmissionScatter, c(Ch::TransmissionScatter)),
+        (TransmissionScatterAnisotropy, c(Ch::ScatterAnisotropy)),
+        (
+            SubsurfaceColor,
+            c(if s.subsurface_uses_diffuse {
+                Ch::DiffuseColor
+            } else {
+                Ch::SubsurfaceAlbedo
+            }),
+        ),
+        (SubsurfaceRadius, c(Ch::SubsurfaceDistance)),
+        (SubsurfaceRadiusScale, c(Ch::SubsurfaceColor)),
+        (CoatWeight, c(Ch::ClearcoatAmount)),
+        (CoatRoughnessAnisotropy, Expr::scalar(kit.coat_anisotropy)),
+        (CoatDarkening, Expr::scalar(kit.coat_darkening)),
+        (ThinFilmWeight, c(Ch::ThinFilmWeight)),
+    ];
+    // At depth 0 the Principled form has the tint each surface gives.
+    if depth.constant().is_none_or(|d| d[0] > 0.) {
+        out.push((TransmissionColor, c(Ch::TransparentColor)));
+    }
+    out
+}
+
 /// The Material panel row a texture effect drives.
 pub fn effect_row(effect: TextureEffect) -> Option<&'static str> {
     match effect {

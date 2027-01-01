@@ -49,7 +49,33 @@ def draw_marker(arguments):
         }, color=ORANGE))
     if values.get("solid", False):
         out.append(pyramid(radius / 4))
+    if values.get("surface", False):
+        out.append(sphere(radius / 2, arguments.get("shaders", [])))
     return out
+
+
+SPHERE = """
+fn kit_map(p: vec3<f32>) -> vec4<f32> {
+  return vec4<f32>(length(p) - kit_params[0].x, kit_params[0].y, kit_params[0].z, kit_params[0].w);
+}
+fn kit_dist(p: vec3<f32>) -> f32 { return kit_map(p).x; }
+"""
+
+
+def sphere(radius, held):
+    """A ray marched sphere: WGSL distance functions in the item's space,
+    reading its numbers (radius, then linear RGB) from kit_params. The text
+    is left out once Operandi holds it under its id; the numbers travel as
+    bulk data."""
+    surface = {
+        "kind": "sdf",
+        "shader_id": "sphere",
+        "params": [radius, 0.9, 0.3, 0.1],
+        "bounds": [[-radius] * 3, [radius] * 3],
+    }
+    if "sphere" not in held:
+        surface["shader"] = SPHERE
+    return mark("tested", "guide", surface)
 
 
 def pyramid(size):

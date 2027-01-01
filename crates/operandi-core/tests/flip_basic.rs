@@ -271,18 +271,16 @@ fn disjoint_smooth_shift_and_extrude_preserve_exception_island() {
         )
         .unwrap();
         bevel.mesh.validate().unwrap();
-        assert!(
-            bevel_geometry(
-                &source,
-                &[boundary],
-                0.2,
-                0.1,
-                true,
-                &BevelOptions::default(),
-                None
-            )
-            .is_err()
-        );
+        // The flipped polygon alone bevels along its own normal (BED-60);
+        // grouped with the neighbour that faces the other way it is refused
+        // (BED-71).
+        let grouped = |picked: &[u32]| {
+            let options = BevelOptions::default();
+            bevel_geometry(&source, picked, 0.2, 0.1, true, &options, None)
+        };
+        grouped(&[boundary]).unwrap().mesh.validate().unwrap();
+        let err = grouped(&[boundary, 1]).unwrap_err();
+        assert!(err.contains("face opposite ways"), "{err}");
         let result = extrude_geometry(
             &source,
             &[selected],
@@ -896,6 +894,15 @@ fn touching_exception_refusal_preserves_editor_history_and_redo() {
         e.dispatch(Command::FlipPolygons).unwrap();
         e.dispatch(Command::Undo).unwrap();
         assert!(!e.history.redo.is_empty());
+        if tool == Tool::Bevel {
+            // Bevel only refuses the two that face opposite ways (BED-71),
+            // and does so before it starts.
+            e.scene.selection.faces = vec![0, 1].into();
+            let before = e.clone();
+            assert!(e.dispatch(Command::Activate(tool)).is_err());
+            assert!(e == before, "Bevel's refusal changed the editor");
+            continue;
+        }
         e.dispatch(Command::Activate(tool)).unwrap();
         let mut before = e.clone();
         let p = Parameters {

@@ -74,12 +74,14 @@ pub(crate) fn subset(
     extra_points: &BTreeSet<u32>,
 ) -> Result<(Mesh, Vec<Option<u32>>)> {
     use crate::geometry::mesh_carry::PartialPolygonRecords;
-    let (out, point) = crate::geometry::mesh_carry::subset(
+    let (mut out, point) = crate::geometry::mesh_carry::subset(
         source,
         faces,
         extra_points,
         PartialPolygonRecords::WholeOnly,
     );
+    // The bad edges the taken polygons already had come along (MC-Q4).
+    out.keep_bad_edges_of(source, |v| point[v as usize]);
     out.validate()?;
     Ok((out, point))
 }

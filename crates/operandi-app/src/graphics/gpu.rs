@@ -6,10 +6,12 @@ mod advanced_shadows;
 #[cfg(test)]
 mod budget_probe;
 mod depth_peel;
+mod picked_wire;
 pub(crate) mod point_values;
 mod progressive_aa;
 mod raster_aa;
 pub(crate) use progressive_aa::{Aperture, DOF_FRAMES, ProgressiveSampling};
+pub(crate) mod checker_pictures;
 mod render_device;
 mod render_stills;
 mod screen_reflections;
@@ -83,6 +85,8 @@ pub struct Look {
     /// extra, uv_checker.rs): fills show the numbered check through their
     /// UVs.
     pub checker: bool,
+    /// Which picture the Checker shows (graphics/checker_picture.rs).
+    pub checker_picture: crate::graphics::checker_picture::Picture,
     /// HT-5 Show Weightmaps and HT-6 Show UV Distortion: the fills' baked
     /// tints show (gpu_scene.rs `Tint`; weights win where both are).
     pub weights: bool,
@@ -218,6 +222,7 @@ impl Look {
             env: EnvLook::default(),
             fade_small_wire: false,
             checker: false,
+            checker_picture: Default::default(),
             weights: false,
             distortion: false,
             material_transparency: false,
@@ -439,7 +444,11 @@ impl Look {
         ])
         .chain([
             if self.glass_on() { 1. } else { 0. },
-            if self.checker { 1. } else { 0. },
+            if self.checker {
+                self.checker_picture.shader_code()
+            } else {
+                0.
+            },
             if self.weights { 1. } else { 0. },
             if self.distortion { 1. } else { 0. },
         ])
@@ -605,6 +614,8 @@ pub struct WorldDraw {
     pub(crate) point_values: Option<point_values::PointValues>,
     /// The Vertex Map style's colour per point, looked up the same way.
     pub(crate) point_colours: Option<point_values::PointValues>,
+    /// The edited mesh's UV distortion colour per polygon, the same.
+    pub(crate) polygon_colours: Option<point_values::PointValues>,
     /// HDRI stage 3: the picture whose blurred copy the Advanced style's
     /// reflections see (the looks' `env` say whether they use it).
     pub env_picture: Option<std::sync::Arc<crate::environment_gpu::SkyPicture>>,
@@ -1013,6 +1024,8 @@ struct ResidentBuffers {
     /// The highlight one record per stroke instead (a mesh whose wire is
     /// kept that way, gpu_scene.rs `ItemGeometry::highlight_strokes`).
     highlight_strokes: Option<std::sync::Arc<HighlightStrokes>>,
+    /// Or which of its wire's strokes are the highlight (picked_wire.rs).
+    picked: picked_wire::PickedWire,
     /// The fill's bounds as built (grown, never shrunk, by drag patches);
     /// `placement` moves them.
     bounds: Option<([f32; 3], [f32; 3])>,
@@ -1066,6 +1079,8 @@ struct Lists {
     /// The highlight one record per stroke instead (a mesh whose wire is
     /// kept that way, gpu_scene.rs `ItemGeometry::highlight_strokes`).
     highlight_strokes: Option<std::sync::Arc<HighlightStrokes>>,
+    /// Or which of its wire's strokes are the highlight (picked_wire.rs).
+    picked: picked_wire::PickedWire,
     bounds: Option<([f32; 3], [f32; 3])>,
     built: glam::DMat4,
     shared: bool,
@@ -1103,6 +1118,7 @@ impl ResidentBuffers {
             highlight: self.highlight.clone(),
             highlight_count: self.highlight_count,
             highlight_strokes: self.highlight_strokes.clone(),
+            picked: self.picked.clone(),
             bounds: self.bounds,
             built: self.built,
             shared: self.shared,
@@ -1386,6 +1402,7 @@ pub struct ViewportGpu {
     reflection_placeholder: screen_reflections::Snapshot,
     /// The OCIO table, or its stand-in (view_colour.rs).
     colour_lut: view_colour::Lut,
+    checker_pictures: checker_pictures::CheckerPictures,
     point_lists: point_values::PointLists,
     /// Configs whose OCIO table failed to bake (each logged once).
     colour_lut_failed: std::collections::HashSet<String>,
@@ -1630,6 +1647,7 @@ impl ViewportGpu {
         let behind = BehindGpu::new(device, [1, 1]);
         let reflection_placeholder = screen_reflections::Snapshot::new(device, [0, 0]);
         let colour_lut = view_colour::Lut::placeholder(device);
+        let checker_pictures = checker_pictures::CheckerPictures::placeholder(device);
         let point_lists = point_values::PointLists::placeholder(device);
         let [patch_scene_group, scene_group] =
             [&patch_scene_layout, &shadow_sample_layout].map(|layout| {
@@ -1645,6 +1663,7 @@ impl ViewportGpu {
                         &behind.view,
                         &reflection_placeholder,
                         &colour_lut,
+                        &checker_pictures,
                         &point_lists,
                     ),
                 )
@@ -1669,6 +1688,7 @@ impl ViewportGpu {
             optional_surface_headroom: u64::MAX,
             reflection_placeholder,
             colour_lut,
+            checker_pictures,
             point_lists,
             colour_lut_failed: Default::default(),
             progressive_aa: None,
@@ -2146,6 +2166,7 @@ impl ViewportGpu {
             );
             uploaded += strokes.as_ref().map_or(0, |h| h.bytes);
             b.highlight_strokes = strokes.map(std::sync::Arc::new);
+            b.picked = picked_wire::PickedWire::of(geometry.picked.as_ref());
         } else if let Some(buffer) = &b.highlight {
             // Only the moved selected polygons' sides.
             for range in merged(&patch.highlight_ranges) {
@@ -2231,6 +2252,7 @@ impl ViewportGpu {
                 highlight: lists.highlight,
                 highlight_count: lists.highlight_count,
                 highlight_strokes: lists.highlight_strokes,
+                picked: lists.picked,
                 bounds: lists.bounds,
                 shared: lists.shared,
                 wire: lists.wire,
@@ -2340,6 +2362,7 @@ impl ViewportGpu {
             highlight: highlight.map(std::sync::Arc::new),
             highlight_count: geometry.highlight.len() as u32,
             highlight_strokes: highlight_strokes.map(std::sync::Arc::new),
+            picked: picked_wire::PickedWire::of(geometry.picked.as_ref()),
             bounds: bounds_of(&geometry.fill),
             built: geometry.built,
             shared: geometry.shared,
@@ -2542,6 +2565,9 @@ impl ViewportGpu {
             if let Some(b) = self.resident.get(id) {
                 let m = matrix_key(b.matrix);
                 used.insert((m, Shared::Mesh));
+                if !b.picked.is_empty() {
+                    used.insert((m, Shared::WholeOutline));
+                }
                 if b.whole {
                     used.insert((m, b.fill_kind()));
                     used.insert((m, b.outline_kind()));
@@ -2780,7 +2806,8 @@ impl ViewportGpu {
         // the card (`card_state`).
         if opaque_world.is_some_and(|world| {
             let table = self.sync_colour_lut(world);
-            self.sync_point_values(world) || table
+            let pictures = self.sync_checker_pictures(world);
+            self.sync_point_values(world) || table || pictures
         }) {
             self.rebuild_scene_group();
         }
@@ -4162,6 +4189,10 @@ impl ViewportGpu {
                     &self.raster.world.edges,
                 );
             }
+            if !b.picked.is_empty() {
+                std::mem::take(&mut runs).draw(pass, 1, 3);
+                self.draw_picked_wire(pass, b, false, &self.raster.world.edges);
+            }
             if b.whole {
                 let faded = world.looks[0]
                     .fades_small_wire()
@@ -4462,6 +4493,9 @@ impl ViewportGpu {
                     &self.raster.world.xray_edges,
                 );
             }
+            if Self::picked_xray_shows(b) {
+                self.draw_picked_wire(pass, b, true, &self.raster.world.xray_edges);
+            }
             if b.whole && b.per_stroke {
                 if !xray_shows(b.edge_count) {
                     continue;
@@ -4726,6 +4760,7 @@ fn scene_layout_entries() -> (wgpu::BindGroupLayoutEntry, Vec<wgpu::BindGroupLay
     });
     scene_entries.push(screen_reflections::layout_entry());
     scene_entries.push(view_colour::layout_entry());
+    scene_entries.push(checker_pictures::layout_entry());
     scene_entries.extend(point_values::layout_entries());
     (uniform_entry, scene_entries)
 }
@@ -5445,7 +5480,9 @@ fn edge_vertex(v: &crate::gpu_scene::EdgeVertex, b: &mut Bytes) {
     b.f32s(&v.a);
     b.f32s(&v.b);
     b.put(&[
-        u8::from(v.end > 0.5),
+        // (A stroke kept as one record has no end of its own: which of its
+        // corners is drawn says it. Its byte says what picked_wire.rs draws.)
+        u8::from(v.end > 0.5).max(v.picked),
         u8::from(v.side > 0.),
         v.uses.round().clamp(0., 255.) as u8,
         (v.width * STROKE_WIDTH_STEPS).round().clamp(0., 255.) as u8,
@@ -5539,7 +5576,9 @@ fn world_shader(materials: &str) -> String {
                 + &selection_dots::wgsl()
                 + &storm_marks::wgsl()
                 + &wire_marks::wgsl()
+                + &picked_wire::wgsl()
                 + &view_colour::world_shader()
+                + &checker_pictures::world_shader()
                 + &point_values::world_shader()),
         )
         .replace(
@@ -6024,7 +6063,7 @@ fn fill_rgb(in: FillOut, solid: bool, opaque_pass: bool) -> vec3<f32> {
   if (style == 10 && place.random_key != 0u) { base = op_random(place.random_key); }
   // UVT-114 Checker (approved Operandi extra): the numbered check through
   // the polygon's UVs replaces its colour; polygons without UVs keep it.
-  if (look.glass.y > 0.5 && in.uv.x > -1.0e8) { base = op_checker(in.uv); }
+  if (look.glass.y > 0.5 && in.uv.x > -1.0e8) { base = op_checker_shown(in.uv, dux, duy); }
   // HT-5/HT-6: the weight map's or UV distortion's tint, lit like the
   // colour it covers (gpu_scene.rs TINT_WGSL).
   base = op_tint(base, in.tint_w, in.tint_d, !own_surface);
@@ -6564,7 +6603,11 @@ pub(crate) fn resident_pipeline(
                 blend: if plain == "vs_fill" && !depth_write {
                     Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
                 } else {
-                    (matches!(plain, "vs_edge" | "vs_stroke" | "vs_pull") || xray || always)
+                    (matches!(
+                        plain,
+                        "vs_edge" | "vs_stroke" | "vs_stroke_picked" | "vs_pull"
+                    ) || xray
+                        || always)
                         .then_some(wgpu::BlendState::ALPHA_BLENDING)
                 },
                 write_mask: wgpu::ColorWrites::ALL,
@@ -6796,6 +6839,7 @@ fn world_pipelines(
         topology_edges,
         topology_dots,
         strokes,
+        picked: picked_wire::PickedPipelines::new(&parts, &edge_attributes),
         pull,
         clear: clear(false),
         clear_over: clear(true),
@@ -7262,12 +7306,14 @@ fn scene_group(
     materials: &crate::material_gpu::MaterialGpu,
     matcaps: &MatcapGpu,
     // The environment light's picture and the picture behind glass.
-    // The OCIO table (view_colour.rs) and the values per point.
-    (env, behind, reflections, colour_lut, point_lists): (
+    // The OCIO table (view_colour.rs), the Checker's pictures and the
+    // values per point.
+    (env, behind, reflections, colour_lut, checker_pictures, point_lists): (
         &EnvLightGpu,
         &wgpu::TextureView,
         &screen_reflections::Snapshot,
         &view_colour::Lut,
+        &checker_pictures::CheckerPictures,
         &point_values::PointLists,
     ),
 ) -> wgpu::BindGroup {
@@ -7309,6 +7355,7 @@ fn scene_group(
     });
     entries.push(reflections.binding());
     entries.push(colour_lut.binding());
+    entries.push(checker_pictures.binding());
     entries.extend(point_lists.bindings());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Operandi scene (shadow map, image layers)"),
@@ -7371,6 +7418,7 @@ impl ViewportGpu {
                 &self.behind.view,
                 &self.reflection_placeholder,
                 &self.colour_lut,
+                &self.checker_pictures,
                 &self.point_lists,
             ),
         );
@@ -7386,6 +7434,7 @@ impl ViewportGpu {
                 &self.behind.view,
                 &self.reflection_placeholder,
                 &self.colour_lut,
+                &self.checker_pictures,
                 &self.point_lists,
             ),
         );
@@ -7480,6 +7529,8 @@ struct WorldPipelines {
     topology_edges: wgpu::RenderPipeline,
     topology_dots: wgpu::RenderPipeline,
     strokes: StrokePipelines,
+    /// Selected polygons' outlines from the wire (picked_wire.rs).
+    picked: picked_wire::PickedPipelines,
     pull: Option<crate::graphics::wire_pull::Pipelines>,
     clear: wgpu::RenderPipeline,
     clear_over: wgpu::RenderPipeline,
@@ -7641,6 +7692,7 @@ mod tests {
                     sides: [[f(k, 8), f(k, 9), 0.5], [f(k, 10), -0.25, f(k, 11)]],
                     always: k % 3 == 0,
                     crowded: false,
+                    picked: 0,
                 })
                 .collect();
             let snorm = |x: f32| [crate::graphics::wire_pull::snorm8(x)];

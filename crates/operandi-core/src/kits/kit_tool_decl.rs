@@ -183,6 +183,7 @@ impl From<RawField> for ToolField {
                 choices: raw.choices,
                 hint: raw.hint,
                 port: None,
+                after: None,
             },
             haul: raw.haul,
         }

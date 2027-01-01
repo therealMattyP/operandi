@@ -305,6 +305,40 @@ fn edge_chamfer_segments_add_rows() {
     assert!(ok(&e, id).faces.len() > one);
 }
 
+/// Edge Bevel's Auto Weld works in the stack as in the tool: a width far too
+/// large closes the box, and the tick box switches it live.
+#[test]
+fn edge_bevel_auto_weld_closes_the_box() {
+    use operandi_core::{EdgeBevelOptions, EdgeBevelSettings, edge_bevel_with};
+    let base = cube();
+    let (mut e, id) = with_base(base.clone());
+    let values = json!({ "inset": 3., "autoWeld": true });
+    let op = add(&mut e, id, "edge.bevel.item", values);
+    let made = ok(&e, id);
+    assert_eq!((made.vertices.len(), made.faces.len()), (6, 8));
+    let options = EdgeBevelOptions {
+        auto_weld: true,
+        ..Default::default()
+    };
+    let settings = EdgeBevelSettings {
+        width: 3.,
+        rows: 1,
+        depth: 100.,
+        chamfer: false,
+        options,
+    };
+    let tool = edge_bevel_with(&base, &base.edges(), &settings, None).unwrap();
+    assert_eq!(made.vertices, tool.mesh.vertices);
+    // Under the limit it makes no difference.
+    let set = |e: &mut Editor, values: Value| {
+        let values = values.as_object().unwrap().clone();
+        e.dispatch(Command::MeshOpSet { op, values }).unwrap();
+        ok(e, id)
+    };
+    let on = set(&mut e, json!({ "inset": 0.1 }));
+    assert_eq!(set(&mut e, json!({ "autoWeld": false })), on);
+}
+
 /// Edge Chamfer's Mitering (ECO-03) works in the stack as in the tool.
 #[test]
 fn edge_chamfer_mitering_adds_lines() {

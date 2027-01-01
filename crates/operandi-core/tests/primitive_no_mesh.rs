@@ -153,7 +153,7 @@ fn deleting_the_mesh_under_an_open_primitive_makes_no_new_one() {
     assert!(!e.session.has_active_task());
 }
 
-/// Each Ctrl-click (Unit) insertion, as the Create tab runs it.
+/// Each Ctrl-click (Unit) insertion, as the Main tab runs it.
 fn unit_commands() -> Vec<(&'static str, Command)> {
     let unit = |tool| Command::InsertUnit {
         tool,

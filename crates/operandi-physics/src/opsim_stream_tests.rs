@@ -116,7 +116,10 @@ fn a_build_before_reads_the_file_and_finds_the_same_bytes() {
     let path = folder.join("scene.opsim");
     sim.save(&path, KEY).unwrap();
     let chunks = chunks_as_before(&path).remove(0);
-    let tags: Vec<&[u8; 4]> = chunks.iter().map(|c| &c.tag).collect();
+    // The layer hashes come last; a build before skips them.
+    let tags: Vec<&[u8; 4]> = (chunks.iter().map(|c| &c.tag))
+        .filter(|&t| t != b"LAYR")
+        .collect();
     assert_eq!(tags[..4], [b"MADE", b"FRMS", b"PRTC", b"SMOK"]);
     assert!(tags[4..].iter().all(|&t| t == b"CHKP") && tags.len() > 4);
     let raw = |tag: &[u8; 4]| &chunks.iter().find(|c| &c.tag == tag).unwrap().raw;

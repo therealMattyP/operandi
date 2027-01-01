@@ -356,7 +356,8 @@ fn a_linked_typed_move_offset_moves_the_item_on_every_axis() {
 
 /// #218 in the report's order: a cube in Item mode, Move on, "same
 /// value", a drag on X's arrows, then 1 m typed into X with Enter. The
-/// drag and the typed value both move the item on every axis.
+/// drag and the typed value both move the item on every axis. The field
+/// still shows the drag (#3156), so the typed value replaces it: 1 m in all.
 #[test]
 fn the_reported_steps_move_the_item_on_every_axis() {
     let (mut a, ctx, id) = item_app();
@@ -408,10 +409,10 @@ fn the_reported_steps_move_the_item_on_every_axis() {
     };
     draw(&mut a, &ctx, SIZE, vec![enter]);
     settle(&mut a, &ctx);
-    let typed = position(&a, id) - dragged;
+    let moved = position(&a, id);
     assert!(
-        (typed - DVec3::ONE).length() < 1e-9,
-        "moved {typed} more, fields {:?} {:?} {:?}, status {}",
+        (moved - DVec3::ONE).length() < 1e-9,
+        "moved {moved} in all, fields {:?} {:?} {:?}, status {}",
         a.fields.get("delta0"),
         a.fields.get("delta1"),
         a.fields.get("delta2"),

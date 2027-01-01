@@ -311,3 +311,71 @@ fn the_viewport_shows_the_picked_psd_layer_not_the_composite() {
     let px = shows(&a);
     assert!(px[0] > 200 && px[1] < 50, "the picked layer: {px:?}");
 }
+
+/// The colour a swatch showing `fg` draws.
+fn swatch(fg: [f64; 3]) -> [i32; 3] {
+    let c = egui::Color32::from(egui::Rgba::from_rgb(
+        fg[0] as f32,
+        fg[1] as f32,
+        fg[2] as f32,
+    ));
+    [c.r(), c.g(), c.b()].map(i32::from)
+}
+
+/// The 8-bit colour of the image pixel under the middle of the view.
+fn middle_pixel(a: &mut Operandi) -> [i32; 3] {
+    let c = a.viewport_rect.center();
+    let (mut stroke, ..) = a
+        .begin_paint(PaintTool::Paintbrush, c, a.viewport_rect)
+        .expect("a paint target");
+    let at = glam::DVec2::new(f64::from(c.x), f64::from(c.y));
+    let pixel = stroke.pixel_at(at).expect("on the model") as usize;
+    let v = stroke.pixels().get(pixel);
+    std::array::from_fn(|k| (v[k] * 255.).round() as i32)
+}
+
+const MID_TONE: [f64; 3] = [0.5, 0.2, 0.05];
+
+#[test]
+fn a_mid_tone_paints_the_colour_its_swatch_shows_and_picks_back() {
+    let ctx = Context::default();
+    let mut a = paint_tab("0,0,0", &ctx);
+    a.execute("operandi.paint.paintbrush");
+    a.execute("operandi.paint.set fg:0.5,0.2,0.05 size:30");
+    let c = a.viewport_rect.center();
+    click_held(&mut a, &ctx, c, Modifiers::NONE);
+    // The click is a little off the pixel's centre, so the tip is a hair
+    // under full strength there.
+    let painted = middle_pixel(&mut a);
+    let near = |k: usize| (painted[k] - swatch(MID_TONE)[k]).abs() <= 1;
+    assert!((0..3).all(near), "{painted:?}");
+
+    a.execute("operandi.paint.set fg:1,1,1");
+    a.pick_fg(c, a.viewport_rect);
+    let fg = a.painting.brush.settings(PaintTool::Paintbrush).fg.color;
+    assert_eq!(swatch(fg), painted, "{}", a.status);
+}
+
+#[test]
+fn the_sphere_tip_gets_the_swatchs_colour_as_the_image_stores_it() {
+    let ctx = Context::default();
+    let mut a = paint_tab("0,0,0", &ctx);
+    a.execute("operandi.paint.paintbrush");
+    a.execute("operandi.paint.tip kind:sphere");
+    a.execute("operandi.paint.set fg:0.5,0.2,0.05 size:30");
+    let c = a.viewport_rect.center();
+    let (stroke, ..) = a
+        .begin_paint(PaintTool::Paintbrush, c, a.viewport_rect)
+        .expect("a paint target");
+    let operandi_core::paint_tips::TipExtra::Sphere { fg, .. } = stroke.extra else {
+        panic!("the Sphere tip")
+    };
+    assert_eq!(fg.map(|v| (v * 255.).round() as i32), swatch(MID_TONE));
+}
+
+#[test]
+fn set_color_fills_a_new_color_texture_with_the_swatchs_colour() {
+    let ctx = Context::default();
+    let mut a = paint_tab("0.5,0.2,0.05", &ctx);
+    assert_eq!(middle_pixel(&mut a), swatch(MID_TONE));
+}

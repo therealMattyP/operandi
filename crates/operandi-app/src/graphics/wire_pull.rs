@@ -505,6 +505,7 @@ mod tests {
             sides: [[0., 0., 1.], [0., 1., 0.]],
             always: false,
             crowded: false,
+            picked: 0,
         }
     }
     fn u32_at(bytes: &[u8], at: usize) -> u32 {

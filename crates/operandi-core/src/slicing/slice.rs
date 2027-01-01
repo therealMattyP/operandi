@@ -1048,7 +1048,8 @@ pub fn loop_slice_geometry(
     o: &LoopSlice,
     selected_faces: &[u32],
 ) -> Result<SliceResult> {
-    loop_slice_cut(mesh, o, selected_faces, false)
+    loop_slice_cut(mesh, o, selected_faces, RingReach::Picked)
+        .map(|r| (r.mesh, r.new_edges, r.pieces))
 }
 
 /// Slice Selected with edges selected (GitHub #23, provisional, LS-Q20):
@@ -1091,6 +1092,27 @@ fn edge_selection_rings(mesh: &Mesh, edges: &[(u32, u32)], ngon: bool) -> Result
     Ok(rings)
 }
 
+/// What `LoopSlice::rings` are, for how far each one reaches.
+#[derive(Clone, Copy)]
+pub(crate) enum RingReach<'a> {
+    /// Picked edges: each ring runs as far as it can.
+    Picked,
+    /// The selected edges (Edge mode), which Slice Selected keeps to (#23).
+    SelectedEdges,
+    /// Picked edges whose rings stay inside these polygons (Add Loop,
+    /// SAS-30).
+    Within(&'a BTreeSet<usize>),
+}
+impl RingReach<'_> {
+    fn of_selection(scene: &Scene) -> Self {
+        if scene.selection.mode == Mode::Edge && !scene.selection.edges.is_empty() {
+            Self::SelectedEdges
+        } else {
+            Self::Picked
+        }
+    }
+}
+
 /// The rings `loop_slice_cut` cuts: the selection's own (Slice Selected),
 /// the selected edges' (Slice Selected in Edge mode, #23), or each picked
 /// ring walked round the mesh.
@@ -1098,7 +1120,7 @@ fn rings_to_cut(
     mesh: &Mesh,
     o: &LoopSlice,
     selected_faces: &[u32],
-    edge_selection: bool,
+    reach: RingReach,
     allowed: Option<&BTreeSet<usize>>,
 ) -> Result<Vec<Ring>> {
     // LSC-23/D2/28: tip triangles or a cap cut the same way whether Slice
@@ -1114,7 +1136,10 @@ fn rings_to_cut(
         // Slice Selected follows the selection itself, whichever ring was
         // picked (LS-75: pick order doesn't matter).
         Some(selected) => selection_rings(mesh, selected, o.slice_ngon),
-        None if o.slice_selected && edge_selection && !o.rings.is_empty() => {
+        None if o.slice_selected
+            && matches!(reach, RingReach::SelectedEdges)
+            && !o.rings.is_empty() =>
+        {
             if o.rings
                 .iter()
                 .any(|&(a, b)| !counts.contains_key(&edge_key(a, b)))
@@ -1149,7 +1174,9 @@ fn rings_to_cut(
                 }
                 // LSC-09..15 are measured for a picked edge; polygon
                 // selections not covered by LSC-D2/28 keep the plain walk.
-                let ring = if selected_faces.is_empty() {
+                let ring = if let RingReach::Within(faces) = reach {
+                    walk_ring(mesh, a, b, Some(faces), o.slice_ngon)?
+                } else if selected_faces.is_empty() {
                     super::point_loop::ring_or_point_loop(mesh, a, b, o.slice_ngon)?
                 } else {
                     walk_ring(mesh, a, b, None, o.slice_ngon).map_err(|e| {
@@ -1168,14 +1195,31 @@ fn rings_to_cut(
     })
 }
 
-/// `loop_slice_geometry`, with `edge_selection` set when the rings are the
-/// selected edges (Edge mode), which Slice Selected then keeps to (#23).
+/// Where each polygon went when some were removed and the rest renumbered;
+/// `None` for one that was removed.
+pub(crate) type FacesAfter = Vec<Option<u32>>;
+
+/// What `loop_slice_cut` made.
+#[derive(Default)]
+pub(crate) struct LoopSliceCut {
+    pub mesh: Mesh,
+    /// The new loops' edges (and Keep Quads' extra ones).
+    pub new_edges: Vec<(u32, u32)>,
+    /// Every piece of every cut polygon; Split's caps aren't among them
+    /// (SAS-10).
+    pub pieces: Vec<u32>,
+    /// Where each polygon of the cut mesh went when Split took its strips
+    /// away and renumbered the rest. `None`: nothing was renumbered.
+    pub faces_after: Option<FacesAfter>,
+}
+
+/// `loop_slice_geometry`, with how far the rings reach.
 pub(crate) fn loop_slice_cut(
     mesh: &Mesh,
     o: &LoopSlice,
     selected_faces: &[u32],
-    edge_selection: bool,
-) -> Result<SliceResult> {
+    reach: RingReach,
+) -> Result<LoopSliceCut> {
     if !o.tension.is_finite() || !(-10. ..=10.).contains(&o.tension) {
         return Err("Tension must be between -1000% and 1000%".into());
     }
@@ -1193,7 +1237,7 @@ pub(crate) fn loop_slice_cut(
     let mut rings: Vec<RingCuts> = Vec::new();
     // Split with no Gap: where each cut point goes once the strip is gone.
     let mut snap: Vec<(usize, DVec3)> = Vec::new();
-    let walked = rings_to_cut(mesh, o, selected_faces, edge_selection, allowed.as_ref())?;
+    let walked = rings_to_cut(mesh, o, selected_faces, reach, allowed.as_ref())?;
     for ring in walked {
         // How many of the ring's cut polygons use each ring edge: an edge
         // with another polygon beside it is where the cut stops inside the
@@ -1291,21 +1335,30 @@ pub(crate) fn loop_slice_cut(
         });
     }
     if cuts.is_empty() {
-        return Ok((mesh.clone(), Vec::new(), Vec::new()));
+        return Ok(LoopSliceCut {
+            mesh: mesh.clone(),
+            ..Default::default()
+        });
     }
     if let (true, Some(within)) = (o.keep_quads, &allowed) {
         chords.extend(keep_quads_chords(mesh, &point_faces, &cuts, &rings, within));
     }
     let r = cut(mesh, &cuts, &[], &chords)?;
-    let (mut out, mut pieces) = (r.mesh, r.pieces);
+    let (mut out, mut pieces, mut faces_after) = (r.mesh, r.pieces, None);
     if o.split {
-        (out, pieces) = split_loops(out, pieces, &r.cut_points, &rings, &snap, o.cap_sections)?;
+        (out, pieces, faces_after) =
+            split_loops(out, pieces, &r.cut_points, &rings, &snap, o.cap_sections)?;
     }
     // Edges a later step took away (Split's gap strips) aren't new edges.
     let existing: BTreeSet<(u32, u32)> = out.edges().into_iter().collect();
     let mut new_edges = r.new_edges;
     new_edges.retain(|e| existing.contains(e));
-    Ok((out, new_edges, pieces))
+    Ok(LoopSliceCut {
+        mesh: out,
+        new_edges,
+        pieces,
+        faces_after,
+    })
 }
 
 /// Keep Quads: the polygons inside the selection that take slice points
@@ -1373,7 +1426,8 @@ fn keep_quads_chords(
 /// Split: take away the strip between each slice's two loops (with no Gap
 /// it has no area), then put the two loops of a slice with no Gap back on
 /// one spot, and with Cap Sections close each side of a closed ring with a
-/// polygon. Returns the mesh and the cut pieces (renumbered, with caps).
+/// polygon. Returns the mesh and the cut pieces, renumbered
+/// (caps aren't among them), and the renumbering.
 fn split_loops(
     mut mesh: Mesh,
     pieces: Vec<u32>,
@@ -1381,7 +1435,7 @@ fn split_loops(
     rings: &[RingCuts],
     snap: &[(usize, DVec3)],
     caps: bool,
-) -> Result<(Mesh, Vec<u32>)> {
+) -> Result<(Mesh, Vec<u32>, Option<FacesAfter>)> {
     // Every slice point: (ring, loop, side).
     let mut group: std::collections::BTreeMap<u32, (usize, usize, usize)> = Default::default();
     for (ri, rc) in rings.iter().enumerate() {
@@ -1414,6 +1468,7 @@ fn split_loops(
         })
         .collect();
     let mut pieces = pieces;
+    let mut faces_after = None;
     if !strip.is_empty() {
         let removal = crate::polygon_remove::remove_faces(&mesh, &strip)?;
         let mut remap = vec![None; mesh.faces.len()];
@@ -1422,6 +1477,7 @@ fn split_loops(
         }
         pieces = pieces.iter().filter_map(|&f| remap[f as usize]).collect();
         mesh = removal.mesh;
+        faces_after = Some(remap);
     }
     for &(c, at) in snap {
         mesh.vertices[cut_points[c] as usize] = at;
@@ -1466,7 +1522,6 @@ fn split_loops(
                         ring_points,
                         template.map(|f| f as usize),
                     );
-                    pieces.push(mesh.faces.len() as u32 - 1);
                 }
             }
         }
@@ -1475,16 +1530,61 @@ fn split_loops(
         .map_err(|e| format!("Split produced an invalid mesh ({e}); nothing changed"))?;
     pieces.sort_unstable();
     pieces.dedup();
-    Ok((mesh, pieces))
+    Ok((mesh, pieces, faces_after))
 }
 
 /// Edge Slice geometry for the placed `points` (base mesh). An inside point
 /// joins the cut once the path leaves its polygon through an edge; until
 /// then it changes nothing (provisional, SL-Q07).
 pub fn edge_slice_geometry(mesh: &Mesh, o: &EdgeSlice) -> Result<(Mesh, Vec<(u32, u32)>)> {
+    edge_slice_cut(mesh, o).map(|r| (r.mesh, r.new_edges))
+}
+
+/// What `edge_slice_cut` made.
+#[derive(Default)]
+struct EdgeSliceCut {
+    mesh: Mesh,
+    new_edges: Vec<(u32, u32)>,
+    /// Every appended piece with the polygon it was cut from, (new, source),
+    /// in the order they were cut: a source may be an earlier piece.
+    piece_sources: Vec<(u32, u32)>,
+}
+
+/// `edge_slice_geometry`, with where each new piece came from.
+fn edge_slice_cut(mesh: &Mesh, o: &EdgeSlice) -> Result<EdgeSliceCut> {
     if o.points.is_empty() {
-        return Ok((mesh.clone(), Vec::new()));
+        return Ok(EdgeSliceCut {
+            mesh: mesh.clone(),
+            ..Default::default()
+        });
     }
+    let (cuts, nodes) = edge_slice_nodes(mesh, o)?;
+    if let Some((face, at)) = loop_inside_one_polygon(o)? {
+        return closed_inside_loop(mesh, face, &at, o);
+    }
+    let (inner, chords) = if o.split_polygons {
+        edge_slice_chords(mesh, o, &nodes)?
+    } else {
+        Default::default()
+    };
+    let r = cut(mesh, &cuts, &inner, &chords)?;
+    let new_points: BTreeSet<u32> = r
+        .cut_points
+        .iter()
+        .chain(&r.inner_points)
+        .copied()
+        .collect();
+    let made = EdgeSliceCut {
+        mesh: r.mesh,
+        new_edges: r.new_edges,
+        piece_sources: r.piece_sources,
+    };
+    with_support(o, made, &new_points)
+}
+
+/// The cuts Edge Slice's points make on edges, and each point's node in the
+/// cut (`None` for a point inside a polygon).
+fn edge_slice_nodes(mesh: &Mesh, o: &EdgeSlice) -> Result<(Vec<EdgeCut>, Vec<Option<Node>>)> {
     let mut cuts: Vec<EdgeCut> = Vec::new();
     let mut nodes: Vec<Option<Node>> = Vec::new();
     for p in &o.points {
@@ -1507,176 +1607,184 @@ pub fn edge_slice_geometry(mesh: &Mesh, o: &EdgeSlice) -> Result<(Mesh, Vec<(u32
             }
         }
     }
-    // A closed loop that never leaves one polygon.
-    if o.split_polygons && o.closed && o.points.len() >= 3 {
-        let inside: Vec<(u32, DVec3)> = o
-            .points
-            .iter()
-            .filter_map(|p| match *p {
-                SlicePoint::Inside { face, at } => Some((face, at)),
-                _ => None,
-            })
-            .collect();
-        if inside.len() == o.points.len() {
-            let face = inside[0].0;
-            if inside.iter().any(|p| p.0 != face) {
-                return Err("Each slice point must be on a polygon next to the last one".into());
-            }
-            let at: Vec<DVec3> = inside.iter().map(|p| p.1).collect();
-            return closed_inside_loop(mesh, face as usize, &at, o);
-        }
+    Ok((cuts, nodes))
+}
+
+/// The polygon and points of a closed loop that never leaves one polygon.
+fn loop_inside_one_polygon(o: &EdgeSlice) -> Result<Option<(usize, Vec<DVec3>)>> {
+    if !(o.split_polygons && o.closed && o.points.len() >= 3) {
+        return Ok(None);
     }
+    let inside: Vec<(u32, DVec3)> = o
+        .points
+        .iter()
+        .filter_map(|p| match *p {
+            SlicePoint::Inside { face, at } => Some((face, at)),
+            _ => None,
+        })
+        .collect();
+    if inside.len() != o.points.len() {
+        return Ok(None);
+    }
+    let face = inside[0].0;
+    if inside.iter().any(|p| p.0 != face) {
+        return Err("Each slice point must be on a polygon next to the last one".into());
+    }
+    Ok(Some((face as usize, inside.iter().map(|p| p.1).collect())))
+}
+
+/// The chords Edge Slice's path cuts its polygons along, and the points
+/// inside polygons they pass through.
+fn edge_slice_chords(
+    mesh: &Mesh,
+    o: &EdgeSlice,
+    nodes: &[Option<Node>],
+) -> Result<(Vec<InnerPoint>, Vec<Chord>)> {
     let mut inner: Vec<InnerPoint> = Vec::new();
     let mut chords: Vec<Chord> = Vec::new();
-    if o.split_polygons {
-        let point_faces = mesh.point_faces();
-        let faces_of = |p: &SlicePoint| -> Vec<usize> {
-            match *p {
-                SlicePoint::Edge { a, b, .. } => faces_of_edge(mesh, &point_faces, a, b),
-                SlicePoint::Inside { face, .. } => vec![face as usize],
-                SlicePoint::Vertex { v } => point_faces
-                    .of(v)
-                    .iter()
-                    .map(|&f| f as usize)
-                    .filter(|&f| !mesh.is_polyline(f))
-                    .collect(),
+    let point_faces = mesh.point_faces();
+    let faces_of = |p: &SlicePoint| -> Vec<usize> {
+        match *p {
+            SlicePoint::Edge { a, b, .. } => faces_of_edge(mesh, &point_faces, a, b),
+            SlicePoint::Inside { face, .. } => vec![face as usize],
+            SlicePoint::Vertex { v } => point_faces
+                .of(v)
+                .iter()
+                .map(|&f| f as usize)
+                .filter(|&f| !mesh.is_polyline(f))
+                .collect(),
+        }
+    };
+    // A path may start inside a polygon (SL-Q16, Jason 2026-11-25).
+    // Closed, the walk starts at the first point on an edge or a vertex
+    // and comes back round to it, so the leading inside points join the
+    // cut. Open, an end left inside a polygon is joined to that
+    // polygon's nearest corner, so no loose chain is ever left (no
+    // slits, PS-12).
+    let anchor = o
+        .points
+        .iter()
+        .position(|p| !matches!(p, SlicePoint::Inside { .. }));
+    let looped = o.closed && o.points.len() >= 3;
+    let mut order: Vec<usize> = (0..o.points.len()).collect();
+    if looped && let Some(k) = anchor {
+        order.rotate_left(k);
+        order.push(k);
+    }
+    // The chord being built: start node, its candidate polygons and
+    // the inside points so far.
+    let mut start: Option<ChordStart> = None;
+    if !looped && let Some(&SlicePoint::Inside { face, at }) = o.points.first() {
+        let v = nearest_corner(mesh, face as usize, at);
+        start = Some((
+            Node::Point(v),
+            vec![face as usize],
+            Vec::new(),
+            SlicePoint::Vertex { v },
+        ));
+    }
+    for &i in &order {
+        let point = o.points[i];
+        let candidates = faces_of(&point);
+        match (point, start.take()) {
+            (SlicePoint::Inside { face, at }, Some((node, faces, mut through, from_point))) => {
+                if !faces.contains(&(face as usize)) {
+                    return Err("Each slice point must be on a polygon next to the last one".into());
+                }
+                through.push((face as usize, at));
+                start = Some((node, vec![face as usize], through, from_point));
             }
-        };
-        // A path may start inside a polygon (SL-Q16, Jason 2026-11-25).
-        // Closed, the walk starts at the first point on an edge or a vertex
-        // and comes back round to it, so the leading inside points join the
-        // cut. Open, an end left inside a polygon is joined to that
-        // polygon's nearest corner, so no loose chain is ever left (no
-        // slits, PS-12).
-        let anchor = o
-            .points
-            .iter()
-            .position(|p| !matches!(p, SlicePoint::Inside { .. }));
-        let looped = o.closed && o.points.len() >= 3;
-        let mut order: Vec<usize> = (0..o.points.len()).collect();
-        if looped && let Some(k) = anchor {
-            order.rotate_left(k);
-            order.push(k);
-        }
-        // The chord being built: start node, its candidate polygons and
-        // the inside points so far.
-        let mut start: Option<ChordStart> = None;
-        if !looped && let Some(&SlicePoint::Inside { face, at }) = o.points.first() {
-            let v = nearest_corner(mesh, face as usize, at);
-            start = Some((
-                Node::Point(v),
-                vec![face as usize],
-                Vec::new(),
-                SlicePoint::Vertex { v },
-            ));
-        }
-        for &i in &order {
-            let point = o.points[i];
-            let candidates = faces_of(&point);
-            match (point, start.take()) {
-                (SlicePoint::Inside { face, at }, Some((node, faces, mut through, from_point))) => {
-                    if !faces.contains(&(face as usize)) {
+            (SlicePoint::Inside { .. }, None) => {
+                // Before the first edge or vertex point of an open
+                // path: the point waits.
+            }
+            (_, previous) => {
+                let node = nodes[i].ok_or("Missing slice point")?;
+                if let Some((from, faces, through, from_point)) = previous {
+                    let shared: Vec<usize> = faces
+                        .iter()
+                        .copied()
+                        .filter(|f| candidates.contains(f))
+                        .collect();
+                    if shared.is_empty() {
                         return Err(
                             "Each slice point must be on a polygon next to the last one".into()
                         );
                     }
-                    through.push((face as usize, at));
-                    start = Some((node, vec![face as usize], through, from_point));
-                }
-                (SlicePoint::Inside { .. }, None) => {
-                    // Before the first edge or vertex point of an open
-                    // path: the point waits.
-                }
-                (_, previous) => {
-                    let node = nodes[i].ok_or("Missing slice point")?;
-                    if let Some((from, faces, through, from_point)) = previous {
-                        let shared: Vec<usize> = faces
+                    // Two points on one edge (or one point twice) with
+                    // nothing between: no cut.
+                    let across = shared.iter().copied().find(|&f| {
+                        !through.is_empty() || !along_one_edge(mesh, f, from_point, point)
+                    });
+                    if let Some(face) = across {
+                        let through_ids = through
                             .iter()
-                            .copied()
-                            .filter(|f| candidates.contains(f))
+                            .map(|&(face, at)| {
+                                inner.push(InnerPoint { face, at });
+                                inner.len() - 1
+                            })
                             .collect();
-                        if shared.is_empty() {
-                            return Err(
-                                "Each slice point must be on a polygon next to the last one".into(),
-                            );
-                        }
-                        // Two points on one edge (or one point twice) with
-                        // nothing between: no cut.
-                        let across = shared.iter().copied().find(|&f| {
-                            !through.is_empty() || !along_one_edge(mesh, f, from_point, point)
+                        chords.push(Chord {
+                            face,
+                            from,
+                            to: node,
+                            through: through_ids,
                         });
-                        if let Some(face) = across {
-                            let through_ids = through
-                                .iter()
-                                .map(|&(face, at)| {
-                                    inner.push(InnerPoint { face, at });
-                                    inner.len() - 1
-                                })
-                                .collect();
-                            chords.push(Chord {
-                                face,
-                                from,
-                                to: node,
-                                through: through_ids,
-                            });
-                        }
                     }
-                    start = Some((node, candidates, Vec::new(), point));
                 }
-            }
-        }
-        // An open path's loose end inside a polygon: on to its nearest
-        // corner, unless that is where this stretch began.
-        if !looped
-            && let Some((from, faces, through, _)) = start
-            && let (Some(&(face, at)), Some(&f)) = (through.last(), faces.first())
-            && f == face
-        {
-            let to = Node::Point(nearest_corner(mesh, face, at));
-            if to != from {
-                let through_ids = through
-                    .iter()
-                    .map(|&(face, at)| {
-                        inner.push(InnerPoint { face, at });
-                        inner.len() - 1
-                    })
-                    .collect();
-                chords.push(Chord {
-                    face,
-                    from,
-                    to,
-                    through: through_ids,
-                });
+                start = Some((node, candidates, Vec::new(), point));
             }
         }
     }
-    let r = cut(mesh, &cuts, &inner, &chords)?;
-    let new_points: BTreeSet<u32> = r
-        .cut_points
-        .iter()
-        .chain(&r.inner_points)
-        .copied()
-        .collect();
-    with_support(o, r.mesh, r.new_edges, &new_points)
+    // An open path's loose end inside a polygon: on to its nearest
+    // corner, unless that is where this stretch began.
+    if !looped
+        && let Some((from, faces, through, _)) = start
+        && let (Some(&(face, at)), Some(&f)) = (through.last(), faces.first())
+        && f == face
+    {
+        let to = Node::Point(nearest_corner(mesh, face, at));
+        if to != from {
+            let through_ids = through
+                .iter()
+                .map(|&(face, at)| {
+                    inner.push(InnerPoint { face, at });
+                    inner.len() - 1
+                })
+                .collect();
+            chords.push(Chord {
+                face,
+                from,
+                to,
+                through: through_ids,
+            });
+        }
+    }
+    Ok((inner, chords))
 }
 
 /// Add Support Edges (SL-Q18) on a cut's result when it is on.
 fn with_support(
     o: &EdgeSlice,
-    mesh: Mesh,
-    mut new_edges: Vec<(u32, u32)>,
+    made: EdgeSliceCut,
     new_points: &BTreeSet<u32>,
-) -> Result<(Mesh, Vec<(u32, u32)>)> {
+) -> Result<EdgeSliceCut> {
     if !(o.support_edges && o.split_polygons) {
-        return Ok((mesh, new_edges));
+        return Ok(made);
     }
-    let support = crate::support_edges::support_chords(&mesh, new_points);
+    let support = crate::support_edges::support_chords(&made.mesh, new_points);
     if support.is_empty() {
-        return Ok((mesh, new_edges));
+        return Ok(made);
     }
-    let s = cut(&mesh, &[], &[], &support)?;
+    let s = cut(&made.mesh, &[], &[], &support)?;
+    let (mut new_edges, mut piece_sources) = (made.new_edges, made.piece_sources);
     new_edges.extend(s.new_edges);
-    Ok((s.mesh, new_edges))
+    piece_sources.extend(s.piece_sources);
+    Ok(EdgeSliceCut {
+        mesh: s.mesh,
+        new_edges,
+        piece_sources,
+    })
 }
 
 /// A closed Edge Slice loop lying wholly inside polygon `face` (SL-Q16,
@@ -1690,7 +1798,7 @@ fn closed_inside_loop(
     face: usize,
     at: &[DVec3],
     o: &EdgeSlice,
-) -> Result<(Mesh, Vec<(u32, u32)>)> {
+) -> Result<EdgeSliceCut> {
     let n = at.len();
     let corners = &mesh.faces[face].vertices;
     let distance = |i: usize, c: u32| at[i].distance(mesh.vertices[c as usize]);
@@ -1772,15 +1880,21 @@ fn closed_inside_loop(
             through: (0..inner.len()).collect(),
         }],
     )?;
-    let mut new_edges = first.new_edges;
+    let (mut new_edges, mut piece_sources) = (first.new_edges, first.piece_sources);
     new_edges.extend(second.new_edges);
+    piece_sources.extend(second.piece_sources);
     let new_points: BTreeSet<u32> = first
         .inner_points
         .iter()
         .chain(&second.inner_points)
         .copied()
         .collect();
-    with_support(o, second.mesh, new_edges, &new_points)
+    let made = EdgeSliceCut {
+        mesh: second.mesh,
+        new_edges,
+        piece_sources,
+    };
+    with_support(o, made, &new_points)
 }
 
 /// How far each side of a Split's cut moves away from the plane.
@@ -1983,7 +2097,7 @@ fn split_sides(
     on_plane: &[u32],
     new_edges: &[(u32, u32)],
     o: &PolygonSlice,
-) -> Result<Vec<u32>> {
+) -> Result<()> {
     let on: BTreeSet<u32> = on_plane.iter().copied().collect();
     let side_of = |mesh: &Mesh, f: usize| normal.dot(mesh.center(f) - origin);
     let mut copy: std::collections::BTreeMap<u32, u32> = Default::default();
@@ -2001,7 +2115,9 @@ fn split_sides(
             }
         }
     }
-    let originals: Vec<u32> = copy.keys().copied().collect();
+    // In the order their copies were numbered, not their own.
+    let mut originals: Vec<u32> = copy.keys().copied().collect();
+    originals.sort_by_key(|v| copy[v]);
     for &v in &originals {
         mesh.vertices.push(mesh.vertices[v as usize]);
     }
@@ -2054,7 +2170,6 @@ fn split_sides(
             mesh.vertices[v as usize] = p;
         }
     }
-    let mut caps: Vec<u32> = Vec::new();
     if o.cap_sections {
         // Loops of new edges on the negative side; the positive side's caps
         // use the copies and face the other way.
@@ -2107,7 +2222,6 @@ fn split_sides(
                 loop_points.reverse();
             }
             crate::vertex_commands::append_face(mesh, loop_points.clone(), template);
-            caps.push(mesh.faces.len() as u32 - 1);
             if !copy.is_empty() {
                 let mut other: Vec<u32> = loop_points
                     .iter()
@@ -2115,13 +2229,12 @@ fn split_sides(
                     .collect();
                 other.reverse();
                 crate::vertex_commands::append_face(mesh, other, template);
-                caps.push(mesh.faces.len() as u32 - 1);
             }
         }
     }
     mesh.validate()
         .map_err(|e| format!("Split produced an invalid mesh ({e}); nothing changed"))?;
-    Ok(caps)
+    Ok(())
 }
 
 /// Polygon Slice geometry: every cut in turn, each on the selected polygons
@@ -2179,8 +2292,7 @@ pub fn polygon_slice_geometry(
         out = mesh;
         considered.extend(before..out.faces.len());
         if o.split && !pieces.is_empty() {
-            let caps = split_sides(&mut out, start, normal, &pieces, &on_plane, &edges, o)?;
-            all_pieces.extend(caps);
+            split_sides(&mut out, start, normal, &pieces, &on_plane, &edges, o)?;
         }
         all_edges.extend(edges);
         all_pieces.extend(pieces);
@@ -2194,7 +2306,7 @@ pub fn polygon_slice_geometry(
 }
 
 /// Remove selected edges and polygons that the cut renumbered away.
-fn keep_valid_selection(scene: &mut Scene) {
+pub(super) fn keep_valid_selection(scene: &mut Scene) {
     let Some(item) = scene.active() else {
         return;
     };
@@ -2432,7 +2544,7 @@ fn preview_axis_slice(
         }
     }
     scene.active_mut().ok_or("Select a mesh")?.mesh = mesh.into();
-    // The selected polygons' pieces stay selected (provisional).
+    // The selected polygons' pieces stay selected (SAS-21).
     if mode == Mode::Polygon && !selected_faces.is_empty() {
         let mut faces = selected_faces.to_vec();
         faces.extend(pieces);
@@ -2464,31 +2576,36 @@ pub(crate) fn preview(
             // from the mirrored edge so the cut lands at the mirror position.
             let mut o = p.loop_slice.clone();
             o.rings = mirrored_rings(&item.mesh, &o.rings, symmetry);
-            let edge_selection = mode == Mode::Edge && !scene.selection.edges.is_empty();
-            let (mesh, edges, pieces) =
-                loop_slice_cut(&item.mesh, &o, &selected_faces, edge_selection)?;
-            scene.active_mut().ok_or("Select a mesh")?.mesh = mesh.into();
-            keep_valid_selection(scene);
-            if p.loop_slice.select_new && !edges.is_empty() {
-                match mode {
-                    Mode::Edge => scene.selection.edges = edges.into(),
-                    Mode::Polygon => scene.selection.faces = pieces.into(),
-                    _ => {}
-                }
-            }
+            let made = loop_slice_cut(
+                &item.mesh,
+                &o,
+                &selected_faces,
+                RingReach::of_selection(scene),
+            )?;
+            super::loop_slice_select::publish(scene, &o, made)?;
         }
         // ESS-05: a chain started with Shift leaves no point on its own.
         Tool::EdgeSlice if p.edge_slice.new_chain && p.edge_slice.points.len() < 2 => {}
         Tool::EdgeSlice => {
             let welded = p.edge_slice.with_ends_welded();
-            let (mut mesh, _) = edge_slice_geometry(&item.mesh, &welded)?;
+            let made = edge_slice_cut(&item.mesh, &welded)?;
+            let (mut mesh, mut piece_sources) = (made.mesh, made.piece_sources);
             // SYM3-10 / class D: the mirrored path is cut too, found again
             // in the first cut's result by position.
             if let Some(o) = mirrored_edge_slice(&item.mesh, &mesh, &welded, symmetry) {
-                mesh = edge_slice_geometry(&mesh, &o)?.0;
+                let mirrored = edge_slice_cut(&mesh, &o)?;
+                mesh = mirrored.mesh;
+                piece_sources.extend(mirrored.piece_sources);
             }
             scene.active_mut().ok_or("Select a mesh")?.mesh = mesh.into();
             keep_valid_selection(scene);
+            // SAS-41: every piece of a selected polygon is selected, in
+            // whichever mode (SAS-43: only of those). SAS-40: the new points
+            // and edges never are.
+            let s = &mut scene.selection;
+            if !s.faces.is_empty() {
+                s.faces = super::loop_slice_select::with_pieces(&s.faces, &piece_sources).into();
+            }
         }
         Tool::PolygonSlice => {
             let world = scene.world_matrix(item.id)?;
@@ -2508,9 +2625,15 @@ pub(crate) fn preview(
                     }
                 }
             }
-            let (mesh, _, _) = polygon_slice_geometry(&item.mesh, world, &o, &selected_faces)?;
+            let (mesh, _, pieces) = polygon_slice_geometry(&item.mesh, world, &o, &selected_faces)?;
             scene.active_mut().ok_or("Select a mesh")?.mesh = mesh.into();
             keep_valid_selection(scene);
+            // SAS-21: a selected polygon that is cut leaves every piece
+            // selected. SAS-20: the new points and edges never are.
+            if !selected_faces.is_empty() {
+                let s = &mut scene.selection;
+                s.faces = super::loop_slice_select::added(&s.faces, pieces).into();
+            }
         }
         Tool::PenSlice | Tool::CurveSlice | Tool::PrimitiveSlice => {
             preview_path_slice(tool, scene, p, symmetry, &selected_faces)?;
@@ -2551,10 +2674,18 @@ pub fn loop_slice_current_loop(
     one.current = 0;
     one.keep_quads = false;
     one.rings = mirrored_rings(&item.mesh, &o.rings, symmetry);
-    let edge_selection = mode == Mode::Edge && !scene.selection.edges.is_empty();
-    let (mesh, edges, _) = loop_slice_cut(&item.mesh, &one, &selected_faces, edge_selection)?;
-    let at = |i: u32| mesh.vertices[i as usize];
-    Ok(edges.iter().map(|&(a, b)| (at(a), at(b))).collect())
+    let made = loop_slice_cut(
+        &item.mesh,
+        &one,
+        &selected_faces,
+        RingReach::of_selection(scene),
+    )?;
+    let at = |i: u32| made.mesh.vertices[i as usize];
+    Ok(made
+        .new_edges
+        .iter()
+        .map(|&(a, b)| (at(a), at(b)))
+        .collect())
 }
 
 /// Starting parameters of a Slice session: the kept options, with Loop

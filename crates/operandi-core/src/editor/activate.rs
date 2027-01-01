@@ -422,6 +422,9 @@ impl Editor {
             {
                 all_edges = item.mesh.edges();
                 &all_edges
+            } else if t == Tool::OffsetCut && self.scene.selection.mode == Mode::Edge {
+                all_edges = crate::offset_cut::seam_of(&item.mesh, &self.scene.selection.edges)?;
+                &all_edges
             } else {
                 &self.scene.selection.edges
             };
@@ -450,6 +453,8 @@ impl Editor {
                     100.,
                     t == Tool::EdgeChamfer,
                 )?;
+            } else if t == Tool::OffsetCut {
+                crate::offset_cut::check(&item.mesh, edges)?;
             } else if t == Tool::EdgeRelax {
                 crate::edge_relax_geometry(&item.mesh, edges, 0.)?;
             } else {

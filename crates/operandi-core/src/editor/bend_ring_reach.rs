@@ -1,4 +1,4 @@
-//! What Bend++'s current ring changes, as a weight on each point the tool
+//! What DForm's current ring changes, as a weight on each point the tool
 //! moves. An end ring says where the bend starts or stops, so it shows the
 //! bend: 0 at the start to 1 at the far end. A ring in between, or an end
 //! ring that sizes or twists, shows its own reach: 1 level with the ring,
@@ -36,7 +36,7 @@ impl RingReachKey {
 
 impl Editor {
     /// What the current ring's reach on the active mesh depends on; `None`
-    /// while Bend++ isn't live. The points are those of the mesh the tool
+    /// while DForm isn't live. The points are those of the mesh the tool
     /// started from, so the shading holds still while the mesh bends.
     pub fn ring_reach_key(&self) -> Option<RingReachKey> {
         let live = self.session.live.as_ref()?;

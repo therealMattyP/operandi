@@ -151,6 +151,9 @@ pub(crate) struct Tips {
     pub last_tip: String,
     /// The news tips already shown; `None` until the first tip shows.
     pub seen_news: Option<Vec<String>>,
+    /// Every tip already shown; `None` until the first shows, and in a
+    /// file an earlier build wrote.
+    pub seen: Option<Vec<String>>,
 }
 impl crate::prefs_file::PrefsFile for Tips {
     const INVALID: &'static str = "Invalid tips file";

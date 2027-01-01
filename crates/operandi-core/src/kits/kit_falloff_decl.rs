@@ -168,6 +168,7 @@ fn fields<'de, D: serde::Deserializer<'de>>(
         choices: raw.choices,
         hint: raw.hint,
         port: None,
+        after: None,
     };
     Ok(raw.into_iter().map(field).collect())
 }

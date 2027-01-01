@@ -69,6 +69,7 @@ pub(super) fn materialx(surface: &str) -> Scene {
 /// A red, half rough surface under graph 7 with `coverage`.
 fn layered(coverage: Expr, drivers: Vec<(String, Expr)>) -> Principled {
     Principled {
+        kit: None,
         inputs: vec![
             (Input::BaseColor, Expr::Const([0.8, 0.1, 0.])),
             (Input::Metallic, Expr::scalar(0.)),

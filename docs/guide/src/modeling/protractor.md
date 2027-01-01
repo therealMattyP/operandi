@@ -10,7 +10,8 @@ also to whatever the snapping options snap to.
 ## How to use
 
 1. Make sure the mesh you want to work on is selected in the **Items list**.
-2. Click **Protractor** in the **Measure** section of the **Create** tool tab.
+2. Click **Measure** in the **Edit and Measure** section of the **Main** tool
+   tab, then pick **Protractor**.
 3. Drag the centre to the corner you want to measure, then drag each arm's
    end along an edge.
 4. Read the angle in the view, or in **Tool Properties**.

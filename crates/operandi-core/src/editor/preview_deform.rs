@@ -177,7 +177,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Bend++: the box is in world space, so every mesh bends in the same
+    /// DForm: the box is in world space, so every mesh bends in the same
     /// one. With Symmetry on, the other side bends as the mirror image and
     /// seam points stay on the plane, as Bend's do (SYM3-12/13).
     pub(super) fn preview_bend_box(&self, scene: &mut Scene, p: &Parameters) -> Result<()> {

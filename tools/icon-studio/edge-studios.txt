@@ -11,6 +11,7 @@ edge-fill-quads satin-silver
 edge-grow-quads satin-silver
 edge-join satin-silver
 edge-join-averaged satin-silver
+edge-offset-cut satin-silver
 edge-position satin-silver
 edge-relax satin-silver
 edge-remove satin-silver

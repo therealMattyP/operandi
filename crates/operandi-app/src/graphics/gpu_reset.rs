@@ -179,6 +179,7 @@ impl crate::Operandi {
             return;
         }
         let kept = self.journal_now();
+        self.keep_kit_surfaces_off();
         crate::log_ring::log_line!("Driver reset: {kept:?}");
         let reopen = self.clean_scene_files();
         let restart = may_restart(std::env::var_os(RESTARTED_ENV));

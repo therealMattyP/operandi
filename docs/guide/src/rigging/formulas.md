@@ -35,7 +35,7 @@ From the ones worked out last to the ones worked out first. Use brackets when in
 | `a ^ b` | `a` to the power of `b` |
 | `a!` | Factorial: `5!` is 120 |
 
-The bit operators and the factorial need whole numbers. With anything else the formula gives no value.
+The bit operators and the factorial need whole numbers. With anything else the formula has no answer, and what it drives is set to 0.
 
 ## Functions
 
@@ -72,7 +72,7 @@ Angles are in radians: `angle * pi / 180` turns degrees into radians.
 | `atan2(x, z)` | Turns towards a point |
 | `distance / radius` | Rolls a wheel |
 
-A formula that has no answer, such as a division by zero, gives no value.
+A formula that has no answer, such as a division by zero, sets what it drives to 0.
 
 ## Related
 

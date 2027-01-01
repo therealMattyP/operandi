@@ -1,7 +1,7 @@
-//! The Checker overlay (UVT-114): an approved Operandi extra, not a match
-//! of the reference, which has no built-in checker (Jason OK'd it on
-//! 2026-11-16: "Yeah add the checker for stretched UVs"). A grey and white
-//! check, 8 × 8 squares per UV tile, each square numbered 1 to 64 from the
+//! The Checker overlay (UVT-114, Jason's OK 2026-11-16: "Yeah add the
+//! checker for stretched UVs"). This numbered check is our own design; the
+//! reference shows pictures of its own there, and ours to choose from are
+//! in graphics/checker_picture.rs. A grey and white check, 8 × 8 squares per UV tile, each square numbered 1 to 64 from the
 //! lower left, so stretched or squashed UVs show as stretched squares.
 //!
 //! One pattern, drawn two ways with the same numbers:
@@ -30,26 +30,54 @@ pub const CELL: f32 = 0.09;
 pub const TEXT_X: f32 = 0.185;
 pub const TEXT_Y: f32 = 0.275;
 
+/// The square of the check a point of a tile lies in.
+pub struct Square {
+    /// From the left and from the bottom, 0 to `SQUARES` - 1.
+    pub column: u32,
+    pub row: u32,
+    pub dark: bool,
+    /// Where in the square, 0 to 1 from its lower-left corner.
+    pub x: f32,
+    pub y: f32,
+    /// On the square's number.
+    pub ink: bool,
+}
+
+impl Square {
+    /// The one at UV `(u, v)` (any tile; the pattern repeats).
+    pub fn at(u: f32, v: f32) -> Self {
+        let s = SQUARES as f32;
+        let (tu, tv) = ((u - u.floor()) * s, (v - v.floor()) * s);
+        let (cx, cy) = (tu.floor().min(s - 1.), tv.floor().min(s - 1.));
+        let (x, y) = (tu - cx, tv - cy);
+        let (column, row) = (cx as u32, cy as u32);
+        let number = column + SQUARES * row + 1;
+        let gx = ((x - TEXT_X) / CELL).floor();
+        let gy = ((TEXT_Y + 5. * CELL - y) / CELL).floor();
+        let mut ink = false;
+        if (0. ..7.).contains(&gx) && (0. ..5.).contains(&gy) && gx != 3. {
+            let (digit, col) = if gx < 3. {
+                (number / 10, gx as u32)
+            } else {
+                (number % 10, gx as u32 - 4)
+            };
+            let bit = 14 - (gy as u32 * 3 + col);
+            ink = (FONT[digit as usize] >> bit) & 1 == 1;
+        }
+        Self {
+            column,
+            row,
+            dark: (column + row).is_multiple_of(2),
+            x,
+            y,
+            ink,
+        }
+    }
+}
+
 /// The checker's grey at UV `(u, v)` (any tile; the pattern repeats).
 pub fn grey(u: f32, v: f32) -> f32 {
-    let s = SQUARES as f32;
-    let (tu, tv) = ((u - u.floor()) * s, (v - v.floor()) * s);
-    let (cx, cy) = (tu.floor().min(s - 1.), tv.floor().min(s - 1.));
-    let dark = (cx as i32 + cy as i32) % 2 == 0;
-    let (fx, fy) = (tu - cx, tv - cy);
-    let number = cx as u32 + SQUARES * cy as u32 + 1;
-    let gx = ((fx - TEXT_X) / CELL).floor();
-    let gy = ((TEXT_Y + 5. * CELL - fy) / CELL).floor();
-    let mut ink = false;
-    if (0. ..7.).contains(&gx) && (0. ..5.).contains(&gy) && gx != 3. {
-        let (digit, col) = if gx < 3. {
-            (number / 10, gx as u32)
-        } else {
-            (number % 10, gx as u32 - 4)
-        };
-        let bit = 14 - (gy as u32 * 3 + col);
-        ink = (FONT[digit as usize] >> bit) & 1 == 1;
-    }
+    let Square { dark, ink, .. } = Square::at(u, v);
     match (dark, ink) {
         (false, false) => LIGHT,
         (true, false) => DARK,

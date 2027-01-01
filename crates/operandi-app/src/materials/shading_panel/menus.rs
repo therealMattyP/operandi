@@ -985,8 +985,14 @@ impl Operandi {
         ui.gated_ui(
             crate::unavailable::unless(!locked, "Locked Library item: Unlock Preset to edit it"),
             |ui| {
-                // A kit's material shows the kit's values (kits/kit_material_ui.rs).
-                if node.extras.kit.is_some() {
+                // A kit's material shows the kit's values (kits/kit_material_ui.rs),
+                // its Shading Model the Material's rows with them.
+                let stand_in = node.extras.kit.as_deref().is_some_and(|k| {
+                    !matches!(node.kind, NodeKind::Material(_))
+                        || operandi_core::kits::kit_materials::kind(&k.kind)
+                            .is_some_and(|k| k.renderer.is_none())
+                });
+                if stand_in {
                     self.kit_material_rows(ui, &node);
                 } else {
                     self.shading_layer_rows(ui, &node, &nodes);

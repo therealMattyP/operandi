@@ -222,6 +222,11 @@ fn an_api3_item_kind_cant_draw_itself() {
         "size = [0.5, 0.5, 0.5]\ndraw_time = true",
     );
     assert!(KitManifest::parse(&timed).is_err());
+    let inputs = MANIFEST.replace(
+        "size = [0.5, 0.5, 0.5]",
+        "size = [0.5, 0.5, 0.5]\ndraw_inputs = [\"children\"]",
+    );
+    assert!(KitManifest::parse(&inputs).is_err());
 }
 
 #[test]

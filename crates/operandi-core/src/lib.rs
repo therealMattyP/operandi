@@ -31,8 +31,8 @@ mod selections;
 #[allow(unused_imports)]
 pub use selections::{
     borrowed_selection, click_select, element_state, instance_select, mesh_picks, multi_active,
-    non_adjacent_selection, select_conditional, select_element, select_tools, selection,
-    selection_inference, selection_sets, tag_selection, uv_copy_selection,
+    non_adjacent_selection, non_adjacent_vertices, select_conditional, select_element,
+    select_tools, selection, selection_inference, selection_sets, tag_selection, uv_copy_selection,
 };
 #[allow(unused_imports)]
 pub(crate) use selections::{
@@ -49,14 +49,16 @@ pub(crate) use physics::{
 };
 #[allow(unused_imports)]
 pub use physics::{
-    physics_bond_strength, physics_cloth, physics_cloth_commands, physics_commands,
-    physics_constraint_axes, physics_constraint_commands, physics_constraints, physics_continua,
-    physics_continua_commands, physics_continua_melting, physics_estimate, physics_force_commands,
-    physics_forces, physics_items, physics_motion, physics_particle_commands, physics_particles,
-    physics_point_values, physics_replicas, physics_rules, physics_runtime, physics_shatter,
-    physics_shatter_presets, physics_smoke, physics_smoke_commands, physics_start_size,
-    physics_strands, physics_surface, physics_surface_cache, physics_surface_commands,
-    physics_surface_mesh, physics_values, physics_whitewater, physics_whitewater_commands,
+    physics_bond_strength, physics_cloth, physics_cloth_commands, physics_cloth_solid,
+    physics_commands, physics_constraint_axes, physics_constraint_commands, physics_constraints,
+    physics_continua, physics_continua_commands, physics_continua_melting, physics_estimate,
+    physics_force_commands, physics_forces, physics_items, physics_motion,
+    physics_particle_commands, physics_particles, physics_point_values, physics_replicas,
+    physics_rules, physics_runtime, physics_shatter, physics_shatter_presets, physics_smoke,
+    physics_smoke_commands, physics_start_size, physics_strands, physics_surface,
+    physics_surface_cache, physics_surface_commands, physics_surface_mesh, physics_values,
+    physics_whitewater, physics_whitewater_commands, physics_world, physics_world_commands,
+    physics_world_kinds,
 };
 mod splats;
 #[allow(unused_imports)]
@@ -108,13 +110,13 @@ pub mod slicing;
 pub use slicing::add_loop_split::add_loop_with;
 #[allow(unused_imports)]
 pub use slicing::{
-    axis_slice, boolean, dicer, drill, multi_slice, path_slice, point_loop,
+    axis_slice, boolean, dicer, drill, multi_slice, offset_cut, path_slice, point_loop,
     primitive_slice_handles, slice, slice_solid,
 };
 #[allow(unused_imports)]
 pub(crate) use slicing::{
     boolean_pieces, boolean_sides, boolean_smoothing, boolean_targets, boolean_uvs, drill_front,
-    support_edges,
+    drill_open, drill_split, support_edges,
 };
 mod meshops;
 pub use meshops::add_deformer;
@@ -127,6 +129,7 @@ pub use meshops::meshop_cable_sim;
 pub use meshops::meshop_kit_falloff;
 pub use meshops::meshop_mdd;
 pub use meshops::meshop_mesh_wrap;
+pub use meshops::meshop_offset_cut;
 pub use meshops::meshop_point_cache;
 #[allow(unused_imports)]
 pub use meshops::meshop_python;
@@ -146,12 +149,12 @@ pub use meshops::{
     eval_build, eval_graph, eval_state, evaluate, generator_ops, merge_sources, mesh_stack,
     mesh_stack_deform, mesh_stack_editor, mesh_stack_items, mesh_stack_selection, mesh_stack_tools,
     meshop_bend_box, meshop_cage, meshop_cage_commands, meshop_channels, meshop_conditional_loop,
-    meshop_curve_source, meshop_deformer_influence, meshop_drag_slots, meshop_effector,
-    meshop_effector_controls, meshop_effector_settings, meshop_lattice, meshop_morph_influence,
-    meshop_screw, meshop_selection, meshop_selection_items, meshop_stash, meshop_strand_grow,
-    meshop_strand_tubes, meshop_tool_chain, meshop_tool_pipe, meshop_types, meshop_uv_transform,
-    meshop_wrap, procedural, screw_parts, script_mesh, splat_stack, stack_level, stack_steps,
-    stack_values,
+    meshop_coplanar, meshop_curve_source, meshop_deformer_influence, meshop_drag_slots,
+    meshop_effector, meshop_effector_controls, meshop_effector_settings, meshop_lattice,
+    meshop_morph_influence, meshop_screw, meshop_selection, meshop_selection_items, meshop_stash,
+    meshop_strand_grow, meshop_strand_tubes, meshop_tool_chain, meshop_tool_pipe, meshop_types,
+    meshop_uv_transform, meshop_wrap, procedural, screw_parts, screw_thread, script_mesh,
+    splat_stack, stack_level, stack_steps, stack_values, step_switch,
 };
 #[allow(unused_imports)]
 pub(crate) use meshops::{
@@ -167,7 +170,9 @@ pub(crate) use meshops::{
     meshop_set_edge_weight, meshop_set_rgb, meshop_set_seam, meshop_set_vertex_normals,
     meshop_set_weight, meshop_spline_deformer, meshop_text, meshop_thicken,
     meshop_transform_effector, meshop_twist, meshop_uv_flip, meshop_uv_relax, meshop_uv_to_mesh,
-    meshop_uv_unwrap_relax, meshop_vertex_map_common, primitive_ops, screw_heads, screw_marks,
+    meshop_uv_unwrap_relax, meshop_vertex_map_common, primitive_ops, screw_extrude, screw_eye_bolt,
+    screw_fill, screw_heads, screw_lock_washers, screw_marks, screw_nuts, screw_shells,
+    screw_special_nuts, screw_uv,
 };
 pub mod scene_items;
 pub use clipboard::{Clipboard, PastePlacement};

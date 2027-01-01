@@ -34,7 +34,7 @@ fn model_at(ctx: &Context, tab: Category) -> Operandi {
     }
     assert_eq!(a.layouts.tool_set, ToolSet::Model);
     assert!(
-        a.toolbox_rects.contains_key("Category Create"),
+        a.toolbox_rects.contains_key("Category Main"),
         "the strip is drawn"
     );
     a

@@ -172,6 +172,7 @@ pub fn copy_tab(tab: Tab, from: &Settings, to: &mut Settings) {
             t.weights = f.weights;
             t.distortion = f.distortion;
             t.checker = f.checker;
+            t.checker_picture = f.checker_picture;
             t.edge_weights = f.edge_weights;
             t.morph_cage = f.morph_cage;
             t.show_vertices = f.show_vertices;

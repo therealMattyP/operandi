@@ -42,6 +42,11 @@ pub enum SelectRequest {
         options: crate::non_adjacent_selection::NonAdjacentOptions,
         deselect: bool,
     },
+    /// Select vertices that do not share an edge.
+    NonAdjacentVertices {
+        options: crate::non_adjacent_vertices::NonAdjacentVertexOptions,
+        deselect: bool,
+    },
     /// Taz' conditional selection kits (select_conditional.rs).
     Conditional(crate::select_conditional::ConditionalSelect),
     /// Polygons by smoothing group, on every selected mesh
@@ -59,6 +64,7 @@ impl SelectRequest {
             Self::CoplanarPolygons { .. } => "Coplanar Polygons",
             Self::ConditionalLoop(_) => "Conditional Loop",
             Self::NonAdjacent { .. } => "Select Non-Adjacent Polygons",
+            Self::NonAdjacentVertices { .. } => "Select Non-Adjacent Vertices",
             Self::Conditional(c) => c.label(),
             Self::SmoothingGroup(_) => "Select by Smoothing Group",
         }
@@ -664,7 +670,12 @@ impl crate::Editor {
             s.faces = f.into();
         }
         let symmetry = self.active_symmetry();
-        if symmetry.axis.is_some() && !matches!(request, SelectRequest::NonAdjacent { .. }) {
+        if symmetry.axis.is_some()
+            && !matches!(
+                request,
+                SelectRequest::NonAdjacent { .. } | SelectRequest::NonAdjacentVertices { .. }
+            )
+        {
             self.scene.select_symmetrical(symmetry)?;
         }
         if self.scene != before {
@@ -682,13 +693,35 @@ pub fn picked_for(scene: &Scene, request: &SelectRequest) -> Result<Picked> {
         .ok_or("Select a mesh first")?;
     let mesh = &item.mesh;
     let s = &scene.selection;
-    if s.mode == Mode::Item && !matches!(request, SelectRequest::NonAdjacent { .. }) {
+    if s.mode == Mode::Item
+        && !matches!(
+            request,
+            SelectRequest::NonAdjacent { .. } | SelectRequest::NonAdjacentVertices { .. }
+        )
+    {
         return Err(format!(
             "{} works on vertices, edges or polygons; pick a component mode first",
             request.label()
         ));
     }
     Ok(match request {
+        SelectRequest::NonAdjacentVertices { options, deselect } => {
+            let mut vertices = crate::non_adjacent_vertices::select(mesh, *options)?;
+            if *deselect {
+                let remove: BTreeSet<u32> = vertices.into_iter().collect();
+                vertices = s
+                    .vertices
+                    .iter()
+                    .copied()
+                    .filter(|v| !remove.contains(v))
+                    .collect();
+            }
+            Picked {
+                vertices: Some(vertices),
+                mode: Some(Mode::Vertex),
+                ..Default::default()
+            }
+        }
         SelectRequest::NonAdjacent { options, deselect } => {
             let mut faces = crate::non_adjacent_selection::select(mesh, *options)?;
             if *deselect {

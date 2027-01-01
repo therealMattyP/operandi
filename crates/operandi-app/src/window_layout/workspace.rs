@@ -525,6 +525,13 @@ impl Operandi {
                 None => vec!["Mesh", "Surface"],
             },
         };
+        self.push_physics_tabs(&mut tabs);
+        tabs.extend(shared);
+        tabs
+    }
+
+    /// The tabs of the active item's physics, after its kind's own.
+    fn push_physics_tabs(&self, tabs: &mut Vec<&'static str>) {
         // Physics: a body's own tab, after the kind's (physics_ui.rs). Only
         // on bodies: Animate > Dynamics makes an item one (Leo, 2026-12-06).
         if let Some(i) = self.editor.scene.active()
@@ -554,6 +561,9 @@ impl Operandi {
         {
             tabs.push(crate::items::physics_whitewater_ui::WHITEWATER_TAB);
         }
+        if self.editor.scene.active().is_some_and(|i| i.is_world()) {
+            tabs.push(crate::items::physics_world_ui::WORLD_TAB);
+        }
         if let Some(i) = self.editor.scene.active() {
             if i.smoke_domain().is_some() {
                 tabs.push(crate::physics_smoke_ui::DOMAIN_TAB);
@@ -562,9 +572,8 @@ impl Operandi {
                 tabs.push(crate::physics_smoke_ui::SOURCE_TAB);
             }
         }
-        tabs.extend(shared);
-        tabs
     }
+
     /// The active item's properties for one category tab: a mesh's Surface
     /// tab holds smoothing, its Mesh tab everything else.
     /// UIC-104: item properties start with a Name row, the same on every
@@ -1100,6 +1109,10 @@ impl Operandi {
         }
         if tab == crate::items::physics_whitewater_ui::WHITEWATER_TAB {
             self.whitewater_tab(ui);
+            return;
+        }
+        if tab == crate::items::physics_world_ui::WORLD_TAB {
+            self.world_tab(ui);
             return;
         }
         if tab == crate::physics_smoke_ui::DOMAIN_TAB {

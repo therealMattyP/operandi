@@ -39,6 +39,7 @@ crash reports.
   rather than `cmd /C start`, which breaks links with `&` on Windows.
 - `update_check.rs` (+ `_ui.rs`): update check and its prompts.
 - `update_install.rs`: Install Updates: download, checksum, unpack, swap on quit.
+- `update_admin.rs`: the Windows swap in a folder only an administrator may change (Program Files).
 - `app_environment.rs`: launch inputs and paths (data folder, dev data).
 - `file_error.rs`: what a failed Save or Open tells, a dialog for a person and
   an error for a script, macro or the MCP bridge.

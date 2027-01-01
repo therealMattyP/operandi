@@ -79,7 +79,11 @@ impl crate::Operandi {
         let checks = kit_hydra::library_checks();
         let gettable = self.gettable_kits();
         let get = &self.kit_manager.get;
-        let (busy, progress, last) = (get.busy(), get.progress.clone(), get.last.clone());
+        let (busy, progress, last) = (
+            get.busy() || self.kit_manager.updates.busy(),
+            get.progress.clone(),
+            get.last.clone(),
+        );
         let mut run = None;
         rows::section(ui, "Renderer Libraries", false, |ui| {
             if checks.is_empty() {
@@ -129,6 +133,7 @@ impl crate::Operandi {
         if let Some(line) = run {
             self.execute(&line);
         }
+        self.kit_updates_ui(ui);
     }
 
     /// `operandi.kit.libraryFolder pref:<key> [path:<folder>] [auto:true]`:
@@ -236,6 +241,7 @@ impl crate::Operandi {
     pub(crate) fn reset_kit_library_folders(&mut self) -> std::io::Result<()> {
         let path = self.environment.paths().kit_library_preferences();
         let had_choices = !KitLibraryPreferences::load(&path).folders.is_empty();
+        self.kit_manager.updates.reset()?;
         KitLibraryPreferences::default().save(&path)?;
         if had_choices {
             self.reload_kits();

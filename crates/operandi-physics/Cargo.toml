@@ -35,6 +35,9 @@ wgpu = { version = "27.0.1", optional = true }
 pollster = { version = "0.4", optional = true }
 
 [features]
+# The solver worlds of tests (test_worlds.rs), registered for core's tests
+# of World items too. Never in a build anyone runs.
+test-worlds = []
 # Compute = Gpu runs particles on the graphics card; without this feature
 # that setting falls back to the CPU.
 gpu = ["dep:wgpu", "dep:pollster"]

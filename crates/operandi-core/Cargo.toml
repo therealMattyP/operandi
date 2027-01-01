@@ -75,6 +75,11 @@ spade = "2.15"
 # 3D painting's images (PNT stage 1); always built in (2026-12-11).
 operandi-paint = { path = "../operandi-paint" }
 
+[dev-dependencies]
+# The solver worlds of tests (operandi-physics test_worlds.rs), for the
+# World item's tests (physics_world_tests.rs).
+operandi-physics = { path = "../operandi-physics", features = ["test-worlds"] }
+
 [target.'cfg(unix)'.dev-dependencies]
 # This thread's CPU time, for tests/meshop_scaling_guard.rs (a wall clock
 # misreads on a machine busy with the rest of the suite). Already in the

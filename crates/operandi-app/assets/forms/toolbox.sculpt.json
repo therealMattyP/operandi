@@ -9,6 +9,13 @@
       "id": "sculpt-tools"
     },
     {
+      "command": "operandi.sculpt.hud",
+      "compactIcon": "sculpt",
+      "label": "Sculpt HUD",
+      "look": "check",
+      "tooltip": "operandi.sculpt.hud · a small panel in the 3D view while a sculpt brush is on: MultiRes, levels, Offset and Step"
+    },
+    {
       "form": {
         "style": "horizontal",
         "controls": [
@@ -41,7 +48,7 @@
             "command": "Sculpt Clay",
             "label": "Clay",
             "icon": "sculpt-clay",
-            "tooltip": "Clay · sculpt.clay · {chord}\nBuilds the surface up to a set level.\nCtrl: cut down to the level · Shift: smooth"
+            "tooltip": "Clay · sculpt.clay · {chord}\nBuilds the surface up as you drag.\nCtrl: cut down to the level · Shift: smooth"
           }
         ]
       }

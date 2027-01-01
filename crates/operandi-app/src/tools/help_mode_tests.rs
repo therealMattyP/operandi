@@ -59,7 +59,7 @@ fn app() -> (Operandi, Context, Rect) {
         .get("Cube")
         .or_else(|| a.toolbox_rects.get("Cube"))
         .copied()
-        .expect("the Create tab's Cube button is drawn");
+        .expect("the Main tab's Cube button is drawn");
     (a, ctx, cube)
 }
 

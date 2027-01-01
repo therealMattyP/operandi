@@ -727,6 +727,33 @@ impl Mesh {
         }
         exceptions
     }
+    /// Records the mesh's bad edges (more than two polygons, or two running
+    /// the same way) after an edit that carries `source`'s polygons over.
+    /// `to` says which point here each point of `source` became. Only the
+    /// bad edges `source` already had are recorded (#3109), so `validate`
+    /// still refuses one the edit made.
+    pub(crate) fn keep_bad_edges_of(&mut self, source: &Mesh, to: impl Fn(u32) -> Option<u32>) {
+        self.attributes.extrude_edge_uses.clear();
+        if source.attributes.extrude_edge_uses.is_empty() {
+            return;
+        }
+        let edge = |a: u32, b: u32| (a.min(b), a.max(b));
+        let known: BTreeSet<(u32, u32)> = source
+            .attributes
+            .extrude_edge_uses
+            .values()
+            .filter_map(|uses| {
+                let &[_, a, b] = uses.first()?;
+                Some(edge(to(a)?, to(b)?))
+            })
+            .collect();
+        let bad = self.exceptional_edge_uses();
+        self.attributes.extrude_edge_uses = bad
+            .iter()
+            .filter(|(_, uses)| known.contains(&edge(uses[0][1], uses[0][2])))
+            .map(|(name, uses)| (name.clone(), uses.clone()))
+            .collect();
+    }
     /// Conservative isolation proof for tools that read adjacent faces. An
     /// empty selection means all faces for such tools and cannot isolate an
     /// existing exceptional boundary.

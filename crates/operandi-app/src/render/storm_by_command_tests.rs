@@ -17,6 +17,7 @@ const DRAW_DOTS: &str = "operandi.view.hydra on:true renderer:dot_render.dots";
 /// The app with a box in view, drawn by the kit in `kit`.
 fn app(tag: &str, kit: &Path) -> (KitApp, Context) {
     let mut a = app_with_kit("dot_render", tag, kit);
+    operandi_python::kit_jobs::own_posts("dot_render");
     add_box(&mut a, DVec3::ZERO, DVec3::ONE);
     a.camera.view = crate::camera::View::Perspective;
     let ctx = Context::default();
@@ -44,7 +45,6 @@ fn until(a: &mut Operandi, ctx: &Context, what: &str, done: impl Fn(&Operandi) -
             Instant::now() < end,
             "timed out waiting for {what}: {why:?}"
         );
-        operandi_python::kit_jobs::adopt_posts("dot_render");
         a.python_frame(ctx);
         draw(a, ctx, SIZE, vec![]);
         std::thread::sleep(Duration::from_millis(1));

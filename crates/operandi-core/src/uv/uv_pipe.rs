@@ -662,6 +662,8 @@ fn flatten(tool: crate::Tool, p: &mut crate::Parameters) {
             p.jitter.planar = true;
         }
         Tool::Quantize => p.quantize.step.z = 0.,
+        // A UV map has no curve to keep.
+        Tool::RadialAlign => p.radial_align.keep_curve = false,
         _ => {}
     }
 }

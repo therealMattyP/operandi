@@ -54,7 +54,7 @@ pub(crate) const POLYGON_FORM: &str = "toolbox.polygon";
 pub(crate) const EDIT_FORM: &str = "toolbox.edit";
 /// The Sculpt tab's form.
 pub(crate) const SCULPT_FORM: &str = "toolbox.sculpt";
-/// The Create tab's form.
+/// The Main tab's form.
 pub(crate) const CREATE_FORM: &str = "toolbox.create";
 /// The Rig tab's form.
 pub(crate) const RIG_FORM: &str = "toolbox.rig";
@@ -113,8 +113,12 @@ const ROW_SPACING: f32 = 2.;
 const WIDGET_SPACING: f32 = 4.;
 /// The room either side of a button's text (as `bar_fit_width` allows).
 const BUTTON_PADDING: f32 = 8.;
+/// The least room either side of a centred word.
+const WORD_MARGIN: f32 = 2.;
 /// The gap before a key drawn after a button's name.
 const KEY_GAP: f32 = 12.;
+/// What a menu's list leaves of the window's height, above and below.
+const MENU_MARGIN: f32 = 48.;
 /// A group label's lead: its disclosure arrow and the gap after it.
 const HEADER_LEAD: f32 = 24.;
 /// About four letters of a name at the standard size: narrower than its
@@ -380,6 +384,93 @@ fn variant_list(control: &Control, line: &str) -> String {
     .join(" · ")
 }
 
+/// The icon a hold cell wears: its lit tool's, else its first tool's.
+fn hold_icon(worn: &Control, first: &Control) -> Option<icons::Icon> {
+    let own = worn.icon.as_deref().or(first.icon.as_deref());
+    own.and_then(icons::Icon::from_slug)
+}
+
+/// UIC-25: the pop-up cue in a button's lower-right corner.
+fn nested_cue(ui: &Ui, button: Rect) {
+    let c = button.right_bottom() - vec2(2., 2.);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![c, c - vec2(0., 4.), c - vec2(4., 0.)],
+        theme::text(),
+        Stroke::NONE,
+    ));
+}
+
+/// The name a row's nested cell shows: a menu's own, a hold cell's first
+/// tool's. `None` for any other control.
+fn nested_name(control: &Control) -> Option<&str> {
+    let cf::FormRef::Inline(nested) = control.form.as_ref()? else {
+        return None;
+    };
+    if nested.style == cf::Style::Menu {
+        return Some(&control.label);
+    }
+    let first = nested.controls.first()?;
+    Some(shown_label(first, first.command.as_deref()?, None))
+}
+
+/// The name a row's cell shows, nested or not.
+fn cell_name(control: &Control) -> Option<&str> {
+    nested_name(control).or_else(|| Some(shown_label(control, control.command.as_deref()?, None)))
+}
+
+/// Whether `word`, centred in a button `width` wide, shows whole.
+fn word_fits(ui: &Ui, word: &str, width: f32) -> bool {
+    let font = crate::typography::standard_font();
+    crate::toolbox::text_width(ui, word, &font) + 2. * WORD_MARGIN <= width
+}
+
+/// A row of centred words as icon cells, or `None` unless every word has
+/// an icon of its own. `compactIcon` doesn't count: Center's X, Y, Z and
+/// All stay letters.
+fn words_as_icons(controls: &[Control]) -> Option<Vec<Control>> {
+    let icon = |control: &Control| match &control.form {
+        Some(cf::FormRef::Inline(nested)) if nested.style != cf::Style::Menu => {
+            nested.controls.first()?.icon.clone()
+        }
+        _ => control.icon.clone(),
+    };
+    controls
+        .iter()
+        .map(|control| {
+            icon(control).filter(|_| control.look == Look::Centered)?;
+            Some(Control {
+                look: Look::Toolbox,
+                ..control.clone()
+            })
+        })
+        .collect()
+}
+
+/// A menu's tooltip when it has none: its name and what it offers.
+fn menu_tooltip(label: &str, controls: &[Control]) -> String {
+    let names: Vec<String> = controls
+        .iter()
+        .filter_map(|c| {
+            let line = c.command.as_deref()?;
+            Some(if c.label.is_empty() {
+                crate::ui_text::command_title(line)
+            } else {
+                c.label.clone()
+            })
+        })
+        .collect();
+    format!("{label} · pick one: {}", names.join(", "))
+}
+
+/// Tests: `control`, or the controls behind it when it is a nested cell.
+#[cfg(test)]
+fn with_nested(control: Control) -> Vec<Control> {
+    match control.form {
+        Some(cf::FormRef::Inline(nested)) => nested.controls,
+        _ => vec![control],
+    }
+}
+
 /// Where a button sits: a full-width row of a vertical form, or a share
 /// of a horizontal one's width.
 #[derive(Clone, Copy)]
@@ -448,9 +539,10 @@ impl Operandi {
         // TMB-03, TMB-04: Compact keeps the order and grouping as one
         // column of icons; names and group labels hide.
         let compact = self.toolbar.drawing_compact;
-        // The Collapsed pop-out (TMB-11, revised 2026-11-29 and the
-        // maintainer, 2026-11-30): one tool per row under the same group
-        // headers, with icon and name, or the name only.
+        // The Collapsed pop-out with one tool per row (TMB-11; the
+        // maintainer, 2026-11-30) under the same group headers, with icon
+        // and name, or the name only. With Open's rows (Same as Open) it is
+        // drawn as Open.
         let list = self.toolbar.drawing_list;
         // Compact's or the pop-out's button look (the maintainer,
         // 2026-11-30): icon, icon and name, or name.
@@ -545,13 +637,18 @@ impl Operandi {
         let row = |ui: &Ui| vec2(ui.available_width(), row_height());
         match item {
             Item::Row(controls, _, _) => {
-                for control in controls {
+                // Words that all have an icon (Main's Cut, Copy, Paste) show
+                // it beside the name, as the tools around them do.
+                let cells = (bar_icons == IconMode::Both)
+                    .then(|| words_as_icons(controls))
+                    .flatten();
+                for control in cells.as_ref().unwrap_or(controls) {
                     if let Some(widget) = &control.widget {
                         let width = ui.available_width();
                         self.form_row_widget(ui, widget, width);
-                    } else if let Some(cf::FormRef::Inline(hold)) = &control.form {
+                    } else if let Some(cf::FormRef::Inline(nested)) = &control.form {
                         let size = row(ui);
-                        self.form_hold(ui, &control.tooltip, &hold.controls, bar_icons, size);
+                        self.nested_cell(ui, control, nested, bar_icons, size);
                     } else {
                         self.form_button(ui, control, bar_icons, Place::Column);
                     }
@@ -600,8 +697,8 @@ impl Operandi {
                         continue;
                     }
                     let size = vec2(ui.available_width(), bar_height);
-                    if let Some(cf::FormRef::Inline(hold)) = &control.form {
-                        self.form_hold(ui, &control.tooltip, &hold.controls, bar_icons, size);
+                    if let Some(cf::FormRef::Inline(nested)) = &control.form {
+                        self.nested_cell(ui, control, nested, bar_icons, size);
                     } else {
                         self.form_button(ui, control, bar_icons, Place::Column);
                     }
@@ -684,7 +781,7 @@ impl Operandi {
                 controls,
             } => {
                 let icon = icon.or(compact_icon.filter(|_| compact));
-                self.form_menu(ui, &label, &tooltip, icon.as_deref(), &controls)
+                self.form_menu(ui, &label, &tooltip, icon.as_deref(), &controls, None);
             }
             Item::Button(control, icons) => self.form_button(ui, &control, icons, Place::Column),
             Item::Row(controls, icons, columns) => {
@@ -722,8 +819,21 @@ impl Operandi {
         let fit = ((room + ROW_SPACING) / (cell_height() + ROW_SPACING)).floor() as usize;
         let per = fit.clamp(1, columns);
         let width = (room - ROW_SPACING * (per as f32 - 1.)) / per as f32;
+        // A row of centred words that all have an icon (Create's Cut, Copy,
+        // Paste) is icons in Collapsed's pop-out (TMB-11), and in a bar too
+        // narrow for the words.
+        let cells = words_as_icons(controls).filter(|_| {
+            let short = |c: &Control| cell_name(c).is_none_or(|name| word_fits(ui, name, width));
+            self.toolbar.drawing_popout || !controls.iter().all(short)
+        });
+        let (controls, icons) = match &cells {
+            Some(cells) => (cells.as_slice(), IconMode::Icon),
+            None => (controls, icons),
+        };
         let height = if icons == IconMode::Icon {
             cell_height()
+        } else if controls.iter().all(|c| c.look == Look::Centered) {
+            crate::toolbox::TEXT_ROW_HEIGHT
         } else {
             row_height()
         };
@@ -737,15 +847,50 @@ impl Operandi {
                 for control in line {
                     if let Some(widget) = &control.widget {
                         self.form_row_widget(ui, widget, width);
-                    } else if let Some(cf::FormRef::Inline(hold)) = &control.form {
-                        let size = vec2(width, height);
-                        self.form_hold(ui, &control.tooltip, &hold.controls, icons, size);
+                    } else if let Some(cf::FormRef::Inline(nested)) = &control.form {
+                        self.nested_cell(ui, control, nested, icons, vec2(width, height));
                     } else {
                         self.form_button(ui, control, icons, Place::Row(width));
                     }
                 }
             });
         }
+    }
+
+    /// A row's cell with a list behind it (UIC-25): a hold cell, or a menu
+    /// button wearing its own name, which a click opens.
+    fn nested_cell(
+        &mut self,
+        ui: &mut Ui,
+        control: &Control,
+        nested: &cf::Form,
+        icons: IconMode,
+        size: Vec2,
+    ) {
+        if nested.style != cf::Style::Menu {
+            let centered = control.look == Look::Centered && icons == IconMode::Text;
+            let words = std::mem::replace(&mut self.toolbar.drawing_words, centered);
+            self.form_hold(ui, &control.tooltip, &nested.controls, icons, size);
+            self.toolbar.drawing_words = words;
+            return;
+        }
+        let slug = control.icon.as_deref();
+        let style = match (icons, slug.and_then(icons::Icon::from_slug)) {
+            (IconMode::Icon, Some(icon)) => ButtonStyle::Cell(icon),
+            (IconMode::Both, Some(icon)) => ButtonStyle::IconRow(icon),
+            _ if control.look == Look::Centered => ButtonStyle::Centered,
+            _ => ButtonStyle::TextRow,
+        };
+        let cell = Some((style, size));
+        let rect = self.form_menu(
+            ui,
+            &control.label,
+            &control.tooltip,
+            slug,
+            &nested.controls,
+            cell,
+        );
+        nested_cue(ui, rect);
     }
 
     /// A stacked button's or a menu's face and size in Compact's column
@@ -797,6 +942,9 @@ impl Operandi {
                     _ => continue,
                 };
                 for control in controls.iter().filter(|c| c.widget.is_none()) {
+                    if let Some(name) = nested_name(control) {
+                        widest = widest.max(measure(name));
+                    }
                     let Some(line) = control.command.as_deref() else {
                         continue;
                     };
@@ -854,12 +1002,12 @@ impl Operandi {
         // One button at its natural width: an icon cell, or its lead
         // (the icon), its name, its key where Open shows one and padding.
         let natural = |control: &Control, icons: IconMode, keys: bool| -> f32 {
-            let Some(line) = control.command.as_deref() else {
-                return 0.;
-            };
             if icons == IconMode::Icon {
                 return cell_height();
             }
+            let Some(line) = control.command.as_deref() else {
+                return nested_name(control).map_or(0., |n| measure(n) + 2. * BUTTON_PADDING);
+            };
             let name = match tool_info::by_name(&line.to_lowercase()) {
                 Some(tool) if control.label.is_empty() => tool.label(),
                 _ => shown_label(control, line, None),
@@ -988,7 +1136,11 @@ impl Operandi {
             return;
         };
         let width = place.width(ui);
-        let (icons, shrunk) = fit_icons(icons, width, self.toolbar.drawing_compact);
+        // A centred word needs no room for an icon, so it stays a word as
+        // long as it shows whole (Center's X, Y, Z and All).
+        let word = control.look == Look::Centered
+            && word_fits(ui, shown_label(control, line, None), width);
+        let (icons, shrunk) = fit_icons(icons, width, self.toolbar.drawing_compact || word);
         // A labelled variant shows while its key is held: its label, its
         // line's state and its tooltip (MB). `line` stays the button's key.
         let shown = self.held_variant(control);
@@ -1274,7 +1426,7 @@ impl Operandi {
             .into_iter()
             .flat_map(|i| match i {
                 Item::Button(c, _) => vec![*c],
-                Item::Row(cs, _, _) => cs,
+                Item::Row(cs, _, _) => cs.into_iter().flat_map(with_nested).collect(),
                 _ => vec![],
             })
             .find(|c| c.command.as_deref() == Some(line))
@@ -1295,7 +1447,7 @@ impl Operandi {
             for item in cf::plan(&self.forms, form, Proficiency::Advanced, &|_| true) {
                 let controls = match item {
                     Item::Button(c, _) => vec![*c],
-                    Item::Row(cs, _, _) => cs,
+                    Item::Row(cs, _, _) => cs.into_iter().flat_map(with_nested).collect(),
                     _ => vec![],
                 };
                 for c in controls {
@@ -1418,6 +1570,7 @@ impl Operandi {
             unavailable: state.unavailable.as_deref(),
             // The key hint belongs to what shows (OPS-05).
             shortcut: Some(line),
+            cue: true,
             // Keyed by the face whatever it shows.
             ..CommandButton::row(
                 ui,
@@ -1519,7 +1672,7 @@ impl Operandi {
         ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
     }
 
-    /// A hold cell (`command_form::Style::Hold`, batch 7: the Create tab's
+    /// A hold cell (`command_form::Style::Hold`, batch 7: the Main tab's
     /// Tube): a click runs the first of `controls`; a right-click or a
     /// press held the hold time opens a menu of them all, each lit
     /// from its answer. It wears the first lit command's icon (else the
@@ -1558,11 +1711,12 @@ impl Operandi {
             }
         };
         let worn = states.iter().position(|s| s.on).unwrap_or(0);
-        let icon = controls[worn]
-            .icon
-            .as_deref()
-            .or(controls[0].icon.as_deref())
-            .and_then(icons::Icon::from_slug)
+        // UIC-27: while its key is held the cell is its first tool's
+        // alternate (Create's Sphere: Sphere Item, Unit Sphere).
+        let shown = self.held_variant(&controls[0]);
+        let icon = shown
+            .and_then(|_| shown_icon(&controls[0], lines[0], shown))
+            .or_else(|| hold_icon(&controls[worn], &controls[0]))
             .or_else(|| {
                 self.toolbar
                     .drawing_compact
@@ -1573,6 +1727,7 @@ impl Operandi {
             (IconMode::Icon, Some(icon)) => ButtonStyle::Cell(icon),
             (IconMode::Both, Some(icon)) => ButtonStyle::IconRow(icon),
             (IconMode::Icon, None) if self.toolbar.drawing_compact => ButtonStyle::Initials,
+            _ if self.toolbar.drawing_words => ButtonStyle::Centered,
             _ => ButtonStyle::TextRow,
         };
         let why = if states.iter().any(|s| s.unavailable.is_none()) {
@@ -1586,17 +1741,19 @@ impl Operandi {
             active: states.iter().any(|s| s.on),
             unavailable: why.as_deref(),
             shortcut: (!controls[0].no_shortcut).then_some(line),
-            ..CommandButton::row(ui, line, label_of(0), style)
+            cue: true,
+            ..CommandButton::row(ui, line, shown_label(&controls[0], line, shown), style)
         };
         let response = self.command_button(ui, cell);
         self.form_rects.insert(line.to_owned(), response.rect);
-        // UIC-25: the pop-up cue in the lower-right corner.
-        let c = response.rect.right_bottom() - vec2(2., 2.);
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![c, c - vec2(0., 4.), c - vec2(4., 0.)],
-            theme::text(),
-            Stroke::NONE,
-        ));
+        if let Some(tag) = shown_tag(shown) {
+            let icon = style.icon_rect(response.rect);
+            crate::button_badge::paint(ui, response.rect, icon, tag, states[0].on);
+        }
+        nested_cue(ui, response.rect);
+        let mods =
+            self.button_variants
+                .click_mods(ui, Id::new(("form-hold-keys", line)), &response);
         let holding = response.is_pointer_button_down_on() && response.contains_pointer();
         let held = press_hold::hold_reached(ui, &response, hold_seconds());
         // Remembered until the release, which then doesn't also run the
@@ -1616,19 +1773,24 @@ impl Operandi {
                 self.menu_owned_input = true;
                 let mut picked = None;
                 for (index, state) in states.iter().enumerate() {
-                    let row = list_item(
-                        ui,
-                        &controls[index],
-                        lines[index],
-                        label_of(index),
-                        state.on,
-                    );
+                    // UIC-27: a held key turns a line into its alternate
+                    // too (Ellipsoid's Teapot Item).
+                    let held = self.button_variants.held();
+                    let swapped = nested_buttons::shown(&controls[index], held);
+                    let control = swapped.as_ref().unwrap_or(&controls[index]);
+                    let line = control.command.as_deref().unwrap_or_default();
+                    let why = match &swapped {
+                        Some(_) => self.line_state(line).and_then(|s| s.unavailable),
+                        None => state.unavailable.clone(),
+                    };
+                    let name = shown_label(control, line, None);
+                    let row = list_item(ui, control, line, name, state.on);
                     let (item, slid) =
-                        press_hold::slide_row(ui, |ui| ui.gated(state.unavailable.as_deref(), row));
+                        press_hold::slide_row(ui, |ui| ui.gated(why.as_deref(), row));
                     self.form_rects
                         .insert(format!("hold-row:{}", lines[index]), item.rect);
                     if item.clicked() || slid {
-                        picked = Some(index);
+                        picked = Some(line.to_owned());
                     }
                 }
                 if picked.is_some() {
@@ -1652,15 +1814,21 @@ impl Operandi {
                 .data_mut(|d| d.remove_temp::<bool>(held_id))
                 .unwrap_or(false);
             if !held && !was_held {
-                self.execute(line);
+                let run = clicked_line(&controls[0], line, mods, command_key(ui));
+                self.execute(run);
             }
         } else if !holding {
             ui.ctx().data_mut(|d| d.remove::<bool>(held_id));
         }
-        if let Some(index) = chosen {
-            self.execute(lines[index]);
+        if let Some(line) = chosen {
+            self.execute(&line);
         }
-        let tip = if tooltip.is_empty() && controls[0].label.is_empty() {
+        let tip = if tooltip.is_empty() && !controls[0].tooltip.is_empty() {
+            // The first tool's own tooltip, then what is behind it.
+            let swapped = nested_buttons::shown(&controls[0], self.button_variants.held());
+            let control = swapped.as_ref().unwrap_or(&controls[0]);
+            self.nested_tooltip(controls, 0, control, &response)
+        } else if tooltip.is_empty() && controls[0].label.is_empty() {
             crate::ui_text::command_title(lines[0])
         } else if tooltip.is_empty() {
             label_of(0).to_owned()
@@ -1788,7 +1956,8 @@ impl Operandi {
 
     /// A flyout: a button opening a menu of `controls`' lines, each with
     /// its shortcut. Greyed, with the first reason, while none can run
-    /// (UIC-223).
+    /// (UIC-223). `cell` is its look and size in a row's cell. Returns
+    /// where the button is.
     fn form_menu(
         &mut self,
         ui: &mut Ui,
@@ -1796,7 +1965,8 @@ impl Operandi {
         tooltip: &str,
         icon: Option<&str>,
         controls: &[Control],
-    ) {
+        cell: Option<(ButtonStyle, Vec2)>,
+    ) -> Rect {
         let lines: Vec<&str> = controls
             .iter()
             .filter_map(|c| c.command.as_deref())
@@ -1825,40 +1995,28 @@ impl Operandi {
                     .map_or(ButtonStyle::TextRow, ButtonStyle::IconRow),
             )
         };
+        if let Some(cell) = cell {
+            (button.style, button.size) = cell;
+            // Lit while one of its tools is on (UIC-223), as a hold cell
+            // is; a view option that is only ticked doesn't light it.
+            button.active = controls.iter().zip(&states).any(|(control, state)| {
+                control.look != Look::Check && state.as_ref().is_some_and(|s| s.on)
+            });
+        }
         if self.toolbar.drawing_compact {
             (button.style, button.size) = self.bar_face(ui, button.style);
         }
         let response = self.command_button(ui, button);
-        self.form_rects
-            .insert(format!("menu:{label}"), response.rect);
+        let face = response.rect;
+        self.form_rects.insert(format!("menu:{label}"), face);
         let mut run = None;
         let popup_id = Id::new(("form-menu-popup", response.id));
         let popup = egui::Popup::menu(&response).id(popup_id).show(|ui| {
-            for (control, state) in controls.iter().zip(&states) {
-                let Some(line) = control.command.as_deref() else {
-                    continue;
-                };
-                let name = if control.label.is_empty() {
-                    line
-                } else {
-                    control.label.as_str()
-                };
-                let why = match state {
-                    Some(s) => s.unavailable.as_deref(),
-                    None => Some("Unknown command"),
-                };
-                let item = ui.gated(why, Button::new(format!("{name}{}", self.shortcut(line))));
-                self.form_rects.insert(line.to_owned(), item.rect);
-                if item.clicked() {
-                    run = Some((control, line));
-                    ui.close();
-                }
-                // UIC-04 / UIC-27: keep hints and modifier variants when a
-                // form moves a command from a row into a pop-up.
-                if let Some(tip) = self.button_tooltip(control, line) {
-                    item.on_hover_text(crate::ui_text::hover_text(&tip));
-                }
-            }
+            // A long list (Create's Commands) scrolls in a short window.
+            let room = ui.ctx().content_rect().height() - MENU_MARGIN;
+            ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                run = self.menu_lines(ui, controls, &states);
+            });
         });
         // UIC-62 / UIC-181: the form pop-up closes when the pointer
         // leaves the button and its options, just like a hold cell.
@@ -1870,26 +2028,51 @@ impl Operandi {
         if let Some((control, line)) = run {
             self.run_form_line(ui, control, line);
         }
-        if tooltip.is_empty() {
-            // No tooltip of its own: the menu's name and what it offers.
-            let names: Vec<String> = controls
-                .iter()
-                .filter_map(|c| {
-                    let line = c.command.as_deref()?;
-                    Some(if c.label.is_empty() {
-                        crate::ui_text::command_title(line)
-                    } else {
-                        c.label.clone()
-                    })
-                })
-                .collect();
-            let tip = format!("{label} · pick one: {}", names.join(", "));
-            let tip = crate::ui_text::with_cut_text(&response, &tip);
-            response.on_hover_text(crate::ui_text::hover_text(&tip));
+        let tip = if tooltip.is_empty() {
+            menu_tooltip(label, controls)
         } else {
-            let tip = crate::ui_text::with_cut_text(&response, tooltip);
-            response.on_hover_text(crate::ui_text::hover_text(&tip));
+            tooltip.to_owned()
+        };
+        let tip = crate::ui_text::with_cut_text(&response, &tip);
+        response.on_hover_text(crate::ui_text::hover_text(&tip));
+        face
+    }
+
+    /// A menu's lines, each with its shortcut, picked out while it is on.
+    /// Returns the one clicked.
+    fn menu_lines<'c>(
+        &mut self,
+        ui: &mut Ui,
+        controls: &'c [Control],
+        states: &[Option<CommandState>],
+    ) -> Option<(&'c Control, &'c str)> {
+        let mut run = None;
+        let lines = controls
+            .iter()
+            .filter(|c| c.command.is_some())
+            .zip(states)
+            .filter_map(|(c, state)| Some((c, c.command.as_deref()?, state)));
+        for (control, line, state) in lines {
+            let name = shown_label(control, line, None);
+            let why = match state {
+                Some(s) => s.unavailable.as_deref(),
+                None => Some("Unknown command"),
+            };
+            let on = state.as_ref().is_some_and(|s| s.on);
+            let button = Button::new(format!("{name}{}", self.shortcut(line))).selected(on);
+            let item = ui.gated(why, button);
+            self.form_rects.insert(line.to_owned(), item.rect);
+            if item.clicked() {
+                run = Some((control, line));
+                ui.close();
+            }
+            // UIC-04 / UIC-27: keep hints and modifier variants when a
+            // form moves a command from a row into a pop-up.
+            if let Some(tip) = self.button_tooltip(control, line) {
+                item.on_hover_text(crate::ui_text::hover_text(&tip));
+            }
         }
+        run
     }
 
     /// A click: the variant line for the keys held, else the line.

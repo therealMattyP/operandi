@@ -149,7 +149,9 @@ fn the_three_zones_take_their_places_around_the_views() {
         left.width() / inner
     );
     let height = lower.bottom() - left.top();
-    assert!((lower.height() / height - 0.35).abs() < 0.03);
+    // The center bar stands in the lower zone's room (center_bar.rs).
+    let bar = a.center_bar.drawn.as_ref().unwrap().0.height();
+    assert!(((lower.height() + bar) / (height + bar) - 0.35).abs() < 0.03);
     // All closed: the views exactly as before, in any order.
     for zone in [Zone::Left, Zone::Right, Zone::Lower] {
         run(&mut a, &ctx, &zone.line());

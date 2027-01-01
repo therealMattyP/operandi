@@ -1,4 +1,4 @@
-//! The Bend++ step picked in the Mesh Stack has the tool's handles.
+//! The DForm step picked in the Mesh Stack has the tool's handles.
 use super::deform_tab_tests::{deform_tab, drag, screen};
 use crate::viewport::bend_box_home::{BendHome, ShownBend};
 use crate::viewport::bend_box_view::BoxPart;
@@ -6,7 +6,7 @@ use crate::*;
 use operandi_core::mesh_stack_editor::OpRef;
 use operandi_core::meshop_bend_box::BEND_BOX_ID;
 
-/// The front view with a Bend++ step picked on a 2 m box.
+/// The front view with a DForm step picked on a 2 m box.
 fn picked(ctx: &Context) -> Operandi {
     let mut a = deform_tab(ctx);
     a.run(Command::MeshOpCreate(BEND_BOX_ID.into()));

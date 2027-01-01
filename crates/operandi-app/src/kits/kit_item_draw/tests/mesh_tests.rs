@@ -85,6 +85,9 @@ fn its_corners_are_flat_shaded_coloured_and_turned_over_by_a_mirror() {
         list,
         bytes: drawing.bytes,
         id: drawing.id + 1,
+        surfaces: Vec::new(),
+        came: drawing.came,
+        changed: false,
     };
     let (rolled, ..) = view::MeshCache::default()
         .mesh(id, &grey, DMat4::IDENTITY, false)
@@ -163,6 +166,9 @@ fn a_mesh_colour_fills_the_points_that_have_none() {
         list,
         bytes: drawing.bytes,
         id: drawing.id + 1,
+        surfaces: Vec::new(),
+        came: drawing.came,
+        changed: false,
     };
     let (geometry, ..) = view::MeshCache::default()
         .mesh(id, &tinted, DMat4::IDENTITY, false)

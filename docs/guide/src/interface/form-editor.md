@@ -163,7 +163,7 @@ In **Items** mode the Dynamic Toolbox has these, top to bottom:
 | **Match and Parent** | **Match Position**, **Match Rotation**, **Match Scale** or **Match All**: the items take on those of the item you select last, which stays put. **Parent** puts them under the item selected last, and **Unparent** takes them out again |
 | **Clean Up** | **Freeze** and **Reset** the transform, **Merge** and **Unmerge** meshes |
 
-A primitive here works like the one on the **Create** tab: click it, drag
+A primitive here works like the one on the **Main** tab: click it, drag
 in the 3D view to draw it, adjust it, and click it again to drop the tool.
 The difference is where it goes: the shape becomes a new item with its own
 name, and the mesh you had selected isn't touched. If you drop the tool

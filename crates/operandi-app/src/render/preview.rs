@@ -67,6 +67,20 @@ pub fn status_text(status: Status, samples_done: u32, samples_total: u32) -> Str
     }
 }
 
+/// Measured on an M1 Max: 75 of 80 kernels in 21 s, the other five in 86 s.
+const SLOW_LAST_KERNELS: u32 = 5;
+
+/// How far a Mac is with a first start of Cycles, when it prepares Cycles'
+/// graphics card code (its "render kernels").
+pub(crate) fn kernels_text((loaded, total): (u32, u32)) -> String {
+    let slow = if total.saturating_sub(loaded) <= SLOW_LAST_KERNELS {
+        " (the last few take the longest)"
+    } else {
+        ""
+    };
+    format!("{loaded} of {total} render kernels loaded{slow}")
+}
+
 /// Elapsed render time: counts only while rendering, freezes while paused
 /// or finished, starts over on a restart.
 #[derive(Clone, Copy, Debug, Default)]
@@ -516,6 +530,11 @@ mod tests {
             "Rendering – 64 / 256 samples"
         );
         assert_eq!(status_text(Status::Finished, 256, 256), "Finished");
+        assert_eq!(kernels_text((74, 80)), "74 of 80 render kernels loaded");
+        assert_eq!(
+            kernels_text((79, 80)),
+            "79 of 80 render kernels loaded (the last few take the longest)"
+        );
     }
 
     #[test]

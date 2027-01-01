@@ -256,6 +256,8 @@ pub(crate) enum Purpose {
     LightLayerImage(u64),
     /// The active view's Reflection matcap image (matcap.rs).
     MatcapImage,
+    /// A picture for the Checker (checker_image.rs).
+    CheckerImage,
     /// The Image falloff's picture (FO-54).
     FalloffImage,
     /// Preferences > Defaults > Application > Default Scene.
@@ -1153,6 +1155,7 @@ impl crate::Operandi {
             Purpose::MatcapImage => {
                 self.display.settings.drawing.matcap = crate::matcap::Choice::custom(&path)
             }
+            Purpose::CheckerImage => self.checker_file_chosen(&path),
             Purpose::DefaultScene => self.set_default_scene(path),
             Purpose::SavePreset(source, mtlx) => self.save_preset_to(path, source, mtlx),
             Purpose::SaveEnvironmentPreset(options) => {

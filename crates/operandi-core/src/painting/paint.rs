@@ -99,7 +99,8 @@ pub struct NewImage {
     pub format: Format,
     /// Floating Point (PNT-04).
     pub float: bool,
-    /// Set Color on: every pixel this colour with full alpha; off: colour
+    /// Set Color on: every pixel this colour (linear light, as its swatch
+    /// shows it) with full alpha; off: colour
     /// 0, alpha 0 (PNT-06).
     pub color: Option<[f32; 3]>,
     /// Add Texture's new Image Map layer has Antialiasing on (Preferences >
@@ -322,6 +323,31 @@ pub fn layer_image(scene: &Scene, layer: NodeId) -> Option<u64> {
     }
 }
 
+/// Whether `image`'s numbers are sRGB-encoded colour, as renders and the
+/// view read them (RP-02, `render/image_colorspace.rs`): by its Colorspace,
+/// or with Default unless it holds floats or only number effects use it.
+pub fn image_stores_srgb(scene: &Scene, image: u64, pixels: &PaintImage) -> bool {
+    use crate::backdrop::ImageColorspace;
+    let entry = scene.images.iter().find(|i| i.id == image);
+    match entry.map(|i| i.colorspace).unwrap_or_default() {
+        ImageColorspace::Srgb => true,
+        ImageColorspace::Linear | ImageColorspace::Raw => false,
+        ImageColorspace::Default => {
+            let mut uses = scene
+                .shader_tree
+                .nodes
+                .iter()
+                .filter(|n| layer_image(scene, n.id) == Some(image))
+                .filter_map(|n| match &n.kind {
+                    NodeKind::Texture(t) => Some(crate::preset::lxp::is_colour_effect(t.effect)),
+                    _ => None,
+                })
+                .peekable();
+            !pixels.depth.is_float() && (uses.peek().is_none() || uses.any(|colour| colour))
+        }
+    }
+}
+
 /// The PSD Layer Image Map layer `layer` shows; `None` is the Composite.
 pub fn psd_layer_of(scene: &Scene, layer: NodeId) -> Option<String> {
     match &scene.shader_tree.get(layer)?.kind {
@@ -383,9 +409,17 @@ impl Scene {
     }
 
     /// Adds a new, unsaved image (no file yet) and returns its id.
-    fn add_paint_image(&mut self, settings: &NewImage) -> Result<u64> {
+    /// `holds_color`: it is for colours, so an 8-bit one stores them
+    /// sRGB-encoded (`image_stores_srgb`); a mask's are plain numbers.
+    fn add_paint_image(&mut self, settings: &NewImage, holds_color: bool) -> Result<u64> {
         operandi_paint::check_side(settings.resolution)?;
-        let pixels = PaintImage::filled(settings.layout(), settings.color)?;
+        let encode = |c: f32| crate::colour_math::linear_to_srgb(f64::from(c)) as f32;
+        let color = if holds_color && !settings.float {
+            settings.color.map(|c| c.map(encode))
+        } else {
+            settings.color
+        };
+        let pixels = PaintImage::filled(settings.layout(), color)?;
         let id = self.images.iter().map(|i| i.id).max().unwrap_or(0) + 1;
         let name = self.free_image_name(
             settings
@@ -603,7 +637,7 @@ impl Editor {
     pub(crate) fn edit_paint(&mut self, edit: PaintEdit) -> Result<()> {
         self.require_idle()?;
         if let PaintEdit::NewImage(settings) = &edit {
-            let id = self.scene.add_paint_image(settings)?;
+            let id = self.scene.add_paint_image(settings, true)?;
             self.paint.last_image = Some(id);
             return Ok(());
         }
@@ -844,7 +878,9 @@ impl Editor {
         operandi_paint::check_side(settings.resolution)?;
         let antialiasing = settings.antialiasing;
         // The image is made outside the undo step (PNT-11).
-        let image = self.scene.add_paint_image(&settings)?;
+        let image = self
+            .scene
+            .add_paint_image(&settings, kind == TextureKind::Color)?;
         self.paint.last_image = Some(image);
         let mut candidate = self.scene.clone();
         candidate.adopt_render_tree();
@@ -973,11 +1009,14 @@ impl Editor {
         let top = picked[*stack.last().expect("two or more")];
         let mut candidate = self.scene.clone();
         candidate.shader_tree = tree.into();
-        let image = candidate.add_paint_image(&NewImage {
-            name: Some("Flattened".into()),
-            resolution: 64,
-            ..NewImage::default()
-        })?;
+        let image = candidate.add_paint_image(
+            &NewImage {
+                name: Some("Flattened".into()),
+                resolution: 64,
+                ..NewImage::default()
+            },
+            true,
+        )?;
         if let Some(i) = candidate.images.iter_mut().find(|i| i.id == image) {
             i.width = w;
             i.height = h;

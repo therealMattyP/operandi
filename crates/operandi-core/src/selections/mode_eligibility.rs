@@ -55,12 +55,22 @@ impl Editor {
         Ok(())
     }
 
-    /// MST-01, 02 (#2472): Convert closes an open bevel tool, keeps the
-    /// bevel and converts what it left selected, so the new selection
-    /// shows at once. Every other tool stays on over it (UIC-306, 307).
+    /// MST-01, 02 (#2472): Convert, to points, edges, polygons or the
+    /// boundary, closes an open bevel tool, keeps the bevel and converts
+    /// what it left selected, so the new selection shows at once. Every
+    /// other tool stays on over it (UIC-306, 307).
     pub(crate) fn convert_drops_tool(&self, cmd: &Command) -> bool {
         let bevels = |live: &crate::Live| matches!(live.tool, Tool::Bevel | Tool::EdgeBevel);
-        matches!(cmd, Command::Selection(SelectionOperation::Convert(_)))
+        let converts = matches!(
+            cmd,
+            Command::Selection(
+                SelectionOperation::Convert(_)
+                    | SelectionOperation::Boundary
+                    | SelectionOperation::BoundaryAdd
+                    | SelectionOperation::BoundaryEdges
+            )
+        );
+        converts
             && self.restart_command().is_some()
             && self.session.live.as_ref().is_some_and(bevels)
     }

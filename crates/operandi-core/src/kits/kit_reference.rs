@@ -1210,6 +1210,7 @@ pub fn stand_in_manifest(report: &PortReport) -> crate::kit_manifest::KitManifes
             authors: Vec::new(),
             description: String::new(),
             homepage: None,
+            update_repo: None,
             notice: None,
             min_operandi: None,
         },

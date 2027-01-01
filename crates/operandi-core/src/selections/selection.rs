@@ -82,8 +82,11 @@ fn curve_spans_through(mesh: &crate::Mesh, edge: (u32, u32)) -> Option<Vec<(u32,
     )
 }
 
-/// The polygon walks can run on pieces disconnected from curves. Keep
-/// refusing picks on or connected to curves until mixed walks are supported.
+/// Whether `operation` can ignore the mesh's curves: a curve that isn't
+/// connected to the picks changes nothing. Picks on a curve, or on geometry
+/// connected to one, are refused until mixed walks are supported. The open
+/// border commands that read the whole mesh refuse when a curve is connected
+/// to any polygon.
 fn selection_supported_with_polylines(
     mesh: &crate::Mesh,
     selection: &crate::Selection,
@@ -93,13 +96,12 @@ fn selection_supported_with_polylines(
     if matches!(operation, All | Invert) {
         return true;
     }
-    if !matches!(operation, Connected | Loop | Grow | More) {
-        return false;
-    }
     let picked = selection.points(mesh);
-    if picked.is_empty() {
-        return false;
-    }
+    let whole_mesh = match operation {
+        Boundary | BoundaryAdd => picked.is_empty(),
+        BoundaryEdges => picked.is_empty() || selection.mode != Mode::Polygon,
+        _ => false,
+    };
     let point_faces = mesh.point_faces();
     let mut pending: Vec<usize> = (0..mesh.faces.len())
         .filter(|&f| mesh.is_polyline(f))
@@ -109,6 +111,9 @@ fn selection_supported_with_polylines(
     while let Some(f) = pending.pop() {
         if std::mem::replace(&mut visited_faces[f], true) {
             continue;
+        }
+        if whole_mesh && !mesh.is_polyline(f) {
+            return false;
         }
         for &v in &mesh.faces[f].vertices {
             if picked.contains(&v) {
@@ -410,7 +415,8 @@ impl Scene {
         // Flood the polygons off the band through shared edges,
         // once each: linear in the mesh size.
         let incidence = LoopIncidence::new(mesh, edges);
-        let mut visited = vec![false; mesh.faces.len()];
+        // A curve isn't a region.
+        let mut visited: Vec<bool> = (0..mesh.faces.len()).map(|f| mesh.is_polyline(f)).collect();
         for &f in &probe.selection.faces {
             visited[f as usize] = true;
         }
@@ -1052,7 +1058,8 @@ fn border_edges(p: &Picked, whole_mesh: bool) -> Picks {
     let whole_mesh = whole_mesh || selected.is_empty();
     let mut incidence = vec![0usize; edges.len()];
     for (i, face) in mesh.faces.iter().enumerate() {
-        if whole_mesh || selected.contains(&i) {
+        // A curve has no open border.
+        if !mesh.is_polyline(i) && (whole_mesh || selected.contains(&i)) {
             for edge in face_edges(&face.vertices) {
                 if let Ok(index) = edges.binary_search(&edge) {
                     incidence[index] += 1;

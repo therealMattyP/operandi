@@ -1,6 +1,7 @@
 # Tips
 
-What the Tips window shows at launch and from **Help > Tips**
+What the Tips window shows at launch and from **Help > Tips**, and the Tips
+panel (**Window > Panels > Tips**)
 (`src/window_layout/tips_window/`, UIC-334). One tip is two files with the
 same name:
 
@@ -9,7 +10,9 @@ same name:
   where the window should show. Only Operandi's own screens, never a user's
   scene.
 
-Tips show in file name order, so the number in front places them. The build
+A launch shows the tips someone hasn't seen yet, newest `added` first; tips of
+one day go in file name order. Someone new gets them all in file name order, so
+the number in front places them there. The build
 picks new files up by itself. Never rename one that shipped: the name is how
 Operandi remembers who has seen it.
 
@@ -17,6 +20,7 @@ Operandi remembers who has seen it.
 {
   "title": "Find anything with {key:Find}",
   "text": "Type part of a name to find a command, an item or a material.",
+  "added": "2026-12-25",
   "news": true,
   "tryIt": "find",
   "keys": [{ "before": "Tap", "action": "Mini Properties", "at": [150, 30] }]
@@ -24,6 +28,7 @@ Operandi remembers who has seen it.
 ```
 
 - `{key:Action}` becomes the key the user has for that Input Map action.
+- `added`: the day it is written. Don't change it later.
 - `news`: shows once after the update that brings it, also to people who
   turned the tips off. Keep it for the few big things.
 - `tryIt`: adds the **Try It** button. The choices are `TryIt` in `tip.rs`.

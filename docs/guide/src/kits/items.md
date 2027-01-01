@@ -121,6 +121,7 @@ draw = "draw_marker"
 |---|---|---|---|
 | `draw` | text | no | The worker function that returns the item's drawing. Needs an API 4 kit with a Python `[runtime]`; an API 3 kit with `draw` is refused when it loads. |
 | `draw_time` | `true`/`false` | no | `true` when the drawing changes with the scene time, so Operandi asks again while you scrub. Default `false`. Needs `draw`. |
+| `draw_inputs` | list of words | no | Other items the drawing is made from: `"children"` (every item below it, however deep) and `"links"` (the items its `item` and `items` values name). See [Drawings made from other items](#drawings-made-from-other-items). Needs `draw`. |
 
 The function takes one argument, a dictionary, and returns a list of
 draw entries:
@@ -140,8 +141,11 @@ def draw_marker(arguments):
 
 `arguments` holds `item` (its id), `name`, `kind`, `version`, `values`
 (every field, with defaults filled in), `size`, `selected`, `active`
-and the kit's `generation`; with `draw_time`, also `time_ticks` and
-`time_seconds`. The sample in `fixtures/kit-api/item-draw` draws a ring
+the kit's `generation` and `shaders` (the surface shader ids Operandi
+holds for the kit, see below); with `draw_time`, also `time_ticks` and
+`time_seconds`; with `draw_inputs`, also `inputs`, `inputs_cut` and
+`ancestors` (the items above it, nearest first: `id`, `name`, `kind`
+and, for a kit item, `kit_kind`). The sample in `fixtures/kit-api/item-draw` draws a ring
 with spokes, a dashed square, the item's name and a shaded pyramid.
 
 **What an entry can be.** `primitive.kind` is `line` (`start`, `end`),
@@ -170,6 +174,71 @@ number must name a point.
                "colors": [[0.2, 0.4, 0.9]] * 3}}
 ```
 
+### Ray marched surfaces
+
+`sdf` is a surface the graphics card traces pixel by pixel from WGSL
+distance functions the kit writes, for item drawings only. It needs no
+mesh, so a modelling kit (signed distance fields, implicit surfaces)
+can show its result live while the user drags a value. It draws shaded,
+hidden behind geometry and covering it like a mesh, and takes the
+selection fill when the item is selected.
+
+```python
+SPHERE = """
+fn kit_map(p: vec3<f32>) -> vec4<f32> {
+  return vec4<f32>(length(p) - kit_params[0].x, kit_params[0].yzw);
+}
+fn kit_dist(p: vec3<f32>) -> f32 { return kit_map(p).x; }
+"""
+
+def draw_ball(arguments):
+    r = arguments["values"]["radius"]
+    surface = {"kind": "sdf", "shader_id": "ball",
+               "params": [r, 0.9, 0.3, 0.1],
+               "bounds": [[-r, -r, -r], [r, r, r]]}
+    if "ball" not in arguments["shaders"]:
+        surface["shader"] = SPHERE
+    return [{"space": "item_metres", "depth": "tested", "role": "guide",
+             "primitive": surface}]
+```
+
+- `shader`: WGSL defining `kit_map(p)`, the distance to the surface
+  followed by its linear RGB colour, and `kit_dist(p)`, the distance
+  alone, both in the item's own space. They read the kit's numbers as
+  `kit_params`, an array of `vec4<f32>`. Names starting with `op_` are
+  Operandi's. At most 1 MiB.
+- `shader_id`: a name for the text, up to 64 bytes. Once Operandi holds
+  a text under that id it is listed in `arguments["shaders"]`, and the
+  kit may leave `shader` out: a drag step then sends only numbers, and
+  nothing is compiled again. Put the structure of what you draw in the
+  shader and every number in `params`.
+- `params`: the numbers, a multiple of 4 (whole `vec4`s), at most 4 Mi.
+  Python sends them as the reply's bulk data, not as JSON, so a list or
+  an `array("f")` of a million numbers costs no more than its bytes.
+- `bounds`: `[[x0, y0, z0], [x1, y1, z1]]`, the box in the item's space
+  that is traced. Nothing outside it draws; a click inside it in Items
+  mode selects the item.
+- It must be `item_metres` and `tested`.
+
+A shader is compiled with naga when its drawing arrives. One that
+doesn't compile leaves the item its box, and the status line gives
+naga's message. Numbers and shader texts count towards the kit's
+192 MiB, not the item's 1 MiB. While the view moves, or for a moment
+after a surface changed, it can trace at half resolution and sharpen
+when it rests: **Kit Surfaces at Half Resolution While Moving** in
+Preferences > Display (on by default).
+
+**After a graphics driver reset.** A runaway shader can take the
+graphics driver down. Operandi then keeps your work and starts again
+(the next launch offers **Recover Scene**, see
+[Getting started](../getting-started.md)), and the kits
+whose surfaces were showing stay off in the new copy: their items show
+their boxes, and the status line says so once. When you trust the kit
+again, turn its surfaces on with `operandi.kit.surfaces id:<kit id>
+on:true`; `on:false` turns them off by hand.
+
+### Fields of an entry
+
 - `space`: `item_metres` puts points in the item's own space, so the
   drawing moves, turns and scales with the item and its parents without
   asking the kit again. `world_metres` fixes them in the world. Screen
@@ -189,11 +258,13 @@ number must name a point.
 
 **When Operandi asks.** Once when the item first shows, then only when
 its values, kind version or the kit's generation change (and the time,
-with `draw_time`). Moving or selecting the item, orbiting the view or
+with `draw_time`, and its inputs, with `draw_inputs`). Moving or selecting the item, orbiting the view or
 undoing back to an earlier value never calls the kit again: the last
 two answers are kept. Hidden items aren't asked until they show. The
 call runs in the worker, never while the view paints; until the first
-answer arrives, the item shows its box.
+answer arrives, the item shows its box. After that it keeps the last
+drawing that came until a newer one is there, so a fast drag is followed
+a few frames behind.
 
 **When something is wrong**, the item draws its dashed box, as it does
 without the kit, and the status line says why once:
@@ -210,5 +281,30 @@ renders, exports and the snapshot don't see them.
 
 `operandi.kit.itemDraw item:<id>` asks the kit once, without the 3D
 view, and answers with the checked list as JSON
-(`{"item", "kind", "valid", "bytes", "draw"}`), or `valid: false` and
-the reason. Scripts and tests use it to see what an item would draw.
+(`{"item", "kind", "valid", "bytes", "surface_bytes", "draw"}`), or
+`valid: false` and the reason. Scripts and tests use it to see what an
+item would draw. It holds no shader texts, so a surface that leaves its
+text out is refused there.
+
+### Drawings made from other items
+
+A drawing can be made from other items: a modelling kit's object made
+of its child shapes, a curve item that follows a linked mesh. List them
+with `draw_inputs`, and `arguments["inputs"]` describes each one:
+`id`, `name`, `kind` (`mesh`, `kit`, `locator` …), `parent`,
+`visible`, `matrix` (its placement relative to the drawn item: four
+rows, the axes and then the position), and for a kit item `kit_kind`
+and `values`, for a mesh `mesh_revision` (it changes whenever the
+mesh's points or polygons do). At most 4,096 are listed;
+`inputs_cut` is `true` when there were more.
+
+Operandi asks again when any of that changes, or the items above it
+do (a new parent), undo and redo included.
+Moving the drawn item together with its children doesn't change their
+relative placement, so it doesn't ask.
+
+**Asking again by hand.** For a change Operandi can't see, such as a
+distance grid the kit finished working out in the background, the kit
+runs `operandi.kit.itemRedraw item:<id>` (from Python,
+`operandi.run("operandi.kit.itemRedraw item:12")`). It isn't an undo
+step and changes nothing in the scene.

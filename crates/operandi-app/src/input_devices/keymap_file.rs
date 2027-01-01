@@ -215,8 +215,32 @@ pub fn apply_onto(base: Keys, file: &KeymapFile) -> Keys {
 
 /// A version 2 file, or `None` for anything else.
 pub fn read(bytes: &[u8]) -> Option<KeymapFile> {
-    let file: KeymapFile = serde_json::from_slice(bytes).ok()?;
+    let mut file: KeymapFile = serde_json::from_slice(bytes).ok()?;
+    rename_tools(&mut file);
     (file.version >= VERSION).then_some(file)
+}
+
+/// Tools renamed since a file could name them, old label first: Bend++ is
+/// DForm (Jason, 2026-12-31).
+const RENAMED_TOOLS: &[(&str, &str)] = &[("Bend++", "DForm")];
+
+/// Keys saved for a tool, or for while it is open, under its old name.
+fn rename_tools(file: &mut KeymapFile) {
+    let lists = [
+        &mut file.bindings,
+        &mut file.removed,
+        &mut file.kept,
+        &mut file.extras,
+        &mut file.extras_removed,
+    ];
+    for binding in lists.into_iter().flatten() {
+        let names = std::iter::once(&mut binding.command).chain(&mut binding.scope.tools);
+        for name in names {
+            if let Some((_, new)) = RENAMED_TOOLS.iter().find(|(old, _)| name == old) {
+                *name = (*new).to_owned();
+            }
+        }
+    }
 }
 
 /// `keys` as the file's bytes.

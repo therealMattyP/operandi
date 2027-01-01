@@ -33,6 +33,13 @@ pub(super) fn kit_with(tag: &str, code: &str) -> PathBuf {
 /// The app with a box in view and its Preview open on the kit in `kit`.
 fn app(tag: &str, kit: &Path) -> (KitApp, Context) {
     let mut a = app_with_kit("dot_render", tag, kit);
+    let ctx = show_preview(&mut a);
+    (a, ctx)
+}
+
+/// A box in view and the Preview open on it, drawn by the kit that is on.
+fn show_preview(a: &mut Operandi) -> Context {
+    operandi_python::kit_jobs::own_posts("dot_render");
     a.execute("mesh.new");
     a.editor.scene.active_mut().unwrap().mesh =
         operandi_core::Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0)
@@ -42,11 +49,11 @@ fn app(tag: &str, kit: &Path) -> (KitApp, Context) {
     a.execute("operandi.render.renderer name:dot_render.dots");
     let ctx = Context::default();
     for _ in 0..2 {
-        draw(&mut a, &ctx, Vec2::new(800., 600.), vec![]);
+        draw(a, &ctx, Vec2::new(800., 600.), vec![]);
     }
     a.open_preview();
     a.preview_status_click();
-    (a, ctx)
+    ctx
 }
 
 /// The app's frames until `done`.
@@ -59,7 +66,6 @@ fn until(a: &mut Operandi, ctx: &Context, what: &str, done: impl Fn(&Operandi) -
             a.preview.status(),
             a.preview.error
         );
-        operandi_python::kit_jobs::adopt_posts("dot_render");
         a.python_frame(ctx);
         a.poll_preview(ctx);
         std::thread::sleep(Duration::from_millis(1));
@@ -164,4 +170,26 @@ fn a_kit_that_fails_or_is_turned_off_says_why() {
         a.preview.error.as_deref(),
         Some("Dots: its kit was turned off or reloaded")
     );
+}
+
+/// Python runs one script at a time. A kit's job that finds it busy waits:
+/// thrown away, the live session it starts or reads the scene for would
+/// wait for it for ever, and say nothing.
+#[test]
+fn a_kit_waits_while_python_runs_something_else() {
+    let _turns = kit_table_and_python_turns();
+    let mut a = app_with_kit("dot_render", "livecmd-busy", &example());
+    let busy = || {
+        let sleep = operandi_python::Source::console("import time; time.sleep(0.5)");
+        operandi_python::Script::start(sleep).unwrap()
+    };
+    let _script = busy();
+    let ctx = show_preview(&mut a);
+    until(&mut a, &ctx, "the picture", finished);
+    let _script = busy();
+    a.execute("operandi.render.rendererSetting key:size value:9");
+    let small = a.preview.lit_pixels();
+    until(&mut a, &ctx, "bigger dots", |a| {
+        finished(a) && a.preview.lit_pixels() > small * 4
+    });
 }

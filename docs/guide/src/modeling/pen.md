@@ -8,7 +8,7 @@
 ## How to use
 
 1. Make sure the mesh you want to work on is selected in the **Items list**.
-2. Click **Pen** in the **Draw** section of the **Create** tool tab.
+2. Click **Pen** in the **Draw** section of the **Main** tool tab.
 3. Click in the **3D view** to place each point. The polygon follows the
    points in the order you click them.
 4. **Shift**-click to start the next polygon.

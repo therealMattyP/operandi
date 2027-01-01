@@ -85,7 +85,7 @@ These are the keys Operandi starts with. You can change any of them in the **Inp
 | Flex | **Shift+Y** |
 | Soft Drag | **Control+T** |
 | Smooth | **Shift+S** |
-| Bend | **Control+E** |
+| DForm | **Control+E** |
 | Move | **W** |
 | Element Move | **T** |
 | Rotate | **E** |
@@ -268,6 +268,7 @@ These keys work only where the second column says, and there they win over the s
 |---|---|---|
 | Invert | Anywhere · Vertices, Edges, Polygons | **Shift+[** |
 | Turn | Anywhere · Items | **Shift+Slash** |
+| Bend | Over a view · any mode | **Control+E** |
 | operandi.python.runScript | Anywhere · any mode | **Shift+F5** |
 | Frame Selection | Over the Items list · any mode | **F** |
 | Add Locator | Over the Items list · any mode · no active tool | **L** |

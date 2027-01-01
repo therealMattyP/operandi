@@ -71,9 +71,7 @@ impl Operandi {
             // picked like a body.
             .filter(|i| {
                 i.physics_body()
-                    .is_some_and(|b| b.role == BodyRole::Dynamic)
-                    || i.is_particles()
-                    || i.is_whitewater()
+                    .map_or(i.is_force_target(), |b| b.role == BodyRole::Dynamic)
             })
             .map(|i| (i.id, i.name.clone()))
             .collect();
@@ -698,13 +696,14 @@ fn falloff_rows(ui: &mut Ui, id: u64, next: &mut PhysicsForce, light: RowLights)
     );
 }
 
-/// All Bodies, then one switch per dynamic body, Particles item and
-/// Whitewater item.
+/// Everything, then one switch per item a force can push: dynamic
+/// bodies, Particles, cloth, Material Bodies, liquids, Smoke Domains and
+/// Whitewater.
 fn body_rows(ui: &mut Ui, next: &mut PhysicsForce, bodies: &[(u64, String)]) {
     let mut all = next.bodies.is_empty();
-    crate::option_row::check(ui, "All Dynamic Bodies", &mut all).on_hover_text(
-        "Push every dynamic body, particle system and whitewater, \
-             or only the ones switched on below",
+    crate::option_row::check(ui, "Everything", &mut all).on_hover_text(
+        "Push everything the simulation moves, or only the items switched on below \
+         (bodies, Particles, cloth, Material Bodies, liquids, Smoke Domains, Whitewater)",
     );
     if all {
         next.bodies.clear();

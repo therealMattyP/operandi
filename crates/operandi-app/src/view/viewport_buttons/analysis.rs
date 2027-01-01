@@ -61,7 +61,7 @@ impl AnalysisView {
             Self::EdgeWeights => "Colour edges that carry a subdivision weight",
             Self::Distortion => "Colour polygons by UV stretch in the selected UV map",
             Self::Checker => {
-                "Show a numbered check through the selected UV map: stretched UVs show as stretched squares"
+                "Show a check through the selected UV map: stretched UVs show as stretched squares. Other pictures: Checker Image in Viewport Properties"
             }
             Self::UvBoundaries => "Draw the edges where the selected UV map is cut apart",
             Self::Curvature => {
@@ -438,6 +438,14 @@ impl Operandi {
         }
     }
 
+    /// Whether the active mesh has UV maps and none of them is selected.
+    fn no_uv_map_selected(&self) -> bool {
+        self.editor
+            .scene
+            .active()
+            .is_some_and(|item| operandi_core::uv_maps::none_selected(&item.mesh))
+    }
+
     /// One entry: its tick, glyph and name, and why it can't be seen now.
     fn analysis_entry(&self, ui: &mut Ui, entry: AnalysisView) -> Response {
         let settings = &self.display.settings;
@@ -481,6 +489,10 @@ impl Operandi {
         let note = match why {
             Some(why) => format!("\n{why}"),
             None if covered => "\nHidden where a mesh has the selected weight map".into(),
+            // UVC-05: the lit switch alone would look broken.
+            None if entry == AnalysisView::Checker && self.no_uv_map_selected() => {
+                "\nNo UV map is selected: click one in the Vertex Maps list".into()
+            }
             None if entry == AnalysisView::Weights && !weight_map => {
                 "\nNo weight map is selected".into()
             }

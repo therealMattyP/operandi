@@ -8,7 +8,8 @@
 ## How to use
 
 1. Make sure the mesh you want to work on is selected in the **Items list**.
-2. Click **Bezier** in the **Draw** section of the **Create** tool tab.
+2. Hold down **Curve** in the **Draw** section of the **Main** tool tab, then pick
+   **Bezier**.
 3. In the **3D view**:
    
    - Click to add a sharp point after the current one. Click and drag to add a point with handles.

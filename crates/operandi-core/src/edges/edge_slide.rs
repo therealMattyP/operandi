@@ -4,8 +4,10 @@
 //! every chain point has a "rail" (the connected unselected edge) on each
 //! side. A positive amount moves a group of chain points along the rails on
 //! the side nearer the mesh's origin and a negative amount along the other
-//! side (ES-02, SL-02; provisional, see [`positive_is_left`]). A point with
-//! no rail on that side (a border) uses the other side (ES-06).
+//! side (ES-02, SL-02). An open chain's first edge decides which side that
+//! is (ESC-01..04, [`first_edge_is_left`]); at a corner of the chain the
+//! point stays or goes straight on (ESC-05, ESC-06, [`Side`]). A point with
+//! no polygon on that side (a border) uses the other side (ES-06).
 //! The amount is a fraction of each rail (Percent, ES-01) or a distance along
 //! it (ES-03), and is not clamped: points may pass the far end (ES-05). A
 //! point that lands exactly on its rail's far end merges with it (ES-04).
@@ -84,6 +86,17 @@ pub struct SlideExtras {
 /// Handle Line Size's default, from the reference's recorded value
 /// (SL-03).
 pub const HANDLE_LINE_SIZE: f64 = 2.5;
+
+impl SideRule {
+    /// The rule to use with `symmetry` on or off.
+    pub(crate) fn with(symmetry: crate::Symmetry) -> Self {
+        if symmetry.axis.is_some() {
+            Self::WholeChain
+        } else {
+            Self::FirstEdge
+        }
+    }
+}
 
 impl Default for SlideExtras {
     fn default() -> Self {
@@ -235,6 +248,20 @@ pub fn edge_slide_extra(
     weights: Option<&[f64]>,
     extras: &SlideExtras,
 ) -> Result<(Mesh, Vec<(u32, u32)>)> {
+    let rule = SideRule::FirstEdge;
+    edge_slide_ruled(mesh, edges, amount, by_distance, weights, extras, rule)
+}
+
+/// [`edge_slide_extra`] with the positive side found by `rule`.
+pub(crate) fn edge_slide_ruled(
+    mesh: &Mesh,
+    edges: &[(u32, u32)],
+    amount: f64,
+    by_distance: bool,
+    weights: Option<&[f64]>,
+    extras: &SlideExtras,
+    rule: SideRule,
+) -> Result<(Mesh, Vec<(u32, u32)>)> {
     mesh.validate()?;
     extras.check()?;
     if !amount.is_finite() || amount.abs() > 1e6 {
@@ -256,11 +283,16 @@ pub fn edge_slide_extra(
     if amount == 0. {
         return Ok((mesh.clone(), selected.into_iter().collect()));
     }
-    let rails = Rails::new(mesh, &selected);
+    let rails = Rails::new(mesh, &selected, rule);
     let moves = rails.moves(mesh, amount, by_distance, weights, extras);
     if extras.duplicate {
         return super::edge_slide_duplicate::duplicate_slide(
-            mesh, &selected, &rails, &moves, extras,
+            mesh,
+            &selected,
+            &rails,
+            &moves,
+            extras,
+            amount > 0.,
         );
     }
     move_points(mesh, &selected, &moves, extras)
@@ -273,23 +305,56 @@ pub(crate) struct SlideMove {
     pub(crate) fraction: f64,
 }
 
+/// Which side a positive amount slides an open chain to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SideRule {
+    /// Its first edge decides for the whole chain, as measured (ESC-01..04).
+    FirstEdge,
+    /// Every point counts ([`positive_is_left`]). For Symmetry, which isn't
+    /// measured (SL-Q22): a chain and its mirror image can start at
+    /// opposite ends, and this rule always sends them opposite ways.
+    WholeChain,
+}
+
 /// The selected edges' chains and each chain point's rail on either side.
 pub(crate) struct Rails {
     /// Each chain edge, oriented along its chain.
     pub(crate) directed: Vec<(u32, u32)>,
-    /// Chain point -> rail end in a polygon left of the chain (one that
-    /// runs along the chain's direction), and right of it.
-    left: BTreeMap<u32, u32>,
-    right: BTreeMap<u32, u32>,
+    /// Left of the chain (polygons that run along its direction).
+    left: Side,
+    /// Right of the chain.
+    right: Side,
     /// Connected group of selected edges -> whether positive amounts slide
-    /// to its left side ([`positive_is_left`]).
+    /// to its left side.
     positive_left: Vec<bool>,
     /// Chain point -> its connected group.
     group: BTreeMap<u32, usize>,
 }
 
+/// What lies on one side of the chains.
+#[derive(Default)]
+struct Side {
+    /// Chain point -> its rail's end.
+    rail: BTreeMap<u32, u32>,
+    /// Corners the chain turns round on this side: no rail runs between the
+    /// two arms, so the point stays (ESC-05).
+    inside: BTreeSet<u32>,
+    /// Corners with a rail beside each arm. The one kept is beside the arm
+    /// after the corner, so it goes straight on from the arm before it
+    /// (ESC-06).
+    outside: BTreeSet<u32>,
+}
+
+/// How a chain point's two arms meet on the side it slides to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Corner {
+    Straight,
+    Inside,
+    Outside,
+}
+
 impl Rails {
-    pub(crate) fn new(mesh: &Mesh, selected: &BTreeSet<(u32, u32)>) -> Self {
+    pub(crate) fn new(mesh: &Mesh, selected: &BTreeSet<(u32, u32)>, rule: SideRule) -> Self {
         let mut face_of: BTreeMap<(u32, u32), usize> = BTreeMap::new();
         for (fi, f) in mesh.faces.iter().enumerate() {
             if mesh.is_polyline(fi) {
@@ -300,18 +365,35 @@ impl Rails {
                 face_of.insert((f.vertices[i], f.vertices[(i + 1) % n]), fi);
             }
         }
-        let (directed, group, groups) = orient_chains(selected);
-        let (left, right) = rail_ends(mesh, selected, &directed, &face_of);
+        let (walked, group, groups) = orient_chains(selected);
+        let mut chains: Vec<Vec<(u32, u32)>> = vec![Vec::new(); groups];
+        for edge in walked {
+            chains[group[&edge.0]].push(edge);
+        }
         let mut members: Vec<Vec<u32>> = vec![Vec::new(); groups];
         for (&v, &g) in &group {
             members[g].push(v);
         }
-        let positive_left = members
-            .iter()
-            .map(|points| positive_is_left(mesh, points, &left, &right))
-            .collect();
+        let (mut left, mut right) = (Side::default(), Side::default());
+        let mut positive_left = Vec::with_capacity(groups);
+        for (chain, points) in chains.iter_mut().zip(&members) {
+            let shape = ChainShape::of(chain, points.len());
+            if shape == ChainShape::Open {
+                start_at_first_end(mesh, chain, points);
+            }
+            add_rails(
+                mesh, selected, chain, shape, &face_of, &mut left, &mut right,
+            );
+            positive_left.push(
+                if shape == ChainShape::Open && rule == SideRule::FirstEdge {
+                    first_edge_is_left(mesh, chain[0], &left.rail, &right.rail)
+                } else {
+                    positive_is_left(mesh, points, &left.rail, &right.rail)
+                },
+            );
+        }
         Self {
-            directed,
+            directed: chains.concat(),
             left,
             right,
             positive_left,
@@ -319,20 +401,36 @@ impl Rails {
         }
     }
 
-    /// Whether a slide of this sign moves `v`'s group to its left side.
-    fn goes_left(&self, v: u32, positive: bool) -> bool {
-        self.positive_left[self.group[&v]] == positive
-    }
-
-    /// Point `v`'s rail end for a slide of this sign; a point with no rail
-    /// on that side (a border) uses the other side (ES-06).
-    fn target(&self, v: u32, positive: bool) -> Option<u32> {
-        let (side, other) = if self.goes_left(v, positive) {
+    /// The side point `v` slides on for a slide of this sign; a point with
+    /// no polygon on that side (a border) uses the other side (ES-06).
+    fn side(&self, v: u32, positive: bool) -> &Side {
+        let (side, other) = if self.positive_left[self.group[&v]] == positive {
             (&self.left, &self.right)
         } else {
             (&self.right, &self.left)
         };
-        side.get(&v).or_else(|| other.get(&v)).copied()
+        if side.rail.contains_key(&v) || side.inside.contains(&v) {
+            side
+        } else {
+            other
+        }
+    }
+
+    /// Point `v`'s rail end for a slide of this sign, if it moves.
+    fn target(&self, v: u32, positive: bool) -> Option<u32> {
+        self.side(v, positive).rail.get(&v).copied()
+    }
+
+    /// How the chain turns at `v`, seen from the side it slides to.
+    pub(crate) fn corner(&self, v: u32, positive: bool) -> Corner {
+        let side = self.side(v, positive);
+        if side.inside.contains(&v) {
+            Corner::Inside
+        } else if side.outside.contains(&v) {
+            Corner::Outside
+        } else {
+            Corner::Straight
+        }
     }
 
     /// Linear mode (SL-04): point `v`'s rail that points most along
@@ -340,7 +438,7 @@ impl Rails {
     fn linear_target(&self, mesh: &Mesh, v: u32, toward: DVec3) -> Option<u32> {
         let at = |x: u32| mesh.vertices[x as usize];
         let toward = toward.normalize_or_zero();
-        [self.left.get(&v), self.right.get(&v)]
+        [self.left.rail.get(&v), self.right.rail.get(&v)]
             .into_iter()
             .flatten()
             .map(|&t| (t, (at(t) - at(v)).normalize_or_zero().dot(toward)))
@@ -463,17 +561,78 @@ fn orient_chains(
     (directed, group, groups)
 }
 
-/// For each chain point, the rail end on each side of its chain.
-type RailEnds = (BTreeMap<u32, u32>, BTreeMap<u32, u32>);
+/// How a connected group of selected edges runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChainShape {
+    /// One line with two ends.
+    Open,
+    Ring,
+    /// More than two selected edges meet somewhere (not measured).
+    Branched,
+}
 
-fn rail_ends(
+impl ChainShape {
+    /// The shape of `chain`, as [`orient_chains`] walked it, over `points`
+    /// points.
+    fn of(chain: &[(u32, u32)], points: usize) -> Self {
+        let one_line = chain.windows(2).all(|e| e[0].1 == e[1].0);
+        let closed = chain[0].0 == chain[chain.len() - 1].1;
+        match (one_line, closed) {
+            (true, false) if points == chain.len() + 1 => Self::Open,
+            (true, true) if points == chain.len() => Self::Ring,
+            _ => Self::Branched,
+        }
+    }
+}
+
+/// Two places this share of a chain's size apart count as level.
+const LEVEL: f64 = 1e-6;
+
+/// Turn an open chain round if needed so it starts at its first end: the
+/// lower one on the longest axis of the box round its points, Z before Y
+/// before X between equal axes (ESC-01). Ends level there have no fixed
+/// answer in the reference; ours compares them on the next longest axis,
+/// and last by point number (ESC-21).
+fn start_at_first_end(mesh: &Mesh, chain: &mut [(u32, u32)], points: &[u32]) {
+    let at = |v: u32| mesh.vertices[v as usize];
+    let (low, high) = points
+        .iter()
+        .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(low, high), &v| {
+            (low.min(at(v)), high.max(at(v)))
+        });
+    let size = high - low;
+    let level = size.max_element() * LEVEL;
+    let (start, end) = (chain[0].0, chain[chain.len() - 1].1);
+    // Longest first, and Z, Y, X between equal axes.
+    let mut left = vec![2, 1, 0];
+    let mut axes = Vec::with_capacity(left.len());
+    while !left.is_empty() {
+        let longest = left.iter().map(|&a| size[a]).fold(0., f64::max);
+        let i = left.iter().position(|&a| size[a] >= longest - level);
+        axes.push(left.remove(i.unwrap_or(0)));
+    }
+    let apart = axes
+        .iter()
+        .map(|&axis| at(end)[axis] - at(start)[axis])
+        .find(|d| d.abs() > level);
+    if apart.map_or(end < start, |d| d < 0.) {
+        chain.reverse();
+        for edge in chain.iter_mut() {
+            *edge = (edge.1, edge.0);
+        }
+    }
+}
+
+/// Find the rails beside each edge of `chain`, in walking order.
+fn add_rails(
     mesh: &Mesh,
     selected: &BTreeSet<(u32, u32)>,
-    directed: &[(u32, u32)],
+    chain: &[(u32, u32)],
+    shape: ChainShape,
     face_of: &BTreeMap<(u32, u32), usize>,
-) -> RailEnds {
-    let mut left: BTreeMap<u32, u32> = BTreeMap::new();
-    let mut right: BTreeMap<u32, u32> = BTreeMap::new();
+    left: &mut Side,
+    right: &mut Side,
+) {
     let rail = |face: usize, v: u32, along: u32| -> Option<u32> {
         let f = &mesh.faces[face].vertices;
         let i = f.iter().position(|&x| x == v)?;
@@ -482,23 +641,43 @@ fn rail_ends(
         let other = if prev == along { next } else { prev };
         (!selected.contains(&edge_key(v, other))).then_some(other)
     };
-    for &(u, w) in directed {
-        // Left face traverses u→w; right face traverses w→u.
-        for (face, map) in [
-            (face_of.get(&(u, w)), &mut left),
-            (face_of.get(&(w, u)), &mut right),
-        ] {
-            let Some(&face) = face else {
+    // Left face traverses u→w; right face traverses w→u.
+    for (side, along) in [(left, true), (right, false)] {
+        let mut beside: BTreeSet<u32> = BTreeSet::new();
+        // Each point's rail beside the arm after it, then beside the arm
+        // before it: at an outside corner the first one counts.
+        for (leaving, &(u, w)) in chain
+            .iter()
+            .map(|e| (true, e))
+            .chain(chain.iter().map(|e| (false, e)))
+            .filter(|_| shape != ChainShape::Branched)
+        {
+            let Some(&face) = face_of.get(&if along { (u, w) } else { (w, u) }) else {
                 continue;
             };
-            for (v, along) in [(u, w), (w, u)] {
-                if let Some(t) = rail(face, v, along) {
-                    map.entry(v).or_insert(t);
+            let (v, other) = if leaving { (u, w) } else { (w, u) };
+            beside.insert(v);
+            if let Some(t) = rail(face, v, other) {
+                let kept = *side.rail.entry(v).or_insert(t);
+                if kept != t {
+                    side.outside.insert(v);
+                }
+            }
+        }
+        let no_rail = beside.into_iter().filter(|v| !side.rail.contains_key(v));
+        side.inside.extend(no_rail);
+        // Branched chains aren't measured: the first rail found counts.
+        for &(u, w) in chain.iter().filter(|_| shape == ChainShape::Branched) {
+            let Some(&face) = face_of.get(&if along { (u, w) } else { (w, u) }) else {
+                continue;
+            };
+            for (v, other) in [(u, w), (w, u)] {
+                if let Some(t) = rail(face, v, other) {
+                    side.rail.entry(v).or_insert(t);
                 }
             }
         }
     }
-    (left, right)
 }
 
 /// Stop Negative Slide's Percent limit: the whole rail, either way (ESS-02).
@@ -507,16 +686,47 @@ const STOP_PERCENT_LIMIT: f64 = 1.;
 /// Below this difference the two sides count as equally near the origin.
 const SIDE_TIE: f64 = 1e-9;
 
-/// Which side a positive amount slides a group of chain points to in
-/// Radial mode (SL-02 / ES-Q01, *provisional*): the side whose rail ends
-/// lie nearer the mesh's own origin (local coordinates, so moving the item
+/// Whether a positive amount slides an open chain to its left, from its
+/// first edge alone: to the side nearer the mesh's own origin (local
+/// coordinates), seen from the middle of that edge, whatever the rest of the
+/// chain does (ESC-02). An edge on the mesh's border has only one side
+/// (ESC-04). Four of the seven slanted loops measured with the tool go the
+/// other way (tests/edge_slide_duplicate.rs).
+fn first_edge_is_left(
+    mesh: &Mesh,
+    (start, next): (u32, u32),
+    left: &BTreeMap<u32, u32>,
+    right: &BTreeMap<u32, u32>,
+) -> bool {
+    let at = |v: u32| mesh.vertices[v as usize];
+    let (Some(&l), Some(&r)) = (left.get(&start), right.get(&start)) else {
+        return left.contains_key(&start);
+    };
+    let to_origin = -(at(start) + at(next)) / 2.;
+    let (l, r) = (at(l) - at(start), at(r) - at(start));
+    let nearer = (l.normalize_or_zero() - r.normalize_or_zero()).dot(to_origin);
+    if nearer.abs() > SIDE_TIE {
+        return nearer > 0.;
+    }
+    lower_is_left(l, r)
+}
+
+/// A tie (a loop through the origin) goes to the side whose rails point
+/// more toward -X, then -Y, then -Z.
+fn lower_is_left(toward_left: DVec3, toward_right: DVec3) -> bool {
+    (0..3)
+        .map(|axis| toward_right[axis] - toward_left[axis])
+        .find(|d| d.abs() > SIDE_TIE)
+        .is_none_or(|d| d > 0.)
+}
+
+/// Which side a positive amount slides a ring or a branched group to in
+/// Radial mode (SL-02 / ES-Q01, *provisional*; a ring has no fixed answer
+/// in the reference, ESC-20): the side whose rail ends lie nearer the mesh's own origin (local coordinates, so moving the item
 /// changes nothing), summed over the group. It depends only on where the
 /// points are, never on winding, point numbering, pick order, the action
-/// centre or the view. It matches every measured straight loop (moved,
-/// rotated and mirrored grids) and five of the seven measured slanted
-/// loops that cross the origin (the other two are listed in
-/// tests/edge_slide_duplicate.rs). A tie (a loop through the origin) goes
-/// to the side whose rails point more toward -X, then -Y, then -Z.
+/// centre or the view. When no point has a rail on both sides, the side
+/// with more rails is the positive one.
 fn positive_is_left(
     mesh: &Mesh,
     points: &[u32],
@@ -526,24 +736,24 @@ fn positive_is_left(
     let at = |v: u32| mesh.vertices[v as usize];
     let mut score = 0.;
     let (mut toward_left, mut toward_right) = (DVec3::ZERO, DVec3::ZERO);
+    let mut both = false;
     for &v in points {
         if let (Some(&l), Some(&r)) = (left.get(&v), right.get(&v)) {
+            both = true;
             score += at(l).length() - at(r).length();
             toward_left += at(l) - at(v);
             toward_right += at(r) - at(v);
         }
     }
+    if !both {
+        let rails =
+            |side: &BTreeMap<u32, u32>| points.iter().filter(|v| side.contains_key(v)).count();
+        return rails(left) >= rails(right);
+    }
     if score.abs() > SIDE_TIE {
         return score < 0.;
     }
-    let lower = |a: f64, b: f64| (a - b).abs() > SIDE_TIE && a < b;
-    for axis in 0..3 {
-        let (l, r) = (toward_left[axis], toward_right[axis]);
-        if lower(l, r) || lower(r, l) {
-            return l < r;
-        }
-    }
-    true
+    lower_is_left(toward_left, toward_right)
 }
 
 /// A plain slide: move each point along its rail, merging points that land

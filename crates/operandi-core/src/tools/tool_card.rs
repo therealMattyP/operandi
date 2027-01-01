@@ -648,6 +648,13 @@ fn component_card(tool: Tool) -> Option<ToolCard> {
             .handles(K::None, At::None, Ax::EdgeSide)
             .drag_anywhere()
             .multi_mesh(),
+        // No handle: drag anywhere for Width. Its strip lies on the surface,
+        // so there is no one direction to put an arrow along.
+        Tool::OffsetCut => c(tool, F::Edge, Modes::EDGE)
+            .takes(Takes::Edges)
+            .layers(Unused, NO_FALLOFF, ViaSelection, Snap::None)
+            .drag_anywhere()
+            .multi_mesh(),
 
         // ---- Vertex tools.
         // Placed points get mirror points, welded on the seam (class F).
@@ -765,7 +772,7 @@ fn other_card(tool: Tool) -> ToolCard {
         Tool::Bend => c(tool, F::Deform, Modes::COMPONENTS)
             .layers(Frame, FALLOFF, Built, Snap::Centre)
             .multi_mesh(),
-        // Bend++ brings its own box, so it uses no action centre; the other
+        // DForm brings its own box, so it uses no action centre; the other
         // side bends as the mirror image (class C). Its handles are its own
         // (bend_box_view.rs); a drag off them sets Strength.
         Tool::BendBox => c(tool, F::Deform, Modes::COMPONENTS)

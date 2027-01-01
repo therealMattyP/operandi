@@ -16,6 +16,7 @@ const HALF: f64 = 2.;
 
 fn surface(inputs: Vec<(Input, Expr)>) -> Principled {
     Principled {
+        kit: None,
         inputs,
         shader: Default::default(),
         bump: None,

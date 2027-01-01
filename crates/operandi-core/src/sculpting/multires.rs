@@ -267,6 +267,34 @@ impl Multires {
         net
     }
 
+    /// Adds `count` levels without detail above the top, from `net` at the
+    /// current level: the undo label, the new top's mesh and "keep".
+    fn grow(&mut self, net: Net, count: u8) -> Result<(String, Option<Mesh>, bool)> {
+        let mut net = self.climb(net, self.current, self.top());
+        for _ in 0..count {
+            let level = self.top() + 1;
+            if level > MAX_LEVELS {
+                return Err(format!("Multiresolution goes up to {MAX_LEVELS} levels"));
+            }
+            let polygons: usize = net.faces.iter().map(Vec::len).sum();
+            if polygons > MAX_POLYGONS {
+                return Err(format!(
+                    "Level {level} would have {} polygons; multiresolution stops at {}",
+                    crate::polygon_subdivide::group_thousands(polygons as u64),
+                    crate::polygon_subdivide::group_thousands(MAX_POLYGONS as u64)
+                ));
+            }
+            net = step(net, self.boundary_rule);
+            self.levels.push(Level {
+                detail: vec![DVec3::ZERO; net.points.len()],
+            });
+        }
+        self.current = self.top();
+        let mesh = self.level_mesh(self.current, &net)?;
+        let label = format!("Add Multiresolution Level {}", self.current);
+        Ok((label, Some(mesh), true))
+    }
+
     fn net_at(&self, k: u8) -> Result<Net> {
         Ok(self.climb(base_net(&self.base)?, 0, k))
     }
@@ -396,6 +424,9 @@ pub fn in_step(item: &crate::Item) -> bool {
 pub enum LevelChange {
     /// Add a level above the top and step to it.
     Add,
+    /// Add this many levels above the top, in one undo step, and step to
+    /// the new top (the Sculpt HUD starts a mesh with two, BHD-15).
+    AddLevels(u8),
     /// Step to this level.
     To(u8),
     /// One level up or down.
@@ -405,6 +436,32 @@ pub enum LevelChange {
     DeleteHigher,
     /// Keep the mesh at the current level as a plain mesh.
     Apply,
+    /// Go back to the base as a plain mesh, dropping every level and its
+    /// detail (the Sculpt HUD's MultiRes button, BHD-13).
+    Off,
+}
+
+/// How far detail must move a point to count as sculpted, against the
+/// mesh's largest coordinate: folding a level back in leaves rounding.
+const DETAIL_TOLERANCE: f64 = 1e-9;
+
+/// Whether any level above the base holds sculpted detail, which turning
+/// multiresolution off would lose (BHD-14). Folds the current level in, so
+/// ask on a click, not every frame. A mesh whose polygons changed says yes:
+/// its detail can't be read.
+pub fn has_detail(item: &crate::Item) -> bool {
+    let Some(m) = item.multires.as_deref() else {
+        return false;
+    };
+    let Ok((folded, _)) = m.folded(&item.mesh) else {
+        return true;
+    };
+    let extent = (folded.base.vertices.iter())
+        .map(|p| p.abs().max_element())
+        .fold(0., f64::max);
+    (folded.levels.iter())
+        .flat_map(|level| &level.detail)
+        .any(|d| d.abs().max_element() > DETAIL_TOLERANCE * extent)
 }
 
 impl Editor {
@@ -437,6 +494,11 @@ impl Editor {
         if m.is_some() && !in_step(it) && change != LevelChange::Apply {
             return Some(STALE.into());
         }
+        let change = match change {
+            // What stops one level stops several; `grow` checks the rest.
+            LevelChange::AddLevels(_) => LevelChange::Add,
+            other => other,
+        };
         match change {
             LevelChange::Add if top >= MAX_LEVELS => {
                 Some(format!("Multiresolution goes up to {MAX_LEVELS} levels"))
@@ -468,7 +530,7 @@ impl Editor {
         let rule = it.subdivision.clone().unwrap_or_default().boundary_rule;
         let mut data = match (&it.multires, change) {
             (Some(m), _) => (**m).clone(),
-            (None, LevelChange::Add) => Multires::new(&it.mesh, rule),
+            (None, LevelChange::Add | LevelChange::AddLevels(_)) => Multires::new(&it.mesh, rule),
             (None, _) => {
                 return Err("The mesh has no multiresolution levels; Add Level first".into());
             }
@@ -480,36 +542,8 @@ impl Editor {
                 data = folded;
                 let (current, top) = (data.current, data.top());
                 match change {
-                    LevelChange::Add => {
-                        if top >= MAX_LEVELS {
-                            return Err(format!("Multiresolution goes up to {MAX_LEVELS} levels"));
-                        }
-                        let net = if current == top {
-                            net
-                        } else {
-                            data.climb(net, current, top)
-                        };
-                        let polygons: usize = net.faces.iter().map(Vec::len).sum();
-                        if polygons > MAX_POLYGONS {
-                            return Err(format!(
-                                "Level {} would have {} polygons; multiresolution stops at {}",
-                                top + 1,
-                                crate::polygon_subdivide::group_thousands(polygons as u64),
-                                crate::polygon_subdivide::group_thousands(MAX_POLYGONS as u64)
-                            ));
-                        }
-                        let next = step(net, data.boundary_rule);
-                        data.levels.push(Level {
-                            detail: vec![DVec3::ZERO; next.points.len()],
-                        });
-                        data.current = top + 1;
-                        let mesh = data.level_mesh(top + 1, &next)?;
-                        (
-                            format!("Add Multiresolution Level {}", top + 1),
-                            Some(mesh),
-                            true,
-                        )
-                    }
+                    LevelChange::Add => data.grow(net, 1)?,
+                    LevelChange::AddLevels(count) => data.grow(net, count)?,
                     LevelChange::DeleteHigher => {
                         if current >= top {
                             return Err("No levels above this one".into());
@@ -543,6 +577,13 @@ impl Editor {
                         data.current = to;
                         let mesh = data.level_mesh(to, &net)?;
                         (format!("Multiresolution Level {to}"), Some(mesh), true)
+                    }
+                    LevelChange::Off => {
+                        // At the base the mesh is already the base.
+                        let mesh = (current > 0)
+                            .then(|| data.level_mesh(0, &base_net(&data.base)?))
+                            .transpose()?;
+                        ("Turn Off Multiresolution".into(), mesh, false)
                     }
                     LevelChange::Apply => unreachable!("handled above"),
                 }
@@ -611,9 +652,19 @@ fn item_arg(a: &Args) -> std::result::Result<Option<u64>, String> {
 /// The level command `name` with arguments `a`.
 pub fn level_change(name: &str, a: &Args) -> std::result::Result<LevelChange, String> {
     Ok(match name {
-        "operandi.multires.subdivide" => LevelChange::Add,
+        "operandi.multires.subdivide" => match a.get("levels").filter(|v| !v.is_null()) {
+            None => LevelChange::Add,
+            Some(v) => LevelChange::AddLevels(
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+                    .filter(|k| (1..=MAX_LEVELS as u64).contains(k))
+                    .ok_or_else(|| format!("levels is a whole number, 1 to {MAX_LEVELS}"))?
+                    as u8,
+            ),
+        },
         "operandi.multires.deleteHigher" => LevelChange::DeleteHigher,
         "operandi.multires.apply" => LevelChange::Apply,
+        "operandi.multires.off" => LevelChange::Off,
         "operandi.multires.level" => {
             let level = a.get("level").filter(|v| !v.is_null());
             let step = a.get("step").and_then(serde_json::Value::as_str);

@@ -55,6 +55,9 @@ fn a_command_stands_in_for_the_helper() {
     let plain = renderer("reads", "");
     assert!(plain.reads_snapshot && !plain.ignores("samples"));
     assert!(renderer("ignores", "ignores = [\"samples\"]\n").ignores("samples"));
+    let row = "transparent_background";
+    assert!(!plain.uses(row));
+    assert!(renderer("uses", "uses = [\"transparent_background\"]\n").uses(row));
     let r = renderer(
         "button",
         "[[renderer.button]]\nlabel = \"Undo\"\ncommand = \"undo\"\nenabled_by = \"gone\"\n",
@@ -99,6 +102,10 @@ fn a_manifest_that_cant_render_says_why() {
     says(
         refused(KIT, &format!("{RENDERER}ignores = [\"weather\"]\n")),
         "ignores can't hold \"weather\"; it takes samples",
+    );
+    says(
+        refused(KIT, &format!("{RENDERER}uses = [\"weather\"]\n")),
+        "uses can't hold \"weather\"; it takes transparent_background",
     );
     let setting =
         "[[renderer.setting]]\nkey = \"a\"\nlabel = \"A\"\ntype = \"bool\"\ndefault = true\n";

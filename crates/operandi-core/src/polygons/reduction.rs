@@ -30,6 +30,7 @@
 //! Budget: at most `REDUCTION_FACE_BUDGET` source triangles. Each step scans
 //! every point and neighbour (O(F·d²) for point degree d), so a full reduction
 //! is O(F²·d²); faster queues are deferred with general shapes.
+use crate::geometry::mesh_attributes::BOOLEAN_SEAM_KEY;
 use crate::{Face, Mesh, MeshAttributes, PolygonRepresentation, Result, TypedMap};
 use glam::{DVec2, DVec3};
 use std::cmp::Ordering;
@@ -522,7 +523,8 @@ fn require_lossless_data(mesh: &Mesh) -> Result<()> {
         return refuse("partial or conflicting polygon set membership");
     }
     // Reduction rebuilds every edge, so a saved edge set cannot follow it.
-    if edge_sets.values().any(|s| !s.is_empty()) {
+    // The Boolean seam is only a convenience: it goes.
+    if (edge_sets.iter()).any(|(k, s)| k != BOOLEAN_SEAM_KEY && !s.is_empty()) {
         return refuse("edge set membership");
     }
     if point_uvs.values().any(|m| !m.is_empty()) {
@@ -647,7 +649,10 @@ fn rebuild(mesh: &Mesh, vertex_sources: &[u32], triangles: &[[u32; 3]]) -> Resul
                 })
                 .collect(),
             // Only empty edge sets reach here (see the refusal above).
-            edge_sets: edge_sets.clone(),
+            edge_sets: (edge_sets.iter())
+                .filter(|(k, _)| *k != BOOLEAN_SEAM_KEY)
+                .map(|(k, s)| (k.clone(), s.clone()))
+                .collect(),
             set_groups: set_groups.clone(),
             polygon_sets: polygon_sets
                 .iter()

@@ -76,9 +76,10 @@ fn assert_unchanged(a: &Operandi, before: &Editor) {
     );
 }
 /// Create-panel cells on the primitive-quick template (MB-Q8): Cube,
-/// Sphere, Ellipsoid, Cone, Cylinder, Torus, Capsule. Each shows the
+/// Sphere, Cone, Cylinder, Torus, Capsule (Ellipsoid is in Sphere's
+/// list). Each shows the
 /// Unit badge while Ctrl is held and the Item badge while Shift is held.
-const UNIT_CELLS: usize = 7;
+const UNIT_CELLS: usize = 6;
 /// How far a size may drift when a side move rounds its last bit
 /// (a few units in the last place of sizes around 1-10).
 const SIZE_ROUNDING: f64 = 1e-12;
@@ -1056,9 +1057,10 @@ fn shift_drag_before_drawing_is_a_plain_drag() {
 }
 
 #[test]
-fn ellipsoid_cone_torus_capsule_cells_make_units() {
-    // Jason, 2026-11-05: these four had no unit primitive.
-    for label in ["Ellipsoid", "Cone", "Torus", "Capsule"] {
+fn cone_torus_capsule_cells_make_units() {
+    // Jason, 2026-11-05: these had no unit primitive. (Ellipsoid, now in
+    // Sphere's list, is in button_variants_tests.rs.)
+    for label in ["Cone", "Torus", "Capsule"] {
         for mods in [Modifiers::CTRL, Modifiers::SHIFT] {
             let mut a = Operandi::empty();
             a.run(Command::NewMesh);

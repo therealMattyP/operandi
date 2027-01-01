@@ -365,4 +365,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[opt("state", ON_OFF_QUERY, N, None)])
         .query()
         .example("sculpt.cornerLock ?"),
+    script("operandi.sculpt.hud", Sculpt, "Shows or hides the Sculpt HUD in the 3D view; bare toggles.")
+        .operandi()
+        .args(&[opt("on", BOOL, N, None)])
+        .example("operandi.sculpt.hud on:true")
+        .ui(),
 ];

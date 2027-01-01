@@ -81,6 +81,12 @@ fn subset_matches_the_old_code() {
         let old = outcome(|| old_subset(&mesh, &kept, &extra));
         let new = outcome(|| super::subset(&mesh, &kept, &extra));
         reached += usize::from(matches!(old, Some(Ok(_))));
+        // The one change on purpose: a copy keeps its source's bad edges
+        // instead of failing its check over them (#3109).
+        let had_bad_edges = !mesh.attributes.extrude_edge_uses.is_empty();
+        if had_bad_edges && matches!(old, Some(Err(_))) && matches!(new, Some(Ok(_))) {
+            continue;
+        }
         assert_eq!(old, new, "round {round}");
     }
     // Most rounds must get past validation to test anything.

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <exception>
 #include <map>
 #include <mutex>
@@ -4617,13 +4618,19 @@ std::string output_pass_name(uint32_t which)
                                     "operandi_pass_" + std::to_string(which);
 }
 
+/* The live viewport's distance pass (LiveDistances). */
+constexpr const char *LIVE_DISTANCE_PASS = "operandi_live_distance";
+
 /* The passes `s` asks for, made in the scene, and where each one's picture
- * goes (added to `outputs`, the output driver's list). Passes stay while
+ * goes (added to `outputs`, the output driver's list). `live` adds the
+ * live viewport's distance pass (a session is always live or never).
+ * Passes stay while
  * the same ones are asked for; only where their pictures go changes. */
 void sync_passes(Kept &kept,
                  Scene *scene,
                  const OcSettings &s,
-                 vector<std::pair<std::string, float *>> &outputs)
+                 vector<std::pair<std::string, float *>> &outputs,
+                 const bool live = false)
 {
   const std::string passes_wanted = pass_signature(s);
   const bool new_passes = kept.passes.empty() || passes_wanted != kept.pass_signature;
@@ -4635,6 +4642,12 @@ void sync_passes(Kept &kept,
     pass->set_name(ustring("combined"));
     pass->set_type(PASS_COMBINED);
     kept.passes.insert(pass);
+    if (live) {
+      Pass *distance = scene->create_node<Pass>();
+      distance->set_name(ustring(LIVE_DISTANCE_PASS));
+      distance->set_type(PASS_DEPTH);
+      kept.passes.insert(distance);
+    }
   }
   auto add_pass = [&](const std::string &name, PassType type, const char *lightgroup, float *out) {
     if (new_passes) {
@@ -4923,6 +4936,11 @@ int render(OcSession &state,
         }
       };
       report_progress(0);
+      if (control->on_status != nullptr && session.progress.get_current_sample() <= 0) {
+        string status, substatus;
+        session.progress.get_status(status, substatus);
+        control->on_status(control->user, status.c_str());
+      }
       if (load_command(control) == OC_PAUSE) {
         report_progress(1);
         while (load_command(control) == OC_PAUSE) {
@@ -5207,6 +5225,46 @@ class LiveGenerations {
   bool applied_ = true;
 };
 
+/* Each pixel's distance along the view axis, read through Cycles' output
+ * driver, which runs right before the display driver's update on the same
+ * thread. A pose's distances come from its first sample and never change
+ * after it, so they are read once per generation (again while Cycles works
+ * at its coarse start resolution): reading copies the render buffers back
+ * from a graphics card. */
+class LiveDistances {
+ public:
+  void read(const OutputDriver::Tile &tile, const uint64_t generation)
+  {
+    fresh_ = false;
+    if (generation == generation_ && whole_) {
+      return;
+    }
+    pixels_.resize(size_t(tile.size.x) * tile.size.y);
+    fresh_ = tile.get_pass_pixels(LIVE_DISTANCE_PASS, 1, pixels_.data());
+    full_ = tile.size;
+    generation_ = generation;
+    whole_ = false;
+  }
+
+  /* The distances just read, for a picture of this size (rows bottom
+   * first, packed at the picture's own width), or NULL. */
+  const float *take(const int width, const int height)
+  {
+    whole_ = whole_ || (fresh_ && width == full_.x && height == full_.y);
+    return std::exchange(fresh_, false) && width <= full_.x && height <= full_.y ?
+               pixels_.data() :
+               nullptr;
+  }
+
+ private:
+  vector<float> pixels_;
+  int2 full_ = make_int2(0, 0);
+  uint64_t generation_ = 0;
+  bool fresh_ = false;
+  /* This generation's full-size distances were handed over. */
+  bool whole_ = false;
+};
+
 /* Cycles' display picture, kept in memory and handed to OcControl.on_live
  * with the generation it belongs to. */
 class LiveDisplayDriver : public DisplayDriver {
@@ -5215,6 +5273,7 @@ class LiveDisplayDriver : public DisplayDriver {
   LiveGenerations generations;
   /* The session's progress (set once the session exists). */
   Progress *progress = nullptr;
+  LiveDistances distances;
 
   void next_tile_begin() override {}
 
@@ -5263,12 +5322,25 @@ class LiveDisplayDriver : public DisplayDriver {
         out[x * 4 + 3] = half_to_float(row[x].w);
       }
     }
+    const float *distance = distances.take(width_, height_);
+    if (distance != nullptr) {
+      distance_.resize(texture_.size());
+      for (int y = 0; y < height_; y++) {
+        std::memcpy(distance_.data() + size_t(y) * width_,
+                    distance + size_t(height_ - 1 - y) * width_,
+                    size_t(width_) * sizeof(float));
+      }
+    }
+    /* The first picture at a size holds one sample; the progress still
+     * counts the coarser ones before it. */
+    const int done = distance != nullptr ? 1 : progress->get_current_sample();
     c->on_live(c->user,
                generations.current(*progress),
                rgba_.data(),
+               distance != nullptr ? distance_.data() : nullptr,
                uint32_t(width_),
                uint32_t(height_),
-               0,
+               uint32_t(done > 0 ? done : 0),
                0,
                OC_LIVE_PICTURE,
                nullptr);
@@ -5279,6 +5351,29 @@ class LiveDisplayDriver : public DisplayDriver {
   int height_ = 0;
   vector<half4> texture_;
   vector<float> rgba_;
+  vector<float> distance_;
+};
+
+/* Hands the live session's distances to its display driver, which sends
+ * them with the picture. */
+class LiveOutputDriver : public OutputDriver {
+ public:
+  /* Owned by the same session. */
+  explicit LiveOutputDriver(LiveDisplayDriver &display) : display_(display) {}
+
+  void write_render_tile(const Tile & /*tile*/) override {}
+
+  bool update_render_tile(const Tile &tile) override
+  {
+    if (display_.progress == nullptr) {
+      return false;
+    }
+    display_.distances.read(tile, display_.generations.current(*display_.progress));
+    return true;
+  }
+
+ private:
+  LiveDisplayDriver &display_;
 };
 
 }  // namespace
@@ -5331,8 +5426,12 @@ void report_live_progress(OcLive &live)
     state = OC_LIVE_DONE;
   }
   const int done = session.progress.get_current_sample();
+  if (state == OC_LIVE_RENDERING && done <= 0) {
+    message = status;
+  }
   c->on_live(c->user,
              live.display->generations.current(session.progress),
+             nullptr,
              nullptr,
              0,
              0,
@@ -5385,6 +5484,7 @@ Session &live_session(OcLive &live,
     live.display = display.get();
     live.display->progress = &live.session->progress;
     live.session->set_display_driver(std::move(display));
+    live.session->set_output_driver(make_unique<LiveOutputDriver>(*live.display));
     OcLive *owner = &live;
     live.session->progress.set_update_callback([owner]() { report_live_progress(*owner); });
   }
@@ -5436,7 +5536,7 @@ int live_update(OcLive &live,
     set_denoise_rows(scene->integrator, s, denoise, denoise_pick);
     set_denoise_start(scene->integrator, s);
     vector<std::pair<std::string, float *>> no_outputs;
-    sync_passes(live.kept, scene, s, no_outputs);
+    sync_passes(live.kept, scene, s, no_outputs, true);
     sync_gi_rows(scene->integrator, s.gi);
     live.display->generations.begin(generation);
     session.reset(params, buffer_params_for(s, area));

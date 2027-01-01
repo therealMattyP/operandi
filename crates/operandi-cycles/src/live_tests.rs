@@ -1,7 +1,7 @@
 //! The live viewport session (`LiveSession`, oc_live_*): one running Cycles
 //! session that each update restarts, whose pictures converge to what a
 //! final render of the same settings gives.
-use super::live::{LiveFeed, LivePicture, LiveSession};
+use super::live::{LiveFeed, LivePicture, LiveSession, NOTHING_HIT};
 use super::*;
 use operandi_core::mesh::Mesh;
 use std::time::{Duration, Instant};
@@ -172,4 +172,79 @@ fn live_settings_carry_the_denoise_start_sample() {
     assert_eq!(s.denoise_options.start_sample, 0, "Cycles' default");
     s.denoise_options.start_sample = 4;
     assert_eq!(s.clone().denoise_options.start_sample, 4);
+}
+
+/// Prints the kernel counts of a live start on the graphics card. Run by hand
+/// on a Mac: only a start with new kernels takes long enough to count
+/// (docs/notes/2026-12-31-cycles-kernel-count.md).
+#[test]
+#[ignore]
+fn live_start_on_a_mac_counts_kernels() {
+    let mut s = settings(DVec3::new(0.0, 1.5, 4.0));
+    s.gpu = true;
+    let mut live = LiveSession::new();
+    let feed = live.feed();
+    live.update(&boxes(), &s, false).unwrap();
+    let start = Instant::now();
+    let mut counts = Vec::new();
+    loop {
+        let progress = feed.progress();
+        assert_eq!(progress.error, None);
+        if progress.kernels.is_some() && counts.last() != Some(&progress.kernels) {
+            println!("{:.1?} {:?}", start.elapsed(), progress.kernels);
+            counts.push(progress.kernels);
+        }
+        if progress.done {
+            break;
+        }
+        assert!(start.elapsed() < 5 * WAIT, "live render didn't converge");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    println!("{:.1?} done", start.elapsed());
+    assert!(!counts.is_empty(), "no count arrived");
+    assert!(counts.is_sorted(), "the count only goes up");
+    assert_eq!(feed.progress().kernels, None);
+}
+
+/// The view reuses light from the last pose, which needs to know how far
+/// away each pixel was: Cycles sends that with a pose's pictures, and how
+/// many samples each one holds.
+#[test]
+fn live_pictures_know_their_distances_and_samples() {
+    let meshes = boxes();
+    let eye = DVec3::new(0.0, 0.0, 4.0);
+    let mut live = LiveSession::new();
+    let feed = live.feed();
+    // Cycles' coarse start, then a fixed size: both carry distances.
+    for (generation, fixed) in [(1, false), (2, true)] {
+        live.update(&meshes, &settings(eye), fixed).unwrap();
+        let picture = converged(&feed, generation);
+        let [w, h] = [picture.width as usize, picture.height as usize];
+        assert_eq!(picture.distance.len(), w * h);
+        let at = |x: usize, y: usize| picture.distance[y * w + x];
+        // The right box spans 0.3 to 1.3 across, its front at 0.5: 3.5
+        // from the eye along the view, wherever it is in the picture.
+        let x = w / 2 + (0.8 / 3.5 / 0.9 * h as f64 / 2.0) as usize;
+        assert!((at(x, h / 2) - 3.5).abs() < 1e-3, "{}", at(x, h / 2));
+        assert!((at(x, h / 2 + 8) - 3.5).abs() < 1e-3);
+        assert!(at(w / 2, 1) >= NOTHING_HIT, "nothing up there");
+        assert!(picture.samples > 0 && picture.samples <= 8);
+    }
+}
+
+/// Distances stay while later pictures of the same pose arrive without
+/// them, and go with the pose.
+#[test]
+fn a_live_feed_keeps_distances_for_their_pose_only() {
+    let feed = LiveFeed::default();
+    let rgba = [0.5; 8];
+    feed.receive_picture_with(1, &rgba, Some(&[2.0, 3.0]), [2, 1], 1);
+    feed.receive_picture_with(1, &rgba, None, [2, 1], 2);
+    let picture = feed.take_picture().unwrap();
+    assert_eq!(
+        (picture.samples, picture.distance.as_slice()),
+        (2, &[2.0, 3.0][..])
+    );
+    feed.receive_picture_with(2, &rgba, None, [2, 1], 1);
+    assert!(feed.take_picture().unwrap().distance.is_empty());
 }

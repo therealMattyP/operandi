@@ -25,6 +25,10 @@
 | **Extrude** | How far the new edge moves out. | 0 m |
 | **Width** | How far the new polygons spread sideways. At 0 nothing is extruded, so drag or type a Width first. | 0 m |
 
+## Tips
+
+- Edge Extrude also works at an edge three polygons share. The new edge joins two of them and the third one is cut back beside it. Where the polygons on the edge itself face opposite ways, use **Flip** or **Align** first.
+
 ## Related
 
 - [Edge tab](index.md)

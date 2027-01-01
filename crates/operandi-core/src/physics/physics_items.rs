@@ -742,6 +742,9 @@ pub enum PhysicsData {
     /// A Whitewater's settings (a mesh item, physics_whitewater.rs).
     /// Native version 155.
     Whitewater(crate::physics::physics_whitewater::Whitewater),
+    /// A World item's settings: any solver kind on the common interface
+    /// (a mesh item, physics_world.rs). Scene feature `world_items`.
+    World(crate::physics::physics_world::WorldItem),
 }
 
 impl Item {

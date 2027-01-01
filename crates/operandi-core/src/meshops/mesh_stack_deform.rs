@@ -73,6 +73,8 @@ pub struct RadialAlignOp {
     pub weight: f64,
     pub smooth_iter: u32,
     pub flatten: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_curve: bool,
     pub exponent: f64,
 }
 impl Default for RadialAlignOp {
@@ -88,10 +90,20 @@ impl Default for RadialAlignOp {
             weight: o.weight,
             smooth_iter: o.smoothing_iterations,
             flatten: o.flatten,
+            keep_curve: o.keep_curve,
             exponent: o.exponent,
         }
     }
 }
+
+/// Whether a Radial Align step in `scene` has Keep Curve on.
+pub(crate) fn has_radial_keep_curve(scene: &crate::Scene) -> bool {
+    let mut ops = (scene.items.iter())
+        .filter_map(|i| i.mesh_stack.as_ref())
+        .flat_map(|s| s.ops.iter());
+    ops.any(|o| o.kind.type_id() == RADIAL_ALIGN_OP && o.kind.values()["keepCurve"] == true)
+}
+
 impl TypedOp for RadialAlignOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let mode = *RadialMode::ALL
@@ -107,6 +119,7 @@ impl TypedOp for RadialAlignOp {
             weight: self.weight,
             smoothing_iterations: self.smooth_iter,
             flatten: self.flatten,
+            keep_curve: self.keep_curve,
             exponent: self.exponent,
         };
         let (runs, inner) = runs(ctx)?;
@@ -223,6 +236,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                 f("weight", "Weight", FieldKind::Percent),
                 count("smoothIter", "Smoothing Iterations", 10_000),
                 c("flatten", "Flatten"),
+                c("keepCurve", "Keep Curve"),
                 f("exponent", "Exponent", FieldKind::Number),
             ],
         )),

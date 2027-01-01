@@ -26,7 +26,7 @@ change **Offset Amount** (with **Offset Mode** on **Adaptive**).
 | **Offset Mode** | **Adaptive**: strength is a share of the brush size. **Absolute**: a fixed distance. | Adaptive |
 | **Offset Distance** | How far a dab moves the points with **Absolute**. Greyed with **Adaptive**. | 100 mm |
 | **Offset Amount** | Strength as a percentage of the brush size, with **Adaptive**. Greyed with **Absolute**. | 30 % |
-| **Smooth Amount** | How strongly **Uniform** smooths, and light pen strokes with **Low Pressure**. Greyed with **Shift Key**: Shift smoothing always works at full strength. | 50 % |
+| **Smooth Amount** | How strongly the brush smooths while you hold **Shift**, and with **Low Pressure** and **Uniform**. | 50 % |
 | **Smooth Mode** | **Shift Key**: Shift smooths. **Low Pressure**: light pen strokes smooth (needs a pen tablet). **Uniform**: every stroke smooths a little too. | Shift Key |
 | **Density Mode** | What crossing the same spot twice does. **Additive** adds the same again, **Attenuated** adds less and less each time you go over a spot, **Maximum Stroke** stops at a fixed height however often you go over it. **Maximum Map** is greyed. | Attenuated |
 | **Interpolation Step** | Gap between dabs, as a share of the brush's width. A larger step lays fewer, stronger dabs and a lower line. | 5 % |

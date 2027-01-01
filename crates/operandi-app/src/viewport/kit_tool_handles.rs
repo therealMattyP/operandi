@@ -8,6 +8,7 @@
 use super::handles::RingFrame;
 use super::*;
 use crate::handle_ids::KIT_HANDLES;
+use crate::handle_tips::HandleTip;
 use glam::{DMat3, DMat4};
 use operandi_core::kit_tools::KitTool;
 use operandi_core::kits::kit_tool_decl::{
@@ -42,16 +43,18 @@ fn label(tool: KitTool, handle: &ToolHandle) -> String {
 }
 
 /// What the handle's tooltip says (MN-09.1).
-pub(crate) fn tooltip(tool: KitTool, id: usize) -> String {
+pub(crate) fn tooltip(tool: KitTool, id: usize) -> HandleTip {
     let info = tool.info();
     let Some(handle) = handle(tool, id) else {
-        return info.decl.label.clone();
+        return HandleTip::new(info.decl.label.clone(), "Drag: change the tool");
     };
     let how = match handle.kind {
-        HandleShape::Ring => "drag around it to change",
-        _ => "drag to change",
+        HandleShape::Ring => "Drag around it",
+        _ => "Drag",
     };
-    format!("{}: {how} {}", info.decl.label, label(tool, handle))
+    let name = label(tool, handle);
+    let how = format!("{how}: change {name}");
+    HandleTip::new(name, how)
 }
 
 /// Where a handle's values count from, in the world.

@@ -695,7 +695,9 @@ The File menu runs the map's commands (`file_commands.rs`):
 New `scene.new`, Open… `scene.open` (bare opens the panel), Save
 `scene.save`, Save As… `scene.saveAs`, each Export entry `scene.saveAs
 format:<f> export:true`, Import… `scene.importReference`, Close Scene
-`scene.close`, Close All… `scene.closeAll`; Load Preset… `preset.do`, Save
+`scene.close`, Close All… `scene.closeAll`, Revert `operandi.scene.revert`
+(our own name; `files/scene_revert.rs`, shared with the bridge's
+`scene_revert`, which doesn't ask); Load Preset… `preset.do`, Save
 Item/Assembly/Environment Preset… `preset.saveAs [kind:…]`. With a
 `filename:` they act without a panel.
 

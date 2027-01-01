@@ -15,10 +15,11 @@ One-click commands for building curves and polygons from them.
 
 ## Curve colour
 
-Curves normally draw in the same wire colour as meshes. To give every
-curve a colour of its own, set **Curves** under **Preferences > Display >
-Colors > Geometry**. Until you change it, the swatch shows the wire colour
-and curves keep following it. **Reset** puts them back on the wire colour.
+Curves that aren't selected draw in the **Curves** colour under
+**Preferences > Display > Colors > Geometry**. It starts as the teal that
+curves have in the tool icons, and **Reset** puts that back. A **Wireframe
+Color** set for the item or the view applies to its curves too, until you
+pick a **Curves** colour of your own.
 
 Selected and highlighted curves still show the selection and highlight
 colours, and **Set Curves Color…** wins over the **Curves** colour while

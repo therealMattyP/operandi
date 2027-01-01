@@ -102,10 +102,19 @@ fn run(c: &Case) -> u64 {
     let (e, image) = sphere(c.resolution, c.subd, c.format, c.float);
     let mut settings = PaintSettings::default();
     settings.tip.size = c.size;
+    // The starting tip before PBF-05, so the tools that change left alone
+    // still give their old pixels.
+    settings.tip.shape = operandi_core::brush_engine::TipShape::Smooth;
     settings.opacity = c.opacity;
     settings.density = c.density;
+    // These numbers as the image stores them: an 8-bit one encodes FG.
+    let fg = [1., 0.5, 0.25];
     settings.fg = PaintColor {
-        color: [1., 0.5, 0.25],
+        color: if c.float {
+            fg
+        } else {
+            fg.map(operandi_core::colour_math::srgb_to_linear)
+        },
         ..settings.fg
     };
     let mut s = PaintStroke::begin(StrokeSetup {
@@ -148,38 +157,41 @@ macro_rules! paints_the_same_pixels_as_before_the_speed_pass {
     };
 }
 
+// Airbrush, Paintbrush and Eraser changed on purpose 2027-01-01: they build
+// up, and mix light on an sRGB image (PBF-01..03). Smudge, Blur, Sharpen and
+// Clone still give the pixels they always gave (PBF-08).
 paints_the_same_pixels_as_before_the_speed_pass! {
-    paintbrush: case("paintbrush", PaintTool::Paintbrush) => 0x76773f119cb9ca1a;
+    paintbrush: case("paintbrush", PaintTool::Paintbrush) => 0xe85f512ceccdc383;
     airbrush_soft: Case {
         opacity: 0.6,
         density: 0.3,
         ..case("airbrush soft", PaintTool::Airbrush)
-    } => 0x5f302912375e1af0;
+    } => 0xa0555b997776dd3e;
     eraser_rgba: Case {
         format: Format::Rgba,
         ..case("eraser rgba", PaintTool::Eraser)
-    } => 0x4c57ef09837d2fa1;
+    } => 0xb1cf183d37823085;
     smudge: case("smudge", PaintTool::Smudge) => 0x61e26c7e48bec1c9;
     blur: case("blur", PaintTool::Blur) => 0x7e6f293662dc0b90;
     sharpen: case("sharpen", PaintTool::Sharpen) => 0x3766798527fde541;
     clone: case("clone", PaintTool::Clone) => 0x55c1e8c4300aed6f;
-    eraser_rgb: case("eraser rgb", PaintTool::Eraser) => 0x3a535428f74c9e3f;
+    eraser_rgb: case("eraser rgb", PaintTool::Eraser) => 0x02c3de7bf7e0b824;
     // Changed on purpose 2026-12-15: the Sub-D surface now smooths its UVs
     // (SUV-01), so the stroke lands on other pixels.
     airbrush_subd_angled: Case {
         subd: true,
         eye: DVec3::new(1.5, 1., 3.),
         ..case("airbrush subd angled", PaintTool::Airbrush)
-    } => 0x0af830c4c096cf5b;
+    } => 0x2af959ce700516c6;
     paintbrush_float: Case {
         float: true,
         format: Format::Rgba,
         size: 25.,
         ..case("paintbrush float", PaintTool::Paintbrush)
-    } => 0x5b4d423c8b00c9f4;
+    } => 0x7af4667aa5d905ec;
     airbrush_1024: Case {
         resolution: 1024,
         size: 40.,
         ..case("airbrush 1024", PaintTool::Airbrush)
-    } => 0xab3e1e000de82edd;
+    } => 0x7ed8f9f40e4b281d;
 }

@@ -12,7 +12,7 @@
 //! not VRTX, until selection ops pick points, MOQ-21).
 use crate::mesh_stack_builtin::finite;
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
-use crate::meshops::meshop_clone_effector::{EffectorRows, PivotRow};
+use crate::meshops::meshop_clone_effector::{EffectorRows, Original, PivotRow};
 use crate::{Command, Editor, Mesh, Mode, Result};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -578,11 +578,18 @@ pub struct EdgeBevelOp {
     pub sharp: bool,
     /// 0 Round, 1 Square, 2 Sharp.
     pub shape: u32,
+    /// Mitering Offset: an edge this far beyond the bevel, all round it, in
+    /// the mesh's own units, as the tool's (measured 2026-12-22 and
+    /// LXO-MESH-OPERATIONS `p4-edgebevel-shape`). 0 adds none.
     pub mitering: f64,
     pub coplanar: bool,
     /// Fraction (1 = 100%).
     pub depth: f64,
     pub bound_extend: bool,
+    /// The bevel stops where its points meet, and joins them, as the tool's
+    /// Auto Weld (2026-12-31). Older scenes read off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_weld: bool,
 }
 impl Default for EdgeBevelOp {
     fn default() -> Self {
@@ -598,6 +605,7 @@ impl Default for EdgeBevelOp {
             coplanar: false,
             depth: 1.,
             bound_extend: true,
+            auto_weld: false,
         }
     }
 }
@@ -622,6 +630,8 @@ struct EdgeBevelOpSaved {
     coplanar: bool,
     depth: f64,
     bound_extend: bool,
+    #[serde(default)]
+    auto_weld: bool,
     #[serde(default, rename = "loopSlide")]
     _loop_slide: Option<bool>,
 }
@@ -642,9 +652,19 @@ impl From<EdgeBevelOpSaved> for EdgeBevelOp {
             coplanar: s.coplanar,
             depth: s.depth,
             bound_extend: s.bound_extend,
+            auto_weld: s.auto_weld,
         }
     }
 }
+/// Whether a scene has an Edge Bevel step with Auto Weld on: it is only
+/// saved then.
+pub(crate) fn has_edge_bevel_auto_weld(scene: &crate::Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|item| item.mesh_stack.as_ref())
+        .flat_map(|stack| &stack.ops)
+        .any(|op| op.kind.type_id() == EDGE_BEVEL && op.kind.values().get("autoWeld").is_some())
+}
+const EDGE_BEVEL: &str = "edge.bevel.item";
 fn bevel_mode(mode: u32) -> Result<crate::EdgeBevelMode> {
     match mode {
         0 => Ok(crate::EdgeBevelMode::Inset),
@@ -662,7 +682,10 @@ fn bevel_shape(shape: u32) -> Result<crate::EdgeBevelShape> {
 }
 impl TypedOp for EdgeBevelOp {
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
-        finite(&[self.inset, self.depth], "Value and Depth")?;
+        finite(
+            &[self.inset, self.depth, self.mitering],
+            "Value, Depth and Mitering Offset",
+        )?;
         if self.inset == 0. {
             return Ok(ctx.input.clone());
         }
@@ -676,6 +699,8 @@ impl TypedOp for EdgeBevelOp {
                 shape: bevel_shape(self.shape)?,
                 use_material: self.use_mat,
                 material: self.mat_name.clone(),
+                support: self.mitering,
+                auto_weld: self.auto_weld,
                 stack_step: true,
                 ..Default::default()
             },
@@ -944,10 +969,12 @@ pub(crate) fn edge_entries() -> Vec<Arc<dyn OpDef>> {
         Field::new("segments", "Segments", FieldKind::Count { min: 1, max: 64 }),
         choice("shape", "Edge Shape", &["Round", "Square", "Sharp"]),
         Field::new("depth", "Depth", FieldKind::Percent),
+        distance("mitering", "Mitering Offset"),
+        check("autoWeld", "Auto Weld"),
     ];
     bevel.extend(material());
     // Saved and kept, not built yet (MOQ-26).
-    bevel.extend(["sharp", "mitering", "coplanar", "boundExtend"].map(hidden));
+    bevel.extend(["sharp", "coplanar", "boundExtend"].map(hidden));
     let mut chamfer = vec![
         distance("offset", "Offset"),
         distance("mitering", "Mitering"),
@@ -999,7 +1026,7 @@ pub(crate) fn edge_entries() -> Vec<Arc<dyn OpDef>> {
     );
     vec![
         Arc::new(
-            Typed::<EdgeBevelOp>::new("edge.bevel.item", "Edge Bevel", "Edge", true, bevel)
+            Typed::<EdgeBevelOp>::new(EDGE_BEVEL, "Edge Bevel", "Edge", true, bevel)
                 .with_groups(NEW_POLYGON),
         ),
         Arc::new(
@@ -1369,20 +1396,16 @@ fn copies(replace: bool, flip: bool, merge: bool, dist: f64) -> Result<crate::du
 /// or only their points with Vertex Only.
 fn copied(
     ctx: &OpContext,
+    source: &Original,
     transforms: &[glam::DMat4],
     c: &crate::duplicate::Copies,
     rows: &EffectorRows,
 ) -> Result<Mesh> {
-    let source: Vec<usize> = ctx
-        .chosen_or_all()?
-        .into_iter()
-        .map(|f| f as usize)
-        .collect();
     let r = crate::duplicate::copy_faces(
-        ctx.input,
-        &source,
+        &source.mesh,
+        &source.faces,
         transforms,
-        c,
+        &source.copies(c),
         crate::duplicate::WeldAt::Original,
         c.distance,
     )?;
@@ -1393,7 +1416,7 @@ fn copied(
     let end = mesh.faces.len() as u32;
     if let Some(start) = end.checked_sub(r.new_faces as u32) {
         ctx.tag(&mut mesh, "clone", start..end);
-        let per = source.len() as u32;
+        let per = source.faces.len() as u32;
         if per > 0 && (r.new_faces as u32).is_multiple_of(per) {
             for k in 0..r.new_faces as u32 / per {
                 let a = start + k * per;
@@ -1455,6 +1478,12 @@ impl Default for RadialArrayOp {
     }
 }
 impl TypedOp for RadialArrayOp {
+    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        EffectorRows::unavailable(key, values)
+    }
+    fn unsaved() -> Vec<(&'static str, serde_json::Value)> {
+        EffectorRows::unsaved()
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         if self.axis > 2 {
             return Err("Axis must be 0 (X), 1 (Y) or 2 (Z)".into());
@@ -1472,7 +1501,8 @@ impl TypedOp for RadialArrayOp {
             copies: copies(self.replace, self.flip, self.merge, self.dist)?,
         };
         let transforms = crate::duplicate::radial_transforms(&r)?;
-        copied(ctx, &transforms, &r.copies, &self.effector)
+        let source = self.effector.original(ctx)?;
+        copied(ctx, &source, &transforms, &r.copies, &self.effector)
     }
 }
 
@@ -1530,6 +1560,12 @@ impl Default for LinearCloneOp {
     }
 }
 impl TypedOp for LinearCloneOp {
+    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        EffectorRows::unavailable(key, values)
+    }
+    fn unsaved() -> Vec<(&'static str, serde_json::Value)> {
+        EffectorRows::unsaved()
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let c = crate::duplicate::CloneLine {
             count: self.num,
@@ -1539,16 +1575,12 @@ impl TypedOp for LinearCloneOp {
             between: self.between,
             copies: copies(self.replace, self.flip, self.merge, self.dist)?,
         };
-        let faces: Vec<usize> = ctx
-            .chosen_or_all()?
-            .into_iter()
-            .map(|f| f as usize)
-            .collect();
+        let source = self.effector.original(ctx)?;
         self.pivot.check()?;
-        let centre = crate::mesh_stack_builtin::faces_centre(ctx.input, &faces);
-        let pivot = self.pivot.pivot(ctx.input, &faces);
-        let transforms = pivoted_clones(&c, centre, pivot)?;
-        copied(ctx, &transforms, &c.copies, &self.effector)
+        let centre = source.about(crate::mesh_stack_builtin::faces_centre);
+        let pivot = source.about(|mesh, faces| self.pivot.pivot(mesh, faces));
+        let transforms = source.offset(pivoted_clones(&c, centre, pivot)?);
+        copied(ctx, &source, &transforms, &c.copies, &self.effector)
     }
 }
 

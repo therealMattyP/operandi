@@ -20,9 +20,9 @@
 //! viscous step (`flip_viscosity.rs`) weighs each face's mass by its
 //! density and each stress sample by its viscosity, both against the
 //! liquid's own, so honey stays thick inside water. A force in newtons
-//! pushes a voxel's worth of liquid at its own density. With different
-//! densities the pressure is solved on the processor, not the graphics
-//! card. *Provisional*, our own design (PHYS-Q66).
+//! pushes a voxel's worth of liquid at its own density. The graphics
+//! card solves the pressure too: the lightness is in the rows it takes
+//! (`flip_gpu_pressure.rs`). *Provisional*, our own design (PHYS-Q66).
 //!
 //! [`DENSITY`]: crate::values::DENSITY
 //! [`VISCOSITY`]: crate::values::VISCOSITY
@@ -41,6 +41,10 @@ use crate::values::{DENSITY, VISCOSITY};
 pub(crate) struct CellMatter {
     pub density: Option<Vec<f32>>,
     pub viscosity: Option<Vec<f32>>,
+    /// Per particle, its density, where parts of different density meet
+    /// with a tension between them or separate (`flip_interface.rs`);
+    /// `None` without either or at one density.
+    pub particles: Option<Vec<f32>>,
 }
 
 /// How the viscous step weighs the voxels (`flip_viscosity.rs`): per
@@ -66,8 +70,12 @@ impl CellMatter {
                 .has(name)
                 .then(|| per_cell(d, particles, values, name, own))?
         };
+        let density = mean(DENSITY, desc.density);
+        let apart = desc.interface_tension > 0.0 || desc.separation > 0.0;
         CellMatter {
-            density: mean(DENSITY, desc.density),
+            particles: (apart && density.is_some())
+                .then(|| particle_densities(particles, values, desc.density)),
+            density,
             viscosity: mean(VISCOSITY, desc.viscosity),
         }
     }
@@ -120,7 +128,7 @@ fn per_cell(
     let mut count = vec![0u32; d.cells()];
     for (p, id) in particles.positions.iter().zip(&particles.ids) {
         let c = cell_of(d, *p);
-        let v = values.value(name, *id);
+        let v = values.value(name, *id, &particles.kin);
         sum[c] += if v > 0.0 && v.is_finite() { v } else { own };
         count[c] += 1;
     }
@@ -128,6 +136,16 @@ fn per_cell(
         .map(|(s, &n)| if n == 0 { own } else { s / n as f32 })
         .collect();
     mean.iter().any(|&v| v != own).then_some(mean)
+}
+
+/// Per particle, its density (the liquid's own without a value).
+fn particle_densities(particles: &FlipFrame, values: &StepValues, own: f32) -> Vec<f32> {
+    (particles.ids.iter())
+        .map(|id| {
+            let v = values.value(DENSITY, *id, &particles.kin);
+            if v > 0.0 && v.is_finite() { v } else { own }
+        })
+        .collect()
 }
 
 /// One axis's faces: the liquid's density over the mean of the `liquid`

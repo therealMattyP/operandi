@@ -12,14 +12,18 @@
 //!   saved before it existed read Center, which is how they were built.
 //!   Measured (research cf_scalepivot_all.json): the pivot keeps that
 //!   face of each copy's unscaled box fixed; Front = −Z, Back = +Z.
+//! - **Sources** (every clone op) copies other meshes instead of this
+//!   one's polygons, which stay (LMO-119, 124 to 132).
 //!
 //! The reference's other effector rows (Source, Source Index and the
 //! curve-source rows) aren't kept: nothing in Operandi backs them yet
 //! (no unbacked settings, Jason 2026-12-12).
-use crate::meshop_types::{Field, FieldKind};
-use crate::{Mesh, Result};
-use glam::{DMat4, DVec3};
+use crate::duplicate::Copies;
+use crate::meshop_types::{Field, FieldKind, OpContext};
+use crate::{Mesh, Result, Scene};
+use glam::{DMat4, DQuat, DVec3};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// Scale Pivot's choices, in the reference's order (saved as the index).
 pub(crate) const SCALE_PIVOTS: [&str; 7] =
@@ -28,11 +32,89 @@ const PIVOT_CENTER: u32 = 0;
 /// The reference's default for a new op.
 const PIVOT_BOTTOM: u32 = 2;
 
-/// Vertex Only, which every clone op saves.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// Vertex Only, Sources and Use World Transform, which every clone op saves.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectorRows {
     #[serde(rename = "vertexOnly", default)]
     pub vertex_only: bool,
+    /// Sources: the mesh items whose finished meshes are copied instead of
+    /// this mesh's own polygons (LMO-119, 124 to 132); empty = its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<u64>,
+    /// With Sources: offsets run along the world's axes, also when this
+    /// mesh is turned (LMO-125).
+    #[serde(
+        rename = "useWorldXfrm",
+        default = "yes",
+        skip_serializing_if = "is_yes"
+    )]
+    pub world: bool,
+}
+impl Default for EffectorRows {
+    fn default() -> Self {
+        Self {
+            vertex_only: false,
+            sources: vec![],
+            world: true,
+        }
+    }
+}
+fn yes() -> bool {
+    true
+}
+fn is_yes(on: &bool) -> bool {
+    *on
+}
+
+/// Whether a scene has a clone step with Sources.
+pub(crate) fn has_sources(scene: &Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|item| item.mesh_stack.as_ref())
+        .flat_map(|stack| &stack.ops)
+        .any(|op| {
+            let has = |key| op.kind.values().get(key).is_some();
+            crate::meshop_types::op_def(op.kind.type_id())
+                .is_some_and(|def| def.fields().iter().any(|f| f.key == SOURCES))
+                && (has(SOURCES) || has(WORLD))
+        })
+}
+
+/// What a clone step copies.
+pub(crate) struct Original<'a> {
+    /// The step's input, with the Sources' polygons after its own.
+    pub mesh: Cow<'a, Mesh>,
+    /// The polygons to copy.
+    pub faces: Vec<usize>,
+    /// They are the Sources', which only stand in `mesh` to be copied.
+    pub from_sources: bool,
+    /// Turns an offset along the world's axes into this mesh's space.
+    unturn: DQuat,
+}
+impl Original<'_> {
+    /// The point the copies turn about: `own` for the mesh's own polygons,
+    /// the mesh's zero point for a Source (LMO-126).
+    pub fn about(&self, own: impl FnOnce(&Mesh, &[usize]) -> DVec3) -> DVec3 {
+        if self.from_sources {
+            DVec3::ZERO
+        } else {
+            own(&self.mesh, &self.faces)
+        }
+    }
+    /// `places` with their offsets along the world's axes (LMO-125).
+    pub fn offset(&self, mut places: Vec<DMat4>) -> Vec<DMat4> {
+        for place in &mut places {
+            place.w_axis = (self.unturn * place.w_axis.truncate()).extend(1.);
+        }
+        places
+    }
+    /// How to copy: this mesh's own polygons stay when Sources are copied,
+    /// also with Replace Source, which only adds the first place (LMO-129).
+    pub fn copies(&self, copies: &Copies) -> Copies {
+        Copies {
+            replace_source: copies.replace_source || self.from_sources,
+            ..*copies
+        }
+    }
 }
 /// Scale Pivot, on the clone ops that scale their copies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +161,52 @@ impl PivotRow {
     }
 }
 impl EffectorRows {
+    /// What the step copies: the Sources' finished meshes, each placed by
+    /// its item (LMO-124, 131), or its own chosen polygons. A selection
+    /// doesn't matter with Sources (LMO-130).
+    pub(crate) fn original<'a>(&self, ctx: &OpContext<'a>) -> Result<Original<'a>> {
+        if self.sources.is_empty() {
+            let faces = ctx.chosen_or_all()?;
+            return Ok(Original {
+                mesh: Cow::Borrowed(ctx.input),
+                faces: faces.into_iter().map(|f| f as usize).collect(),
+                from_sources: false,
+                unturn: DQuat::IDENTITY,
+            });
+        }
+        let mut mesh = ctx.input.clone();
+        let own = mesh.faces.len();
+        let mut unturn = DQuat::IDENTITY;
+        let links = ctx.links.iter();
+        for link in links.filter(|link| self.sources.contains(&link.item)) {
+            let source = link.source.as_ref().map_err(Clone::clone)?;
+            let placed = source.placed_mesh(source.world);
+            // Its loose points would stay behind.
+            let whole = crate::clipboard::whole_faces(&placed, |_| true);
+            let (whole, _) = crate::clipboard::subset(&placed, &whole, &Default::default())?;
+            crate::append_mesh(&mut mesh, whole)?;
+            if self.world {
+                let own_world = source.world * source.to_local.inverse();
+                unturn = own_world.to_scale_rotation_translation().1.inverse();
+            }
+        }
+        Ok(Original {
+            faces: (own..mesh.faces.len()).collect(),
+            mesh: Cow::Owned(mesh),
+            from_sources: true,
+            unturn,
+        })
+    }
+    /// [`crate::meshop_types::TypedOp::unsaved`].
+    pub fn unsaved() -> Vec<(&'static str, serde_json::Value)> {
+        vec![(WORLD, true.into())]
+    }
+    /// UIC-117: why one of these rows doesn't apply.
+    pub fn unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        let sources = values.get(SOURCES).and_then(|s| s.as_array());
+        let none = sources.is_none_or(Vec::is_empty);
+        (key == WORLD && none).then(|| "Add a mesh to Sources first".into())
+    }
     /// `mesh` (a copy op's result whose last `new_faces` polygons are
     /// the copies) with Vertex Only applied: the copies' polygons go and
     /// their points stay. Unchanged when Vertex Only is off.
@@ -111,6 +239,15 @@ fn bounds(mesh: &Mesh, faces: &[usize]) -> Option<(DVec3, DVec3)> {
     (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
+const SOURCES: &str = "sources";
+const WORLD: &str = "useWorldXfrm";
+/// Sources' and Use World Transform's fields.
+pub(crate) fn source_fields() -> [Field; 2] {
+    [
+        Field::new(SOURCES, "Sources", FieldKind::Items),
+        Field::new(WORLD, "Use World Transform", FieldKind::Check),
+    ]
+}
 /// Vertex Only's field.
 pub(crate) fn vertex_only_field() -> Field {
     Field::new("vertexOnly", "Vertex Only", FieldKind::Check)

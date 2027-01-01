@@ -1321,13 +1321,32 @@ pub fn edge_slide_handle_frame(
     // keeps ids, and two selected loops sliding toward each other along a
     // shared rail (SL-02) don't meet half way.
     const PROBE: f64 = 0.25;
-    let probe = crate::edge_slide_geometry(mesh, &base.selection.edges, PROBE).ok()?;
+    let (probe, _) = crate::edge_slide::edge_slide_ruled(
+        mesh,
+        &base.selection.edges,
+        PROBE,
+        false,
+        None,
+        &crate::SlideExtras::default(),
+        crate::edge_slide::SideRule::with(symmetry),
+    )
+    .ok()?;
     let pa = world.transform_point3(mesh.vertices[a as usize]);
     let pb = world.transform_point3(mesh.vertices[b as usize]);
-    let qa = world.transform_point3(probe.vertices[a as usize]);
-    let qb = world.transform_point3(probe.vertices[b as usize]);
-    // The average of the two rails, whole.
-    let rail = ((qa - pa) + (qb - pb)) * (0.5 / PROBE);
+    // The average of the two ends' rails, whole. The point of an inside
+    // corner stays (ESC-05), so it doesn't count; with both ends at one, the
+    // first point that slides shows the way.
+    let slid = |v: u32| {
+        let at = |m: &crate::Mesh| world.transform_point3(m.vertices[v as usize]);
+        let by = at(&probe) - at(mesh);
+        (by != DVec3::ZERO).then_some(by)
+    };
+    let mut ends: Vec<DVec3> = [a, b].into_iter().filter_map(slid).collect();
+    if ends.is_empty() {
+        let points = base.selection.edges.iter().flat_map(|&(a, b)| [a, b]);
+        ends.extend(points.filter_map(slid).next());
+    }
+    let rail = ends.iter().sum::<DVec3>() / (ends.len().max(1) as f64 * PROBE);
     Some(((pa + pb) / 2., rail.normalize_or_zero(), rail.length()))
 }
 

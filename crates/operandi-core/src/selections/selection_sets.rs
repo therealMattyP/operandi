@@ -52,10 +52,12 @@ pub(crate) fn clean_name(name: &str, what: &str) -> Result<String> {
 }
 
 /// Whether an edge set's key isn't a selection set's name: UV seam maps
-/// (uv_seams.rs) and the Hard Edge map (hard_edge_map.rs) share the edge
-/// sets' storage.
+/// (uv_seams.rs), the Hard Edge map (hard_edge_map.rs) and the Boolean seam
+/// (boolean_seam.rs) share the edge sets' storage.
 pub(crate) fn is_reserved_edge_key(key: &str) -> bool {
-    crate::uv_seams::is_seam_key(key) || key == crate::hard_edge_map::HARD_EDGE_KEY
+    crate::uv_seams::is_seam_key(key)
+        || key == crate::hard_edge_map::HARD_EDGE_KEY
+        || key == crate::geometry::mesh_attributes::BOOLEAN_SEAM_KEY
 }
 
 /// Names of the sets of one kind on a mesh, sorted.

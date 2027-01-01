@@ -386,6 +386,17 @@ pub fn default_extra_keys() -> Vec<Binding> {
                 ..Scope::default()
             },
         },
+        // Ctrl+E is DForm (Jason, 2026-12-31), but DForm doesn't edit UVs:
+        // over the UV view it stays Bend.
+        Binding {
+            chord: "Ctrl+E".into(),
+            command: "Bend".into(),
+            scope: Scope {
+                panel: Panel::View,
+                region: Some(UV_VIEW_REGION.to_owned()),
+                ..Scope::default()
+            },
+        },
         // Shift+F5 opens Run Script… (shortcut audit 2026-12-22). An extra
         // key, as the command is a line, not an Input Map row.
         Binding {

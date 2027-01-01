@@ -190,6 +190,10 @@ operandi.rig.linkAdd driven:12:op1.count driver:30:pos.X
 While the link is there, the driven value wins; the operation keeps its
 own value underneath. A whole-number channel rounds what drives it.
 
+Every operation also has its on/off switch there, `op<id>.enabled`: 0 is
+off and anything above it is on. If your script has a channel of its own called `enabled`, that
+name means your channel.
+
 In Properties, each number row of an operation (these channels and the
 operation's own numbers) has a key light and a haul cell at its left,
 so you can key it, or pick it for [Channel Haul](../animation/channel-haul.md)

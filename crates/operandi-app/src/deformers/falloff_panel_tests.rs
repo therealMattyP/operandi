@@ -1687,7 +1687,7 @@ fn falloff_shows_as_surface_shading() {
     let dots = |a: &Operandi| match a.falloff_dots(&a.falloff_weights().unwrap()) {
         Marks::Points(points) => points.to_vec(),
         Marks::EveryPoint => (0..n as u32).collect(),
-        Marks::Edges => unreachable!(),
+        Marks::Edges | Marks::Polygons => unreachable!(),
     };
     let mesh = a.editor.scene.active().unwrap().mesh.clone();
     assert!(dots(&a).is_empty());

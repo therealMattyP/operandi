@@ -1,6 +1,6 @@
-# Bend++ (pilot): what the public help leaves open
+# DForm (first called Bend++): what the public help leaves open
 
-Bend++ is modeled on the public help page of another application's Bend
+DForm is modeled on the public help page of another application's Bend
 deformer (Jason, 2026-12-29). These are the places that page is silent, and
 what Operandi does meanwhile (`bend_box.rs`, `deform_box.rs`).
 

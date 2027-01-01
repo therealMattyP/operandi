@@ -17,8 +17,11 @@ use crate::unavailable::Gate;
 use crate::*;
 use operandi_core::mesh_stack::{OpKind, OpStatus, op_defs};
 use operandi_core::mesh_stack_editor::{OpRef, OpRow};
+use operandi_core::meshop_coplanar::{self, CoplanarConnect};
 use operandi_core::meshop_selection::SelKind;
 use operandi_core::meshop_types::FieldKind;
+use operandi_core::step_switch;
+use std::borrow::Cow;
 
 /// The Properties panel's one category while an op is selected.
 pub(crate) const MESH_OP_TAB: &str = "Mesh Op";
@@ -564,7 +567,8 @@ fn rule_kind_rows(
     active_falloff: Option<&operandi_core::ShapeWeights>,
 ) {
     match kind {
-        SelKind::NonAdjacent { .. }
+        SelKind::NonAdjacentVertices { .. }
+        | SelKind::NonAdjacent { .. }
         | SelKind::RandomCount { .. }
         | SelKind::RandomParts { .. }
         | SelKind::Symmetric { .. }
@@ -573,6 +577,7 @@ fn rule_kind_rows(
         | SelKind::PolygonTag { .. }
         | SelKind::Coplanar { .. }
         | SelKind::HardEdges { .. }
+        | SelKind::BooleanSeam { .. }
         | SelKind::VertexMapValue { .. }
         | SelKind::Falloff { .. }
         | SelKind::ConditionalLoop(..) => other_rule_rows(ui, kind, active_falloff),
@@ -777,17 +782,34 @@ fn reshape_rows(ui: &mut Ui, kind: &mut SelKind) {
 /// field limit only; more rings than a mesh has change nothing).
 const GROW_STEPS_LIMIT: i32 = 1000;
 
-/// Select Non-Adjacent Polygons' rows.
+/// The rows of Select Non-Adjacent Polygons and Vertices.
 fn non_adjacent_rows(ui: &mut Ui, kind: &mut SelKind) {
     use crate::form::{Unit, rows};
-    let SelKind::NonAdjacent {
-        number,
-        percent,
-        allow_shared_vertex,
-        seed,
-    } = kind
-    else {
-        return;
+    let (seed, number, percent, tip, shared) = match kind {
+        SelKind::NonAdjacent {
+            number,
+            percent,
+            allow_shared_vertex,
+            seed,
+        } => (
+            seed,
+            number,
+            percent,
+            "How many polygons; 0 uses Percentage",
+            Some(allow_shared_vertex),
+        ),
+        SelKind::NonAdjacentVertices {
+            number,
+            percent,
+            seed,
+        } => (
+            seed,
+            number,
+            percent,
+            "How many vertices; 0 uses Percentage",
+            None,
+        ),
+        _ => return,
     };
     rows::number_d(
         ui,
@@ -798,15 +820,7 @@ fn non_adjacent_rows(ui: &mut Ui, kind: &mut SelKind) {
         0..=u32::MAX,
         "Changes the repeatable selection order",
     );
-    rows::number_d(
-        ui,
-        "Number",
-        number,
-        0,
-        Unit::Count,
-        0..=u32::MAX,
-        "How many polygons; 0 uses Percentage",
-    );
+    rows::number_d(ui, "Number", number, 0, Unit::Count, 0..=u32::MAX, tip);
     let why = (*number != 0).then_some("Set Number to 0 first");
     ui.gated_ui(why, |ui| {
         rows::number_d(
@@ -819,13 +833,15 @@ fn non_adjacent_rows(ui: &mut Ui, kind: &mut SelKind) {
             "The share requested when Number is 0",
         );
     });
-    rows::check_d(
-        ui,
-        "Allow Shared Vertex",
-        allow_shared_vertex,
-        false,
-        "Allow polygons to touch at points, but never along an edge",
-    );
+    if let Some(shared) = shared {
+        rows::check_d(
+            ui,
+            "Allow Shared Vertex",
+            shared,
+            false,
+            "Allow polygons to touch at points, but never along an edge",
+        );
+    }
 }
 
 /// The other rule kinds: random picks, maps, tags and growing rules.
@@ -836,7 +852,9 @@ fn other_rule_rows(
 ) {
     use crate::form::{Unit, rows};
     match kind {
-        SelKind::NonAdjacent { .. } => non_adjacent_rows(ui, kind),
+        SelKind::NonAdjacentVertices { .. } | SelKind::NonAdjacent { .. } => {
+            non_adjacent_rows(ui, kind);
+        }
         SelKind::RandomCount {
             seed,
             number,
@@ -934,17 +952,13 @@ fn other_rule_rows(
             );
             rows::text_d(ui, "Name", name, "Default", "The tag's name, as typed");
         }
-        SelKind::Coplanar { angle } => {
-            rows::number_d(
-                ui,
-                "Angle",
-                angle,
-                1.,
-                Unit::Angle,
-                0.0..=180.0,
-                "How far a neighbor may turn from the polygon it grows from",
-            );
-            rows::note(ui, "Grows the selection below across flat neighbors.");
+        SelKind::Coplanar {
+            angle,
+            connect,
+            range,
+        } => coplanar_rows(ui, angle, connect, range),
+        SelKind::BooleanSeam {} => {
+            rows::note(ui, "The edges where the last Boolean's shapes cross.");
         }
         SelKind::HardEdges {} => {
             rows::note(ui, "Edges marked hard by the vertex normal tools.");
@@ -967,6 +981,41 @@ fn other_rule_rows(
         SelKind::ConditionalLoop(rules) => conditional_loop_rows(ui, rules),
         _ => {}
     }
+}
+
+/// Select Coplanar Polygons' rows.
+fn coplanar_rows(ui: &mut Ui, angle: &mut f64, connect: &mut CoplanarConnect, range: &mut f64) {
+    use crate::form::{Unit, rows};
+    rows::number_d(
+        ui,
+        "Angle",
+        angle,
+        1.,
+        Unit::Angle,
+        0.0..=180.0,
+        "How far a neighbor may turn from the polygon it grows from",
+    );
+    rows::choice_d(
+        ui,
+        "Connect",
+        connect,
+        &CoplanarConnect::Edges,
+        &CoplanarConnect::ALL,
+        "Edges: neighbors across edges. None: anywhere. Polygon: the same piece. Select: \
+         joined through picked polygons",
+    );
+    let unused = (!connect.uses_range()).then_some("Only for None and Polygon");
+    ui.gated_ui(unused, |ui| {
+        rows::number_d(
+            ui,
+            "Range",
+            range,
+            meshop_coplanar::RANGE,
+            Unit::Distance,
+            0.0..=f64::MAX,
+            "How far from the plane of the selection below a loose polygon may be",
+        );
+    });
 }
 
 pub(crate) const ADD_OPERATOR: &str = "add-operator";
@@ -1047,6 +1096,7 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "edge.bevel.item" => "edge-bevel",
         "edge.chamfer.item" => "edge-chamfer",
         "edge.extrude.item" => "edge-extrude",
+        "edge.offsetCut.item" => "edge-offset-cut",
         "edge.relax.item" => "edge-relax",
         "pmodel.edge.subdivide" => "edge-add-point",
         "pmodel.splitEdges.item" => "edge",
@@ -1069,8 +1119,7 @@ pub(crate) fn op_icon(id: &str) -> Option<crate::icons::Icon> {
         "pmodel.workplane.item" => "workplane",
         "falloff.meshop.item" => "falloff",
         "deform.bend.item" => "bend",
-        // Bend's, until Bend++ has a violet Mesh Stack picture.
-        "deform.bendBox.item" => "bend",
+        "deform.bendBox.item" => "bend-plus-plus",
         "deform.twist.item" => "twist",
         "deform.transform.item" => "transform",
         "deform.rotate.item" => "rotate",
@@ -1442,6 +1491,14 @@ impl Operandi {
         editing_base: bool,
     ) -> Vec<TreeRow<OpKey>> {
         let ops = item.mesh_stack.as_ref().map_or(&[][..], |s| &s.ops[..]);
+        // A driven switch shows as the step runs with it now.
+        let mut shown = Cow::Borrowed(ops);
+        for (id, on) in step_switch::driven_steps(&self.editor, item.id) {
+            if let Some(op) = shown.to_mut().iter_mut().find(|o| o.id == id) {
+                op.enabled = on;
+            }
+        }
+        let ops = &shown[..];
         let row_sel = self.editor.meshop_row.filter(|r| r.item == item.id);
         let mut rows = Vec::new();
         let labels = operandi_core::mesh_stack::op_labels(ops);
@@ -1536,6 +1593,7 @@ impl Operandi {
         } else {
             Selected::No
         };
+        let driven = step_switch::is_driven(&self.editor.scene, item.id, op.id);
         row.style.dimmed = !op.live();
         if let Some(OpStatus::Failed(reason)) = status {
             row.tint = Some(theme::error());
@@ -1567,8 +1625,12 @@ impl Operandi {
         }
         row.cells[0] = Cell::Toggle {
             on: op.eye(),
-            tip: "On or off".into(),
-            dimmed: false,
+            tip: if driven {
+                step_switch::DRIVEN.into()
+            } else {
+                "On or off".into()
+            },
+            dimmed: driven,
         };
         // MSS-02, MSF-02: its Selection and Falloffs inputs nested
         // under it.
@@ -2103,8 +2165,8 @@ impl Operandi {
         let Some(def) = kind.def() else {
             return;
         };
-        let values = kind.values();
-        let defaults = def.starting_values();
+        let values = def.shown(kind.values());
+        let defaults = def.shown(def.starting_values());
         let lists = self.field_lists(item, &*def, &values);
         let mut open_editor: Option<(String, String)> = None;
         let mut changes = serde_json::Map::new();
@@ -2196,7 +2258,7 @@ impl Operandi {
         let Some(def) = kind.def() else {
             return Vec::new();
         };
-        field_numbers(def.fields(), &kind.values())
+        field_numbers(def.fields(), &def.shown(kind.values()))
     }
 
     /// Step `r`'s kind and name in its list.
@@ -2219,7 +2281,7 @@ impl Operandi {
         let (changes, dragged) = strip_rows(
             ui,
             def.fields(),
-            (&kind.values(), &def.defaults()),
+            (&def.shown(kind.values()), &def.shown(def.defaults())),
             |key, values| def.field_unavailable(key, values),
             keys,
             width,

@@ -361,7 +361,7 @@ fn extras_left(raw: &RawItem, left: &mut Left) {
 
 /// An item's world matrix: its transform items under its parent's world
 /// matrix (the imported parent's, or worked out from the file).
-fn world(scene: &Scene, items: &BTreeMap<u32, RawItem>, id: u32) -> DMat4 {
+pub(super) fn world(scene: &Scene, items: &BTreeMap<u32, RawItem>, id: u32) -> DMat4 {
     let stacks = super::phase1::transform_stacks(items);
     let mut ignore = Report::default();
     let mut out = DMat4::IDENTITY;

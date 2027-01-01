@@ -67,35 +67,130 @@
    "P": 1.1,
    "sw_innen": 1.45,
    "torx": "T10",
-   "blech": true
+   "blech": true,
+   "kern": 2.18
   },
   "ST3.5": {
    "d": 3.5,
    "P": 1.3,
    "sw_innen": 1.75,
    "torx": "T15",
-   "blech": true
+   "blech": true,
+   "kern": 2.64
   },
   "ST3.9": {
    "d": 3.9,
    "P": 1.3,
    "sw_innen": 1.95,
    "torx": "T20",
-   "blech": true
+   "blech": true,
+   "kern": 2.92
   },
   "ST4.2": {
    "d": 4.2,
    "P": 1.4,
    "sw_innen": 2.1,
    "torx": "T20",
-   "blech": true
+   "blech": true,
+   "kern": 3.1
   },
   "ST4.8": {
    "d": 4.8,
    "P": 1.6,
    "sw_innen": 2.4,
    "torx": "T25",
-   "blech": true
+   "blech": true,
+   "kern": 3.58
+  },
+  "M16": {
+   "d": 16.0,
+   "P": 2.0,
+   "sw_innen": 8.0,
+   "torx": "T60"
+  },
+  "M20": {
+   "d": 20.0,
+   "P": 2.5,
+   "sw_innen": 10.0,
+   "torx": "T60"
+  },
+  "ST2.2": {
+   "d": 2.2,
+   "P": 0.8,
+   "sw_innen": 1.1,
+   "torx": "T6",
+   "blech": true,
+   "kern": 1.63
+  },
+  "ST5.5": {
+   "d": 5.5,
+   "P": 1.8,
+   "sw_innen": 2.75,
+   "torx": "T25",
+   "blech": true,
+   "kern": 4.17
+  },
+  "ST6.3": {
+   "d": 6.3,
+   "P": 1.8,
+   "sw_innen": 3.15,
+   "torx": "T30",
+   "blech": true,
+   "kern": 4.88
+  },
+  "W3.0": {
+   "d": 3.0,
+   "P": 1.35,
+   "sw_innen": 1.5,
+   "torx": "T10",
+   "holz": true,
+   "kern": 1.9,
+   "flanke": 20.0
+  },
+  "W3.5": {
+   "d": 3.5,
+   "P": 1.6,
+   "sw_innen": 1.75,
+   "torx": "T15",
+   "holz": true,
+   "kern": 2.2,
+   "flanke": 20.0
+  },
+  "W4.0": {
+   "d": 4.0,
+   "P": 1.8,
+   "sw_innen": 2.0,
+   "torx": "T20",
+   "holz": true,
+   "kern": 2.5,
+   "flanke": 20.0
+  },
+  "W4.5": {
+   "d": 4.5,
+   "P": 2.0,
+   "sw_innen": 2.25,
+   "torx": "T20",
+   "holz": true,
+   "kern": 2.8,
+   "flanke": 20.0
+  },
+  "W5.0": {
+   "d": 5.0,
+   "P": 2.2,
+   "sw_innen": 2.5,
+   "torx": "T25",
+   "holz": true,
+   "kern": 3.1,
+   "flanke": 20.0
+  },
+  "W6.0": {
+   "d": 6.0,
+   "P": 2.6,
+   "sw_innen": 3.0,
+   "torx": "T30",
+   "holz": true,
+   "kern": 3.9,
+   "flanke": 20.0
   }
  },
  "vorzugslaengen_mm": [
@@ -129,7 +224,13 @@
   90,
   100,
   110,
-  120
+  120,
+  130,
+  140,
+  150,
+  160,
+  180,
+  200
  ],
  "koepfe": [
   {
@@ -875,6 +976,14 @@
      "M2.5": [
       5.0,
       1.7
+     ],
+     "M16": [
+      24.0,
+      10.0
+     ],
+     "M20": [
+      30.0,
+      12.5
      ]
     },
     "_hinweis": "[Schluesselweite s, Kopfhoehe k] in mm (ISO 4017)"
@@ -1355,6 +1464,826 @@
      0.07
     ]
    }
+  },
+  {
+   "key": "schlitz_zylinder",
+   "name": "Slotted cheese head screw",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 1207",
+   "enden": [
+    "kuppe",
+    "spitze",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.86,
+      0
+     ],
+     [
+      0.875,
+      0.0125
+     ],
+     [
+      0.875,
+      0.6
+     ],
+     [
+      0.865,
+      0.635
+     ],
+     [
+      0.845,
+      0.65
+     ],
+     [
+      0,
+      0.65
+     ]
+    ],
+    "antrieb": "keiner",
+    "boden": 0.375,
+    "kegel": 0.375,
+    "schlitz": [
+     0.375,
+     0.3
+    ]
+   }
+  },
+  {
+   "key": "schlitz_linsen",
+   "name": "Slotted pan head screw",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 1580",
+   "enden": [
+    "kuppe",
+    "spitze",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.96,
+      0
+     ],
+     [
+      1.0,
+      0.04
+     ],
+     [
+      1.0,
+      0.36
+     ],
+     [
+      0.98,
+      0.45
+     ],
+     [
+      0.92,
+      0.53
+     ],
+     [
+      0.8,
+      0.58
+     ],
+     [
+      0.55,
+      0.6
+     ],
+     [
+      0,
+      0.6
+     ]
+    ],
+    "antrieb": "keiner",
+    "boden": 0.35,
+    "kegel": 0.35,
+    "schlitz": [
+     0.35,
+     0.3
+    ]
+   }
+  },
+  {
+   "key": "schlitz_senk",
+   "name": "Slotted countersunk screw",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 2009",
+   "enden": [
+    "kuppe",
+    "spitze",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.5,
+      0
+     ],
+     [
+      0.9375,
+      0.5
+     ],
+     [
+      0.9375,
+      0.55
+     ],
+     [
+      0,
+      0.55
+     ]
+    ],
+    "antrieb": "keiner",
+    "boden": 0.3,
+    "kegel": 0.3,
+    "schlitz": [
+     0.3,
+     0.3
+    ],
+    "senk_hoehe": 0.55
+   }
+  },
+  {
+   "key": "schlitz_linsensenk",
+   "name": "Slotted raised countersunk screw",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 2010",
+   "enden": [
+    "kuppe",
+    "spitze",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.5,
+      0
+     ],
+     [
+      0.935,
+      0.4
+     ],
+     [
+      0.935,
+      0.43
+     ],
+     [
+      0.86,
+      0.5
+     ],
+     [
+      0.72,
+      0.56
+     ],
+     [
+      0.52,
+      0.6
+     ],
+     [
+      0.28,
+      0.625
+     ],
+     [
+      0,
+      0.63
+     ]
+    ],
+    "antrieb": "keiner",
+    "boden": 0.25,
+    "kegel": 0.25,
+    "schlitz": [
+     0.25,
+     0.3
+    ],
+    "senk_hoehe": 0.43
+   }
+  },
+  {
+   "key": "pozi_linsen",
+   "name": "Pozidriv pan head screw",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 7045 (Z)",
+   "enden": [
+    "kuppe",
+    "spitze",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.9,
+      0
+     ],
+     [
+      0.935,
+      0.06
+     ],
+     [
+      0.935,
+      0.42
+     ],
+     [
+      0.9,
+      0.58
+     ],
+     [
+      0.78,
+      0.69
+     ],
+     [
+      0.55,
+      0.77
+     ],
+     [
+      0,
+      0.8
+     ]
+    ],
+    "antrieb": "pozi",
+    "boden": 0.3,
+    "kegel": 0.12,
+    "kreuz_mm": {
+     "M2": 1.9,
+     "M2.5": 2.7,
+     "M3": 3.0,
+     "M4": 4.4,
+     "M5": 4.9,
+     "M6": 6.9,
+     "M8": 9.0,
+     "ST2.9": 3.0,
+     "ST3.5": 3.9,
+     "ST3.9": 4.4,
+     "ST4.2": 4.6,
+     "ST4.8": 5.2
+    }
+   }
+  },
+  {
+   "key": "pozi_senk",
+   "name": "Pozidriv countersunk screw",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 7046 (Z)",
+   "enden": [
+    "kuppe",
+    "spitze",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.5,
+      0
+     ],
+     [
+      0.915,
+      0.5
+     ],
+     [
+      0.915,
+      0.55
+     ],
+     [
+      0,
+      0.55
+     ]
+    ],
+    "antrieb": "pozi",
+    "boden": 0.18,
+    "kegel": 0.05,
+    "senk_hoehe": 0.55,
+    "kreuz_mm": {
+     "M2": 1.9,
+     "M2.5": 2.7,
+     "M3": 3.0,
+     "M4": 4.4,
+     "M5": 4.9,
+     "M6": 6.9,
+     "M8": 9.0,
+     "ST2.9": 3.0,
+     "ST3.5": 3.9,
+     "ST3.9": 4.4,
+     "ST4.2": 4.6,
+     "ST4.8": 5.2
+    }
+   }
+  },
+  {
+   "key": "sechskant_flansch",
+   "name": "Hex flange bolt",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 4162",
+   "enden": [
+    "fase",
+    "kuppe",
+    "spitze"
+   ],
+   "laenge_d": [
+    1.5,
+    12
+   ],
+   "sechskant": {
+    "masse_mm": {
+     "M5": [
+      8.0,
+      5.4,
+      11.8,
+      1.0
+     ],
+     "M6": [
+      10.0,
+      6.6,
+      14.2,
+      1.1
+     ],
+     "M8": [
+      13.0,
+      8.1,
+      17.9,
+      1.2
+     ],
+     "M10": [
+      15.0,
+      9.2,
+      21.8,
+      1.5
+     ],
+     "M12": [
+      18.0,
+      10.4,
+      26.0,
+      1.8
+     ],
+     "M16": [
+      24.0,
+      14.1,
+      34.5,
+      2.4
+     ]
+    },
+    "_hinweis": "[across flats s, height k, flange diameter dc, flange thickness c] in mm (guide values)"
+   }
+  },
+  {
+   "key": "inbus_flach",
+   "name": "Hex socket low head cap screw",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. DIN 7984",
+   "enden": [
+    "kuppe",
+    "spitze",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.8,
+      0
+     ],
+     [
+      0.85,
+      0.04
+     ],
+     [
+      0.85,
+      0.61
+     ],
+     [
+      0.81,
+      0.65
+     ],
+     [
+      0,
+      0.65
+     ]
+    ],
+    "antrieb": "sechskant",
+    "boden": 0.27,
+    "kegel": 0.2,
+    "sw_mm": {
+     "M3": 2.0,
+     "M4": 2.5,
+     "M5": 3.0,
+     "M6": 4.0,
+     "M8": 5.0,
+     "M10": 7.0,
+     "M12": 8.0,
+     "M16": 12.0,
+     "M20": 14.0
+    }
+   }
+  },
+  {
+   "key": "inbus_flansch",
+   "name": "Hex socket flange button head screw",
+   "serrated": true,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 7380-2",
+   "enden": [
+    "kuppe",
+    "spitze",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      1.1,
+      0
+     ],
+     [
+      1.125,
+      0.025
+     ],
+     [
+      1.125,
+      0.235
+     ],
+     [
+      1.1,
+      0.26
+     ],
+     [
+      0.89,
+      0.26
+     ],
+     [
+      0.875,
+      0.28
+     ],
+     [
+      0.873,
+      0.43
+     ],
+     [
+      0.85,
+      0.52
+     ],
+     [
+      0.8,
+      0.59
+     ],
+     [
+      0.74,
+      0.66
+     ],
+     [
+      0.675,
+      0.725
+     ],
+     [
+      0.61,
+      0.77
+     ],
+     [
+      0.55,
+      0.8
+     ],
+     [
+      0,
+      0.8
+     ]
+    ],
+    "antrieb": "sechskant",
+    "boden": 0.45,
+    "kegel": 0.45,
+    "sw_mm": {
+     "M2": 1.3,
+     "M2.5": 1.5,
+     "M3": 2.0,
+     "M4": 2.5,
+     "M5": 3.0,
+     "M6": 4.0,
+     "M8": 5.0,
+     "M10": 6.0,
+     "M12": 8.0
+    },
+    "riffel": [
+     0.58,
+     1.08
+    ],
+    "skalierung": {
+     "M1": 1.338,
+     "M2": 1.028,
+     "M3": 1.03
+    }
+   }
+  },
+  {
+   "key": "kreuz_trompete",
+   "name": "Drywall screw (Phillips bugle head)",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. DIN 18182-2",
+   "enden": [
+    "spitze",
+    "kuppe",
+    "fase"
+   ],
+   "laenge_d": [
+    1.5,
+    10
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.5,
+      0
+     ],
+     [
+      0.55,
+      0.12
+     ],
+     [
+      0.65,
+      0.3
+     ],
+     [
+      0.8,
+      0.45
+     ],
+     [
+      1.0,
+      0.56
+     ],
+     [
+      1.14,
+      0.6
+     ],
+     [
+      1.14,
+      0.64
+     ],
+     [
+      0,
+      0.64
+     ]
+    ],
+    "antrieb": "kreuz",
+    "boden": 0.25,
+    "kegel": 0.1,
+    "senk_hoehe": 0.64
+   }
+  },
+  {
+   "key": "schloss",
+   "name": "Carriage bolt",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. DIN 603",
+   "enden": [
+    "kuppe",
+    "fase"
+   ],
+   "laenge_d": [
+    2,
+    12
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      1.3,
+      0
+     ],
+     [
+      1.3,
+      0.04
+     ],
+     [
+      1.24,
+      0.18
+     ],
+     [
+      1.08,
+      0.35
+     ],
+     [
+      0.82,
+      0.49
+     ],
+     [
+      0.45,
+      0.59
+     ],
+     [
+      0,
+      0.62
+     ]
+    ],
+    "antrieb": "keiner",
+    "boden": 0.6,
+    "kegel": 0.59,
+    "vierkant": [
+     1.0,
+     0.56
+    ]
+   }
+  },
+  {
+   "key": "passschraube",
+   "name": "Shoulder screw",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. ISO 7379",
+   "enden": [
+    "fase",
+    "kuppe"
+   ],
+   "laenge_d": [
+    1,
+    12
+   ],
+   "prozedural": {
+    "profil": [
+     [
+      0.8,
+      0
+     ],
+     [
+      0.85,
+      0.04
+     ],
+     [
+      0.85,
+      0.76
+     ],
+     [
+      0.81,
+      0.8
+     ],
+     [
+      0,
+      0.8
+     ]
+    ],
+    "antrieb": "sechskant",
+    "boden": 0.42,
+    "kegel": 0.34,
+    "sw_mm": {
+     "M5": 3.0,
+     "M6": 4.0,
+     "M8": 5.0,
+     "M10": 6.0,
+     "M12": 8.0,
+     "M16": 10.0
+    },
+    "skalierung": {
+     "M5": 1.18,
+     "M6": 1.27,
+     "M8": 1.18,
+     "M10": 1.06,
+     "M12": 1.18,
+     "M16": 1.12
+    },
+    "schulter_mm": {
+     "M5": [
+      6.0,
+      9.5
+     ],
+     "M6": [
+      8.0,
+      11.0
+     ],
+     "M8": [
+      10.0,
+      13.0
+     ],
+     "M10": [
+      12.0,
+      16.0
+     ],
+     "M12": [
+      16.0,
+      18.0
+     ],
+     "M16": [
+      20.0,
+      22.0
+     ]
+    }
+   }
+  },
+  {
+   "key": "ringschraube",
+   "name": "Lifting eye bolt",
+   "serrated": false,
+   "typ": "kopf",
+   "norm": "aehnl. DIN 580",
+   "enden": [
+    "fase"
+   ],
+   "laenge_mm": {
+    "M6": [
+     13.0,
+     13.0
+    ],
+    "M8": [
+     13.0,
+     13.0
+    ],
+    "M10": [
+     17.0,
+     17.0
+    ],
+    "M12": [
+     20.5,
+     20.5
+    ],
+    "M16": [
+     27.0,
+     27.0
+    ],
+    "M20": [
+     30.0,
+     30.0
+    ]
+   },
+   "oese": {
+    "masse_mm": {
+     "M6": [
+      20.0,
+      36.0,
+      20.0,
+      6.0,
+      36.0
+     ],
+     "M8": [
+      20.0,
+      36.0,
+      20.0,
+      6.0,
+      36.0
+     ],
+     "M10": [
+      25.0,
+      45.0,
+      25.0,
+      8.0,
+      45.0
+     ],
+     "M12": [
+      30.0,
+      54.0,
+      30.0,
+      10.0,
+      53.0
+     ],
+     "M16": [
+      35.0,
+      63.0,
+      35.0,
+      12.0,
+      62.0
+     ],
+     "M20": [
+      40.0,
+      72.0,
+      40.0,
+      14.0,
+      71.0
+     ]
+    }
+   },
+   "_hinweis": "oese: [ring inner diameter d2, outer diameter d3, collar diameter d4, collar height e, overall height h] in mm, from DIN 580 tables; laenge_mm: the thread length l. The ring's weld onto the collar is drawn, not measured."
   }
  ],
  "enden": [
@@ -1568,6 +2497,14 @@
    "M2.5": [
     5.0,
     2.0
+   ],
+   "M16": [
+    24.0,
+    14.8
+   ],
+   "M20": [
+    30.0,
+    18.0
    ]
   },
   "_hinweis": "[Schluesselweite s, Hoehe m] in mm"
@@ -1626,6 +2563,16 @@
     2.7,
     6.0,
     0.5
+   ],
+   "M16": [
+    17.0,
+    30.0,
+    3.0
+   ],
+   "M20": [
+    21.0,
+    37.0,
+    3.0
    ]
   },
   "_hinweis": "[Innendurchmesser d1, Aussendurchmesser d2, Dicke h] in mm"
@@ -1783,7 +2730,585 @@
     13.0,
     37.0,
     3.0
+   ],
+   "M16": [
+    17.0,
+    50.0,
+    3.0
+   ],
+   "M20": [
+    22.0,
+    60.0,
+    4.0
    ]
   }
+ },
+ "_hinweis_neu": "Added in Operandi: M16, M20, ST2.2, ST5.5, ST6.3 and the wood/chipboard threads W3.0-W6.0 (\"kern\" = core diameter d1, \"flanke\" = flank half angle in degrees), the heads after the knurled thumb screw, and the nut and washer tables below. Guide values like the rest; new entries go at the end (stored indices).",
+ "muttern_flach": {
+  "name": "Thin hex nut",
+  "norm": "ISO 4035",
+  "kurz": "ISO4035",
+  "masse_mm": {
+   "M2": [
+    4.0,
+    1.2
+   ],
+   "M2.5": [
+    5.0,
+    1.6
+   ],
+   "M3": [
+    5.5,
+    1.8
+   ],
+   "M4": [
+    7.0,
+    2.2
+   ],
+   "M5": [
+    8.0,
+    2.7
+   ],
+   "M6": [
+    10.0,
+    3.2
+   ],
+   "M8": [
+    13.0,
+    4.0
+   ],
+   "M10": [
+    16.0,
+    5.0
+   ],
+   "M12": [
+    18.0,
+    6.0
+   ],
+   "M16": [
+    24.0,
+    8.0
+   ],
+   "M20": [
+    30.0,
+    10.0
+   ]
+  },
+  "_hinweis": "[across flats s, height m] in mm"
+ },
+ "vierkantmuttern": {
+  "name": "Square nut",
+  "norm": "DIN 562",
+  "kurz": "DIN562",
+  "masse_mm": {
+   "M3": [
+    5.5,
+    1.8
+   ],
+   "M4": [
+    7.0,
+    2.2
+   ],
+   "M5": [
+    8.0,
+    2.7
+   ],
+   "M6": [
+    10.0,
+    3.2
+   ],
+   "M8": [
+    13.0,
+    4.0
+   ],
+   "M10": [
+    17.0,
+    5.0
+   ],
+   "M12": [
+    19.0,
+    6.0
+   ]
+  },
+  "_hinweis": "[across flats s, height m] in mm"
+ },
+ "muttern_flansch": {
+  "name": "Hex flange nut",
+  "norm": "ISO 4161",
+  "kurz": "ISO4161",
+  "masse_mm": {
+   "M5": [
+    8.0,
+    5.0,
+    11.8,
+    1.0
+   ],
+   "M6": [
+    10.0,
+    6.0,
+    14.2,
+    1.1
+   ],
+   "M8": [
+    13.0,
+    8.0,
+    17.9,
+    1.2
+   ],
+   "M10": [
+    16.0,
+    10.0,
+    21.8,
+    1.5
+   ],
+   "M12": [
+    18.0,
+    12.0,
+    26.0,
+    1.8
+   ],
+   "M16": [
+    24.0,
+    16.0,
+    34.5,
+    2.4
+   ],
+   "M20": [
+    30.0,
+    20.0,
+    42.8,
+    3.0
+   ]
+  },
+  "_hinweis": "[across flats s, height m, flange diameter dc, flange thickness c] in mm"
+ },
+ "muttern_sicherung": {
+  "name": "Nylon insert lock nut",
+  "norm": "DIN 985",
+  "kurz": "DIN985",
+  "masse_mm": {
+   "M3": [
+    5.5,
+    4.0,
+    2.9
+   ],
+   "M4": [
+    7.0,
+    5.0,
+    3.6
+   ],
+   "M5": [
+    8.0,
+    5.0,
+    3.6
+   ],
+   "M6": [
+    10.0,
+    6.0,
+    4.4
+   ],
+   "M8": [
+    13.0,
+    8.0,
+    5.8
+   ],
+   "M10": [
+    16.0,
+    10.0,
+    7.3
+   ],
+   "M12": [
+    18.0,
+    12.0,
+    8.7
+   ],
+   "M16": [
+    24.0,
+    16.0,
+    11.5
+   ],
+   "M20": [
+    30.0,
+    20.0,
+    14.5
+   ]
+  },
+  "_hinweis": "[across flats s, overall height h, height of the hex m] in mm"
+ },
+ "hutmuttern": {
+  "name": "Acorn nut",
+  "norm": "DIN 1587",
+  "kurz": "DIN1587",
+  "masse_mm": {
+   "M3": [
+    5.5,
+    7.0,
+    2.4,
+    4.5
+   ],
+   "M4": [
+    7.0,
+    8.0,
+    3.2,
+    5.5
+   ],
+   "M5": [
+    8.0,
+    10.0,
+    4.0,
+    6.5
+   ],
+   "M6": [
+    10.0,
+    12.0,
+    5.0,
+    7.5
+   ],
+   "M8": [
+    13.0,
+    15.0,
+    6.5,
+    9.5
+   ],
+   "M10": [
+    16.0,
+    18.0,
+    8.0,
+    11.0
+   ],
+   "M12": [
+    18.0,
+    22.0,
+    10.0,
+    13.0
+   ],
+   "M16": [
+    24.0,
+    28.0,
+    13.0,
+    17.0
+   ],
+   "M20": [
+    30.0,
+    34.0,
+    16.0,
+    21.0
+   ]
+  },
+  "_hinweis": "[across flats s, overall height h, height of the hex m, thread depth t] in mm"
+ },
+ "federringe": {
+  "name": "Spring lock washer",
+  "norm": "DIN 127 B",
+  "kurz": "DIN127B",
+  "masse_mm": {
+   "M2": [
+    2.1,
+    4.4,
+    0.5
+   ],
+   "M2.5": [
+    2.6,
+    5.1,
+    0.6
+   ],
+   "M3": [
+    3.1,
+    6.2,
+    0.8
+   ],
+   "M4": [
+    4.1,
+    7.6,
+    0.9
+   ],
+   "M5": [
+    5.1,
+    9.2,
+    1.2
+   ],
+   "M6": [
+    6.1,
+    11.8,
+    1.6
+   ],
+   "M8": [
+    8.2,
+    14.8,
+    2.0
+   ],
+   "M10": [
+    10.2,
+    18.1,
+    2.2
+   ],
+   "M12": [
+    12.2,
+    21.1,
+    2.5
+   ],
+   "M16": [
+    16.2,
+    27.4,
+    3.5
+   ],
+   "M20": [
+    20.2,
+    33.6,
+    4.0
+   ]
+  },
+  "_hinweis": "[inner diameter d1, outer diameter d2, thickness s] in mm"
+ },
+ "zahnscheiben": {
+  "norm": "DIN 6798 A",
+  "kurz": "DIN6798A",
+  "_hinweis": "Guide values: d1, d2, s in mm, number of teeth.",
+  "masse_mm": {
+   "M2": [
+    2.2,
+    4.5,
+    0.3,
+    6
+   ],
+   "M2.5": [
+    2.7,
+    5.5,
+    0.4,
+    6
+   ],
+   "M3": [
+    3.2,
+    6.0,
+    0.4,
+    6
+   ],
+   "M4": [
+    4.3,
+    8.0,
+    0.5,
+    8
+   ],
+   "M5": [
+    5.3,
+    10.0,
+    0.6,
+    8
+   ],
+   "M6": [
+    6.4,
+    11.0,
+    0.7,
+    9
+   ],
+   "M8": [
+    8.4,
+    15.0,
+    0.8,
+    9
+   ],
+   "M10": [
+    10.5,
+    18.0,
+    0.9,
+    9
+   ],
+   "M12": [
+    13.0,
+    20.5,
+    1.0,
+    10
+   ],
+   "M16": [
+    17.0,
+    26.0,
+    1.2,
+    12
+   ],
+   "M20": [
+    21.0,
+    33.0,
+    1.4,
+    12
+   ]
+  }
+ },
+ "fluegelmuttern": {
+  "name": "Wing nut",
+  "norm": "aehnl. DIN 315",
+  "kurz": "DIN315",
+  "masse_mm": {
+   "M4": [
+    8,
+    6,
+    19.0,
+    9.5,
+    1.5,
+    3.9
+   ],
+   "M5": [
+    11,
+    8,
+    25.0,
+    12.0,
+    1.9,
+    5.25
+   ],
+   "M6": [
+    13,
+    10,
+    31.5,
+    16.0,
+    1.9,
+    6.5
+   ],
+   "M8": [
+    16,
+    13,
+    37.5,
+    19.0,
+    2.4,
+    8.25
+   ],
+   "M10": [
+    20,
+    17,
+    49.5,
+    24.0,
+    4.0,
+    10.0
+   ],
+   "M12": [
+    23,
+    20,
+    63.5,
+    33.25,
+    4.5,
+    12.0
+   ],
+   "M16": [
+    29,
+    26,
+    71.5,
+    36.25,
+    6.0,
+    15.0
+   ],
+   "M20": [
+    35,
+    32,
+    88.0,
+    45.25,
+    6.5,
+    18.5
+   ]
+  },
+  "_hinweis": "[hub diameter at the bottom (D1 max), at the top (D1 min), span e, height h, wing thickness g, hub height m] in mm; e, h, g, m are the means of the norm's limits. The wings' outline is drawn, not measured."
+ },
+ "einschlagmuttern": {
+  "name": "Tee nut",
+  "norm": "aehnl. DIN 1624",
+  "kurz": "DIN1624",
+  "masse_mm": {
+   "M4": [
+    15.0,
+    5.6,
+    7.0,
+    1.2,
+    5.0,
+    2.0
+   ],
+   "M5": [
+    17.0,
+    6.6,
+    8.0,
+    1.2,
+    5.5,
+    2.5
+   ],
+   "M6": [
+    19.0,
+    7.8,
+    9.0,
+    1.5,
+    6.0,
+    3.0
+   ],
+   "M8": [
+    22.0,
+    10.0,
+    11.0,
+    1.5,
+    7.0,
+    3.5
+   ],
+   "M10": [
+    25.0,
+    12.0,
+    13.0,
+    1.8,
+    8.0,
+    4.0
+   ],
+   "M12": [
+    29.0,
+    14.5,
+    15.0,
+    2.0,
+    9.0,
+    4.5
+   ]
+  },
+  "_hinweis": "[flange diameter, barrel diameter, overall height, flange thickness, prong length, prong width] in mm; guide values for the four-prong form, not the norm's table."
+ },
+ "nietmuttern": {
+  "name": "Blind rivet nut",
+  "norm": "Flat head, open end",
+  "kurz": "RIVNUT",
+  "masse_mm": {
+   "M3": [
+    5.0,
+    8.0,
+    0.8,
+    9.0
+   ],
+   "M4": [
+    6.0,
+    9.0,
+    1.0,
+    10.0
+   ],
+   "M5": [
+    7.0,
+    10.0,
+    1.0,
+    12.0
+   ],
+   "M6": [
+    9.0,
+    13.0,
+    1.5,
+    15.5
+   ],
+   "M8": [
+    11.0,
+    16.0,
+    1.5,
+    17.5
+   ],
+   "M10": [
+    13.0,
+    19.0,
+    2.0,
+    21.5
+   ],
+   "M12": [
+    16.0,
+    23.0,
+    2.0,
+    24.0
+   ]
+  },
+  "_hinweis": "[shank diameter, head diameter, head height, length] in mm; guide values of common flat head rivet nuts for a 0.5-3 mm grip."
  }
 }

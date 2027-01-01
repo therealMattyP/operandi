@@ -1022,39 +1022,9 @@ impl Operandi {
                     c.cancel();
                 }
                 let p = c.progress();
-                let kit_status = c.status();
-                let state = if c.cancelled() {
-                    "Cancelling…"
-                } else if finishing {
-                    "Finishing…"
-                } else if p.paused {
-                    "Paused"
-                } else if c.pause_requested() {
-                    "Pausing…"
-                } else if let Some(step) = p.step {
-                    // Group D: the helper render after the main one.
-                    step
-                } else if let Some(status) = &kit_status {
-                    // A kit renderer's own status line (`status:`).
-                    status.as_str()
-                } else if p.samples_total == 0 {
-                    "Preparing…"
-                } else {
-                    "Rendering"
-                };
-                let samples = if kit_status.is_some() && p.samples_total > 0 {
-                    // A kit reports a share done, not samples.
-                    format!(
-                        " · {:.0} %",
-                        100. * p.samples_done as f32 / p.samples_total as f32
-                    )
-                } else if p.samples_total > 0 {
-                    format!(" · sample {} of {}", p.samples_done, p.samples_total)
-                } else {
-                    String::new()
-                };
                 ui.label(format!(
-                    "{state}{samples} · {:.1} s",
+                    "{} · {:.1} s",
+                    render_state_text(c),
                     job.elapsed().as_secs_f64()
                 ));
                 if p.samples_total > 0 {
@@ -2143,6 +2113,46 @@ fn paint_lock(painter: &egui::Painter, rect: Rect, locked: bool, hot: bool) {
     painter.line_segment([Pos2::new(r, top + 2.), Pos2::new(r, right_bottom)], stroke);
 }
 
+/// What the running render does now, and how far it is.
+fn render_state_text(c: &operandi_cycles::RenderControl) -> String {
+    let p = c.progress();
+    let share = if p.samples_total > 0 {
+        format!(" · sample {} of {}", p.samples_done, p.samples_total)
+    } else {
+        String::new()
+    };
+    let kit_status = c.status();
+    // A kit reports a share done, not samples.
+    let share = if kit_status.is_some() && p.samples_total > 0 {
+        let percent = 100. * p.samples_done as f32 / p.samples_total as f32;
+        format!(" · {percent:.0} %")
+    } else {
+        share
+    };
+    let state = if c.cancelled() {
+        "Cancelling…"
+    } else if c.finish_requested() {
+        "Finishing…"
+    } else if p.paused {
+        "Paused"
+    } else if c.pause_requested() {
+        "Pausing…"
+    } else if let Some(step) = p.step {
+        // Group D: the helper render after the main one.
+        step
+    } else if let Some(status) = &kit_status {
+        // A kit renderer's own status line (`status:`).
+        status.as_str()
+    } else if let Some(kernels) = p.kernels {
+        return crate::preview::kernels_text(kernels);
+    } else if p.samples_total == 0 {
+        "Preparing…"
+    } else {
+        "Rendering"
+    };
+    format!("{state}{share}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2157,6 +2167,22 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn the_render_window_counts_loading_kernels() {
+        let control = operandi_cycles::RenderControl::default();
+        assert_eq!(render_state_text(&control), "Preparing…");
+        control.report_cycles_status("12 / 80 render kernels loaded (a note)");
+        assert_eq!(
+            render_state_text(&control),
+            "12 of 80 render kernels loaded"
+        );
+        control.report_fraction(0.5, 8);
+        assert_eq!(render_state_text(&control), "Rendering · sample 4 of 8");
+        control.report_cycles_status("12 / 80 render kernels loaded (a note)");
+        control.cancel();
+        assert_eq!(render_state_text(&control), "Cancelling… · sample 4 of 8");
     }
 
     #[test]

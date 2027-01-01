@@ -20,16 +20,18 @@ Compare with the reference side by side if you can.
    area it lifts like Push. Points don't slide sideways as the bulge grows
    (SF-14).
 6. **Smooth.** Drag over a lumpy area. Smoothing is strongest under the
-   middle of the brush and fades softly toward the rim (SF-18). It doesn't
-   depend on how fast you drag, and holding the pointer still adds nothing
-   (SF-15). Offset Amount is greyed, and a
-   middle-drag says why instead of changing it (SF-17).
-7. **Shift smoothing** with Push: feels the same as the Smooth brush, and
-   Smooth Amount is greyed until Smooth Mode is Low Pressure or Uniform
-   (SF-19).
+   middle of the brush and fades softly toward the rim (SML-05). Holding the
+   pointer still adds nothing (SML-01). On a coarse ball, one click, hold and
+   drag evens it out gradually instead of flattening it (SML-03). A
+   middle-drag changes Offset Amount, and with it the strength (SML-09).
+7. **Shift smoothing** with Push: feels like the Smooth brush, and Push's
+   Smooth Amount sets its strength (SML-10).
 8. **Fold.** A line digs a groove (it used to come out raised) (SF-20).
 9. **Scar.** A line pinches points in toward the stroke with a shallow dip:
    a crease rather than a dent (SF-21).
+    **Clay.** One drag over a flat area builds up clearly, about twice as high
+    as before, and slows down as you keep going over the same spot (CLB-06). A
+    new stroke builds on top. Ctrl still cuts down as before (CLB-08).
 10. **Flatten** on a bump: one dab already flattens its top a little (SF-22).
 11. **Emboss.** A press without moving raises the patch slightly (SF-25);
     dragging still raises or lowers it as before.

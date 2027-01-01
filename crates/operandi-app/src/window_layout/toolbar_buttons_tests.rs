@@ -54,6 +54,7 @@ fn drawn(out: &egui::FullOutput, name: &str) -> bool {
     format!("{:?}", out.shapes).contains(&format!("\"{name}\""))
 }
 
+/// The looks with one tool to a row.
 const LOOKS: [BarButtons; 3] = [BarButtons::Icons, BarButtons::IconsText, BarButtons::Text];
 
 #[test]
@@ -106,12 +107,13 @@ fn compact_draws_each_look() {
         idle(&mut a, &ctx);
         let out = idle(&mut a, &ctx);
         let tools = leaf(&a, Pane::Toolbox);
-        let cube = a.toolbox_rects["Ellipsoid"];
+        let cube = a.toolbox_rects["Cylinder"];
         assert!(tools.expand(1.).contains_rect(cube), "{look:?}: {cube:?}");
         let icons = icons_in(&out, cube);
-        let named = drawn(&out, "Ellipsoid");
+        let named = drawn(&out, "Cylinder");
         let icon_cell = crate::toolbar_mode::compact_width();
         match look {
+            BarButtons::Rows => unreachable!("not one tool to a row"),
             BarButtons::Icons => {
                 assert!(
                     (tools.width() - icon_cell - crate::toolbar_mode::INNER_STRIP_WIDTH).abs()
@@ -153,7 +155,7 @@ fn compact_s_fitted_column_shows_every_name_whole() {
     a.execute("operandi.toolbox.buttons compact text");
     idle(&mut a, &ctx);
     let tools = leaf(&a, Pane::Toolbox);
-    // "Snaps and Precision" is the Create tab's longest name.
+    // "Snaps and Precision" is the Main tab's longest name.
     let font = FontId::proportional(crate::typography::STANDARD_SIZE);
     let name = ctx
         .fonts_mut(|f| f.layout_no_wrap("Snaps and Precision".into(), font, Color32::WHITE))
@@ -184,12 +186,12 @@ fn the_collapsed_pop_out_draws_each_look_one_tool_per_row() {
             look.word()
         ));
         assert_eq!(a.bar_buttons(ToolbarMode::Collapsed), Some(look));
-        let tab = a.toolbox_rects["Category Create"].center();
+        let tab = a.toolbox_rects["Category Main"].center();
         draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(tab)]);
         idle(&mut a, &ctx);
         let out = idle(&mut a, &ctx);
         let flyout = a.toolbar.flyout_rect.expect("the pop-out");
-        let cube = a.toolbox_rects["Ellipsoid"];
+        let cube = a.toolbox_rects["Cylinder"];
         assert!(
             flyout.contains_rect(cube),
             "{look:?}: {cube:?} in {flyout:?}"
@@ -201,8 +203,9 @@ fn the_collapsed_pop_out_draws_each_look_one_tool_per_row() {
             "{look:?}: a row each"
         );
         let icons = icons_in(&out, cube);
-        let named = drawn(&out, "Ellipsoid");
+        let named = drawn(&out, "Cylinder");
         match look {
+            BarButtons::Rows => unreachable!("not one tool to a row"),
             BarButtons::Icons => {
                 let cell = crate::toolbar_mode::compact_width();
                 assert!((flyout.width() - cell).abs() < 1., "{flyout:?}");
@@ -266,6 +269,8 @@ fn a_wrong_mode_or_style_changes_nothing() {
         "operandi.toolbox.buttons open text",
         "operandi.toolbox.buttons compact sparkles",
         "operandi.toolbox.buttons compact",
+        // One icon wide: Compact can't have Open's rows.
+        "operandi.toolbox.buttons compact rows",
     ] {
         a.execute(line);
         assert_eq!(

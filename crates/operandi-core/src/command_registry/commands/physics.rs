@@ -63,7 +63,7 @@ const CLOTH_MAKE_ARGS: &[JsonArg] = &[
     jopt(
         "preset",
         "string",
-        "cloth (default) or softBody: Keep Shape 0.5, stiffer bend and stretch.",
+        "cloth (default), softBody: Keep Shape 0.5, stiffer bend and stretch, or solidBody: Solid on with VBD (Cage on from 1000 points; closed meshes only).",
     ),
     ITEM,
 ];
@@ -71,12 +71,12 @@ const CLOTH_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, solver, mass, stretch, bend, strainLimit, tethers, pressure, drag, dragAlong, damping, gravityScale, collide, pushBodies, thickness, friction, selfCollide, substeps, shape, massPerLength or value.",
+        "enable, solver, mass, stretch, bend, strainLimit, tethers, pressure, drag, dragAlong, damping, gravityScale, collide, pushBodies, thickness, friction, selfCollide, substeps, shape, massPerLength, method, passes, solid, tetSize, density, stiffness, poisson, cage or value.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a number, on/off, or an item id (solver; none for the first). SI units: mass kg/m², stretch and bend m/N, thickness m; strainLimit and pressure 0 for off; shape (Keep Shape) 0 to 1, massPerLength kg/m for lines; value a number or none (with name).",
+        "The new value: a number, on/off, or an item id (solver; none for the first). SI units: mass kg/m², stretch and bend m/N, thickness m; strainLimit and pressure 0 for off; shape (Keep Shape) 0 to 1, massPerLength kg/m for lines; method xpbd or vbd; solid on fills a closed mesh with tetrahedra about tetSize m apart, with density kg/m³, stiffness (Young's modulus) Pa and poisson 0 to 0.49 (cage on: a coarse cage carries the mesh); value a number or none (with name).",
     ),
     VALUE_NAME,
     ITEM,
@@ -93,12 +93,12 @@ const CONTINUUM_SET_ARGS: &[JsonArg] = &[
     jreq(
         "attr",
         "string",
-        "enable, solver, type, preset, resolution, domainMargin, domain, grow, velocity, gravityScale, collide, pushBodies, friction, frictionAngle, cohesion, stiffness, density, poissonRatio, criticalCompression, criticalStretch, hardening, bulkModulus, viscosity, splash, noSlip, openTop, apic, reseed, surfaceTension, liquidViscosity, liquidDensity, keepFull, keepFullStart, keepFullEnd, narrowBand, cfl, maxSubsteps, method, iterations, value, fillMesh, takeFrom, takeBy, colorBy, colorLow, colorHigh, colorFrom or colorTo.",
+        "enable, solver, type, preset, resolution, domainMargin, domain, grow, velocity, gravityScale, collide, pushBodies, friction, frictionAngle, cohesion, stiffness, density, poissonRatio, criticalCompression, criticalStretch, hardening, bulkModulus, viscosity, splash, noSlip, openTop, apic, reseed, surfaceTension, liquidViscosity, liquidDensity, interfaceTension, separation, keepFull, keepFullStart, keepFullEnd, narrowBand, cfl, maxSubsteps, method, iterations, value, fillMesh, takeFrom, takeBy, colorBy, colorLow, colorHigh, colorFrom or colorTo.",
     ),
     jreq(
         "value",
         "any",
-        "The new value: a number, on/off, a type word, [x, y, z] (velocity), auto or [minX, minY, minZ, maxX, maxY, maxZ] (domain), or an item id (solver; none for the first). SI units: resolution and domainMargin m, frictionAngle degrees, cohesion and stiffness Pa (0 the material's own), density kg/m³ (0 the material's own), poissonRatio 0 to 0.49, criticalCompression and criticalStretch shares of 1 (snow), hardening (snow), bulkModulus Pa (slurry) (these five: own for the type's own value), viscosity Pa·s (slurry), surfaceTension N/m, liquidViscosity Pa·s (0 to 10000) and liquidDensity kg/m³ (1 to 25000, water 1000), keepFull on/off, keepFullStart and keepFullEnd a frame or auto (liquid); splash 0 calm to 1 lively; narrowBand 0 (off) or 2 to 16 voxels; cfl 0.5 to 16 voxels a step and maxSubsteps 1 to 64 steps a frame (liquid); method mls or positionBased (sand, snow, soil, slurry); iterations 1 to 64 (positionBased); value a number or none (with name); fillMesh on/off, takeFrom the Particles item, Material Body or cloth a liquid takes in (none for nothing) and takeBy the value that turns them into liquid (none for none). colorBy (a value's name, or none), colorLow and colorHigh [r, g, b] 0 to 1, colorFrom and colorTo numbers: the viewport shows the points from colorLow at colorFrom to colorHigh at colorTo by that value (only the drawing). preset fills the type and every material value: drySand, gravel, fineSand, packedSnow, powderSnow, wetSnow, crustySnow, dampSoil, wetSand, clay, slurry, mud, honey or water.",
+        "The new value: a number, on/off, a type word, [x, y, z] (velocity), auto or [minX, minY, minZ, maxX, maxY, maxZ] (domain), or an item id (solver; none for the first). SI units: resolution and domainMargin m, frictionAngle degrees, cohesion and stiffness Pa (0 the material's own), density kg/m³ (0 the material's own), poissonRatio 0 to 0.49, criticalCompression and criticalStretch shares of 1 (snow), hardening (snow), bulkModulus Pa (slurry) (these five: own for the type's own value), viscosity Pa·s (slurry), surfaceTension N/m, liquidViscosity Pa·s (0 to 10000) and liquidDensity kg/m³ (1 to 25000, water 1000), interfaceTension N/m (0 to 10) and separation s (0 to 10) between parts of different particle density, keepFull on/off, keepFullStart and keepFullEnd a frame or auto (liquid); splash 0 calm to 1 lively; narrowBand 0 (off) or 2 to 16 voxels; cfl 0.5 to 16 voxels a step and maxSubsteps 1 to 64 steps a frame (liquid); method mls or positionBased (sand, snow, soil, slurry); iterations 1 to 64 (positionBased); value a number or none (with name); fillMesh on/off, takeFrom the Particles item, Material Body or cloth a liquid takes in (none for nothing) and takeBy the value that turns them into liquid (none for none). colorBy (a value's name, or none), colorLow and colorHigh [r, g, b] 0 to 1, colorFrom and colorTo numbers: the viewport shows the points from colorLow at colorFrom to colorHigh at colorTo by that value (only the drawing). preset fills the type and every material value: drySand, gravel, fineSand, packedSnow, powderSnow, wetSnow, crustySnow, dampSoil, wetSand, clay, slurry, mud, honey or water.",
     ),
     VALUE_NAME,
     ITEM,
@@ -119,6 +119,31 @@ const SURFACE_SET_ARGS: &[JsonArg] = &[
         "value",
         "any",
         "The new value: a number, on/off, an item id (source), a material name or round/stretched (blobShape). SI units: radius and voxelSize m; reach is a multiple of the radius (1 to 8); smoothing is a pass count (0 to 50); pointSmoothing 0 to 1 (how far each particle moves to its neighbours' mean); stretch 1 to 8 (how much longer than wide a stretched blob may get).",
+    ),
+    ITEM,
+];
+const WORLD_ADD_ARGS: &[JsonArg] = &[
+    jreq(
+        "kind",
+        "string",
+        "The kind of simulation, by its name in this build (operandi.physics.query lists the World items and their kinds).",
+    ),
+    jopt(
+        "links",
+        "any",
+        "The items it reads: an item id or a list of them; default the selected items.",
+    ),
+];
+const WORLD_SET_ARGS: &[JsonArg] = &[
+    jreq(
+        "attr",
+        "string",
+        "enable, solver, links, or the name of one of its kind's settings.",
+    ),
+    jreq(
+        "value",
+        "any",
+        "The new value: on/off for enable, a Dynamics Solver's id (or null for the scene's first) for solver, an item id or a list for links; for a setting, the value as its kind reads it (a number, a word, a list), or null to take the kind's default again.",
     ),
     ITEM,
 ];
@@ -365,7 +390,7 @@ const FORCE_SET_ARGS: &[JsonArg] = &[
     jreq(
         "value",
         "any",
-        "The new value: a word, a number, on/off, [x, y, z] for falloffSize, a list of body item ids (or all) for bodies, a mesh item id (or none) for surface, a Smoke Domain item id (or none) for domain, a simulation value's name (or none) for byValue (the push on each particle, cloth point or grain is scaled by that value, 0 to 1), an item with an Ocean op (or none for flat water at the force) for water. SI units: strength in N (m/s² with ignoreMass; wind and flow 1/s; water × Archimedes' lift), speed m/s (water: the current along the force's Z axis), sizes m, waterDensity kg/m³, waterDrag 1/s; wake on/off makes the floating bodies' waves over a square wakeSize m wide around the force, wakeCell m cells, wakeDamping 1/s; softening is where a Surface force fades out near the surface.",
+        "The new value: a word, a number, on/off, [x, y, z] for falloffSize, a list of item ids it pushes (or all) for bodies: dynamic bodies, Particles, cloth, Material Bodies, liquids or Smoke Domains, a mesh item id (or none) for surface, a Smoke Domain item id (or none) for domain, a simulation value's name (or none) for byValue (the push on each particle, cloth point or grain is scaled by that value, 0 to 1), an item with an Ocean op (or none for flat water at the force) for water. SI units: strength in N (m/s² with ignoreMass; wind and flow 1/s; water × Archimedes' lift), speed m/s (water: the current along the force's Z axis), sizes m, waterDensity kg/m³, waterDrag 1/s; wake on/off makes the floating bodies' waves over a square wakeSize m wide around the force, wakeCell m cells, wakeDamping 1/s; softening is where a Surface force fades out near the surface.",
     ),
     jopt("item", "integer", "The force; default the selected ones."),
 ];
@@ -638,7 +663,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .example("operandi.physics.emitter.set attr:rate value:200"),
     script("operandi.physics.cloth.make", Items, "Makes the selected meshes cloth the solver moves; adds a Dynamics Solver when the scene has none.")
         .on_editor(
-            "Make the selected (or given) meshes cloth: their polygons stretch, bend, fall and collide with the physics bodies, their lines (polylines, two-point polygons) hang as ropes, and points in their Pin map follow the item. preset:softBody starts them as soft bodies that keep their shape. Adds a Dynamics Solver when the scene has none. One undo step.",
+            "Make the selected (or given) meshes cloth: their polygons stretch, bend, fall and collide with the physics bodies, their lines (polylines, two-point polygons) hang as ropes, and points in their Pin map follow the item. preset:softBody starts them as soft bodies that keep their shape, preset:solidBody as solid bodies filled with tetrahedra. Adds a Dynamics Solver when the scene has none. One undo step.",
             CLOTH_MAKE_ARGS,
             crate::physics_commands::run,
         )
@@ -825,6 +850,24 @@ pub(super) const COMMANDS: &[Entry] = &[
         .undo()
         .operandi()
         .example("operandi.physics.whitewater.set attr:waveCrestRate value:400"),
+    script("operandi.physics.world.add", Items, "Adds a simulation of a given kind as a new World item, reading the selected items.")
+        .on_editor(
+            "Add a World item: a new mesh item that runs a simulation of the given kind in a Dynamics Solver (the scene's first) and shows what it makes at every simulated frame, points or a mesh in place of its own, or values on the items it reads as weight maps. It reads the selected (or given) items. Selects it. One undo step.",
+            WORLD_ADD_ARGS,
+            crate::physics_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.physics.world.add kind:shallow_water"),
+    script("operandi.physics.world.set", Items, "Sets one setting of the selected World items.")
+        .on_editor(
+            "Set one setting of the selected (or given) World items: their own (enable, solver, links) or one of their kind's settings. One undo step.",
+            WORLD_SET_ARGS,
+            crate::physics_commands::run,
+        )
+        .undo()
+        .operandi()
+        .example("operandi.physics.world.set attr:enable value:false"),
     script("operandi.physics.simulate", Items, "Simulates every Dynamics Solver to the end of its range (or to frame:). Not undoable; the scene isn't changed.")
         .on_editor(
             "Simulate every Dynamics Solver from its start to its last frame (or to frame), filling the simulation cache. The scene itself doesn't change and nothing is undone; the cache is saved beside the scene as <scene>.opsim.",

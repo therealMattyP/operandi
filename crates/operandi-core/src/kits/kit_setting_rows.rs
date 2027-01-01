@@ -83,6 +83,7 @@ impl SettingDecl {
             choices: self.choices.clone(),
             hint: self.hint.clone(),
             port: None,
+            after: None,
         }
     }
 

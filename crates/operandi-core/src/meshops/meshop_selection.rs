@@ -25,6 +25,7 @@
 //! Selma kit (GitHub #19), measured in the mesh's own space.
 use crate::kits::kit_selection_op::{self, KitPick};
 use crate::meshop_types::SelElement;
+use crate::meshops::meshop_coplanar::CoplanarConnect;
 use crate::{Mesh, Result};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -241,6 +242,13 @@ pub enum SelKind {
         number: u32,
         percent: f64,
     },
+    /// Seeded vertex picks with no shared edge.
+    #[serde(rename = "operandi.nonAdjacentVertices.selop")]
+    NonAdjacentVertices {
+        number: u32,
+        percent: f64,
+        seed: u32,
+    },
     /// Seeded polygon picks that share no vertices or edges unless allowed.
     #[serde(rename = "operandi.nonAdjacent.selop")]
     NonAdjacent {
@@ -278,13 +286,27 @@ pub enum SelKind {
     /// Polygons whose tag `tag` (0 Material, 1 Part) is `name`.
     #[serde(rename = "operandi.polygonTag.selop")]
     PolygonTag { tag: u32, name: String },
-    /// Polygons reached from the selection below across edges while
-    /// facing within `angle` degrees of the polygon they grew from.
+    /// Polygons reached from the selection below while facing within
+    /// `angle` degrees of a polygon they grew from: across edges, or as
+    /// `connect` and `range` (meters) say (meshop_coplanar.rs).
     #[serde(rename = "operandi.coplanar.selop")]
-    Coplanar { angle: f64 },
+    Coplanar {
+        angle: f64,
+        #[serde(default, skip_serializing_if = "CoplanarConnect::is_edges")]
+        connect: CoplanarConnect,
+        #[serde(
+            default = "crate::meshops::meshop_coplanar::range",
+            skip_serializing_if = "crate::meshops::meshop_coplanar::is_range"
+        )]
+        range: f64,
+    },
     /// Edges marked hard (the vertex normal tools' Hard Edges).
     #[serde(rename = "operandi.hardEdges.selop")]
     HardEdges {},
+    /// The seam of the latest Boolean below (its Intersecting Edges), or of
+    /// the Offset Cut after it.
+    #[serde(rename = "operandi.booleanSeam.selop")]
+    BooleanSeam {},
     /// Points whose value in weight map `map` is `min` to `max` (a point
     /// with no value counts as 0).
     #[serde(rename = "operandi.vmapValue.selop")]
@@ -340,6 +362,14 @@ fn yes() -> bool {
     true
 }
 impl SelKind {
+    /// Select Coplanar Polygons as it is added, with `angle` in degrees.
+    pub fn coplanar(angle: f64) -> Self {
+        Self::Coplanar {
+            angle,
+            connect: CoplanarConnect::Edges,
+            range: crate::meshops::meshop_coplanar::RANGE,
+        }
+    }
     /// A new row's Blend Mode (MSS-10 v1.1): Add, so a second row adds to
     /// the first. Provisional, Operandi's own: the ops that answer with a
     /// new selection made from the one below (Symmetric's mirror image,
@@ -449,6 +479,14 @@ impl SelKind {
                 },
             ),
             (
+                "Select Non-Adjacent Vertices",
+                SelKind::NonAdjacentVertices {
+                    number: 0,
+                    percent: 10.,
+                    seed: 0,
+                },
+            ),
+            (
                 "Select Non-Adjacent Polygons",
                 SelKind::NonAdjacent {
                     number: 0,
@@ -554,8 +592,9 @@ impl SelKind {
                     name: "Default".into(),
                 },
             ),
-            ("Select Coplanar Polygons", SelKind::Coplanar { angle: 1. }),
+            ("Select Coplanar Polygons", SelKind::coplanar(1.)),
             ("Select by Hard Edges", SelKind::HardEdges {}),
+            ("Select by Boolean Seam", SelKind::BooleanSeam {}),
             (
                 "Select Vertex Map Value",
                 SelKind::VertexMapValue {
@@ -600,6 +639,7 @@ impl SelKind {
             Self::Normal { .. } => "Select by Normal",
             Self::Plane { .. } => "Select by Plane",
             Self::Distance { .. } => "Select by Distance",
+            Self::NonAdjacentVertices { .. } => "Select Non-Adjacent Vertices",
             Self::NonAdjacent { .. } => "Select Non-Adjacent Polygons",
             Self::RandomCount { .. } => "Select N Randomly",
             Self::RandomParts { .. } => "Select Random Parts",
@@ -610,6 +650,7 @@ impl SelKind {
             Self::PolygonTag { .. } => "Select by Polygon Tag",
             Self::Coplanar { .. } => "Select Coplanar Polygons",
             Self::HardEdges {} => "Select by Hard Edges",
+            Self::BooleanSeam {} => "Select by Boolean Seam",
             Self::VertexMapValue { .. } => "Select Vertex Map Value",
             Self::Falloff { .. } => "Select by Falloff",
             Self::ConditionalLoop(_) => "Select Conditional Loop",
@@ -1023,6 +1064,7 @@ impl SelOp {
             | SelKind::Previous { .. }
             | SelKind::SelectionSet { .. }
             | SelKind::Random { .. }
+            | SelKind::NonAdjacentVertices { .. }
             | SelKind::NonAdjacent { .. }
             | SelKind::RandomCount { .. }
             | SelKind::RandomParts { .. } => self.set_picks(el),
@@ -1039,7 +1081,8 @@ impl SelOp {
             | SelKind::UvSeam { .. }
             | SelKind::Connected { .. }
             | SelKind::Coplanar { .. }
-            | SelKind::HardEdges { .. } => self.shape_picks(el, below),
+            | SelKind::HardEdges { .. }
+            | SelKind::BooleanSeam { .. } => self.shape_picks(el, below),
             SelKind::PolygonTag { .. }
             | SelKind::VertexMapValue { .. }
             | SelKind::Falloff { .. }
@@ -1088,6 +1131,27 @@ impl SelOp {
             }
         }
         Ok(el.of_polygons(&faces))
+    }
+
+    /// Select Non-Adjacent Vertices' picks.
+    fn non_adjacent_vertex_picks(&self, el: &Elements) -> Result<Vec<bool>> {
+        let mut points = vec![false; el.mesh.vertices.len()];
+        if let SelKind::NonAdjacentVertices {
+            number,
+            percent,
+            seed,
+        } = &self.kind
+        {
+            let options = crate::non_adjacent_vertices::NonAdjacentVertexOptions {
+                number: *number,
+                percentage: *percent,
+                seed: *seed,
+            };
+            for vertex in crate::non_adjacent_vertices::select(el.mesh, options)? {
+                points[vertex as usize] = true;
+            }
+        }
+        Ok(el.of_points(&points))
     }
 
     /// The kinds that pick by number, set or chance.
@@ -1193,6 +1257,7 @@ impl SelOp {
                     *o = crate::vertex_map_texture::random01(key) < p;
                 }
             }
+            SelKind::NonAdjacentVertices { .. } => out = self.non_adjacent_vertex_picks(el)?,
             SelKind::NonAdjacent { .. } => out = self.non_adjacent_picks(el)?,
             SelKind::RandomCount {
                 seed,
@@ -1482,50 +1547,32 @@ impl SelOp {
                 let faces: Vec<bool> = part.iter().map(|&p| hit[p as usize]).collect();
                 out = el.of_polygons(&faces);
             }
-            SelKind::Coplanar { angle } => {
-                finite(&[*angle], "Select Coplanar Polygons")?;
+            SelKind::Coplanar {
+                angle,
+                connect,
+                range,
+            } => {
+                finite(&[*angle, *range], "Select Coplanar Polygons")?;
                 let limit = angle.max(0.).to_radians() + 1e-9;
-                let normals: Vec<glam::DVec3> =
-                    (0..mesh.faces.len()).map(|f| mesh.normal(f)).collect();
-                // Polygons across each edge.
-                let mut next: Vec<Vec<u32>> = vec![Vec::new(); mesh.faces.len()];
-                for fs in el.edge_faces() {
-                    for &a in &fs {
-                        for &b in &fs {
-                            if a != b {
-                                next[a as usize].push(b);
-                            }
-                        }
-                    }
+                if !connect.is_edges() {
+                    let starts = el.touched_polygons(below);
+                    let faces = crate::meshops::meshop_coplanar::picks(
+                        mesh, &starts, limit, *connect, *range,
+                    );
+                    return Ok(el.of_polygons(&faces));
                 }
-                let mut faces = vec![false; mesh.faces.len()];
-                for (seed, &t) in el.touched_polygons(below).iter().enumerate() {
-                    if !t || faces[seed] {
-                        continue;
-                    }
-                    let n = normals[seed];
-                    faces[seed] = true;
-                    let mut stack = vec![seed];
-                    while let Some(f) = stack.pop() {
-                        for &g in &next[f] {
-                            let g = g as usize;
-                            let m = normals[g];
-                            if !faces[g]
-                                && n != glam::DVec3::ZERO
-                                && m != glam::DVec3::ZERO
-                                && n.angle_between(m) <= limit
-                            {
-                                faces[g] = true;
-                                stack.push(g);
-                            }
-                        }
-                    }
-                }
-                out = el.of_polygons(&faces);
+                out = el.of_polygons(&coplanar_edge_walk(el, below, limit));
             }
             SelKind::HardEdges {} => {
                 let hard = crate::vertex_normals::hard_edges(mesh);
                 let picked: Vec<bool> = el.edges.iter().map(|e| hard.contains(e)).collect();
+                out = el.of_edges(&picked);
+            }
+            SelKind::BooleanSeam {} => {
+                let seam = crate::slicing::boolean_seam::boolean_seam(mesh);
+                let picked: Vec<bool> = (el.edges.iter())
+                    .map(|e| seam.is_some_and(|seam| seam.contains(e)))
+                    .collect();
                 out = el.of_edges(&picked);
             }
             _ => {}
@@ -1880,4 +1927,53 @@ fn fold(rows: &[SelOp], el: &Elements, space: &MeasureSpace) -> Result<Vec<bool>
 pub(crate) fn has_non_adjacent_selection(scene: &crate::Scene) -> bool {
     let mut rows = scene.selection_items.items.iter();
     rows.any(|row| matches!(row.kind, SelKind::NonAdjacent { .. }))
+}
+
+/// Whether a scene has a Select Non-Adjacent Vertices row.
+pub(crate) fn has_non_adjacent_vertices(scene: &crate::Scene) -> bool {
+    let mut rows = scene.selection_items.items.iter();
+    rows.any(|row| matches!(row.kind, SelKind::NonAdjacentVertices { .. }))
+}
+
+/// Select Coplanar Polygons with Connect: Edges: grows from each polygon
+/// the selection below touches, across edges, to neighbors facing within
+/// `limit` of the seed.
+fn coplanar_edge_walk(el: &Elements, below: &[bool], limit: f64) -> Vec<bool> {
+    let mesh = el.mesh;
+    let normals: Vec<glam::DVec3> = (0..mesh.faces.len()).map(|f| mesh.normal(f)).collect();
+    // Polygons across each edge.
+    let mut next: Vec<Vec<u32>> = vec![Vec::new(); mesh.faces.len()];
+    for fs in el.edge_faces() {
+        for &a in &fs {
+            for &b in &fs {
+                if a != b {
+                    next[a as usize].push(b);
+                }
+            }
+        }
+    }
+    let mut faces = vec![false; mesh.faces.len()];
+    for (seed, &t) in el.touched_polygons(below).iter().enumerate() {
+        if !t || faces[seed] {
+            continue;
+        }
+        let n = normals[seed];
+        faces[seed] = true;
+        let mut stack = vec![seed];
+        while let Some(f) = stack.pop() {
+            for &g in &next[f] {
+                let g = g as usize;
+                let m = normals[g];
+                if !faces[g]
+                    && n != glam::DVec3::ZERO
+                    && m != glam::DVec3::ZERO
+                    && n.angle_between(m) <= limit
+                {
+                    faces[g] = true;
+                    stack.push(g);
+                }
+            }
+        }
+    }
+    faces
 }

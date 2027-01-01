@@ -92,7 +92,7 @@ Big arrays live in `scene.bin`. The JSON gives each as
 | `samples` | Samples per pixel the user asked for. |
 | `colour_space` | The working space (`lin_rec709`). Write pictures in it. |
 | `outputs` | The pictures to write, `combined` first ([Outputs](#outputs)). |
-| `transparent_film` | The background leaves alpha 0 (it still lights the scene). |
+| `transparent_film` | The background leaves alpha 0 (it still lights the scene). The user can set it while your renderer is picked once the renderer lists `"transparent_background"` in [`uses`](renderers.md). |
 | `time_limit_seconds` | Stop after this long and keep what you have; 0 is none. |
 | `motion_blur` | Shutter open and close in frames, or `null` (always `null` for now). |
 | `ray_depths` | `diffuse`, `glossy`, `transmission`, `volume`, `total`: hints from the Render item. |
@@ -227,6 +227,7 @@ Curves (hair, strands) aren't in version 1 yet.
 | `light_links` | Optional Shader light linking. `mode` is `include` or `exclude`. The `items` array holds item IDs to match against each light's `id`. |
 | `materialx` | `materials/<id>.mtlx`, or `null` for the studio clay (untouched polygons). |
 | `openpbr` | A flat OpenPBR form: parameter name to a value. |
+| `shader` | Optional. The kit's own [Shading Model](materials.md#a-shading-model-of-your-own) on this material: its `kind`, `version` and `values`, with defaults for any the scene doesn't have. `openpbr` then has every OpenPBR input as the Material sets it, also those the Principled form leaves out. `mixed: true` means another Material layer is blended with it: `openpbr` is then the usual form of the blend. `materialx` and `network` stay the Principled form. |
 | `approximate` | Some value is only the nearest the flat form can give (a procedural, a layered blend, or bump): the MaterialX document has the whole material. |
 | `network` | Optional. The whole material in standard MaterialX nodes ([below](#the-network)). Absent for the clay. A part MaterialX has no node for is a picture Operandi baked (Occlusion, Gabor Noise, Stitch Holes) or one flat value, which `network_notes` names. |
 | `network_notes` | Optional. What `network` leaves out, as text; when `network` is absent, why. |

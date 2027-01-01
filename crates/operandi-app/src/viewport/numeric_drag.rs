@@ -5,6 +5,7 @@
 //! left/right only). Each
 //! press-to-release is one tweak of the session. Provisional (DRAG-Q01).
 use super::*;
+use crate::handle_tips::HandleTip;
 use crate::primitive_input::plane_normal;
 use input::NumericDrag;
 
@@ -277,11 +278,12 @@ impl Operandi {
         }
         // UIC-05: describe what grabbing the highlighted point does.
         if hovered.is_some() {
-            response.clone().on_hover_text(if deleting {
-                "Click to delete this tube point"
+            let tip = if deleting {
+                HandleTip::new("Delete Point", "Click: delete this tube point")
             } else {
-                "Drag to move this tube point"
-            });
+                HandleTip::new("Tube Point", "Drag: move this point")
+            };
+            self.show_handle_tip(response, r, tip);
         }
     }
 

@@ -400,6 +400,7 @@ pub(super) fn renderer_panel() -> (Operandi, Context, operandi_core::kit_render:
         command: None,
         live_command: None,
         ignores: Vec::new(),
+        uses: Vec::new(),
         reads_snapshot: true,
         helper: Some(std::env::temp_dir().join("fake-helper")),
         timeout: std::time::Duration::from_secs(1),

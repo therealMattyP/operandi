@@ -36,7 +36,8 @@ out.
 
 You can type words in any order, and part of a type or a tab's name counts
 too: `light key` finds a light named "Key", and `body dirt` finds the "Dirt" layer in the "Body Paint"
-group. An image layer is also found by its image's name. Before you type, Find offers the
+group. An image layer is also found by its image's name, and a renamed command by its
+older name: `bend++` finds DForm. Before you type, Find offers the
 commands you picked last and the ones on your mode's own tab.
 
 ## Pick a row

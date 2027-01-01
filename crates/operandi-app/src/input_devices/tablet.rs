@@ -315,19 +315,21 @@ pub fn set_curve(curve: PressureCurve) {
 /// AppKit sent through this window, or nothing was recorded at all), the
 /// newest sample, or full pressure when none.
 pub fn sample_at(pos: [f32; 2]) -> PenSample {
+    matched_sample_at(pos).unwrap_or_else(latest)
+}
+
+/// As [`sample_at`], but `None` without a match.
+pub fn matched_sample_at(pos: [f32; 2]) -> Option<PenSample> {
     with(|s| {
         let near = |q: &PenSample| {
             q.pos.is_some_and(|p| {
                 (p[0] - pos[0]).abs() <= MATCH_SLOP && (p[1] - pos[1]).abs() <= MATCH_SLOP
             })
         };
-        if let Some(i) = s.queue.iter().position(near) {
-            let found = s.queue[i];
-            s.queue.drain(..=i);
-            found
-        } else {
-            s.latest
-        }
+        let i = s.queue.iter().position(near)?;
+        let found = s.queue[i];
+        s.queue.drain(..=i);
+        Some(found)
     })
 }
 

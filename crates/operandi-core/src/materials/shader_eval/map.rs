@@ -204,6 +204,12 @@ impl Principled {
                 flat: s.flat.clone(),
             })
         });
+        let kit = self.kit.as_ref().map(|k| {
+            std::sync::Arc::new(KitShader {
+                inputs: k.inputs.iter().map(|(p, e)| (*p, change(e))).collect(),
+                ..(**k).clone()
+            })
+        });
         let values = self.values.iter().map(|(v, e)| (*v, change(e))).collect();
         Principled {
             inputs,
@@ -213,6 +219,7 @@ impl Principled {
             see_through,
             node,
             stack,
+            kit,
             values,
             shader: self.shader.clone(),
             ..*self

@@ -24,8 +24,12 @@ Export writes the minimal "LXE" profile Operandi reads back.
   (spec actors-actions, AF-01..13).
 - `mesh_stack_import.rs`: Mesh Operations as Mesh Stack steps (spec
   lxo-mesh-operations, LMO-xx) in the order of the file's list, with the
-  Morph Influences (`morph_influence_import.rs`) in their place between them. `mesh_op_words.rs` has how the file writes
-  their choices. Open: docs/questions/lxo-mesh-operations.md.
+  Morph Influences (`morph_influence_import.rs`), Push and Bend
+  (`mesh_op_deformer_import.rs`) in their place between them.
+  `mesh_op_selection_import.rs` reads a step's selection rows,
+  `mesh_op_falloff_import.rs` its falloffs, `mesh_op_list_import.rs` lists of
+  numbers (Loop Slice's own places), and `mesh_op_words.rs` has how
+  the file writes their choices. Open: docs/questions/lxo-mesh-operations.md.
 - `channel_set_import.rs`: channel sets (spec lxo-channel-sets) and key sets.
 - `dynamics_import.rs`: Modo's dynamics setup (rigid bodies, the
   solver, Hinge/Point/Spring constraints, forces) as Operandi physics

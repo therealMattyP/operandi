@@ -89,6 +89,13 @@ pub(super) const COMMANDS: &[Entry] = &[
         .aliases(&["Sharp..."])
         .args(&[opt("min", FLOAT, N, Some("89.55")), opt("max", FLOAT, N, Some("180"))])
         .undo(),
+    script("operandi.select.booleanSeam", Selection, "Selects the edges the latest Boolean or drill made where the surfaces cross, in Edges mode.")
+        .on_editor(
+            "Select, on every selected mesh, the edges its latest Boolean, Solid Drill or Axis Drill made where the surfaces cross. Switches to Edges mode. One undo step. Refused when no selected mesh has such edges.",
+            &[jopt("mode", "string", "set (default) replaces the edge selection; add or remove changes it.")],
+            crate::slicing::boolean_seam::run,
+        )
+        .operandi().undo(),
     script("select.edgeCoplanar", Selection, "Selects edges whose two polygons are flat within flatness; bare, opens the dialog.")
         .aliases(&["Coplanar Edges..."])
         .args(&[opt("flatness", FLOAT, N, Some("0.005"))])
@@ -118,6 +125,10 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("operandi.select.polygonArea", Selection, "Adds the polygons smaller than, between or larger than an area; bare, opens the dialog.")
         .aliases(&["Polygons by Area..."])
         .args(&[opt("compare", ArgType::Choice(&["less", "range", "greater"]), N, Some("range")), opt("value", FLOAT, N, Some("0.01")), opt("min", FLOAT, N, Some("0")), opt("max", FLOAT, N, Some("1")), opt("deselect", BOOL, N, Some("false"))])
+        .operandi().undo(),
+    script("operandi.select.nonAdjacentVertices", Selection, "Selects random vertices that share no edge; bare, opens the dialog.")
+        .aliases(&["Select Non-Adjacent Vertices..."])
+        .args(&[opt("seed", INT, N, Some("0")), opt("number", INT, N, Some("0")), opt("percentage", FLOAT, N, Some("10")), opt("deselect", BOOL, N, Some("false"))])
         .operandi().undo(),
     script("operandi.select.nonAdjacent", Selection, "Selects random polygons without shared edges or vertices; bare, opens the dialog.")
         .aliases(&["Select Non-Adjacent Polygons..."])

@@ -11,13 +11,15 @@
 //! Subdivision Tolerance, Offset X/Y, Reverse X/Y, Pivot, Angle) aren't
 //! kept. Square is kept, not shown, as on Radial Array. The sweep runs in
 //! the mesh's own space.
-use crate::duplicate::{Circle, Lathe, Sweep, UvsAround};
+use crate::curve_ops::{KEEP, REMOVE};
+use crate::duplicate::{Circle, Lathe, Sweep, UvsAround, WeldAt};
 use crate::mesh_stack_builtin::{check, choice, distance};
 use crate::mesh_stack_tools::hidden;
-use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, SelElement, Typed, TypedOp};
+use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, OpNote, SelElement, Typed, TypedOp};
 use crate::{Mesh, Mode, Result, Scene};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,6 +45,26 @@ pub struct RadialSweepOp {
     pub flip: bool,
     pub cap0: bool,
     pub cap1: bool,
+    /// What happens to the polygons swept: 0 Separate (they stay beside the
+    /// sweep), 1 Keep, 2 Remove. With 1 and 2 the sweep starts on their
+    /// points and its points in one place are one (LMO-147, 150). Older
+    /// scenes read 0, as built.
+    #[serde(default, skip_serializing_if = "is_separate")]
+    pub source: u32,
+}
+const SEPARATE: u32 = 0;
+const RADIAL_SWEEP: &str = "radial.sweep.item";
+/// Points of a sweep this near are in one place.
+const SAME_PLACE: f64 = 1e-6;
+fn is_separate(source: &u32) -> bool {
+    *source == SEPARATE
+}
+/// Whether a scene has a Radial Sweep step with a Source choice.
+pub(crate) fn has_source_choices(scene: &Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|item| item.mesh_stack.as_ref())
+        .flat_map(|stack| &stack.ops)
+        .any(|op| op.kind.type_id() == RADIAL_SWEEP && op.kind.values().get("source").is_some())
 }
 impl Default for RadialSweepOp {
     fn default() -> Self {
@@ -63,7 +85,59 @@ impl Default for RadialSweepOp {
             flip: false,
             cap0: true,
             cap1: true,
+            source: SEPARATE,
         }
+    }
+}
+impl RadialSweepOp {
+    /// The input polygons the sweep takes away: all, or those with every
+    /// edge picked.
+    fn swept_faces(ctx: &OpContext) -> Vec<usize> {
+        let input = ctx.input;
+        let picked: Option<BTreeSet<(u32, u32)>> = ctx.selection.map(|picked| {
+            let all = input.edges();
+            let edge = |&e: &u32| all.get(e as usize).map(|&(a, b)| (a.min(b), a.max(b)));
+            picked.iter().filter_map(edge).collect()
+        });
+        let swept = |f: &usize| {
+            let v = &input.faces[*f].vertices;
+            let mut edges = (0..v.len()).map(|c| (v[c], v[(c + 1) % v.len()]));
+            let all =
+                |picked: &BTreeSet<_>| edges.all(|(a, b)| picked.contains(&(a.min(b), a.max(b))));
+            !input.is_polyline(*f) && picked.as_ref().is_none_or(all)
+        };
+        (0..input.faces.len()).filter(swept).collect()
+    }
+
+    /// Joins the sweep `mesh` to its source, and takes that away with
+    /// Remove.
+    fn joined(&self, ctx: &OpContext, mut mesh: Mesh) -> Result<Mesh> {
+        if self.source == REMOVE {
+            // Polygons keep their order; curves are already used up.
+            let used_up = |f: usize| ctx.selection.is_none() && ctx.input.is_polyline(f);
+            let left: Vec<usize> = (0..ctx.input.faces.len())
+                .filter(|&f| !used_up(f))
+                .collect();
+            let swept: BTreeSet<usize> = Self::swept_faces(ctx).into_iter().collect();
+            let place = |(at, f): (usize, &usize)| swept.contains(f).then_some(at);
+            mesh.remove_faces(&left.iter().enumerate().filter_map(place).collect())?;
+        }
+        let same = mesh.vertices.iter().zip(&ctx.input.vertices);
+        let own = same.take_while(|(a, b)| a == b).count();
+        // Three polygons at one edge can't be joined: that sweep keeps
+        // points of its own.
+        match crate::duplicate::weld_new(&mesh, own, 1, SAME_PLACE, WeldAt::Original) {
+            Ok((joined, ..)) => mesh = joined,
+            Err(_) => ctx.note(OpNote {
+                item: 0,
+                text: "The sweep's points can't be joined to the source here".into(),
+                problem: false,
+            }),
+        }
+        if self.source == REMOVE {
+            mesh = crate::curve_ops::without_freed_points(ctx.input, mesh)?;
+        }
+        Ok(mesh)
     }
 }
 impl TypedOp for RadialSweepOp {
@@ -73,6 +147,9 @@ impl TypedOp for RadialSweepOp {
         }
         if self.uvs > 1 {
             return Err("Sweep UVs must be 0 (U) or 1 (V)".into());
+        }
+        if self.source > REMOVE {
+            return Err("Source must be 0 (Separate), 1 (Keep) or 2 (Remove)".into());
         }
         let lathe = Lathe {
             circle: Circle {
@@ -97,10 +174,15 @@ impl TypedOp for RadialSweepOp {
         };
         // The tool works on a scene: one item at the origin holding the
         // input, with the op's elements selected.
+        let input = if self.source == KEEP {
+            crate::curve_ops::lines_of_curves(ctx.input)
+        } else {
+            ctx.input.clone()
+        };
         let mut scene = Scene::default();
         scene.new_mesh()?;
         let id = scene.items.last().map(|i| i.id).ok_or("No mesh")?;
-        scene.item_mut(id).ok_or("No mesh")?.mesh = ctx.input.clone().into();
+        scene.item_mut(id).ok_or("No mesh")?.mesh = input.into();
         scene.select_item(Some(id));
         let s = &mut scene.selection;
         s.mode = Mode::Polygon;
@@ -117,7 +199,12 @@ impl TypedOp for RadialSweepOp {
             }
         }
         crate::duplicate_sweep::mesh_lathe(&mut scene, &lathe)?;
-        Ok((*scene.item(id).ok_or("No mesh")?.mesh).clone())
+        let swept = (*scene.item(id).ok_or("No mesh")?.mesh).clone();
+        if self.source == SEPARATE {
+            Ok(swept)
+        } else {
+            self.joined(ctx, swept)
+        }
     }
 }
 
@@ -146,10 +233,11 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
         check("flip", "Invert Polygons"),
         check("cap0", "Cap Start"),
         check("cap1", "Cap End"),
+        choice("source", "Source", &["Separate", "Keep", "Remove"]),
     ];
     crate::meshop_types::with_element(
         vec![Arc::new(Typed::<RadialSweepOp>::new(
-            "radial.sweep.item",
+            RADIAL_SWEEP,
             "Radial Sweep",
             "Duplicate",
             true,

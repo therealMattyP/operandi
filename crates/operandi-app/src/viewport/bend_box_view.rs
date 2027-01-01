@@ -1,4 +1,4 @@
-//! Bend++ in the view (`operandi_core::deformers::{bend_box, bend_rings}`):
+//! DForm in the view (`operandi_core::deformers::{bend_box, bend_rings}`):
 //! the box it is fitted to, the curve up its middle and the handles.
 //!
 //! - The box: thin where it started, and drawn in its new shape.
@@ -18,12 +18,13 @@
 //!   in empty space does nothing. On a ring it makes that ring the current
 //!   one.
 //!
-//! The Bend++ step picked in the Mesh Stack has the same handles
+//! The DForm step picked in the Mesh Stack has the same handles
 //! (`bend_box_home.rs`); off them its drags are the drag table's
 //! (`items/mesh_op_drag.rs`), and a click starts nothing (MSH-17).
 use super::deform_box_view::outline;
 use super::*;
 use crate::controls::percent_snap;
+use crate::handle_tips::{CTRL_TURNS, HandleTip};
 use crate::viewport::bend_box_home::{BendHome, ShownBend};
 use operandi_core::{BendBoxOptions, BendRings};
 
@@ -85,7 +86,7 @@ impl BoxPart {
     }
 }
 
-/// What a Bend++ press drags, from the bend at the press.
+/// What a DForm press drags, from the bend at the press.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BoxDrag {
     pub base: ShownBend,
@@ -264,36 +265,41 @@ impl Operandi {
     }
 
     /// UIC-05: what dragging the handle under the pointer does.
-    pub(crate) fn bend_box_tooltip(&self, pos: Pos2, r: Rect) -> Option<&'static str> {
+    pub(crate) fn bend_box_tooltip(&self, pos: Pos2, r: Rect) -> Option<HandleTip> {
         let part = self.bend_box_hit(pos, r)?;
         let o = self.shown_bend()?.options;
+        const STEPS: &str = "Ctrl-drag: steps of 5 %";
         Some(match part {
-            BoxPart::Strength => {
-                "Strength: drag to bend. Ctrl-drag: turn in steps of Rotation Snap Angle."
-            }
+            BoxPart::Strength => HandleTip::new("Strength", "Drag: bend").and(CTRL_TURNS),
             BoxPart::Size(_) => {
-                "Size: drag out or in to make the mesh wider or narrower at this ring. Ctrl-drag: steps of 5 %."
+                HandleTip::new("Size", "Drag: make the mesh wider or narrower at this ring")
+                    .and(STEPS)
             }
-            BoxPart::Middle(i) if o.rings.is_end(i) => {
-                "Box end: drag along the box to set where the bend starts or stops. Ctrl-drag: steps of 5 % of the box."
-            }
+            BoxPart::Middle(i) if o.rings.is_end(i) => HandleTip::new(
+                if i == 0 { "Bend Start" } else { "Bend End" },
+                "Drag: slide it along the box",
+            )
+            .and(STEPS),
             BoxPart::Middle(_) => {
-                "Ring: drag to slide it along the curve. Ctrl-drag: steps of 5 %."
+                HandleTip::new("Ring", "Drag: slide it along the curve").and(STEPS)
             }
             BoxPart::Turn(i) => match turning(&o, i) {
                 Turning::Direction => {
-                    "Direction: drag round to turn the way it bends. Ctrl-drag: turn in steps of Rotation Snap Angle."
+                    HandleTip::new("Direction", "Drag around: turn the way it bends")
                 }
-                Turning::FromHere => {
-                    "Turn: drag round to bend another way from this ring on; half round makes an S. Ctrl-drag: turn in steps of Rotation Snap Angle."
-                }
+                Turning::FromHere => HandleTip::new(
+                    "Turn",
+                    "Drag around: bend another way from this ring on; half round makes an S",
+                ),
                 Turning::Twist => {
-                    "Twist: drag round to twist the mesh at this ring. Ctrl-drag: turn in steps of Rotation Snap Angle."
+                    HandleTip::new("Twist", "Drag around: twist the mesh at this ring")
                 }
-            },
-            BoxPart::Curve(_) => {
-                "Curve: drag to move the whole box. Double-click to add a ring here."
             }
+            .and(CTRL_TURNS),
+            BoxPart::Curve(_) => HandleTip::new(
+                "Curve",
+                "Drag: move the whole box · Double-click: add a ring here",
+            ),
             BoxPart::Off => return None,
         })
     }
@@ -336,7 +342,7 @@ impl Operandi {
         }))
     }
 
-    /// A plain or Ctrl press with Bend++'s handles on. The mesh doesn't change until
+    /// A plain or Ctrl press with DForm's handles on. The mesh doesn't change until
     /// it moves; a press on a ring makes it current.
     pub(crate) fn begin_bend_box(&mut self, pos: Pos2, r: Rect) -> input::GestureKind {
         let Some(mut base) = self.shown_bend() else {
@@ -437,7 +443,7 @@ impl Operandi {
             ring_status(&o)
         } else {
             format!(
-                "Bend++: Strength {:.1}°, Direction {:.1}°, box {}",
+                "DForm: Strength {:.1}°, Direction {:.1}°, box {}",
                 o.strength,
                 o.direction,
                 workspace::number_text(o.area.length(), " m")
@@ -453,7 +459,7 @@ impl Operandi {
         }
     }
 
-    /// The release of a plain click (no drag) with Bend++ live: off the
+    /// The release of a plain click (no drag) with DForm live: off the
     /// handles, the bend starts at that spot on the mesh. The bend so far is
     /// kept and follows.
     pub(super) fn bend_box_click(&mut self, drag: &BoxDrag, pos: Pos2, r: Rect) {
@@ -473,7 +479,7 @@ impl Operandi {
                 let mut o = drag.base.options.clone();
                 o.area = started.area;
                 if self.set_bend(BendHome::Tool, o) {
-                    self.status = "Bend++: the bend starts here; drag to bend".into();
+                    self.status = "DForm: the bend starts here; drag to bend".into();
                 }
             }
             Err(why) => self.status = why.to_string(),
@@ -723,7 +729,7 @@ fn ring_status(o: &BendBoxOptions) -> String {
         format!("Turn {:.1}°, ", ring.turn)
     };
     format!(
-        "Bend++: ring {} at {:.0} %, Size {:.0} %, {turn}Twist {:.1}°",
+        "DForm: ring {} at {:.0} %, Size {:.0} %, {turn}Twist {:.1}°",
         o.rings.current,
         ring.at * 100.,
         ring.size * 100.,

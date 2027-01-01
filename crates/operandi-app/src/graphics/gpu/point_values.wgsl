@@ -1,12 +1,25 @@
 // Values per point (point_values.rs): layer 0 by point number, layer 1 by
 // polygon number.
 @group(2) @binding({binding}) var op_point_values: texture_2d_array<f32>;
+// UV distortion's colour per polygon.
+@group(2) @binding({polygons_binding}) var op_polygon_colours: texture_2d_array<f32>;
 struct OpTints { w: vec4<f32>, d: vec4<f32> };
 // A corner whose second tint's alpha is 1 (a point) or 2 (a polygon) brings
 // that number in its first tint's four bytes (gpu_scene.rs `Tint::of_point`)
-// for a falloff's weight; 3 and 4 are the same for a weight map's.
+// for a falloff's weight; 3 and 4 are the same for a weight map's. With
+// {of_distortion} the second tint's own three colour bytes are its polygon's number
+// (gpu_scene/looked_up_distortion.rs), and the first tint is as it is.
 fn op_point_tint(tw: vec4<f32>, td: vec4<f32>) -> OpTints {
   let kind = u32(round(td.a * 255.0));
+  if (kind == {of_distortion}) {
+    let n = vec4<u32>(round(td * 255.0));
+    let polygon = n.x | (n.y << 8u) | (n.z << 16u);
+    let size = textureDimensions(op_polygon_colours);
+    let at = vec2<u32>(polygon % size.x, polygon / size.x);
+    var colour = vec4<f32>(0.0);
+    if (at.y < size.y) { colour = textureLoad(op_polygon_colours, at, 0, 0); }
+    return OpTints(tw, colour);
+  }
   if (kind == 0u || kind > {of_map} + {polygon}) { return OpTints(tw, td); }
   let of_map = kind > {of_map};
   let layer = select(kind, kind - {of_map}, of_map) - 1u;

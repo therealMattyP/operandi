@@ -235,7 +235,7 @@ fn line_circle_and_rectangle_stroke_outlines_with_the_tip() {
 }
 
 #[test]
-fn fill_replaces_only_near_matching_colours_everywhere() {
+fn fill_replaces_near_matching_colours_only_where_connected() {
     let (mut e, image) = plane();
     set_image(&mut e, image, |x, y| {
         let v = if x < -0.3 {
@@ -258,10 +258,9 @@ fn fill_replaces_only_near_matching_colours_everywhere() {
     assert_eq!(p.get(px_at(-0.6, 0.))[1], 0., "the seed's colour is filled");
     assert_eq!(p.get(px_at(0., 0.))[1], 0., "within 10 %");
     assert!((p.get(px_at(0.5, 0.))[1] - 0.8).abs() < 0.01, "0.8 is kept");
-    assert_eq!(
-        p.get(px_at(0.8, 0.8))[1],
-        0.,
-        "not only the connected region"
+    assert!(
+        (p.get(px_at(0.8, 0.8))[1] - 0.5).abs() < 0.01,
+        "a separate area of the same colour stays (PBF-07)"
     );
     assert_eq!(fill.label(), "Fill");
 }

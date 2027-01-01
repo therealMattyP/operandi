@@ -208,7 +208,7 @@ The force's tab in **Properties** has its settings:
 | **Enable** | Off keeps the force in the scene without pushing. |
 | **Strength** | How hard it pushes. With **Ignore Mass** on (the default) a light and a heavy body get the same push, in m/s²; off, it is a force in newtons and heavy bodies move less. |
 | **Falloff**, **Size**, **Curve**, **Invert** | Where the force reaches: everywhere (None), inside a sphere, box or cylinder, or along Y. It fades towards the edge along the **Curve**; **Invert** pushes outside instead. The shape is drawn dotted, and scaling the item scales it. |
-| **All Dynamic Bodies** | Off, only the bodies, Particles items and [Whitewater](whitewater.md#forces-on-whitewater) items switched on below are pushed. |
+| **Everything** | Off, only the items switched on below are pushed: dynamic bodies, Particles, cloth, Material Bodies, liquids, Smoke Domains and [Whitewater](whitewater.md#forces-on-whitewater). A Turbulence that lists only a Smoke Domain stirs the smoke and leaves the particles in it alone. |
 | **Scale by Value** | Type a value's name, such as `windy`: the force pushes each particle, cloth point or grain by that value, 0 to 1, so only where a [rule](simulation-rules.md#forces-that-push-only-some) set it. A liquid is pushed where its particles have the value, so one force can drive the blue part of a liquid through the red; a dynamic body is pushed by its own value. Empty pushes everything. Smoke has no such values, so a force with a name in this row doesn't push it. Script: `operandi.physics.force.set attr:byValue value:windy` (`value:none` clears it). |
 
 ## Animate and wire the settings

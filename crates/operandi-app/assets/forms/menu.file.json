@@ -28,6 +28,10 @@
       "keyEquivalent": "S"
     },
     {
+      "command": "operandi.scene.revert",
+      "label": "Revert"
+    },
+    {
       "form": "menu.file.current"
     },
     {

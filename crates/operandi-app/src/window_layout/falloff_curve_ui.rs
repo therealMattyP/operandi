@@ -112,7 +112,6 @@ fn paint(ui: &Ui, rect: Rect, plot: Rect, curve: FalloffCurve) {
             screen(plot, [t, curve.weight(f64::from(t)) as f32])
         })
         .collect();
-    let accent = crate::theme::on_orange();
     let line_colour = curve_line_colour(style.extreme_bg_color);
     painter.add(egui::Shape::line(
         points,
@@ -120,7 +119,10 @@ fn paint(ui: &Ui, rect: Rect, plot: Rect, curve: FalloffCurve) {
     ));
     for &key in curve.keys() {
         let pos = screen(plot, key);
-        painter.circle_filled(pos, KEY_RADIUS, accent);
+        // White on dark like the Graph Editor's keys, and black only where
+        // the line is (a light theme). They took the text-on-accent colour
+        // before, black on the dark field (Greg, 2026-12-31).
+        painter.circle_filled(pos, KEY_RADIUS, line_colour);
         painter.circle_stroke(
             pos,
             KEY_RADIUS,
@@ -448,6 +450,33 @@ mod tests {
             curve_line_colour(egui::Color32::from_gray(220)),
             egui::Color32::BLACK
         );
+    }
+
+    /// Greg, 2026-12-31: the points were black on the dark field.
+    #[test]
+    fn the_graphs_points_read_on_the_field_in_every_scheme() {
+        use crate::theme::{self, lit::contrast, presets::Preset};
+        for preset in Preset::ALL {
+            theme::set_overrides(&preset.colors().collect());
+            let ctx = Context::default();
+            theme::install(&ctx);
+            let field = ctx.style().visuals.extreme_bg_color;
+            let out = ctx.run(RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| graph(ui, "test", changed()));
+            });
+            let points: Vec<_> = (out.shapes.iter())
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.fill != egui::Color32::TRANSPARENT => Some(c.fill),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(points.len(), 3, "{}", preset.name());
+            for fill in points {
+                let got = contrast(fill, field);
+                assert!(got >= 4.5, "{}: {got}", preset.name());
+            }
+        }
+        theme::set_overrides(&Default::default());
     }
 
     fn changed() -> FalloffCurve {

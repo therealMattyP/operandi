@@ -273,3 +273,243 @@ fn slice_selected_with_edges_cuts_only_through_them() {
     assert_eq!(sides(mesh(&lone)), [(4, 16), (5, 1)].into());
     assert!(has_point(mesh(&lone), 0., 1.5) && !has_point(mesh(&lone), 3., 1.5));
 }
+
+/// The selected edges' midpoints, sorted.
+fn edge_middles(e: &Editor) -> Vec<(f64, f64)> {
+    let m = mesh(e);
+    let mut out: Vec<(f64, f64)> = e
+        .scene
+        .selection
+        .edges
+        .iter()
+        .map(|&(a, b)| (m.vertices[a as usize] + m.vertices[b as usize]) / 2.)
+        .map(|c| (c.x, c.z))
+        .collect();
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    out
+}
+
+/// The middle row's cut: one new edge across each of its five squares.
+const MIDDLE_ROW_LOOP: [(f64, f64); 5] =
+    [(0.5, 1.5), (1.5, 1.5), (2.5, 1.5), (3.5, 1.5), (4.5, 1.5)];
+
+/// Jason, 2026-12-31: a slice started from selected polygons leaves its new
+/// loop selected in Edge mode, and every cut polygon's pieces in Polygon mode.
+#[test]
+fn a_slice_from_polygons_leaves_its_new_loop_selected_in_edge_mode() {
+    let row: Vec<u32> = (0..5).map(|i| at(i, 1)).collect();
+    let mut e = editor(grid(5, 3), &row, false);
+    e.dispatch(Command::Drop).unwrap();
+    assert_eq!(e.scene.selection.faces.len(), 10, "both halves of each");
+    e.dispatch(Command::Mode(Mode::Edge)).unwrap();
+    assert_eq!(edge_middles(&e), MIDDLE_ROW_LOOP);
+    e.dispatch(Command::Mode(Mode::Polygon)).unwrap();
+    assert_eq!(e.scene.selection.faces.len(), 10);
+    // Undo past the switches and the slice: nothing of the loop is left.
+    for _ in 0..3 {
+        e.dispatch(Command::Undo).unwrap();
+    }
+    assert_eq!(*mesh(&e), grid(5, 3));
+    assert!(e.scene.selection.edges.is_empty());
+    e.dispatch(Command::Redo).unwrap();
+    assert_eq!(edge_middles(&e), MIDDLE_ROW_LOOP);
+}
+
+/// Pressing 2 with the tool still on drops it first, with the same result.
+#[test]
+fn switching_to_edge_mode_with_the_slice_still_on_shows_the_new_loop() {
+    let mut e = editor(grid(5, 3), &[at(1, 1), at(2, 1)], false);
+    e.dispatch(Command::Mode(Mode::Edge)).unwrap();
+    assert!(e.session.live.is_none());
+    assert_eq!(edge_middles(&e), MIDDLE_ROW_LOOP);
+}
+
+#[test]
+fn cancelling_a_slice_from_polygons_leaves_no_edges_selected() {
+    let pair = [at(1, 1), at(2, 1)];
+    let mut e = editor(grid(5, 3), &pair, false);
+    e.dispatch(Command::Cancel).unwrap();
+    assert_eq!(*mesh(&e), grid(5, 3));
+    assert!(e.scene.selection.edges.is_empty());
+    assert_eq!(e.scene.selection.faces.to_vec(), pair);
+}
+
+/// SAS-12: with Select New Polygon off nothing new is selected, the cut
+/// polygons and split edges drop out, and the rest stays.
+#[test]
+fn select_new_off_drops_what_was_cut_and_keeps_the_rest() {
+    let before = Selected {
+        points: vec![0],
+        edges: vec![(0, 1), (16, 23)],
+        faces: vec![14, 15, 35],
+    };
+    let e = sliced_six(&before, |o| o.select_new = false);
+    let s = &e.scene.selection;
+    assert_eq!(s.vertices.to_vec(), [0]);
+    assert_eq!(s.edges.to_vec(), [(0, 1)]);
+    assert_eq!(s.faces.to_vec(), [35]);
+}
+
+/// SAS-11: started in Edge mode, the sliced polygons are selected in
+/// Polygon mode, and the new loop stays selected in Edge mode.
+#[test]
+fn a_slice_from_edges_leaves_the_cut_polygons_selected_in_polygon_mode() {
+    let mut e = edge_editor(grid(5, 3), &[(7, 13)], false);
+    e.dispatch(Command::Drop).unwrap();
+    assert_eq!(edge_middles(&e), MIDDLE_ROW_LOOP);
+    e.dispatch(Command::Mode(Mode::Polygon)).unwrap();
+    let m = mesh(&e);
+    let faces = &e.scene.selection.faces;
+    assert_eq!(faces.len(), 10);
+    assert!(
+        faces
+            .iter()
+            .all(|&f| (1. ..2.).contains(&m.center(f as usize).z)),
+        "only the middle row"
+    );
+}
+
+/// The spec's grid (selection-after-slicing, SAS): 6 x 6 squares with the
+/// pair at (2.5, 2.5) and (3.5, 2.5) picked, sliced with `set`'s options.
+fn sliced_six(before: &Selected, set: impl Fn(&mut operandi_core::slice::LoopSlice)) -> Editor {
+    let mut e = Editor::default();
+    e.dispatch(Command::NewMesh).unwrap();
+    e.scene.active_mut().unwrap().mesh = grid(6, 6).into();
+    e.dispatch(Command::Mode(Mode::Polygon)).unwrap();
+    e.scene.selection.vertices = before.points.to_vec().into();
+    e.scene.selection.edges = before.edges.to_vec().into();
+    e.scene.selection.faces = before.faces.to_vec().into();
+    e.dispatch(Command::Activate(Tool::LoopSlice)).unwrap();
+    let mut p = e.session.live.as_ref().unwrap().params.clone();
+    set(&mut p.slice.loop_slice);
+    e.dispatch(Command::Preview(p)).unwrap();
+    e.dispatch(Command::Drop).unwrap();
+    assert_eq!(e.scene.selection.mode, Mode::Polygon);
+    e.scene.validate().unwrap();
+    e
+}
+
+#[derive(Default)]
+struct Selected {
+    points: Vec<u32>,
+    edges: Vec<(u32, u32)>,
+    faces: Vec<u32>,
+}
+
+/// The spec's picked pair and nothing else.
+fn pair() -> Selected {
+    Selected {
+        faces: vec![14, 15],
+        ..Default::default()
+    }
+}
+
+/// How many points, edges and polygons are selected.
+fn counts(e: &Editor) -> (usize, usize, usize) {
+    let s = &e.scene.selection;
+    (s.vertices.len(), s.edges.len(), s.faces.len())
+}
+
+#[test]
+fn every_loop_and_the_pieces_between_are_selected() {
+    // SAS-01..03.
+    assert_eq!(counts(&sliced_six(&pair(), |_| ())), (7, 6, 12));
+    // SAS-04: 2 loops of 6 and 7 pieces; 3 loops and 14 pieces.
+    assert_eq!(
+        counts(&sliced_six(&pair(), |o| o.set_count(2))),
+        (14, 19, 18)
+    );
+    let three = sliced_six(&pair(), |o| o.set_count(3));
+    assert_eq!(counts(&three), (21, 32, 24));
+}
+
+/// SAS-05, 06: what was selected stays; an edge the cut splits goes.
+#[test]
+fn the_earlier_selection_stays_except_a_split_edge() {
+    let far = Selected {
+        points: vec![0, 48],
+        edges: vec![(0, 1), (1, 2), (47, 48)],
+        ..pair()
+    };
+    let e = sliced_six(&far, |_| ());
+    assert_eq!(counts(&e), (9, 9, 12));
+    assert_eq!(e.scene.selection.edges[..3], far.edges);
+    // (16, 23) is the side the two picked squares share.
+    let crossed = Selected {
+        edges: vec![(0, 1), (16, 23)],
+        ..pair()
+    };
+    let e = sliced_six(&crossed, |_| ());
+    assert_eq!(counts(&e), (7, 7, 12));
+    assert!(!e.scene.selection.edges.contains(&(16, 23)));
+}
+
+/// SAS-08: Split selects both sides of each gap and no pieces between the
+/// loops; the other selected polygons are still the same ones.
+#[test]
+fn split_selects_both_sides_of_each_gap() {
+    let with_last = Selected {
+        faces: vec![14, 15, 35],
+        ..Default::default()
+    };
+    for gap in [0., 0.1] {
+        let e = sliced_six(&with_last, |o| {
+            o.set_count(2);
+            o.split = true;
+            o.gap = gap;
+        });
+        let m = mesh(&e);
+        let s = &e.scene.selection;
+        assert_eq!(s.edges.len(), 4 * 6, "gap {gap}");
+        let along = |&(a, b): &(u32, u32)| {
+            (m.vertices[a as usize].z - m.vertices[b as usize].z).abs() < 1e-9
+        };
+        assert!(s.edges.iter().all(along));
+        let corner = DVec3::new(5.5, 0., 5.5);
+        let far = |&&f: &&u32| m.center(f as usize).distance(corner) < 1e-9;
+        assert_eq!(s.faces.iter().filter(far).count(), 1, "gap {gap}");
+        assert_eq!(s.faces.len(), 18 + 1);
+    }
+}
+
+/// SAS-09: round a corner with Keep Quads, the edge out to the old corner
+/// isn't selected.
+#[test]
+fn keep_quads_corner_edge_isnt_selected() {
+    let l = Selected {
+        faces: vec![14, 15, 21],
+        ..Default::default()
+    };
+    let e = sliced_six(&l, |o| {
+        o.slice_selected = true;
+        o.keep_quads = true;
+    });
+    let m = mesh(&e);
+    let s = &e.scene.selection;
+    assert!(!s.edges.is_empty());
+    assert!(s.edges.iter().all(|&(a, b)| a >= 49 && b >= 49));
+    assert_eq!(s.vertices.len(), m.vertices.len() - 49);
+}
+
+/// SAS-10 and the spec's cube: a closed ring, and its caps left out.
+#[test]
+fn a_closed_ring_is_selected_whole_and_its_caps_arent() {
+    let cube = primitive::segmented_cube(DVec3::ZERO, DVec3::splat(4.), [4, 4, 4]).unwrap();
+    let centre = |f: u32| cube.center(f as usize);
+    let pick = |c: DVec3| {
+        (0..cube.faces.len() as u32)
+            .find(|&f| centre(f).distance(c) < 1e-6)
+            .unwrap()
+    };
+    let faces = [
+        pick(DVec3::new(-0.5, 0.5, 2.)),
+        pick(DVec3::new(0.5, 0.5, 2.)),
+    ];
+    let mut e = editor(cube.clone(), &faces, false);
+    assert_eq!(counts(&e), (16, 16, 32));
+    let mut p = e.session.live.as_ref().unwrap().params.clone();
+    p.slice.loop_slice.split = true;
+    p.slice.loop_slice.cap_sections = true;
+    e.dispatch(Command::Preview(p)).unwrap();
+    assert_eq!(counts(&e), (32, 32, 32));
+}

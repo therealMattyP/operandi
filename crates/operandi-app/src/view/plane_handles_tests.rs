@@ -331,6 +331,7 @@ fn ph07a_ph21_circles_turn_with_their_arrows() {
 
 #[test]
 fn ph10_hover_lights_only_the_rim_and_tooltip_says_what_it_does() {
+    use crate::handle_tips::HandleTip;
     assert_eq!(
         Operandi::plane_handle_rim(XY, true),
         palette::handle_active()
@@ -339,11 +340,11 @@ fn ph10_hover_lights_only_the_rim_and_tooltip_says_what_it_does() {
     assert_eq!(Operandi::plane_handle_rim(YZ, false), palette::handles()[0]);
     assert_eq!(
         Operandi::plane_handle_tooltip(Tool::Move, XY),
-        "Plane handle: drag to move in the XY plane"
+        HandleTip::new("Move XY", "Drag: move in the XY plane")
     );
     assert_eq!(
         Operandi::plane_handle_tooltip(Tool::Scale, XZ),
-        "Plane handle: drag to scale X and Z equally"
+        HandleTip::new("Scale XZ", "Drag: scale X and Z equally")
     );
 }
 

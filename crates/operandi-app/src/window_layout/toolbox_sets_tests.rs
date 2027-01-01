@@ -404,3 +404,61 @@ fn menu_tooltips_and_shown_help_have_no_spec_codes() {
         );
     }
 }
+
+/// DForm stands in for Bend, Taper, Twist and Bulge (Jason, 2026-12-31:
+/// "remember the dynamic tool bars etc"). Every form that ships is read:
+/// tabs, the Dynamic Toolbox's groups, menus, pies, pop-outs, nested
+/// buttons and what Option, Ctrl and Shift swap in. DForm can't edit UVs,
+/// so the UV tab keeps two. The Setup tab's Bend and Twist are other
+/// commands: they add Mesh Stack steps.
+#[test]
+fn only_the_uv_tab_still_starts_the_tools_dform_replaced() {
+    const GONE: [&str; 8] = [
+        "bend",
+        "taper",
+        "twist",
+        "bulge",
+        "xfrm.bend",
+        "xfrm.taper",
+        "xfrm.twist",
+        "xfrm.pole",
+    ];
+    /// Every string under `value`, whatever its key.
+    fn strings<'v>(value: &'v serde_json::Value, key: &'v str, out: &mut Vec<(&'v str, &'v str)>) {
+        match value {
+            serde_json::Value::String(s) => out.push((key, s)),
+            serde_json::Value::Array(list) => list.iter().for_each(|v| strings(v, key, out)),
+            serde_json::Value::Object(map) => map.iter().for_each(|(k, v)| strings(v, k, out)),
+            _ => {}
+        }
+    }
+    let mut left = Vec::new();
+    let mut dform = Vec::new();
+    for (file, text) in crate::toolbox_form::SHIPPED_FORMS
+        .iter()
+        .chain(crate::toolbox_form::PAINTING_FORMS)
+    {
+        let form: serde_json::Value = serde_json::from_str(text).unwrap();
+        let mut found = Vec::new();
+        strings(&form, "", &mut found);
+        for (key, text) in found {
+            // Labels and icons don't start anything.
+            if ["label", "icon", "tooltip", "shortcut"].contains(&key) {
+                continue;
+            }
+            let line = text.trim().to_ascii_lowercase();
+            let tool = line.strip_prefix("tool.set ").unwrap_or(&line);
+            let tool = tool.split_whitespace().next().unwrap_or("");
+            // "Twist Bevel" is a tool of its own.
+            if GONE.contains(&tool) && line != "twist bevel" {
+                left.push((*file, text.to_owned()));
+            }
+            if line == "dform" {
+                dform.push(*file);
+            }
+        }
+    }
+    let uv = left.iter().all(|(file, _)| file.contains("toolbox.uv"));
+    assert!(uv && left.len() == 2, "{left:?}");
+    assert!(dform.iter().any(|f| f.contains("toolbox.deform")));
+}

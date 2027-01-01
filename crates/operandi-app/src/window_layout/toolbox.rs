@@ -276,6 +276,8 @@ use theme::chrome;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Category {
+    /// The Main tab. It was named Create until 2026-12-31 (Jason); its
+    /// form's id, `toolbox.create`, stays.
     #[default]
     Create,
     /// Jason, 2026-11-04: selection commands, just below Create.
@@ -365,15 +367,19 @@ impl Category {
         Self::Baking,
         Self::Animation,
     ];
-    /// The tab a command line names (`operandi.toolbox.tab uv`).
+    /// The tab a command line or a saved layout or order names
+    /// (`operandi.toolbox.tab uv`). Main's old name, Create, still works.
     pub(crate) fn named(name: &str) -> Option<Self> {
+        if name.trim().eq_ignore_ascii_case("create") {
+            return Some(Self::Create);
+        }
         Self::ALL
             .into_iter()
             .find(|c| c.label().eq_ignore_ascii_case(name.trim()))
     }
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Create => "Create",
+            Self::Create => "Main",
             Self::Select => "Select",
             Self::Deform => "Deform",
             Self::Duplicate => "Duplicate",
@@ -479,6 +485,38 @@ pub(crate) fn category_text(
     egui::epaint::TextShape::new(origin, galley, color).with_angle(std::f32::consts::FRAC_PI_2)
 }
 
+/// The size of the key on a command's button and on an icon cell.
+const KEY_SIZE: f32 = 9.;
+/// The least room between a tool's name and its key.
+const KEY_CLEARANCE: f32 = 2.;
+/// A key's distance from the button's bottom-right corner.
+const KEY_CORNER: Vec2 = vec2(3., 2.);
+/// The room the triangle of a button with a list takes beside the key.
+const CUE_ROOM: f32 = 7.;
+
+/// How far a key sits from the button's bottom-right corner: beside the
+/// triangle when a list is behind the button (`cue`).
+fn key_corner(cue: bool) -> Vec2 {
+    KEY_CORNER + vec2(if cue { CUE_ROOM } else { 0. }, 0.)
+}
+
+/// A key's font: a tool row's (`tall`) is as large as its name.
+fn key_font(tall: bool) -> FontId {
+    FontId::proportional(if tall {
+        crate::typography::STANDARD_SIZE
+    } else {
+        KEY_SIZE
+    })
+}
+
+/// How wide `text` is drawn in `font`.
+pub(crate) fn text_width(ui: &Ui, text: &str, font: &FontId) -> f32 {
+    let line = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE);
+    line.size().x
+}
+
 /// What a form's tool cell shows ([`Operandi::tool_cell`]).
 pub(crate) struct ToolFace<'a> {
     pub active: bool,
@@ -581,6 +619,9 @@ pub(crate) struct CommandButton<'a> {
     pub unavailable: Option<&'a str>,
     /// Input-map action whose binding is drawn on the button.
     pub shortcut: Option<&'a str>,
+    /// A list is behind it: its key leaves the corner to the triangle
+    /// (UIC-25), which the caller draws.
+    pub cue: bool,
 }
 
 /// Paints the picture from disk of a button of look `style`; a disabled
@@ -622,6 +663,7 @@ impl<'a> CommandButton<'a> {
             active: false,
             unavailable: None,
             shortcut: Some(key),
+            cue: false,
         }
     }
 }
@@ -693,10 +735,25 @@ impl Operandi {
         // (Sylvain, 2026-11-30); they stay in the tooltips.
         let keys = !self.toolbar.drawing_popout
             && (!self.toolbar.drawing_compact || self.toolbar.compact_keys);
+        // A tool's row has its key in the bottom-right corner, as large as
+        // the name (Bevel's B, DForm's Ctrl+E; Jason, 2026-12-31). A short
+        // command row has no room under its name: there it is in line.
+        let tall = label_x.is_some() && rect.height() >= row_height();
+        let key_font = key_font(tall);
+        let corner = key_corner(button.cue);
         let binding = button
             .shortcut
             .filter(|_| keys)
-            .and_then(|action| self.shown_chord(action));
+            .and_then(|action| self.shown_chord(action))
+            // As in `tool_cell`: a long key never covers the name.
+            .filter(|key| {
+                label_x.is_none_or(|x| {
+                    let key = crate::input::display_chord(key);
+                    let key = text_width(ui, &key, &key_font);
+                    x + text_width(ui, button.label, &font) + key
+                        < rect.width() - KEY_CLEARANCE - corner.x
+                })
+            });
         match button.style {
             ButtonStyle::Cell(icon) => {
                 paint_icon(
@@ -756,8 +813,9 @@ impl Operandi {
             }
             let (at, align) = match button.style {
                 ButtonStyle::Cell(_) | ButtonStyle::PictureCell(_) | ButtonStyle::Initials => {
-                    (rect.right_bottom() - vec2(3., 2.), Align2::RIGHT_BOTTOM)
+                    (rect.right_bottom() - corner, Align2::RIGHT_BOTTOM)
                 }
+                _ if tall => (rect.right_bottom() - corner, Align2::RIGHT_BOTTOM),
                 ButtonStyle::IconRow(_)
                 | ButtonStyle::CommandRow(..)
                 | ButtonStyle::TextRow
@@ -771,7 +829,7 @@ impl Operandi {
                 at,
                 align,
                 crate::input::display_chord(binding),
-                FontId::proportional(9.),
+                key_font,
                 text,
             );
         }
@@ -915,17 +973,22 @@ impl Operandi {
             .and_then(|action| self.bindings.get(action))
             .filter(|s| !s.is_empty())
         {
-            ui.painter().text(
-                rect.right_bottom() - vec2(3., 2.),
-                Align2::RIGHT_BOTTOM,
-                crate::input::display_chord(binding),
-                FontId::proportional(if icon_only {
-                    9.
-                } else {
-                    crate::typography::STANDARD_SIZE
-                }),
-                text,
-            );
+            let key = crate::input::display_chord(binding);
+            let font = FontId::proportional(if icon_only {
+                KEY_SIZE
+            } else {
+                crate::typography::STANDARD_SIZE
+            });
+            // Two to a row (Create's mode tools) a long key would cover
+            // the name; it stays in the tooltip.
+            let name = crate::typography::standard_font();
+            let fits = icon_only
+                || row_text() + text_width(ui, face.label, &name) + text_width(ui, &key, &font)
+                    < rect.width() - KEY_CLEARANCE - KEY_CORNER.x;
+            if fits {
+                let at = rect.right_bottom() - KEY_CORNER;
+                ui.painter().text(at, Align2::RIGHT_BOTTOM, key, font, text);
+            }
         }
         chrome::focus(ui, rect, &response);
         response
@@ -1407,20 +1470,18 @@ impl Operandi {
         ui.scope_builder(UiBuilder::new().max_rect(tabs), |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             // Tabs are at least 46 long; when that doesn't fit the strip
-            // (a short tool drawer) each is its label plus a little room.
-            // At the smallest window the panel can be shorter than even
-            // that (Linux's larger UI font, 2026-11-14): share whatever room
-            // is left between the labels, down to none.
+            // (a short tool drawer) they share whatever room is left
+            // between the labels, up to 5 points at each end (Jason,
+            // 2026-12-31: the names looked tight) and down to none (Linux's
+            // larger UI font in the smallest window, 2026-11-14).
             let (pad, floor) = if categories.natural <= tabs.height() {
                 (10., 46.)
-            } else if categories.compact <= tabs.height() {
-                (4., 0.)
             } else {
                 let spare = tabs.height() - categories.gaps - categories.labels;
                 // Less a physical pixel per tab for the rounding up below.
                 let rounding = categories.entries.len() as f32 / pixels;
                 (
-                    ((spare - rounding) / categories.entries.len() as f32).clamp(0., 4.),
+                    ((spare - rounding) / categories.entries.len() as f32).clamp(0., 10.),
                     0.,
                 )
             };

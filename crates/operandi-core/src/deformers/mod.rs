@@ -24,6 +24,7 @@ pub mod poly_haul;
 mod poly_haul_falloff;
 pub mod poly_haul_modes;
 pub(crate) mod poly_haul_pick;
+mod radial_align_surface;
 pub(crate) mod smooth_preserve;
 pub(crate) mod smooth_step;
 pub mod tweak;

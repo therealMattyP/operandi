@@ -359,6 +359,7 @@ mod tests {
         use crate::shader_tree::Filtering;
         let image = Expr::ImageColor(Box::new(ImageLookup::uv(3, Filtering::Bilinear)));
         let p = Principled {
+            kit: None,
             inputs: vec![
                 (Input::BaseColor, image.clone()),
                 (Input::Roughness, Expr::Luma(Box::new(image))),

@@ -79,10 +79,10 @@ fn script_ids_and_phrases_start_the_same_row_as_the_button() {
     assert!(a.editor.session.live.is_none() && a.editor.session.preset.is_none());
 }
 
-/// Flare is built: the Bulge flyout's Flare entry starts it, and a second
-/// pick drops it.
+/// Flare is built: its Deform tab button starts it. (It shared Bulge's
+/// flyout until Bulge left the tab, 2026-12-31.)
 #[test]
-fn flare_entry_in_the_bulge_flyout_starts_flare() {
+fn flares_button_starts_flare() {
     let ctx = Context::default();
     theme::install(&ctx);
     let mut a = box_in(Mode::Vertex);
@@ -91,17 +91,6 @@ fn flare_entry_in_the_bulge_flyout_starts_flare() {
     for _ in 0..3 {
         draw(&mut a, &ctx, SIZE, vec![]);
     }
-    // The tab is a form: the flyout is `flyout:Bulge`, its entries their lines.
-    let point = a.form_rects["flyout:Bulge"].center();
-    let button = |pressed| Event::PointerButton {
-        pos: point,
-        pressed,
-        modifiers: Modifiers::NONE,
-        button: PointerButton::Secondary,
-    };
-    draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(point)]);
-    draw(&mut a, &ctx, SIZE, vec![button(true), button(false)]);
-    draw(&mut a, &ctx, SIZE, vec![]);
     let flare = a.form_rects["Flare"].center();
     draw(
         &mut a,

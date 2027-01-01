@@ -92,6 +92,33 @@ fn clicking_rows_selects_them_and_the_eye_turns_an_op_off() {
 }
 
 #[test]
+fn a_driven_switch_shows_what_runs_and_its_eye_is_refused() {
+    use crate::tree_list::Cell;
+    use operandi_core::step_switch::DRIVEN;
+    let (mut a, ctx, id) = stacked();
+    let locator = a.editor.scene.add_locator().unwrap();
+    let top = a.editor.scene.items[0].mesh_stack.as_ref().unwrap().ops[1].id;
+    a.execute(&format!(
+        "operandi.rig.linkAdd driven:{id}:op{top}.enabled driver:{locator}:pos.X"
+    ));
+    a.editor.scene.select_item(Some(id));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    // The locator is at 0: off now, though the step's own switch is on.
+    let item = a.editor.scene.items[0].clone();
+    let rows = a.mesh_stack_rows(&item, None, false);
+    let row = rows.iter().find(|r| r.key == OpKey::Op(id, top)).unwrap();
+    let Cell::Toggle { on, tip, dimmed } = &row.cells[0] else {
+        panic!("the eye is a toggle");
+    };
+    assert!(!on && *dimmed && row.style.dimmed);
+    assert_eq!(tip.as_str(), DRIVEN);
+    let before = a.editor.scene.clone();
+    let eye = a.mesh_stack_tree.cells[&(OpKey::Op(id, top), 0)].center();
+    click(&mut a, &ctx, eye);
+    assert_eq!(a.editor.scene, before);
+}
+
+#[test]
 fn edit_base_mesh_draws_the_base_and_leaving_it_draws_the_result() {
     let (mut a, ctx, id) = stacked();
     a.run(Command::MeshOpEditBase { item: id, on: true });
@@ -386,6 +413,17 @@ fn every_op_icon_name_is_a_generator_icon() {
             d.id()
         );
     }
+}
+
+#[test]
+fn dforms_step_has_its_own_picture() {
+    // It borrowed Bend's until its violet studio render came (2026-12-31).
+    let icon = |id| crate::mesh_stack_ui::op_icon(id);
+    assert_eq!(
+        icon("deform.bendBox.item"),
+        Some(crate::icons::Icon::BendPlusPlus)
+    );
+    assert_ne!(icon("deform.bendBox.item"), icon("deform.bend.item"));
 }
 
 #[test]

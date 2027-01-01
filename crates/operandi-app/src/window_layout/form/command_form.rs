@@ -299,12 +299,14 @@ pub(crate) enum Look {
     Natural,
     /// The toolbox's flat button with its label centred and no shortcut,
     /// text-row height (batch 6: the Edit tab's Center X / Y / Z / All).
+    /// With an `icon` of its own (Create's Cut, Copy, Paste) the word is
+    /// that icon in Collapsed's pop-out (TMB-11).
     Centered,
     /// For a heading: a dim label at the default size (batch 6: the
     /// Sculpt tab's Vertex Map Tools and Tips).
     Weak,
     /// The toolbox's text row at the icon rows' height (batch 7: the
-    /// Create tab's Snaps and Precision).
+    /// Main tab's Snaps and Precision).
     Tall,
 }
 
@@ -833,7 +835,12 @@ impl FormStore {
                 .map_err(|e| e.to_string())
                 .and_then(|t| Form::parse(&t));
             match read {
-                Ok(form) => {
+                Ok(mut form) => {
+                    // The Main tab was named Create until 2026-12-31; a
+                    // copy the user made before then takes the new name.
+                    if form.id == "toolbox.create" && form.label == "Create" {
+                        form.label = "Main".into();
+                    }
                     store.user.insert(form.id.clone(), form);
                 }
                 // Ignored: the shipped form shows (LAY-49's rule for layouts).
@@ -978,8 +985,8 @@ pub(crate) enum Item {
     /// mode.
     Button(Box<Control>, IconMode),
     /// Buttons side by side (a horizontal sub-form), sharing the width as
-    /// if there were at least `columns` of them. A hold sub-form among
-    /// them is written in place (`FormRef::Inline`).
+    /// if there were at least `columns` of them. A hold or menu sub-form
+    /// among them is written in place (`FormRef::Inline`).
     Row(Vec<Control>, IconMode, usize),
     /// An unlabelled divider.
     Separator,
@@ -1056,8 +1063,9 @@ pub(crate) fn plan(
 }
 
 /// The cells of horizontal `form`. A widget takes its share of the row too
-/// (batch 6: the Sculpt tab's Pinch slot beside Flatten), and so does a
-/// hold cell (batch 7: Create's Tube), resolved here.
+/// (batch 6: the Sculpt tab's Pinch slot beside Flatten), and so do a
+/// hold cell (batch 7: Create's Tube) and a menu button (Create's
+/// Measure), resolved here.
 fn row_controls(store: &FormStore, form: &Form, level: Proficiency) -> Vec<Control> {
     form.controls
         .iter()
@@ -1070,7 +1078,7 @@ fn row_controls(store: &FormStore, form: &Form, level: Proficiency) -> Vec<Contr
                 FormRef::Inline(inner) => inner.as_ref().clone(),
                 FormRef::Id(id) => store.get(id)?.clone(),
             };
-            (inner.style == Style::Hold).then(|| Control {
+            matches!(inner.style, Style::Hold | Style::Menu).then(|| Control {
                 form: Some(FormRef::Inline(Box::new(hold_lines(inner, level)))),
                 ..c.clone()
             })
@@ -1246,7 +1254,7 @@ fn add_form(
     }
 }
 
-/// A hold sub-form with only its command buttons up to `level`.
+/// A hold or menu sub-form with only its command buttons up to `level`.
 fn hold_lines(mut form: Form, level: Proficiency) -> Form {
     form.controls
         .retain(|m| m.command.is_some() && m.level <= level);

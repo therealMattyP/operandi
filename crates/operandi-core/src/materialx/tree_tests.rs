@@ -159,6 +159,7 @@ fn surface_with(exprs: &[Expr]) -> Principled {
     };
     let pick = |i: usize| exprs[i % exprs.len()].clone();
     Principled {
+        kit: None,
         inputs: INPUTS
             .iter()
             .enumerate()
@@ -232,6 +233,7 @@ fn a_whole_surface_reads_back_exactly() {
 #[test]
 fn a_plain_surface_has_no_optional_parts() {
     let p = Principled {
+        kit: None,
         inputs: vec![(Input::BaseColor, Expr::Const([0.8, 0.8, 0.8]))],
         shader: Default::default(),
         bump: None,

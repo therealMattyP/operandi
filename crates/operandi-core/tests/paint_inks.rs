@@ -266,7 +266,8 @@ fn parametric_use_as_mask_paints_less_where_the_parameter_is_high() {
 fn acceptance_27_random_ink_brightness_varies_each_dab() {
     let (e, image) = plane();
     let mut s = settings(12.);
-    s.fg.color = [0.5, 0.5, 0.5];
+    // Half grey as the image stores it.
+    s.fg.color = [operandi_core::colour_math::srgb_to_linear(0.5); 3];
     let inks = InkRun {
         inks: Inks(vec![Ink::Random(RandomInk {
             brightness: 0.3,

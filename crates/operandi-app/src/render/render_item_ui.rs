@@ -362,6 +362,14 @@ pub(crate) fn samples_unused(s: &RenderSettings) -> Option<String> {
     (renderer.ignores("samples")).then(|| format!("Not used by {}", renderer.label))
 }
 
+/// Why `row`, one of Cycles' own, is greyed: the picked kit renderer
+/// doesn't say it uses it (`uses`). It keeps its value (UIC-92).
+pub(crate) fn cycles_row_unused(s: &RenderSettings, row: &str) -> Option<&'static str> {
+    let used = !s.uses_kit_renderer()
+        || operandi_core::kit_render::renderer(&s.renderer).is_some_and(|r| r.uses(row));
+    (!used).then_some(CYCLES_ONLY)
+}
+
 /// The Settings tab (RI-S03, S04, S06..S08, S10, S11). `cycles_only`
 /// greys the rows a kit's renderer doesn't read.
 fn settings_tab(

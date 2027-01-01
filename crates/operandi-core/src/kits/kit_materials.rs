@@ -38,6 +38,10 @@ pub struct KitMaterialKind {
     /// A node kind's output port type (#1412, `nodes/kit_links.rs`):
     /// its layers are Folders that don't shade.
     pub output: Option<String>,
+    /// The renderer that offers it as a Shading Model (`studio.gpu`),
+    /// and the Material rows it doesn't use.
+    pub renderer: Option<String>,
+    pub unused: Vec<String>,
     /// The folders the kit's own `[[menu]]` entry for it sits in; Add
     /// Layer sorts node kinds by them (`kit_material_menu`).
     pub menu_folders: Vec<String>,
@@ -54,6 +58,8 @@ impl KitMaterialKind {
             color: decl.color,
             fields: decl.fields.clone(),
             output: decl.output.clone(),
+            renderer: decl.renderer.clone(),
+            unused: decl.unused.clone(),
             menu_folders: Vec::new(),
         }
     }
@@ -81,6 +87,34 @@ impl KitMaterialKind {
         Value::Object(out)
     }
 
+    /// `own` with the defaults of the values it doesn't have.
+    pub fn values_of(&self, own: &Value) -> Value {
+        let mut all = self.defaults();
+        if let (Value::Object(all), Value::Object(own)) = (&mut all, own) {
+            all.extend(own.iter().map(|(a, b)| (a.clone(), b.clone())));
+        }
+        all
+    }
+
+    /// What a new layer of this kind saves.
+    pub fn item(&self) -> KitItem {
+        KitItem {
+            kit: self.kit.clone(),
+            kind: self.id.clone(),
+            version: self.version,
+            values: self.defaults(),
+            bounds: None,
+        }
+    }
+
+    /// Refuses a value `key` can't have.
+    pub fn check(&self, key: &str, value: &Value) -> Result<()> {
+        let field = self
+            .field(key)
+            .ok_or_else(|| format!("{} has no value {key}", self.label))?;
+        crate::kit_fields::check_value(field, value)
+    }
+
     pub fn field(&self, key: &str) -> Option<&MeshOpField> {
         self.fields.iter().find(|f| f.key == key)
     }
@@ -91,6 +125,13 @@ static KINDS: RwLock<Vec<KitMaterialKind>> = RwLock::new(Vec::new());
 /// Replace the table of kit material kinds (the app, when kits load).
 pub fn set_kit_material_kinds(kinds: Vec<KitMaterialKind>) {
     *KINDS.write().unwrap_or_else(|e| e.into_inner()) = kinds;
+}
+
+impl KitItem {
+    /// Whether this is a Material's Shading Model, as its kit says.
+    pub fn is_shading_model(&self) -> bool {
+        kind(&self.kind).is_some_and(|k| k.renderer.is_some())
+    }
 }
 
 /// Every kit material kind now in the table.
@@ -143,13 +184,7 @@ pub fn add(
     if let NodeKind::Material(m) = &mut node.kind {
         m.diffuse_color = kind.color;
     }
-    node.extras.kit = Some(Box::new(KitItem {
-        kit: kind.kit.clone(),
-        kind: kind.id.clone(),
-        version: kind.version,
-        values: kind.defaults(),
-        bounds: None,
-    }));
+    node.extras.kit = Some(Box::new(kind.item()));
     tree.replace(node)?;
     Ok(id)
 }
@@ -163,10 +198,7 @@ pub fn with_value(layer: &Node, key: &str, value: Value) -> Result<Node> {
         .as_deref_mut()
         .ok_or("Select a kit material")?;
     let kind = kind(&data.kind).ok_or_else(|| data.needs_text())?;
-    let field = kind
-        .field(key)
-        .ok_or_else(|| format!("{} has no value {key}", kind.label))?;
-    crate::kit_fields::check_value(field, &value)?;
+    kind.check(key, &value)?;
     match &mut data.values {
         Value::Object(values) => {
             if values.get(key) == Some(&value) {
@@ -204,6 +236,22 @@ pub fn value_command(
                 })
             }),
     )
+}
+
+/// `item.channel <key> ?` on a kit material layer: the value
+/// [`value_command`] sets, as text.
+pub fn value_text(scene: &Scene, target: crate::channels::Target, key: &str) -> Option<String> {
+    let crate::channels::Target::Layer(id) = target else {
+        return None;
+    };
+    let data = scene.shader_tree.get(id)?.extras.kit.as_deref()?;
+    data.value_text(key).or_else(|| {
+        let filled = KitItem {
+            values: full_values(data),
+            ..data.clone()
+        };
+        filled.value_text(key)
+    })
 }
 
 /// A kit material's values with its kind's defaults filled in for values

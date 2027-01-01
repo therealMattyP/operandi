@@ -15,7 +15,10 @@
 
 In **Radial** mode (the default), a positive amount slides edges toward
 the side that lies nearer the mesh's own centre point (its origin), and a
-negative amount slides them the other way. Only the shape decides this:
+negative amount slides them the other way. When the edges turn a corner,
+the first edge of the run decides and the rest follows on the same side.
+The corner point stays where it is on the inside of the turn, and goes
+straight on along its edge on the outside. Only the shape decides this:
 flipping polygons, moving the item, or selecting the edges in a different
 order doesn't change it. A loop on the border of the mesh always slides
 inward.
@@ -37,7 +40,7 @@ still follow their own edges, and Linear never merges points.
 | **Stop Negative Slide** | Also known as Stop at Edges. On edges, the slide still goes either way but stops at the neighbouring edges: Percent goes at most 100% each way, and Distance goes at most the length of the shortest edge any slid point travels along (across the whole selection). Points that reach their neighbour merge there. On points, it keeps the slide between 0% and 100%, so negative amounts do nothing. | Off |
 | **Loop Slide** | On points, keeps each point on its edge. On edges the slide comes out the same either way. | On |
 | **Merge Vertices** | Edges: shown for reference. Radial always merges points that reach their neighbour; Linear never does. | On |
-| **Duplicate** | Edges only. Leaves the selected edges where they are and slides a new copy, joined by a strip of new polygons, so you get a new loop. The copy joins the selection. At exactly 100% the copy merges into the next loop and nothing is added; past 100% isn't allowed. | Off |
+| **Duplicate** | Edges only. Leaves the selected edges where they are and slides a new copy, joined by a strip of new polygons, so you get a new loop. The copy joins the selection. At exactly 100% the copy merges into the next loop and nothing is added; past 100% isn't allowed. On the inside of a corner only the copy is joined across, not the extra rows. | Off |
 | **Segments** | With Duplicate, adds this many extra rows of polygons, evenly spaced between the edges and the copy. | 0 |
 | **Preserve Curvature** | Points follow the surface's curve instead of the straight edge. | Off |
 | **Slip UVs** | Slid points take new UVs so the texture stays still. | Off |

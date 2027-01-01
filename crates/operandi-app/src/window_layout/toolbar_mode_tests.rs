@@ -55,7 +55,7 @@ fn the_model_layout_has_no_top_row_of_tabs_and_the_strip_sits_on_the_viewport_si
         "TMB-01: Open is the default"
     );
     let tools = leaf(&a, Pane::Toolbox);
-    let create = a.toolbox_rects["Category Create"];
+    let create = a.toolbox_rects["Category Main"];
     let select = a.toolbox_rects["Category Select"];
     assert!(
         tools.expand(0.01).contains_rect(create),
@@ -103,7 +103,7 @@ fn a_layout_with_the_tabs_docked_on_their_own_opens_with_them_inside() {
     assert!(
         tools
             .expand(0.5)
-            .contains_rect(a.toolbox_rects["Category Create"])
+            .contains_rect(a.toolbox_rects["Category Main"])
     );
     assert!(
         crate::toolbar_mode::bar_column(&a.views.main).is_some(),
@@ -143,7 +143,7 @@ fn an_old_layout_with_the_row_of_tabs_opens_with_the_strip_instead() {
     assert!(!a.views.panes().contains(&Pane::ToolTabs));
     assert_eq!(a.layouts.tool_tabs_horizontal, None);
     assert_eq!(a.toolbar_mode(), ToolbarMode::Open);
-    assert!(a.toolbox_rects.contains_key("Category Create"));
+    assert!(a.toolbox_rects.contains_key("Category Main"));
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn compact_is_one_column_of_icons_with_tool_properties_beside_it() {
         }
     }
     // The strip sits between the icons and the view, inside the bar.
-    let create = a.toolbox_rects["Category Create"];
+    let create = a.toolbox_rects["Category Main"];
     assert!(create.left() >= icons.right() && create.right() <= tools.right() + 0.5);
     // A tool opens Tool Properties as a popover beside the icons, as wide
     // as the bar in Open, over the view; it never moves the strip or the

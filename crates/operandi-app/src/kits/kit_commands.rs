@@ -142,6 +142,7 @@ impl Operandi {
         let found = kit_folder::discover_all(&paths.kits(), paths.bundled_kits().as_deref());
         let mut state = KitState::read(&paths.kit_state());
         state.checked = self.kit_pythons.workers.checked();
+        self.kit_manager.updates.reload(paths, &found, &state);
         let report = kit_import::load(&found, &state);
         kit_import::replace_kit_importers(&paths.kits(), report.importers);
         let mut problems = report.problems;

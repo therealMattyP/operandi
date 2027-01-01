@@ -14,6 +14,7 @@ polygons, and Voxel Remesh to an all-quad surface).
   with its licence notice.
 - `multires.rs`: multiresolution levels (provisional; open questions
   MR-Q01..Q08 in SPECIFICATION_QUESTIONS.md).
+- `sculpt_clay.rs`: Clay's build-up (CLB-01..11).
 - `sculpt_weights.rs`: Paint, Smooth, Scale Down, Erase, Set Value on
   weight maps.
 - `remesh.rs`, `remesh_voxel.rs`: Remesh and Voxel Remesh. The quad

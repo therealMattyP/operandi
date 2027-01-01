@@ -609,7 +609,7 @@ impl Operandi {
                 refusal.get_or_insert(format!("{}: {why}", info.label));
                 continue;
             }
-            // Bend++: the bottom ring has both; the drag is its Falloff's.
+            // DForm: the bottom ring has both; the drag is its Falloff's.
             if key == "ringBend" && locked.iter().any(|l: &Locked| l.key == "ringFalloff") {
                 continue;
             }

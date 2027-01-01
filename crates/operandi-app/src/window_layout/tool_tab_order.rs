@@ -302,5 +302,11 @@ mod tests {
             [Category::Deform, Category::Create, Category::Select]
         );
         assert_eq!(arranged(&built_in, &[]), built_in);
+        // An order saved since Create became Main reads the same.
+        let order = ["Deform".to_owned(), "Main".to_owned()];
+        assert_eq!(
+            arranged(&built_in, &order),
+            [Category::Deform, Category::Create, Category::Select]
+        );
     }
 }

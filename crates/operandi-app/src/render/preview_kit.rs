@@ -130,6 +130,14 @@ struct Built {
     error: Option<String>,
 }
 
+/// What a picture showed: the camera and scene it was drawn from, and
+/// whether the renderer said nothing more will come for them.
+struct Shown {
+    view_seq: u64,
+    scene_seq: u64,
+    last: bool,
+}
+
 /// The Preview's live session with a kit renderer.
 pub(crate) struct KitPreview {
     renderer: KitRenderer,
@@ -145,6 +153,8 @@ pub(crate) struct KitPreview {
     send_view: Option<LiveView>,
     /// The renderer finished the newest camera and scene.
     converged: bool,
+    /// What the last picture showed.
+    shown: Option<Shown>,
     stopped: Option<String>,
     /// The scene serial and filters last sent, so only a scene change
     /// builds a new snapshot.
@@ -188,6 +198,7 @@ impl KitPreview {
             send_paused: None,
             send_view: None,
             converged: false,
+            shown: None,
             stopped: None,
             sent_scene: None,
         })
@@ -323,18 +334,27 @@ impl KitPreview {
             return polled;
         }
         if let Some(frame) = session.take_frame() {
-            // Finished only when the picture shows the newest camera and
-            // scene and the renderer says nothing more will come.
-            self.converged = frame.converged
-                && done
-                && frame.view_seq >= session.view_seq()
-                && frame.scene_seq >= session.scene_seq();
+            self.shown = Some(Shown {
+                view_seq: frame.view_seq,
+                scene_seq: frame.scene_seq,
+                last: frame.converged,
+            });
             polled.picture = Some(KitPicture {
                 width: frame.width,
                 height: frame.height,
                 rgba: linear_rgba(&frame.rgba),
             });
         }
+        // Finished only when the picture shows the newest camera and scene
+        // and the renderer says nothing more will come. Looked at on every
+        // poll, not just when a picture comes: the last picture can be here
+        // before the builder has counted its scene as sent, and an edit the
+        // renderer doesn't see sends nothing, so no other picture comes.
+        self.converged = done
+            && self.send_view.is_none()
+            && self.shown.as_ref().is_some_and(|s| {
+                s.last && s.view_seq >= session.view_seq() && s.scene_seq >= session.scene_seq()
+            });
         polled
     }
 }
@@ -455,5 +475,110 @@ mod tests {
         assert!(live_renderer(&scene).is_none(), "Cycles is built in");
         scene.render.renderer = "nokit.nothing".into();
         assert!(live_renderer(&scene).is_none(), "missing kit: Cycles");
+    }
+
+    /// A request for scene number `scene_serial`.
+    #[cfg(unix)]
+    fn request(scene_serial: u64) -> Request {
+        let view =
+            operandi_cycles::View::perspective(DVec3::Z * 5., DVec3::X, DVec3::Y, -DVec3::Z, 0.5);
+        Request {
+            width: 32,
+            height: 32,
+            view,
+            samples: 1,
+            threshold: 0.05,
+            denoise: false,
+            time_limit: 0.0,
+            light_paths: Default::default(),
+            threads: 1,
+            transparent: false,
+            render_subdivision: false,
+            only_selected: false,
+            only_visible: true,
+            scene_serial,
+        }
+    }
+
+    /// Polls until `done` says so.
+    #[cfg(unix)]
+    fn poll_until(kit: &mut KitPreview, what: &str, done: impl Fn(&KitPreview, &Polled) -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let polled = kit.poll();
+            if done(kit, &polled) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "timed out waiting for {what}: {:?}, {:?}",
+                kit.status(),
+                kit.stopped()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// The stand-in helper's Preview of a box and a hidden box, finished.
+    #[cfg(unix)]
+    fn finished_preview(dir: &Path) -> (KitPreview, operandi_core::Scene) {
+        let mut scene = operandi_core::Scene::default();
+        for _ in 0..2 {
+            scene.new_mesh().unwrap();
+            scene.active_mut().unwrap().mesh =
+                operandi_core::Mesh::box_mesh(DVec3::ZERO, DVec3::ONE, 0)
+                    .unwrap()
+                    .into();
+        }
+        scene.active_mut().unwrap().visible = false;
+        let renderer = crate::render::preview_kit_tests::live_renderer(dir, true);
+        let mut kit = KitPreview::start(renderer, &|_| ()).unwrap();
+        kit.push(&request(0), || scene.clone());
+        poll_until(&mut kit, "the first picture", |k, _| {
+            k.status() == Status::Finished
+        });
+        (kit, scene)
+    }
+
+    /// Moving a hidden mesh changes the scene but nothing the renderer gets,
+    /// so no other picture comes: the one there is is still the last.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_the_renderer_doesnt_see_finishes_again() {
+        use crate::render::preview_kit_tests::{folder, has_python};
+        if !has_python() {
+            return;
+        }
+        let dir = folder("unseen-edit");
+        let (mut kit, mut scene) = finished_preview(&dir);
+        scene.active_mut().unwrap().transform.translation.x += 1.0;
+        kit.push(&request(1), || scene.clone());
+        assert_eq!(kit.status(), Status::Rendering);
+        poll_until(&mut kit, "the unseen edit", |k, _| {
+            k.status() == Status::Finished
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The builder sends a scene, then counts it. A renderer that is quicker
+    /// than that has its last picture taken in before the count is right.
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_that_beats_the_builders_count_still_finishes() {
+        use crate::render::preview_kit_tests::{folder, has_python};
+        if !has_python() {
+            return;
+        }
+        let dir = folder("quick-picture");
+        let (mut kit, mut scene) = finished_preview(&dir);
+        scene.items[0].transform.translation.x += 1.0;
+        // One more than the builder will count: as if it hadn't got to it.
+        lock(&kit.built).queued += 1;
+        kit.push(&request(1), || scene.clone());
+        poll_until(&mut kit, "the moved box", |_, p| p.picture.is_some());
+        assert_eq!(kit.status(), Status::Rendering, "not counted yet");
+        lock(&kit.built).done += 1;
+        poll_until(&mut kit, "the end", |k, _| k.status() == Status::Finished);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

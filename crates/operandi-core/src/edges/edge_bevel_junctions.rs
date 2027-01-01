@@ -24,6 +24,7 @@ use crate::edge_bevel::{
     CornerPattern, EdgeBevelMode, EdgeBevelResult, EdgeBevelSettings, EdgeBevelShape, EdgeEnd,
 };
 use crate::edges::edge_bevel_corner_surface::CornerSurface;
+use crate::edges::edge_bevel_flat;
 use crate::edges::edge_bevel_folds::{NewPoints, close_folds};
 use crate::edges::edge_chamfer_mitering::{Ahead, Around, Outline};
 use crate::edges::edge_chamfer_profile;
@@ -727,10 +728,10 @@ mod profile_tests {
 /// One polygon corner at a point: the polygon and the points before and
 /// after it.
 #[derive(Clone, Copy)]
-struct Corner {
-    face: usize,
-    prev: u32,
-    next: u32,
+pub(super) struct Corner {
+    pub(super) face: usize,
+    pub(super) prev: u32,
+    pub(super) next: u32,
 }
 
 /// A crossing this close to a profile point (as a share of the profile
@@ -1339,7 +1340,7 @@ fn push_flat_points(strips: &Strips, pushed: &mut Pushed) {
 }
 
 /// What [`push_points_aside`] did, for the bevel's second run.
-struct PushedPoints {
+pub(super) struct PushedPoints {
     /// Points that reached the end of their edge without making room.
     stuck: BTreeSet<u32>,
     /// Points that moved.
@@ -1398,8 +1399,8 @@ fn general_with(
         return general_with(&moved, selected, settings, weights, what, Some(&pushed));
     }
     let mut build = Build::start(mesh);
-    mitre_points(&facts, &mut build)?;
-    slid_points(&facts, &mut build)?;
+    mitre_points(&facts, &mut build, &facts.touched)?;
+    slid_points(&facts, &mut build, &facts.touched)?;
     // Inside a small round (the tester's BevelStuck scene, 2026-11-25:
     // rounds about 0.025 across on a hole's rim), a width past the round's
     // radius takes the strip's side past itself: neighbouring corner points
@@ -1411,20 +1412,7 @@ fn general_with(
     let closed = if chamfer {
         Vec::new()
     } else {
-        let is_sel = |a: u32, b: u32| facts.is_sel(a, b);
-        let closed = collapse_rounds(
-            mesh,
-            &is_sel,
-            &build.inside,
-            &mut build.out,
-            &mut build.defs,
-        );
-        let points = NewPoints {
-            mesh,
-            inside: &build.inside,
-            on_edge: &build.on_edge,
-        };
-        close_folds(points, &is_sel, &mut build.out, &mut build.defs, closed)
+        close_rounds(&facts, &mut build)
     };
     sweep_coves(&facts, &mut build)?;
     arch_outlines(&facts, &mut build)?;
@@ -1438,6 +1426,100 @@ fn general_with(
     let outline = outline(&facts, &build);
     let (result, now) = finish(&facts, build, welds)?;
     Ok((result, outline.renumbered(&now)))
+}
+
+/// Edge Bevel: closes the small rounds the width has passed. Returns the
+/// points that became one, and where.
+fn close_rounds(facts: &Strips, build: &mut Build) -> Vec<(Vec<u32>, DVec3)> {
+    let mesh = facts.mesh;
+    let is_sel = |a: u32, b: u32| facts.is_sel(a, b);
+    let Build {
+        out,
+        defs,
+        inside,
+        on_edge,
+        ..
+    } = build;
+    let closed = collapse_rounds(mesh, &is_sel, inside, out, defs);
+    let points = NewPoints {
+        mesh,
+        inside,
+        on_edge,
+    };
+    close_folds(points, &is_sel, out, defs, closed)
+}
+
+/// The points beside Edge Bevel's strips alone, for `edge_bevel_hold.rs` to
+/// try one width after another.
+pub(super) struct SidePoints {
+    build: Build,
+    /// Points of the mesh itself; the ones after them are new.
+    source: usize,
+}
+impl SidePoints {
+    pub(super) fn of(mesh: &Mesh) -> Self {
+        SidePoints {
+            build: Build::start(mesh),
+            source: mesh.vertices.len(),
+        }
+    }
+    /// Lays them out around the points `at`, at `facts.width`.
+    pub(super) fn lay(&mut self, facts: &Strips, at: &BTreeSet<u32>) -> Result<()> {
+        let build = &mut self.build;
+        build.out.vertices.truncate(self.source);
+        build.defs.clear();
+        build.on_edge.clear();
+        build.inside.clear();
+        build.kept.clear();
+        build.beyond.clear();
+        build.across.clear();
+        mitre_points(facts, build, at)?;
+        slid_points(facts, build, at)?;
+        close_rounds(facts, build);
+        Ok(())
+    }
+    /// The new points on unselected edges, by (touched point, far point):
+    /// how far each got along its edge, 1 being the far end.
+    pub(super) fn along_edges(&self, facts: &Strips) -> BTreeMap<(u32, u32), f64> {
+        (self.build.on_edge.iter())
+            .map(|(&(v, s), id)| {
+                let along = facts.p(s) - facts.p(v);
+                let t = match self.build.defs.get(id) {
+                    Some(&Def::Edge { v: from, s: to, t }) if (from, to) == (v, s) => t,
+                    // Off the edge: the share of it the point has passed.
+                    _ => (self.at(*id) - facts.p(v)).dot(along) / along.length_squared(),
+                };
+                ((v, s), t)
+            })
+            .collect()
+    }
+    fn at(&self, id: u32) -> DVec3 {
+        self.build.out.vertices[id as usize]
+    }
+    /// Where polygon `face`'s side next to a strip starts or ends at `v`;
+    /// `beyond` is the polygon's point on the other side of `v`.
+    pub(super) fn side_end(&self, face: usize, v: u32, beyond: u32) -> Option<DVec3> {
+        let build = &self.build;
+        let id = (build.inside.get(&(face, v))).or_else(|| build.on_edge.get(&(v, beyond)))?;
+        Some(self.at(*id))
+    }
+    /// Whether one of polygon `face`'s corner points has left it.
+    pub(super) fn leaves(&self, facts: &Strips, face: usize) -> bool {
+        let normal = newell(facts.mesh, face);
+        let inside = &self.build.inside;
+        (facts.mesh.faces[face].vertices.iter())
+            .filter_map(|&v| inside.get(&(face, v)))
+            .any(|&id| !within(facts.mesh, face, self.at(id), normal))
+    }
+    /// Whether polygon `face`'s new outline crosses itself.
+    pub(super) fn crosses(&self, facts: &Strips, face: usize) -> bool {
+        NewPoints {
+            mesh: facts.mesh,
+            inside: &self.build.inside,
+            on_edge: &self.build.on_edge,
+        }
+        .crosses(face, &self.build.out)
+    }
 }
 
 /// Where Edge Chamfer's new points came from; empty for Edge Bevel, which
@@ -1534,8 +1616,8 @@ struct StripShape {
 
 /// What a bevel reads about its selected edges, fixed before any point
 /// moves.
-struct Strips<'a> {
-    mesh: &'a Mesh,
+pub(super) struct Strips<'a> {
+    pub(super) mesh: &'a Mesh,
     selected: &'a BTreeSet<(u32, u32)>,
     settings: &'a EdgeBevelSettings,
     weights: Option<&'a [f64]>,
@@ -1545,22 +1627,22 @@ struct Strips<'a> {
     stuck: BTreeSet<u32>,
     /// Points Edge Bevel pushed out of the strips' way.
     moved: BTreeSet<u32>,
-    width: f64,
+    pub(super) width: f64,
     shape: StripShape,
     /// The selected edges' points.
-    touched: BTreeSet<u32>,
+    pub(super) touched: BTreeSet<u32>,
     /// Per selected edge, how far each side moves per unit of width.
     factor: BTreeMap<(u32, u32), f64>,
     /// Per touched point, the sum and count of its edges' factors.
     at_point: BTreeMap<u32, (f64, f64)>,
     /// Directed edge between touched points -> the polygon traversing it.
-    face_of: BTreeMap<(u32, u32), usize>,
+    pub(super) face_of: BTreeMap<(u32, u32), usize>,
     /// Per touched point, its polygon corners.
-    corners: BTreeMap<u32, Vec<Corner>>,
+    pub(super) corners: BTreeMap<u32, Vec<Corner>>,
 }
 
 impl<'a> Strips<'a> {
-    fn new(
+    pub(super) fn new(
         mesh: &'a Mesh,
         selected: &'a BTreeSet<(u32, u32)>,
         settings: &'a EdgeBevelSettings,
@@ -1694,10 +1776,10 @@ impl<'a> Strips<'a> {
             corners,
         })
     }
-    fn is_sel(&self, a: u32, b: u32) -> bool {
+    pub(super) fn is_sel(&self, a: u32, b: u32) -> bool {
         self.selected.contains(&edge_key(a, b))
     }
-    fn p(&self, v: u32) -> DVec3 {
+    pub(super) fn p(&self, v: u32) -> DVec3 {
         self.mesh.vertices[v as usize]
     }
     fn weight(&self, v: u32) -> f64 {
@@ -2156,11 +2238,10 @@ fn push_point(out: &mut Mesh, q: DVec3) -> Result<u32> {
 /// never met and their corner was left as a hole closed by one polygon.
 /// Corner Pattern None keeps the two slid points instead and rounds the
 /// outline between them (below).
-fn mitre_points(facts: &Strips, build: &mut Build) -> Result<()> {
+fn mitre_points(facts: &Strips, build: &mut Build, touched: &BTreeSet<u32>) -> Result<()> {
     let width = facts.width;
     let depth = facts.settings.depth;
     let options = &facts.settings.options;
-    let touched = &facts.touched;
     let corners = &facts.corners;
     let chamfer = facts.shape.chamfer;
     let is_sel = |a: u32, b: u32| facts.is_sel(a, b);
@@ -2413,7 +2494,8 @@ fn slide_edge_point(facts: &Strips, build: &mut Build, v: u32, s: u32) -> Result
             room
         }
         _ if options.stop_at_edge && distance >= len - 1e-9 => {
-            if !options.auto_weld || touched.contains(&s) {
+            // Edge Bevel's Auto Weld joins it with whatever is there.
+            if !options.auto_weld || (chamfer && touched.contains(&s)) {
                 return Err(past_end());
             }
             len
@@ -2571,7 +2653,10 @@ fn inside_corner_point(facts: &Strips, build: &mut Build, v: u32, c: &Corner) ->
     let past = |s: f64, u: DVec3, l: f64, o: u32| {
         s.min(offset.dot(u)) >= l - 1e-9 && chamfer == corner_too(o)
     };
-    if options.stop_at_edge && (past(sa, ua, la, c.prev) || past(sb, ub, lb, c.next)) {
+    // Edge Bevel's Auto Weld holds the width where this point arrives and
+    // joins it with the one there (`edge_bevel_hold.rs`).
+    let joins = !chamfer && options.auto_weld;
+    if options.stop_at_edge && !joins && (past(sa, ua, la, c.prev) || past(sb, ub, lb, c.next)) {
         return Err(past_end());
     }
     let id = push(out, p(v) + offset)?;
@@ -2591,10 +2676,10 @@ fn inside_corner_point(facts: &Strips, build: &mut Build, v: u32, c: &Corner) ->
     Ok(())
 }
 
-/// The new points around every touched point: on its unselected edges and
-/// inside its corners between two selected edges.
-fn slid_points(facts: &Strips, build: &mut Build) -> Result<()> {
-    for &v in &facts.touched {
+/// The new points around the touched points `at`: on their unselected edges
+/// and inside their corners between two selected edges.
+fn slid_points(facts: &Strips, build: &mut Build, at: &BTreeSet<u32>) -> Result<()> {
+    for &v in at {
         for c in &facts.corners[&v] {
             for s in [c.next, c.prev] {
                 slide_edge_point(facts, build, v, s)?;
@@ -3278,7 +3363,7 @@ fn slide_under_cap(
         }
         let len = facts.p(s).distance(facts.p(v));
         let distance = if options.stop_at_edge && distance >= len - 1e-9 {
-            if !options.auto_weld || facts.touched.contains(&s) {
+            if !options.auto_weld {
                 return Err(facts.past_end());
             }
             len
@@ -3862,16 +3947,36 @@ fn finish(
         // ends) merge with it; the lower index survives. Polygons that
         // collapse onto merged points are removed by the weld, so the mesh
         // is checked after it.
-        weld_groups(mesh, &out, &on_edge, &touched, &kept, width, &mut groups);
+        let near = weldable(mesh, &out, &on_edge, &touched, &kept);
+        if chamfer {
+            weld_groups(&out, near, width, &mut groups);
+        } else {
+            join_met(&out, near, MET_TOLERANCE * width, &mut groups);
+        }
     }
-    if !groups.is_empty() {
+    let joins = !chamfer && options.auto_weld;
+    if joins || !groups.is_empty() {
         // The weld keeps unused points, so the touched ones are
         // removed below under their new numbers.
-        let (welded, remap) = crate::edge_commands::weld(&out, &groups, what)
-            .map_err(|e| format!("{what} with Auto Weld: {e}"))?;
+        let (welded, remap, parted) = if joins {
+            let first_new = mesh.vertices.len() as u32;
+            let joined = edge_bevel_flat::join(&out, &groups, first_new, what)?;
+            (joined.mesh, joined.points, joined.parted)
+        } else {
+            let (welded, remap) = crate::edge_commands::weld(&out, &groups, what)
+                .map_err(|e| format!("{what} with Auto Weld: {e}"))?;
+            (welded, remap, Vec::new())
+        };
         let to_welded = |x: u32| remap[x as usize];
         strip_edges = renumber(&strip_edges, &to_welded);
         through_corner = renumber(&through_corner, &to_welded);
+        for (side, points) in parted {
+            for edges in [&mut strip_edges, &mut through_corner] {
+                if edges.remove(&side) {
+                    edges.extend(points.windows(2).map(|w| edge_key(w[0], w[1])));
+                }
+            }
+        }
         touched = touched.iter().filter_map(|&v| remap[v as usize]).collect();
         out = welded;
         welded_to = Some(remap);
@@ -4407,29 +4512,36 @@ fn carry_maps(rebuilt: Rebuilt, out: &mut Mesh) {
 /// width (or of 1 for narrower bevels).
 const WELD_TOLERANCE: f64 = 1e-9;
 
-/// Auto Weld: group the new points that landed on another point (Stop At
-/// Edge, coincident ends); the lower index survives.
-fn weld_groups(
+/// The same for Edge Bevel, per unit of width. Its width is held where points
+/// meet (`edge_bevel_hold.rs`), and where they come together at a shallow
+/// angle rounding leaves them further apart.
+const MET_TOLERANCE: f64 = 1e-7;
+
+/// The points Auto Weld may join: the new ones, and those at the far ends
+/// of the edges they slid along.
+fn weldable(
     mesh: &Mesh,
     out: &Mesh,
     on_edge: &BTreeMap<(u32, u32), u32>,
     touched: &BTreeSet<u32>,
     kept: &BTreeSet<u32>,
-    width: f64,
-    groups: &mut Vec<(Vec<u32>, DVec3)>,
-) {
-    let near: Vec<u32> = on_edge
+) -> Vec<u32> {
+    on_edge
         .keys()
         .map(|&(_, s)| s)
         .filter(|s| !touched.contains(s) || kept.contains(s))
         .chain(mesh.vertices.len() as u32..out.vertices.len() as u32)
         .collect::<BTreeSet<u32>>()
         .into_iter()
-        .collect();
+        .collect()
+}
+
+/// Auto Weld: group the points of `near` that landed on another point (Stop
+/// At Edge, coincident ends); the lower index survives.
+fn weld_groups(out: &Mesh, mut near: Vec<u32>, width: f64, groups: &mut Vec<(Vec<u32>, DVec3)>) {
     let tolerance = WELD_TOLERANCE * width.max(1.);
     // Sorted by x, so each point is only compared with its neighbours
     // along x (a drag can make thousands of new points).
-    let mut near = near;
     let at = |v: u32| out.vertices[v as usize];
     near.sort_by(|&a, &b| at(a).x.total_cmp(&at(b).x));
     let mut grouped: BTreeSet<u32> = groups.iter().flat_map(|g| g.0.clone()).collect();
@@ -4454,6 +4566,32 @@ fn weld_groups(
             groups.push((members, position));
         }
     }
+}
+
+/// The same for Edge Bevel, whose small rounds closed to a point each before
+/// this (`close_rounds`, in `groups`): one of those meets other points like
+/// any single point does.
+fn join_met(out: &Mesh, near: Vec<u32>, tolerance: f64, groups: &mut Vec<(Vec<u32>, DVec3)>) {
+    let closed: BTreeSet<u32> = groups.iter().flat_map(|g| g.0.iter().copied()).collect();
+    let single = |&v: &u32| (vec![v], out.vertices[v as usize]);
+    groups.extend(near.iter().filter(|v| !closed.contains(v)).map(single));
+    groups.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    let mut joined: Vec<(Vec<u32>, DVec3)> = Vec::new();
+    for (ids, at) in groups.drain(..) {
+        let met = (joined.iter_mut().rev())
+            .take_while(|(_, other)| at.x - other.x <= tolerance)
+            .find(|(_, other)| other.distance(at) <= tolerance);
+        match met {
+            Some((have, _)) => {
+                have.extend(ids);
+                have.sort_unstable();
+                have.dedup();
+            }
+            None => joined.push((ids, at)),
+        }
+    }
+    joined.retain(|(ids, _)| ids.len() > 1);
+    *groups = joined;
 }
 
 /// Every edge between two new points of the cleaned mesh.

@@ -32,7 +32,7 @@ Each folder has a README. Sizes are rough line counts on 2026-12-01.
 | [`anim/`](src/anim/README.md) | Animation UI | 7k |
 | [`commands/`](src/commands/README.md) | Command handlers, history, MCP and Python | 17k |
 | [`controls/`](src/controls/README.md) | Shared controls and looks | 11k |
-| [`create_tools/`](src/create_tools/README.md) | Create tab tools UI | 15k |
+| [`create_tools/`](src/create_tools/README.md) | Main tab tools UI | 15k |
 | [`deformers/`](src/deformers/README.md) | Deform tab and falloff UI | 8k |
 | [`duplication/`](src/duplication/README.md) | Duplicate tab UI | 1k |
 | [`edges/`](src/edges/README.md) | Edge and Vertex panels | 5k |

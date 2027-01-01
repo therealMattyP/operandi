@@ -4,6 +4,7 @@
 use crate::mesh_stack_tools::{add, cube, ok, with_base};
 use glam::DVec3;
 use operandi_core::Mesh;
+use operandi_core::meshop_coplanar::CoplanarConnect;
 use operandi_core::meshop_selection::{Blend, SelKind, SelOp, resolve};
 use operandi_core::meshop_types::SelElement;
 use serde_json::json;
@@ -79,16 +80,55 @@ fn select_coplanar_grows_across_flat_neighbors_only() {
     assert_eq!(top.len(), 9);
     let ops = [
         index(&top[0].to_string()),
-        SelOp::new(SelKind::Coplanar { angle: 1. }),
+        SelOp::new(SelKind::coplanar(1.)),
     ];
     assert_eq!(pick(&ops, &m, SelElement::Polygon), top);
     // A wide angle crosses the 90° edges, but the bottom faces 180° away
     // from the polygon it all grew from.
     let ops = [
         index(&top[0].to_string()),
-        SelOp::new(SelKind::Coplanar { angle: 91. }),
+        SelOp::new(SelKind::coplanar(91.)),
     ];
     assert_eq!(pick(&ops, &m, SelElement::Polygon).len(), m.faces.len() - 9);
+}
+
+/// Connect decides how far the row reaches and Range counts only for None and
+/// Polygon (LMO-105, 106). A row without them is the first form, which keeps
+/// its meaning and its saved text.
+#[test]
+fn coplanar_connect_and_range() {
+    let two = two_cubes();
+    let top = |m: &Mesh| -> Vec<u32> {
+        let up = |f: &u32| m.normal(*f as usize).y > 0.99;
+        (0..m.faces.len() as u32).filter(up).collect()
+    };
+    let tops = top(&two);
+    let row = |connect, range| SelKind::Coplanar {
+        angle: 1.,
+        connect,
+        range,
+    };
+    let taken = |kind: SelKind| {
+        let ops = [index(&tops[0].to_string()), SelOp::new(kind)];
+        pick(&ops, &two, SelElement::Polygon)
+    };
+    assert_eq!(taken(row(CoplanarConnect::Edges, 1.)), tops[..1]);
+    assert_eq!(taken(row(CoplanarConnect::Select, 1.)), tops[..1]);
+    assert_eq!(taken(row(CoplanarConnect::Polygon, 1.)), tops[..1]);
+    assert_eq!(taken(row(CoplanarConnect::None, 1.)), tops);
+    // The first cube's bottom faces the other way: Angle, not Range.
+    assert_eq!(taken(row(CoplanarConnect::None, 100.)), tops);
+
+    let plain = serde_json::to_value(SelKind::coplanar(1.)).unwrap();
+    assert!(plain.get("connect").is_none() && plain.get("range").is_none());
+    for kind in [
+        SelKind::coplanar(1.),
+        row(CoplanarConnect::None, 2.5),
+        row(CoplanarConnect::Select, 1.),
+    ] {
+        let saved = serde_json::to_value(&kind).unwrap();
+        assert_eq!(serde_json::from_value::<SelKind>(saved).unwrap(), kind);
+    }
 }
 
 #[test]

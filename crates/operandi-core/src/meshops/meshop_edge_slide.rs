@@ -7,7 +7,8 @@
 //! Selection every edge is chosen, which slides nothing on a closed mesh
 //! that has no rails, so pick edges for it. Interpolation is stored by
 //! position (0 Distance, 1 Percent, the reference's order; MPA-04). Duplicate
-//! slides a copy with Segments rows (SL-05). The handle, inset, profile and point-adding
+//! slides a copy with Segments rows (SL-05). A UV map name (from an imported
+//! scene) keeps the points where they are (LMO-121). The handle, inset, profile and point-adding
 //! channels are saved and kept, not used.
 use crate::mesh_stack_builtin::{check, choice, distance, finite};
 use crate::mesh_stack_tools::{chosen_edges, hidden};
@@ -119,7 +120,9 @@ impl TypedOp for EdgeSlideOp {
             1 => (self.percent, false),
             _ => return Err("Interpolation must be 0 (Distance) or 1 (Percent)".into()),
         };
-        if amount == 0. {
+        // With a UV map named the step changes nothing, whether the mesh has
+        // the map or not (LMO-121, ESC-30).
+        if amount == 0. || !self.txuv_name.is_empty() {
             return Ok(ctx.input.clone());
         }
         let extras = SlideExtras {

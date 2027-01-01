@@ -11,6 +11,7 @@ pub(crate) mod backdrop_gpu;
 pub(crate) mod budget_depth;
 pub(crate) mod budget_visibility;
 pub(crate) mod build_behind;
+pub(crate) mod checker_picture;
 #[cfg(test)]
 pub(crate) mod close_zoom_grid_tests;
 #[cfg(test)]
@@ -61,6 +62,7 @@ pub(crate) mod instance_draw_tests;
 pub(crate) mod instancer_frames_tests;
 pub(crate) mod item_kinds_gpu;
 pub(crate) mod item_outline_gpu;
+pub(crate) mod kit_raymarch_gpu;
 pub(crate) mod leave_now;
 #[cfg(test)]
 pub(crate) mod list_release_tests;
@@ -84,6 +86,9 @@ pub(crate) mod particle_draw_tests;
 pub(crate) mod particle_gpu;
 pub(crate) mod picture_stacks;
 pub(crate) mod process_memory;
+pub(crate) mod reuse_light;
+#[cfg(test)]
+pub(crate) mod reuse_light_tests;
 #[cfg(test)]
 mod selection_dots_tests;
 pub(crate) mod session_draw;

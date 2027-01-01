@@ -10,6 +10,7 @@ The entries of the **File** menu, in order. A **▸** opens a submenu. Keys in b
   - the open scenes, recent scenes or recent projects, one entry each
 - **Save** (**Ctrl+S**) · `scene.save`
 - **Save As…** (**Shift+Ctrl+S**) · `scene.saveAs`
+- **Revert** · `operandi.scene.revert`
 - **Current ▸**
   - the open scenes, recent scenes or recent projects, one entry each
 - **New Image…** · `operandi.image.new`

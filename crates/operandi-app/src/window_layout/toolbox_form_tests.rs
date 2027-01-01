@@ -22,9 +22,41 @@ pub(crate) fn button_by_line(a: &Operandi, line: &str) -> Rect {
     })
 }
 
+/// Opens the list of the Main tab's button that `line` is behind, when
+/// it isn't on the tab itself.
+fn open_list_with(a: &mut Operandi, ctx: &Context, line: &str) {
+    let (button, key) = match line {
+        "Ellipsoid" => ("Sphere", PointerButton::Secondary),
+        "Paste Tool" => ("Paste Selection", PointerButton::Secondary),
+        "Ruler" => ("menu:Measure", PointerButton::Primary),
+        "Item Merge" => ("menu:Clean Up", PointerButton::Primary),
+        _ => return,
+    };
+    if a.shown_category() != Some(toolbox::Category::Create) {
+        return;
+    }
+    let at = button_by_line(a, button).center();
+    let press = |pressed| Event::PointerButton {
+        pos: at,
+        pressed,
+        modifiers: Modifiers::NONE,
+        button: key,
+    };
+    draw(a, ctx, SIZE, vec![Event::PointerMoved(at)]);
+    draw(a, ctx, SIZE, vec![press(true), press(false)]);
+    draw(a, ctx, SIZE, vec![]);
+    draw(a, ctx, SIZE, vec![]);
+}
+
 /// Clicks the form button that runs `line`, with `mods` held.
 pub(crate) fn click_line(a: &mut Operandi, ctx: &Context, line: &str, mods: Modifiers) {
-    let at = button_by_line(a, line).center();
+    open_list_with(a, ctx, line);
+    let at = a
+        .form_rects
+        .get(&format!("hold-row:{line}"))
+        .copied()
+        .unwrap_or_else(|| button_by_line(a, line))
+        .center();
     draw_held(a, ctx, SIZE, vec![Event::PointerMoved(at)], mods);
     draw_held(
         a,
@@ -1333,7 +1365,7 @@ fn sculpt_tab_rows_run_and_light_from_their_commands() {
     assert!(a.line_state("sculpt.remesh").unwrap().on);
 }
 
-/// Batch 7: the Create tab's unit-primitive lines add 1 m primitives as one
+/// Batch 7: the Main tab's unit-primitive lines add 1 m primitives as one
 /// undo step each, into the mesh (Unit) or as a new item (New Unit).
 #[test]
 fn unit_primitive_lines_add_one_undo_step_each() {
@@ -1453,7 +1485,7 @@ fn columns_and_binding_placeholders() {
     );
 }
 
-/// Batch 7: the Create tab's cells light from their commands, and Merge
+/// Batch 7: the Main tab's cells light from their commands, and Merge
 /// with one mesh selected says what it needs instead of running.
 #[test]
 fn create_tab_cells_light_and_merge_explains() {
@@ -1471,6 +1503,9 @@ fn create_tab_cells_light_and_merge_explains() {
         a.drop_utility();
         a.drop_draw();
     }
+    // Merge is under Clean Up in Items mode.
+    a.run(Command::Mode(Mode::Item));
+    draw(&mut a, &ctx, SIZE, vec![]);
     let undo = a.editor.history.undo.len();
     click_line(&mut a, &ctx, "Item Merge", Modifiers::NONE);
     assert_eq!(a.editor.history.undo.len(), undo);

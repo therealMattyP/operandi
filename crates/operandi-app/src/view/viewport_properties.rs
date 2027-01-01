@@ -219,6 +219,9 @@ pub(crate) mod key {
     pub const WEIGHTS: &str = "weights";
     pub const DISTORTION: &str = "distortion";
     pub const CHECKER: &str = "checker";
+    pub const CHECKER_IMAGE: &str = "checker_image";
+    pub const CHECKER_FILE: &str = "checker_file";
+    pub const CHECKER_LOAD: &str = "checker_load";
     pub const EDGE_WEIGHTS: &str = "edge_weights";
     pub const ONION_SKINS: &str = "onion_skins";
     pub const SHOW_VERTICES: &str = "show_vertices";
@@ -628,8 +631,10 @@ impl Operandi {
         }
         p.collapsed = state.folded;
         for k in &changes.keys {
-            // The matcap rows run operandi.view3d.matcap (UIC-164).
-            if let Some(line) = matcap_line(&values, k) {
+            // The matcap and Checker picture rows run their own commands
+            // (UIC-164).
+            let line = matcap_line(&values, k).or_else(|| checker_image::line(&values, k));
+            if let Some(line) = line {
                 self.execute(&line);
                 continue;
             }
@@ -987,6 +992,7 @@ impl Operandi {
 // ------------------------------------------------- view3d.* commands
 
 mod advanced;
+mod checker_image;
 #[path = "viewport_properties/morph_cage.rs"]
 mod morph_cage;
 

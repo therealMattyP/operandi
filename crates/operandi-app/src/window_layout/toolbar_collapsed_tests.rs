@@ -68,7 +68,7 @@ fn collapsed_is_only_the_strip_and_the_view_starts_after_it() {
     // info text) sits under the tabs.
     assert!(view.left() >= tools.right() - 0.5, "{view:?} vs {tools:?}");
     // The strip shows without hovering (TMB-09).
-    let create = a.toolbox_rects["Category Create"];
+    let create = a.toolbox_rects["Category Main"];
     assert!(tools.contains_rect(create), "{create:?} in {tools:?}");
     assert!(!view.intersects(create), "off the view");
     // Below the views' header row, an inset lower (TMB-08; the
@@ -394,10 +394,10 @@ fn a_tool_properties_panel_elsewhere_is_the_only_one() {
 #[test]
 fn the_pop_out_lists_one_tool_per_row_with_its_name_under_the_headers() {
     // TMB-11 (revised 2026-11-29, kept by the maintainer 2026-11-30): even
-    // the Create tab's primitives, which Open puts four to a row, get a
+    // the Main tab's primitives, which Open puts four to a row, get a
     // row each with icon and name.
     let (mut a, ctx) = collapsed();
-    let create = a.toolbox_rects["Category Create"].center();
+    let create = a.toolbox_rects["Category Main"].center();
     hover(&mut a, &ctx, create);
     idle(&mut a, &ctx);
     let list = a.toolbox_rects["Collapsed flyout tools"].expand(1.);
@@ -426,6 +426,36 @@ fn the_pop_out_lists_one_tool_per_row_with_its_name_under_the_headers() {
 }
 
 #[test]
+fn same_as_open_puts_open_s_rows_under_the_headers() {
+    // TMB-11 (Jason, 2026-12-31): a choice in the Form Editor. The shapes
+    // stay four to a row, named tools keep their names, and Open's words
+    // (Cut, Copy, Paste, Measure) are icons.
+    let (mut a, ctx) = collapsed();
+    a.execute("operandi.toolbox.buttons collapsed rows");
+    a.run(Command::Mode(Mode::Edge));
+    let create = a.toolbox_rects["Category Main"].center();
+    hover(&mut a, &ctx, create);
+    idle(&mut a, &ctx);
+    let out = draw(&mut a, &ctx, SIZE, vec![]);
+    let list = a.toolbox_rects["Collapsed flyout tools"].expand(1.);
+    let header = a.toolbox_rects["Primitives"];
+    assert!(list.contains_rect(header), "the group header shows");
+    let row = |keys: [&str; 4]| keys.map(|k| a.form_rects[k]);
+    let shapes = row(["Cube", "Sphere", "Cylinder", "Torus"]);
+    assert!(shapes[0].top() > header.bottom());
+    for pair in shapes.windows(2) {
+        assert_eq!(pair[0].top(), pair[1].top(), "one row: {shapes:?}");
+    }
+    let cut = a.form_rects["Cut Selection"];
+    assert_eq!(cut.height(), crate::toolbox::cell_height(), "an icon cell");
+    assert_eq!(cut.top(), a.form_rects["Paste Selection"].top());
+    let shown = format!("{:?}", out.shapes);
+    let named = |name: &str| shown.contains(&format!("\"{name}\""));
+    assert!(!named("Cut") && !named("Measure"), "icons, not words");
+    assert!(named("DForm") && named("Commands"), "names stay");
+}
+
+#[test]
 fn the_pop_out_fits_the_longest_name() {
     // Sylvain, 2026-12-02: wide enough for every tool's full name, as
     // Compact's column with names; still narrower than the bar in Open.
@@ -434,11 +464,11 @@ fn the_pop_out_fits_the_longest_name() {
         .toolbar
         .popout_width
         .expect("the bar's width in Open is remembered");
-    let create = a.toolbox_rects["Category Create"].center();
+    let create = a.toolbox_rects["Category Main"].center();
     hover(&mut a, &ctx, create);
     idle(&mut a, &ctx);
     let flyout = a.toolbar.flyout_rect.expect("the pop-out");
-    // "Snaps and Precision" is the Create tab's longest name.
+    // "Snaps and Precision" is the Main tab's longest name.
     let font = FontId::proportional(crate::typography::STANDARD_SIZE);
     let name = ctx
         .fonts_mut(|f| f.layout_no_wrap("Snaps and Precision".into(), font, Color32::WHITE))
@@ -449,6 +479,27 @@ fn the_pop_out_fits_the_longest_name() {
 }
 
 #[test]
+fn same_as_open_is_as_wide_as_open_s_tools() {
+    let (mut a, ctx) = collapsed();
+    a.execute("operandi.toolbox.buttons collapsed rows");
+    let open = a
+        .toolbar
+        .popout_width
+        .expect("the bar's width in Open is remembered");
+    let create = a.toolbox_rects["Category Main"].center();
+    hover(&mut a, &ctx, create);
+    idle(&mut a, &ctx);
+    let flyout = a.toolbar.flyout_rect.expect("the pop-out");
+    let least = crate::toolbar_mode::OPEN_DEFAULT;
+    let tools = open.max(least) - crate::toolbar_mode::INNER_STRIP_WIDTH;
+    assert!((flyout.width() - tools).abs() < 1., "{flyout:?} vs {tools}");
+    // A bar dragged narrow in Open doesn't squeeze it.
+    a.toolbar.popout_width = Some(80.);
+    let least = least - crate::toolbar_mode::INNER_STRIP_WIDTH;
+    assert!((a.collapsed_list_width(&ctx) - least).abs() < 0.01);
+}
+
+#[test]
 fn the_pop_out_sits_in_front_of_its_tab_inside_the_view() {
     // Sylvain, 2026-11-30: next to the hovered tab, centred on it, but
     // never over the view's header row nor past its bottom.
@@ -456,7 +507,7 @@ fn the_pop_out_sits_in_front_of_its_tab_inside_the_view() {
     let view = leaf(&a, Pane::Viewport(a.active_view));
     let header = view.top() + crate::viewport_buttons::HEADER_CLEARANCE;
     let inset = crate::toolbox::DOCK_PANEL_INSET;
-    for tab in ["Create", "Edge", "Curve"] {
+    for tab in ["Main", "Edge", "Curve"] {
         let at = a.toolbox_rects[&format!("Category {tab}")];
         hover(&mut a, &ctx, at.center());
         idle(&mut a, &ctx);
@@ -482,7 +533,7 @@ fn the_pop_out_sits_in_front_of_its_tab_inside_the_view() {
             );
         }
         // Only as tall as its tools, when they fit (one tool per row,
-        // Create's are taller than the view and scroll).
+        // Main's are taller than the view and scroll).
         let content = a
             .toolbar
             .flyout_content
@@ -902,7 +953,7 @@ fn the_pop_out_opens_in_place_without_a_jump() {
     // remembered, so it never shows at one size or place and then moves.
     let (mut a, ctx) = collapsed();
     let curve = a.toolbox_rects["Category Curve"].center();
-    let create = a.toolbox_rects["Category Create"].center();
+    let create = a.toolbox_rects["Category Main"].center();
     hover(&mut a, &ctx, curve);
     idle(&mut a, &ctx);
     let settled = a.toolbar.flyout_rect.unwrap();
@@ -1036,13 +1087,13 @@ fn cut_text_is_added_to_a_tooltip_that_does_not_name_it() {
 #[test]
 fn the_top_tab_lines_up_with_the_top_of_its_pop_out_s_first_header() {
     // The maintainer, 2026-12-09 (TMB-08): in its own column the strip
-    // starts below the views' header row, so the Create tab's top is
+    // starts below the views' header row, so the Main tab's top is
     // level with the top of the pop-out's first group header
     // (Primitives), just under the view's Perspective row; the corner
     // beside that row stays empty.
     let (mut a, ctx) = collapsed();
     assert!(a.toolbar.collapsed_column, "the default Collapsed layout");
-    let create = a.toolbox_rects["Category Create"];
+    let create = a.toolbox_rects["Category Main"];
     hover(&mut a, &ctx, create.center());
     idle(&mut a, &ctx);
     assert_eq!(a.toolbar.flyout, Some(Category::Create));

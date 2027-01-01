@@ -11,6 +11,7 @@ use super::physics_channels::{boolean, float, index_of, item_id, pick, whole};
 use crate::channels::{Channel, ChannelType, ChannelValue, Result, Target};
 use crate::physics_cloth::{ClothEdit, ClothMethod, ClothSettings};
 use crate::physics_cloth_commands::ClothCommand;
+use crate::physics_cloth_solid::SolidEdit;
 use crate::physics_commands::PhysicsCommand;
 use crate::physics_strands::StrandEdit;
 use crate::{Command, Scene};
@@ -185,6 +186,42 @@ pub(crate) static CLOTH: &[Channel] = &[
         ChannelType::Int,
         |x| ChannelValue::Int(i64::from(x.passes)),
         |v| whole(v).map(ClothEdit::Passes)
+    ),
+    cloth!(
+        "clothSolid",
+        ChannelType::Bool,
+        |x| ChannelValue::Bool(x.solid.on),
+        |v| boolean(v).map(|v| ClothEdit::Solid(SolidEdit::On(v)))
+    ),
+    cloth!(
+        "clothTetSize",
+        ChannelType::Distance,
+        |x| ChannelValue::Float(x.solid.tet_size),
+        |v| float(v).map(|v| ClothEdit::Solid(SolidEdit::TetSize(v)))
+    ),
+    cloth!(
+        "clothDensity",
+        ChannelType::Float,
+        |x| ChannelValue::Float(x.solid.density),
+        |v| float(v).map(|v| ClothEdit::Solid(SolidEdit::Density(v)))
+    ),
+    cloth!(
+        "clothStiffness",
+        ChannelType::Float,
+        |x| ChannelValue::Float(x.solid.stiffness),
+        |v| float(v).map(|v| ClothEdit::Solid(SolidEdit::Stiffness(v)))
+    ),
+    cloth!(
+        "clothPoisson",
+        ChannelType::Float,
+        |x| ChannelValue::Float(x.solid.poisson),
+        |v| float(v).map(|v| ClothEdit::Solid(SolidEdit::Poisson(v)))
+    ),
+    cloth!(
+        "clothCage",
+        ChannelType::Bool,
+        |x| ChannelValue::Bool(x.solid.cage),
+        |v| boolean(v).map(|v| ClothEdit::Solid(SolidEdit::Cage(v)))
     ),
     cloth!(
         "clothStrands",

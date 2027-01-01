@@ -240,7 +240,7 @@ pub fn apply(
                 .get(&item)
                 .and_then(|i| text(i, "type"))
                 .is_some_and(|t| t != "core");
-        let step = steps.channel(item, name);
+        let step = steps.channel(items, item, name);
         let known = step.or_else(|| render_camera_import::channel(items, item, name));
         let Some(key) = known.or_else(|| target(items, Some(pieces), item, name)) else {
             let what = if extra {

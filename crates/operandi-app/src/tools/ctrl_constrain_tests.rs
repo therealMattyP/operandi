@@ -2,7 +2,7 @@
 //! decides the modifiers for the whole drag (HM-01); a Ctrl haul with Move
 //! or Transform locks to one work-plane axis (HM-10/11/12, HM-40); Rotate
 //! snaps to Rotation Snap Angle (HM-20/21); Ctrl on a Scale axis handle
-//! scales uniformly (HM-30); Ctrl drags out a uniform primitive (HM-50);
+//! scales uniformly (HM-30), in empty space one axis (CSC-02); Ctrl drags out a uniform primitive (HM-50);
 //! Alt combinations navigate and never reach the tool (HM-08).
 use crate::tests::{draw, pointer};
 use crate::*;
@@ -259,18 +259,159 @@ fn hm08_alt_combinations_navigate_and_never_edit() {
     }
 }
 
-#[test]
-fn hm32_ctrl_haul_scale_is_uniform() {
-    let mut rig = Rig::new();
+/// Scale's values after an empty-space drag through `path`.
+fn scale_haul(rig: &mut Rig, path: &[Vec2], modifiers: Modifiers) -> DVec3 {
     rig.activate(Tool::Scale);
     let corner = rig.corner();
-    rig.drag(corner, vec2(60., -10.), Modifiers::CTRL);
-    let d = rig.held().delta;
-    assert!(d.x > 1., "{d} ({})", rig.a.status);
+    rig.drag_path(corner, path, modifiers);
+    rig.held().delta
+}
+
+fn assert_scaled(got: DVec3, want: [f64; 3], what: &str) {
     assert!(
-        (d.x - d.y).abs() < 1e-12 && (d.x - d.z).abs() < 1e-12,
-        "{d}"
+        got.abs_diff_eq(DVec3::from_array(want), 1e-6),
+        "{what}: {got} vs {want:?}"
     );
+}
+
+/// The measured view set-ups: which axis sideways and up/down drive.
+#[test]
+fn csc01_csc03_a_plain_scale_haul_scales_each_direction_on_its_own() {
+    for (by, want) in [
+        (vec2(100., 0.), [1.32, 1., 1.]),
+        (vec2(-100., 0.), [0.68, 1., 1.]),
+        (vec2(0., -100.), [1., 1.32, 1.]),
+        (vec2(0., 100.), [1., 0.68, 1.]),
+        (vec2(60., -40.), [1.192, 1.128, 1.]),
+    ] {
+        let got = scale_haul(&mut Rig::new(), &[by], Modifiers::NONE);
+        assert_scaled(got, want, &format!("Front, {by:?}"));
+    }
+    let mut rig = Rig::new();
+    rig.a.camera.view = View::Top;
+    let got = scale_haul(&mut rig, &[vec2(60., -40.)], Modifiers::NONE);
+    assert_scaled(got, [1.192, 1., 1.128], "Top");
+}
+
+#[test]
+fn csc02_a_ctrl_scale_haul_scales_one_axis() {
+    for (by, want) in [
+        (vec2(60., -40.), [1.192, 1., 1.]),
+        (vec2(40., -60.), [1., 1.192, 1.]),
+        (vec2(-100., 0.), [0.68, 1., 1.]),
+        // CSC-04: an exact diagonal takes the up/down axis.
+        (vec2(50., -50.), [1., 1.16, 1.]),
+    ] {
+        let got = scale_haul(&mut Rig::new(), &[by], Modifiers::CTRL);
+        assert_scaled(got, want, &format!("Front, {by:?}"));
+    }
+    let mut rig = Rig::new();
+    rig.a.camera.view = View::Top;
+    let got = scale_haul(&mut rig, &[vec2(10., -100.)], Modifiers::CTRL);
+    assert_scaled(got, [1., 1., 1.32], "Top");
+}
+
+#[test]
+fn csc04_two_pixels_pick_the_scale_axis_and_it_stays() {
+    let path = [vec2(2., 0.), vec2(2., -50.), vec2(2., -100.)];
+    let got = scale_haul(&mut Rig::new(), &path, Modifiers::CTRL);
+    assert_scaled(got, [1.0064, 1., 1.], "right, then up");
+    let path = [vec2(0., -2.), vec2(50., -2.), vec2(100., -2.)];
+    let got = scale_haul(&mut Rig::new(), &path, Modifiers::CTRL);
+    assert_scaled(got, [1., 1.0064, 1.], "up, then right");
+    // The next press picks again.
+    let mut rig = Rig::new();
+    scale_haul(&mut rig, &[vec2(100., 0.)], Modifiers::CTRL);
+    // Away from the first press, where the centre handle now is.
+    let corner = rig.corner() + vec2(0., 200.);
+    rig.drag_path(corner, &[vec2(0., -100.)], Modifiers::CTRL);
+    assert_scaled(rig.held().delta, [1., 1.32, 1.], "a new press");
+}
+
+/// CSC-10: under Local a polygon turned 30 degrees scales along its own
+/// side with a sideways drag and across it with an upward one.
+#[test]
+fn csc10_a_ctrl_scale_haul_follows_a_turned_polygon_under_local() {
+    let turn = glam::DQuat::from_rotation_z(30_f64.to_radians());
+    for (by, scaled) in [(vec2(100., 0.), [1.32, 1.]), (vec2(0., -100.), [1., 1.32])] {
+        let mut rig = Rig::new();
+        let mut mesh = grid();
+        for v in &mut mesh.vertices {
+            // Twice as long as high: Local's X runs along the long side.
+            *v = turn * (*v * DVec3::new(2., 1., 1.));
+        }
+        rig.a.editor.scene.active_mut().unwrap().mesh = mesh.into();
+        rig.a.editor.action_context = operandi_core::ActionContext::LOCAL;
+        rig.frame(vec![]);
+        scale_haul(&mut rig, &[by], Modifiers::CTRL);
+        // Polygon 4 is 2 x 1 with its sides along the turned axes.
+        let v = rig.points();
+        let (side, up) = (v[6] - v[5], v[9] - v[5]);
+        let along = turn * DVec3::X * 2. * scaled[0];
+        let across = turn * DVec3::Y * scaled[1];
+        assert!(side.abs_diff_eq(along, 1e-6), "{by:?}: {side} vs {along}");
+        assert!(up.abs_diff_eq(across, 1e-6), "{by:?}: {up} vs {across}");
+    }
+}
+
+/// CSC-12: with Selection, an item turned 30 degrees scales along its own
+/// axes.
+#[test]
+fn csc12_a_ctrl_scale_haul_uses_the_items_own_axes() {
+    for (by, want) in [
+        (vec2(100., 0.), [1.32, 1., 1.]),
+        (vec2(0., -100.), [1., 1.32, 1.]),
+    ] {
+        let mut rig = Rig::new();
+        let id = rig.a.editor.scene.active().unwrap().id;
+        rig.a.run(Command::Mode(Mode::Item));
+        rig.a.run(Command::SelectItem(Some(id)));
+        let item = rig.a.editor.scene.active_mut().unwrap();
+        item.transform.rotation.z = 30_f64.to_radians();
+        rig.a.editor.action_context = operandi_core::ActionContext {
+            center: operandi_core::CenterMode::Selection,
+            axis: operandi_core::AxisOrientation::Selection,
+        };
+        rig.frame(vec![]);
+        let got = scale_haul(&mut rig, &[by], Modifiers::CTRL);
+        assert_scaled(got, want, &format!("turned item, {by:?}"));
+        let item = rig.a.editor.scene.active().unwrap();
+        assert_scaled(item.transform.scale, want, "the item's own scale");
+    }
+}
+
+/// CSC-21: the centre handle still scales all three, with Ctrl too.
+#[test]
+fn csc21_the_scale_centre_handle_stays_uniform() {
+    for modifiers in [Modifiers::NONE, Modifiers::CTRL] {
+        let mut rig = Rig::new();
+        rig.activate(Tool::Scale);
+        let centre = rig.handle_tip(crate::viewport::SCALE_UNIFORM_HANDLE);
+        rig.drag(centre, vec2(100., 0.), modifiers);
+        assert_scaled(rig.held().delta, [1.32; 3], &format!("{modifiers:?}"));
+    }
+}
+
+/// CSD-02: Ctrl+Shift drags a copy by the plain drag's amounts, not
+/// Ctrl's one axis.
+#[test]
+fn ctrl_shift_scale_haul_is_not_locked_to_one_axis() {
+    let got = scale_haul(
+        &mut Rig::new(),
+        &[vec2(60., -40.)],
+        Modifiers::CTRL | Modifiers::SHIFT,
+    );
+    assert_scaled(got, [1.192, 1.128, 1.], "the copy");
+}
+
+#[test]
+fn a_ctrl_scale_haul_undoes_in_one_step() {
+    let mut rig = Rig::new();
+    let before = rig.points();
+    scale_haul(&mut rig, &[vec2(100., 0.)], Modifiers::CTRL);
+    assert!(!same_points(&rig.points(), &before, 1e-9));
+    rig.a.run(Command::Undo);
+    assert!(same_points(&rig.points(), &before, 1e-9));
 }
 
 /// `draw` with modifier keys held in the frame's input (as when Ctrl goes

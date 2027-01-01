@@ -25,6 +25,7 @@ fn old_off_handle_drag(tool: Tool) -> bool {
             | Tool::EdgeBevel
             | Tool::EdgeChamfer
             | Tool::EdgeRelax
+            | Tool::OffsetCut // added 2026-12-31
             | Tool::VertexExtrude
             | Tool::VertexMerge
             | Tool::VertexTear
@@ -61,7 +62,7 @@ fn old_no_handles(tool: Tool) -> bool {
             | Tool::RadialAlign
             | Tool::LinearAlign
             | Tool::Bend
-            // Bend++ draws its own box and handles (bend_box_view.rs).
+            // DForm draws its own box and handles (bend_box_view.rs).
             | Tool::BendBox
             | Tool::SymmetryTool
             // Vertex Color: its panel only.
@@ -69,6 +70,8 @@ fn old_no_handles(tool: Tool) -> bool {
             // No handle drawn (ACS-Q-HANDLE1). Vertex Bevel has its Inset
             // arrow now (2026-11-23), so every Bevel shows a gizmo.
             | Tool::EdgeRelax
+            // Offset Cut: the same (2026-12-31).
+            | Tool::OffsetCut
             // Edge Weight: a sideways drag anywhere, no handle (SW-07).
             | Tool::EdgeCrease
             // Contour draws its own line (contour_ui.rs).

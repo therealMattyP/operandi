@@ -133,7 +133,11 @@ fn check_input(
         }
     }
 
-    source.require_disjoint_exception_component(selected)?;
+    // Smooth Shift itself isn't measured near a bad edge, only Thicken is
+    // (BED-30, BED-40..43).
+    if !p.thicken {
+        source.require_disjoint_exception_component(selected)?;
+    }
     // #1868, CM-02: curves are skipped, selected or not.
     let edited = if selected.is_empty() {
         source.surface_faces()
@@ -203,6 +207,12 @@ struct Walls {
     faces: Vec<OutputFace>,
     mixed_walls: Vec<(usize, Vec<u32>)>,
     virtual_strips: Vec<Vec<u32>>,
+    /// Ends of the bad edges the selection folds round: what stays open
+    /// there isn't filled (BED-41, BED-42, BED-60).
+    open_ends: BTreeSet<u32>,
+    /// The triangle at one end of a fold between polygons that run along
+    /// their edge the same way (BED-41).
+    fold_ends: Vec<OutputFace>,
 }
 
 impl<'a> Shift<'a> {
@@ -562,6 +572,7 @@ impl<'a> Shift<'a> {
         let mut faces = Vec::<OutputFace>::new();
         let mut mixed_walls = Vec::new();
         let mut virtual_strips = Vec::new();
+        let (mut open_ends, mut fold_ends) = (BTreeSet::new(), Vec::new());
         for (fi, f) in source.faces.iter().enumerate() {
             let ds: Vec<_> = (0..f.vertices.len()).map(|c| Some((fi, c))).collect();
             if chosen.contains(&fi) {
@@ -602,6 +613,11 @@ impl<'a> Shift<'a> {
             if chosen_inc.is_empty() {
                 continue;
             }
+            // BED-42: nothing is added between three picked polygons.
+            if chosen_inc.len() > 2 {
+                open_ends.extend([a, b]);
+                continue;
+            }
             let (f, c) = chosen_inc[0];
             let vs = &source.faces[f].vertices;
             let next = (c + 1) % vs.len();
@@ -626,6 +642,10 @@ impl<'a> Shift<'a> {
                 let k = (j + 1) % gv.len();
                 let ga = caps[&g][if gv[j] == va { j } else { k }];
                 let gb = caps[&g][if gv[j] == vb { j } else { k }];
+                if gv[j] == va {
+                    open_ends.extend([a, b]);
+                    fold_ends.push(self.corner_fill(vb, vec![vb, gb, cb]));
+                }
                 let ty = |f: usize| {
                     source
                         .attributes
@@ -669,12 +689,25 @@ impl<'a> Shift<'a> {
                     }
                 }
             }
-            let _ = (a, b);
         }
         Walls {
             faces,
             mixed_walls,
             virtual_strips,
+            open_ends,
+            fold_ends,
+        }
+    }
+
+    /// A triangle that fills a corner at source point `v`.
+    fn corner_fill(&self, v: u32, corners: Vec<u32>) -> OutputFace {
+        OutputFace {
+            owner: None,
+            donors: vec![None; corners.len()],
+            corners,
+            strip: false,
+            selected: false,
+            seed: self.seed(v),
         }
     }
 
@@ -684,6 +717,8 @@ impl<'a> Shift<'a> {
             mut faces,
             mixed_walls,
             virtual_strips,
+            open_ends,
+            fold_ends,
         } = walls;
         // Unpaired same-origin side edges bound precisely the residual corner holes.
         let mut boundary: BTreeMap<(u32, u32), Vec<(u32, u32)>> = BTreeMap::new();
@@ -722,11 +757,14 @@ impl<'a> Shift<'a> {
             }
         }
         for (v, mut es) in by_origin {
-            while let Some((a, b)) = es.pop() {
+            'cycles: while let Some((a, b)) = es.pop() {
                 let mut cycle = vec![a, b];
                 while *cycle.last().unwrap() != a {
                     let tail = *cycle.last().unwrap();
                     let Some(i) = es.iter().position(|&(x, _)| x == tail) else {
+                        if open_ends.contains(&v) {
+                            continue 'cycles;
+                        }
                         return Err(
                             "Smooth Shift: the polygons around a corner are ambiguous".into()
                         );
@@ -745,17 +783,11 @@ impl<'a> Shift<'a> {
                 let start = cycle.iter().position(|&x| x == anchor).unwrap();
                 cycle.rotate_left(start);
                 if cycle.len() >= 3 {
-                    faces.push(OutputFace {
-                        owner: None,
-                        donors: vec![None; cycle.len()],
-                        corners: cycle,
-                        strip: false,
-                        selected: false,
-                        seed: self.seed(v),
-                    });
+                    faces.push(self.corner_fill(v, cycle));
                 }
             }
         }
+        faces.extend(fold_ends);
         Ok(faces)
     }
 }
@@ -889,7 +921,18 @@ pub fn smooth_shift_geometry_about(
     let (shifted, back) = s.shifted_points()?;
     let centres = s.centres(pivot, &shifted, &back);
     let caps = s.place_caps(&centres, &shifted, &back, &mut out, &mut origins)?;
-    let mut faces = s.fill_corners(s.wall_faces(&caps), &origins)?;
+    let mut walls = s.wall_faces(&caps);
+    if p.both_sides && !walls.open_ends.is_empty() {
+        return Err("Both Sides can't thicken polygons on two sides of a bad edge; turn it off or select polygons on one side".into());
+    }
+    let at = |v: u32| out.vertices[v as usize];
+    walls.fold_ends.retain(|f| {
+        let [a, b, c] = [0, 1, 2].map(|i| at(f.corners[i]));
+        let (ab, ac) = (b - a, c - a);
+        // Copies pushed straight apart leave no triangle (BED-60).
+        ab.cross(ac).length() > 1e-9 * ab.length() * ac.length()
+    });
+    let mut faces = s.fill_corners(walls, &origins)?;
     let chosen = &s.chosen;
     if p.thicken && p.offset < 0. {
         for f in &mut faces {

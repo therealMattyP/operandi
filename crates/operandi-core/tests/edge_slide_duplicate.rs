@@ -135,15 +135,15 @@ fn positive_slides_toward_the_mesh_origin() {
     // Slanted loops crossing the origin that the rule gets right.
     assert_eq!(moved_x(&[-0.75, -0.25, 0.25, 0.75], &ys), 1.);
     assert_eq!(moved_x(&[-0.55, -0.05, 0.45, 0.95], &ys), 1.);
+    assert_eq!(moved_x(&[0.9, 0.5, 0.1, -0.9], &[-3., -2., -1., 0.]), -1.);
 }
 
-/// SL-02 known differences (not failures): five measured slanted loops
-/// crossing the origin that slide the other way from this rule (x of each
-/// row's loop point, rows y = 0..3 unless given, and the measured way).
-/// No simple rule found fits every one; the loop-centre rule fits fewer.
-const KNOWN_DIFFERENT: [([f64; 4], [f64; 4], f64); 5] = [
+/// SL-02 known differences (not failures): four measured slanted loops
+/// crossing the origin that slide the other way from the rule that the
+/// first edge decides (ESC-02; x of each row's loop point, rows y = 0..3,
+/// and the measured way).
+const KNOWN_DIFFERENT: [([f64; 4], [f64; 4], f64); 4] = [
     ([0.75, 0.25, -0.25, -0.75], [0., 1., 2., 3.], 1.),
-    ([0.9, 0.5, 0.1, -0.9], [-3., -2., -1., 0.], -1.),
     ([0.1, 0.1, 0.1, -3.], [0., 1., 2., 3.], -1.),
     ([-0.1, 3., 3., 3.], [0., 1., 2., 3.], 1.),
     ([0.2, 0.2, -3., -3.], [0., 1., 2., 3.], -1.),

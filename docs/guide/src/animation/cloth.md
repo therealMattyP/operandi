@@ -1,4 +1,4 @@
-<!-- Operandi User Guide: Cloth, ropes and soft bodies (physics stages 6 and 6b). Provisional names: PHYS-Q15, PHYS-Q17, PHYS-Q73. -->
+<!-- Operandi User Guide: Cloth, ropes and soft bodies (physics stages 6, 6b and 6c). Provisional names: PHYS-Q15, PHYS-Q17, PHYS-Q73. -->
 <!-- requires-feature: physics -->
 # Cloth
 
@@ -58,6 +58,22 @@ A soft body is a closed mesh that keeps its form: it falls, lands, wobbles and t
 
 **Keep Shape** (0 to 1) is how strongly it pulls back to its start shape each frame: 0 is plain cloth, 1 is almost rigid. Lower values wobble more. For a squashy ball that also stays round, add some **Pressure**.
 
+### Solid soft bodies
+
+A soft body made this way is a skin. For something with real volume inside, such as flesh, rubber, a foam cushion or a jelly, fill it:
+
+1. Select a closed mesh and choose **Animate > Dynamics > Cloth > Make Solid Body**. It is cloth with **Solid** on and the **VBD** method; a mesh of 1000 points or more starts with **Cage** on. (Or make it cloth and turn on **Solid** in the Cloth tab's **Solid** section.) An open mesh can't be a solid body and says so.
+2. Set **Tetrahedron Size** to about a tenth of the body's thickness. The solver fills the mesh with points about that far apart and joins them and the mesh's own points into tetrahedra.
+3. Set the material: **Density** (kg/m³), **Stiffness** and **Poisson's Ratio**.
+
+**Stiffness** is the material's Young's modulus in pascals: about 10 000 for jelly, 100 000 for soft foam or flesh, a million and more for rubber. **Poisson's Ratio** is how much it bulges out when squeezed: 0 not at all, 0.4 (the default) gives a little, 0.49 keeps nearly all of its volume. Use 0.49 for jelly and other watery materials: at 0.4 a soft ball that lands hard loses volume for a moment. A solid needs neither **Keep Shape** nor **Pressure**: a bar held at one end stands out and droops by as much as its thickness and stiffness allow, and a ball squashes on landing and springs back. **Mass**, **Stretch** and **Bend** are greyed while Solid is on.
+
+Its mesh moves directly: the mesh's own points are corners of the tetrahedra, and the points inside are not shown. Everything else works as for any cloth: pins, attachments, collisions, Push Bodies, liquid and sand. With **Push Bodies** on, a solid floats by its volume: one lighter than the liquid floats with as much of it under as its density over the liquid's (foam at 300 kg/m³ floats with a third under water), a heavier one sinks. **VBD** is the better method for solids. Stiff or large solids need more **Substeps** (40 for a stiff 1 m bar), and finer tetrahedra make a softer, slower body.
+
+For a detailed mesh, turn on **Cage**: the solver then fills a coarse cage of cubes, **Tetrahedron Size** apart, round the mesh and carries the mesh's points inside it, so a mesh of many thousand points simulates as fast as its cage. The mesh's own points do the colliding and push the cage round them, so the body rests on what it lands on while the cage's corners pass through. Pinned points pin the corners round them.
+
+The commands are `operandi.physics.cloth.make preset:solidBody`, `operandi.physics.cloth.set attr:solid value:true`, and `attr:tetSize`, `attr:cage`, `attr:density`, `attr:stiffness` and `attr:poisson`.
+
 To throw it, give it a **Start Velocity**, the same as a rigid body's: X 4 sends it off sideways at 4 m/s on the first frame, and gravity takes over from there.
 
 ## Pin points
@@ -105,6 +121,12 @@ The command is `operandi.physics.cloth.attach body:<item>` (`points:`, `map:`, `
 | **Pressure** | For a closed mesh: keep this many times its start volume (above 1 inflates, like a balloon or cushion); 0 is off. |
 | **Keep Shape** | How strongly it pulls back toward its start shape (0 to 1): above 0 it is a soft body. |
 | **Mass per Length** | kg per metre of the mesh's lines (ropes). |
+| **Solid** | Fill the closed mesh with tetrahedra: a solid soft body with volume inside (see [Solid soft bodies](#solid-soft-bodies)). |
+| **Tetrahedron Size** | About how far apart the solid's inside points are. Smaller is finer and slower. |
+| **Cage** | Simulate a coarse cage round the mesh and carry the mesh inside it, for detailed meshes. |
+| **Density** | A solid's weight, kg per cubic metre (water is 1000). |
+| **Stiffness** | A solid's Young's modulus in pascals: higher is harder. |
+| **Poisson's Ratio** | How much a solid bulges when squeezed, 0 to 0.49. |
 | **Drag**, **Drag Along** | Air pushing against the cloth's face (it flutters and floats) and along it. |
 | **Collide**, **Friction** | Rest on the physics bodies, and how much it slides on them and, with **Self Collision**, on itself. |
 | **Push Bodies** | The cloth pushes the Dynamic bodies it touches: a sheet that lands on a light box nudges it, a soft ball knocks a stack over, a heavy blanket presses on what it lies on. A body much lighter than the cloth is carried along at the cloth's speed. With a Liquid whose Push Bodies is on too, cloth and water push each other: water can't flow through the cloth (a hammock holds what is poured in, a sheet swept through a tank pushes the water ahead), a light sheet floats on the water, water resting on cloth weighs it down, and a current drags cloth along. With sand, snow, soil or another material whose Push Bodies is on too, the material can't pass through the cloth either: sand poured on a sheet stays on it and weighs it down, and a sheet dragged through a heap pushes the sand ahead. Particles whose Push Bodies is on push it too: a hail of balls dents a trampoline, a heap of particles weighs a hammock down (particles meet any cloth with Collide on, but only move one with Push Bodies). On for a new cloth; a cloth from a file saved before it was there leaves the bodies alone, as it did then. |
@@ -135,8 +157,8 @@ Besides **remove**, the cloth solver reads six values on each point. Add them un
 | Value | What it does |
 |---|---|
 | **inflate** | Pushes the point along the cloth's normal with this pressure in pascals; below 0 it sucks in. On a closed mesh whose normals face out, a positive value blows it up. Try 1 to 20 for light cloth. |
-| **stiffness** | How stiff the cloth is at the point, times its **Stretch** and **Bend** settings: 1 is as set, 2 stiffer, 0.1 much softer, 0 lets go there. Below 1 even a cloth that doesn't stretch gives. |
-| **restScale** | How long the cloth wants to be at the point, times its modelled size: 1 is as modelled, 0.5 pulls in to half like stretched rubber or shrink film, 1.5 grows and wrinkles. Tearing goes by this length too. |
+| **stiffness** | How stiff the cloth is at the point, times its **Stretch** and **Bend** settings (or a solid's **Stiffness**): 1 is as set, 2 stiffer, 0.1 much softer, 0 lets go there. Below 1 even a cloth that doesn't stretch gives. |
+| **restScale** | How long the cloth wants to be at the point, times its modelled size: 1 is as modelled, 0.5 pulls in to half like stretched rubber or shrink film, 1.5 grows and wrinkles. A solid grows or shrinks there in every direction. Tearing goes by this length too. |
 | **pin** | Above 0.5 the point is held and the cloth hangs from it. On its own it stays where it is. With **pinX**, **pinY** or **pinZ** it moves there over the frame, on each axis that has one. |
 | **goal** | 0 to 1: how much of the way the point is pulled each frame to **goalX**, **goalY**, **goalZ**, or to its start place on an axis without one. At 1 it holds its start shape. |
 | **breakStretch** | Above 0 the cloth tears at the point once it stretches that much past its own length: 0.5 tears where it gets half as long again. The polygons on the tear are gone, and both points get **torn** 1, which rules can read. 0 never tears. |
@@ -175,7 +197,9 @@ A tear checks the cloth at the end of each frame and opens a gap one polygon wid
 - If you edit the mesh's points or polygons, the simulation runs again from the start.
 - Cloth only tears where points burn (**remove**); it doesn't tear by stretching yet.
 - Cloth and ropes collide along their triangles and segments too, so a thin rod or a sharp edge can't slip between two points. Thickness and Friction work there as at the points.
-- A soft body's inside isn't filled: it is its surface keeping its shape. Fast hits dent it for a moment: two soft balls that meet at 6 m/s lose up to about 40 % of their volume and get it back.
+- A soft body's inside isn't filled unless **Solid** is on: otherwise it is its surface keeping its shape, and fast hits dent it for a moment: two soft balls that meet at 6 m/s lose up to about 40 % of their volume and get it back.
+- A solid needs a closed mesh; an open one shows "a solid needs a closed mesh" on the Cloth tab. Without **Cage**, every point of the mesh is a corner of the tetrahedra, so a very detailed mesh is slow: turn **Cage** on for it.
+- A solid doesn't tear or burn apart into pieces yet, and it simulates on the CPU even with Compute set to GPU.
 
 ## Related
 

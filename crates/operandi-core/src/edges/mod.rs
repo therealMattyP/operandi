@@ -2,6 +2,7 @@
 //! from the crate root with `#[path]`; the root re-exports them, so
 //! `crate::<module>` paths still work.
 
+pub(crate) mod bad_edge_work;
 pub mod bridge;
 pub(crate) mod bridge_commands;
 pub(crate) mod bridge_editor;
@@ -11,7 +12,9 @@ pub mod chamfer;
 pub mod diagonal_redirect;
 pub mod edge_bevel;
 mod edge_bevel_corner_surface;
+mod edge_bevel_flat;
 pub(crate) mod edge_bevel_folds;
+mod edge_bevel_hold;
 pub(crate) mod edge_bevel_junctions;
 pub(crate) mod edge_chamfer_mitering;
 pub(crate) mod edge_chamfer_profile;
@@ -32,3 +35,4 @@ pub mod edge_split;
 pub(crate) mod edge_strip_side;
 pub mod edge_zip;
 pub(crate) mod fill_grid;
+pub(crate) mod unbevel;

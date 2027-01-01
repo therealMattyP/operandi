@@ -16,7 +16,8 @@
 //! shared provisional rule in `corner_uv`; corner weights, colors and typed
 //! maps are interpolated the same way, and new polygons join their
 //! template polygon's sets.
-use crate::edges::{edge_chamfer_rim, edge_chamfer_stop};
+use crate::edges::bad_edge_work::BadEdgeWork;
+use crate::edges::{edge_bevel_hold, edge_chamfer_rim, edge_chamfer_stop};
 use crate::topology::edge_key;
 use crate::{Mesh, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,8 +110,9 @@ pub struct EdgeBevelOptions {
     /// meet on an unselected edge, or one reaches its far end; in Mode Width
     /// each point stops by itself (CSE-01..13, `edge_chamfer_stop.rs`).
     pub stop_at_edge: bool,
-    /// New points that land on another point merge with it (provisional,
-    /// EBC-Q10).
+    /// New points that land on another point merge with it. Edge Chamfer:
+    /// provisional (EBC-Q10). Edge Bevel: the whole bevel also stops where
+    /// its points first meet (`edge_bevel_hold.rs`).
     pub auto_weld: bool,
     pub edge_end: EdgeEnd,
     /// The new polygons get `material` (provisional, EBC-Q05).
@@ -359,6 +361,17 @@ pub fn edge_bevel_with(
         });
     }
     mesh_can_be_bevelled(mesh, weights, what)?;
+    let held = edge_bevel_hold::held(mesh, &selected, settings, weights, what);
+    let settings = held.as_ref().unwrap_or(settings);
+    if settings.chamfer && !mesh.attributes.extrude_edge_uses.is_empty() {
+        // Not measured: docs/questions/tools-near-bad-edges.md.
+        return Err(format!(
+            "{what} doesn't work yet on a mesh where three polygons share an edge or neighbours face opposite ways; nothing changed"
+        ));
+    }
+    if let Some(result) = near_bad_edges(mesh, &selected, settings, weights, what)? {
+        return Ok(result);
+    }
     if support == 0. {
         return crate::edge_bevel_junctions::general(mesh, &selected, settings, weights, what);
     }
@@ -394,6 +407,36 @@ pub fn edge_bevel_with(
     add_support_edges(bevelled, &beside, mesh.faces.len(), support, what)
 }
 
+/// Edge Bevel where a selected edge touches a bad one (BED-50, BED-51,
+/// BED-72); `None` when none does.
+fn near_bad_edges(
+    mesh: &Mesh,
+    selected: &BTreeSet<(u32, u32)>,
+    settings: &EdgeBevelSettings,
+    weights: Option<&[f64]>,
+    what: &str,
+) -> Result<Option<EdgeBevelResult>> {
+    let ends: BTreeSet<u32> = selected.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let inset = |v: u32| settings.width * weights.map_or(1., |w| w[v as usize]);
+    let Some(ready) = BadEdgeWork::start(mesh, &ends, selected, &inset, what)? else {
+        return Ok(None);
+    };
+    // Only one flat segment is measured beside a third polygon.
+    let measured = EdgeBevelOptions {
+        use_material: settings.options.use_material,
+        material: settings.options.material.clone(),
+        stack_step: settings.options.stack_step,
+        ..EdgeBevelOptions::default()
+    };
+    if settings.rows != 1 || settings.options != measured {
+        ready.refuse_beside_a_third_polygon()?;
+    }
+    let edges: Vec<(u32, u32)> = selected.iter().copied().collect();
+    let weights = ready.weights(weights);
+    let result = edge_bevel_with(&ready.mesh, &edges, settings, weights.as_deref())?;
+    ready.finish_edge_bevel(result).map(Some)
+}
+
 /// Refuses the mesh data neither tool can carry yet.
 fn mesh_can_be_bevelled(mesh: &Mesh, weights: Option<&[f64]>, what: &str) -> Result<()> {
     // Vertex normal maps are carried (`edge_bevel_junctions`): a mesh with
@@ -405,11 +448,6 @@ fn mesh_can_be_bevelled(mesh: &Mesh, weights: Option<&[f64]>, what: &str) -> Res
     if mesh.faces.iter().any(|f| f.uv.is_some()) {
         return Err(format!(
             "{what} cannot yet remap legacy per-polygon UVs; nothing changed"
-        ));
-    }
-    if !mesh.attributes.extrude_edge_uses.is_empty() {
-        return Err(format!(
-            "{what} cannot yet remap Thicken's shared-edge records; nothing changed"
         ));
     }
     if weights.is_some_and(|w| w.len() != mesh.vertices.len()) {

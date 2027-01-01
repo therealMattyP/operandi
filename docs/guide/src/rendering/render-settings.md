@@ -75,7 +75,7 @@ Folded at first.
 
 ## Other tabs
 
-The **Frame** tab's **Frame Options** has **Transparent Background**: the environment still lights the scene, but final renders show it as see-through, for putting the picture over another. Default off. Under it, **Transparent Glass** lets glass and other see-through surfaces show the transparent background through them, and **Roughness Threshold** keeps surfaces rougher than it solid (default 0).
+The **Frame** tab's **Frame Options** has **Transparent Background**: the environment still lights the scene, but final renders show it as see-through, for putting the picture over another. Default off. Under it, **Transparent Glass** lets glass and other see-through surfaces show the transparent background through them, and **Roughness Threshold** keeps surfaces rougher than it solid (default 0). With a renderer from a kit, **Transparent Background** works when that renderer supports it, and the other two are for Cycles.
 
 The last tab, **User Channels**, holds channels of your own on the Render item (**Add User Channel...**), which you can key and link like any other channel.
 

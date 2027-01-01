@@ -448,10 +448,6 @@ pub(super) struct Layouts {
     /// The mode bar's tool set segment last frame (tests).
     #[cfg(test)]
     pub(crate) tool_set_segment_rect: Option<Rect>,
-    /// The tool set segment's "▾" button last frame, when some sets
-    /// didn't fit (tests).
-    #[cfg(test)]
-    pub(crate) tool_set_overflow_rect: Option<Rect>,
     // ---- stage 2 (layouts_edit.rs) ----
     /// Starred layouts (UIC-14), by name.
     pub stars: BTreeSet<String>,
@@ -741,8 +737,6 @@ impl Layouts {
             message_line_here: false,
             #[cfg(test)]
             tool_set_segment_rect: None,
-            #[cfg(test)]
-            tool_set_overflow_rect: None,
             stars,
             starred_only: false,
             top_collapsed: false,

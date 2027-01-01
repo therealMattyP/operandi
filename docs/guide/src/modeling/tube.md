@@ -11,7 +11,7 @@
    mesh selected, the shape goes into the mesh you selected last. If
    there is none, a new **Mesh** item appears to hold it; drop the tool
    without drawing and that empty mesh goes away again.
-2. Click **Tube** in the **Draw** section of the **Create** tool tab.
+2. Click **Tube** in the **Primitives** section of the **Main** tool tab.
 3. Click in the **3D view** to add points on the **Work Plane**. The tube
    appears once there are two. Square handles mark the points while you
    draw, with the current point filled in.
@@ -67,6 +67,6 @@ or a saved curve with more than one curved piece.
 
 ## Related
 
-- [Primitives](../interface/window.md): the **Toolbox** on the **Create** tab
+- [Primitives](../interface/window.md): the **Toolbox** on the **Main** tab
 - [Interface](../interface/window.md): the **Work Plane** and **Tool Properties**
 - [Cylinder](cylinder.md)

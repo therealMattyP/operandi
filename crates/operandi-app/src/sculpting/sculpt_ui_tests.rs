@@ -1587,8 +1587,9 @@ fn field_live(a: &Operandi, key: &str) -> bool {
 }
 
 /// UIC-92, UIC-117: Offset Amount and Smooth Amount are live exactly when
-/// 1 % and 100 % sculpt differently, for a mouse, a light pen or Shift
-/// (SF-17, SF-19). Shift itself never reads either.
+/// 1 % and 100 % sculpt differently, for a mouse, a light pen or Shift.
+/// Shift reads Smooth Amount, except with the Smooth brush, which always
+/// reads its Offset Amount (SML-04, SML-09, SML-10).
 #[test]
 fn strength_fields_are_live_only_when_a_stroke_reads_them() {
     use operandi_core::sculpt::SmoothMode;
@@ -1649,8 +1650,17 @@ fn strength_fields_are_live_only_when_a_stroke_reads_them() {
                     |p: &mut operandi_core::sculpt::BrushSettings, v| p.offset_amount = v;
                 let smooth: fn(&mut _, f64) =
                     |p: &mut operandi_core::sculpt::BrushSettings, v| p.smooth_amount = v;
-                assert!(!changes(offset, true, 1.), "{case}: Shift, Offset Amount");
-                assert!(!changes(smooth, true, 1.), "{case}: Shift, Smooth Amount");
+                let is_smooth = brush == SculptBrush::Smooth;
+                assert_eq!(
+                    changes(offset, true, 1.),
+                    is_smooth,
+                    "{case}: Shift, Offset Amount"
+                );
+                assert_eq!(
+                    changes(smooth, true, 1.),
+                    !is_smooth,
+                    "{case}: Shift, Smooth Amount"
+                );
                 assert_eq!(
                     field_live(&a, "sculpt_offset_amount"),
                     changes(offset, false, 1.),
@@ -1659,7 +1669,9 @@ fn strength_fields_are_live_only_when_a_stroke_reads_them() {
                 if rows.contains(&crate::sculpt_ui::Row::SmoothAmount) {
                     assert_eq!(
                         field_live(&a, "sculpt_smooth_amount"),
-                        changes(smooth, false, 1.) || changes(smooth, false, LIGHT),
+                        changes(smooth, true, 1.)
+                            || changes(smooth, false, 1.)
+                            || changes(smooth, false, LIGHT),
                         "{case}: Smooth Amount"
                     );
                 }
@@ -1670,7 +1682,8 @@ fn strength_fields_are_live_only_when_a_stroke_reads_them() {
 }
 
 /// A middle-drag on a brush that doesn't use Offset Amount changes nothing
-/// and says why, instead of reporting a new strength (SF-17).
+/// and says why, instead of reporting a new strength. With Smooth it sets
+/// the strength (SML-09).
 #[test]
 fn middle_drag_says_when_offset_amount_is_not_used() {
     let (mut a, ctx) = app();
@@ -1685,10 +1698,10 @@ fn middle_drag_says_when_offset_amount_is_not_used() {
         during
     };
     brush(&mut a, SculptBrush::Smooth, 40.);
-    assert!(!a.status.contains("Middle-drag"), "{}", a.status);
+    assert!(a.status.contains("Middle-drag: strength"), "{}", a.status);
     let status = middle_drag(&mut a);
-    assert!(status.contains("always works at full strength"), "{status}");
-    assert_eq!(a.sculpt.settings.smooth.offset_amount, 0.25);
+    assert!(status.contains("Offset Amount: 35.0 %"), "{status}");
+    assert!((a.sculpt.settings.smooth.offset_amount - 0.35).abs() < 1e-9);
 
     brush(&mut a, SculptBrush::Push, 40.);
     assert!(a.status.contains("Middle-drag: strength"), "{}", a.status);

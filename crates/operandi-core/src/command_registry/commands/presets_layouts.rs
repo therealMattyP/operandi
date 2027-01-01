@@ -356,9 +356,9 @@ pub(super) const COMMANDS: &[Entry] = &[
         .ui(),
     // The three-mode tool bar (TMB-13d, TMB-27): bindable, no default keys.
     // The maintainer, 2026-11-30: each layout's button look in Compact and Collapsed.
-    script("operandi.toolbox.buttons", Tools, "Sets how the tool bar's buttons look in mode: compact or collapsed, for this layout: style: icons (the icon alone, the name in the tooltip), both (icon and name) or text (the name alone). Compact shows icons and Collapsed both until changed; Open keeps each form's own look. The Form Editor shows the same choice.")
+    script("operandi.toolbox.buttons", Tools, "Sets how the tool bar's buttons look in mode: compact or collapsed, for this layout: style: icons (the icon alone, the name in the tooltip), both (icon and name) or text (the name alone), each with one tool to a row, or, in Collapsed only, rows (the same rows as Open). Compact shows icons and Collapsed both until changed; Open keeps each form's own look. The Form Editor shows the same choice.")
         .operandi()
-        .args(&[arg("mode", ArgType::Choice(&["compact", "collapsed"]), N), arg("style", ArgType::Choice(&["icons", "both", "text"]), N)])
+        .args(&[arg("mode", ArgType::Choice(&["compact", "collapsed"]), N), arg("style", ArgType::Choice(&["icons", "both", "text", "rows"]), N)])
         .example("operandi.toolbox.buttons compact both")
         .ui(),
     script("operandi.toolbox.mode", Tools, "Shows the tool bar in mode: open (icon and name per button, group labels, the Transform row; Tool Properties below), compact (one column of icons; Tool Properties as a popover while a tool is active) or collapsed (only the tab strip; a tab opens its tools beside it); bare steps to the next mode, from collapsed back to open. The active tool and the shown tab stay; each layout remembers its mode.")
@@ -379,7 +379,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .example("operandi.toolbox.set uv")
         .ui(),
     // A layout's open command (LAY-02): which toolbox tab opens.
-    script("operandi.toolbox.tab", Tools, "Opens a toolbox tab, switching to the first toolbox set that has it: create, select, deform, duplicate, polygon, edge, vertex, edit, topology, curve, sculpt, uv, setup, constraints, weighting, rig, baking, animation or workbench. The Model and UV layouts open with it.")
+    script("operandi.toolbox.tab", Tools, "Opens a toolbox tab, switching to the first toolbox set that has it: main, select, deform, duplicate, polygon, edge, vertex, edit, topology, curve, sculpt, uv, setup, constraints, weighting, rig, baking, animation or workbench. The Model and UV layouts open with it.")
         .operandi()
         .args(&[arg("tab", ArgType::Choice(&["create", "select", "deform", "duplicate", "polygon", "edge", "vertex", "edit", "topology", "curve", "sculpt", "uv", "setup", "constraints", "weighting", "rig", "baking", "animation", "workbench"]), N)])
         .example("operandi.toolbox.tab uv")
@@ -417,7 +417,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .operandi()
         .ui(),
     // Help > Tips (the maintainer, 2026-12-25; tips_window/).
-    script("operandi.help.tips", Help, "Opens the Tips window with every tip in it, from the one seen last.")
+    script("operandi.help.tips", Help, "Opens the Tips window with every tip in it, those not seen yet first, or brings the Tips panel to the front.")
         .operandi()
         .ui(),
     // Help > What's This? and F1 (UIC-06, help_mode.rs).
@@ -447,6 +447,10 @@ pub(super) const COMMANDS: &[Entry] = &[
         .args(&[opt("index", INT, N, None)])
         .example("operandi.scene.openRecent index:0")
         .ui(),
+    script("operandi.scene.revert", Files, "Goes back to the current scene's last saved version (asks first when changes or undo steps would be lost).")
+        .operandi()
+        .example("operandi.scene.revert")
+        .side_effect(),
     script("operandi.project.new", Files, "Makes a project folder at path: called name: and sets it; without path: opens the New Project dialog.")
         .operandi()
         .args(&[opt("path", ArgType::Path, N, None), opt("name", TEXT, N, None)])

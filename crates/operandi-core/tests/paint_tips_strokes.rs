@@ -186,9 +186,9 @@ fn texture_roller_tiles_along_the_stroke_and_stamp_places_one_copy() {
         ..b.stamp
     };
     let mut flat = stroke(&e, image, &b, Some(halves()));
-    flat.dab_turned(screen(0., 0.), 60., None, 1., 0.);
+    flat.place_picture(screen(0., 0.), 60., 0.);
     let mut turned = stroke(&e, image, &b, Some(halves()));
-    turned.dab_turned(screen(0., 0.), 60., None, 1., std::f64::consts::FRAC_PI_2);
+    turned.place_picture(screen(0., 0.), 60., std::f64::consts::FRAC_PI_2);
     let lit = |p: &operandi_paint::PaintImage, x: f64, y: f64| {
         let (col, row) = (
             ((x + 1.) / 2. * f64::from(SIDE)) as u32,
@@ -227,15 +227,15 @@ fn text_tip_stamps_text_at_the_dragged_size_and_angle() {
         ..Brush::default()
     };
     let mut flat = stroke(&e, image, &b, None);
-    flat.dab_turned(screen(0., 0.), 100., None, 1., 0.);
+    flat.place_picture(screen(0., 0.), 100., 0.);
     let (w, h) = extent(flat.pixels());
     assert!(w > h * 2, "TEXT reads across: {w} x {h}");
     let mut turned = stroke(&e, image, &b, None);
-    turned.dab_turned(screen(0., 0.), 100., None, 1., std::f64::consts::FRAC_PI_2);
+    turned.place_picture(screen(0., 0.), 100., std::f64::consts::FRAC_PI_2);
     let (tw, th) = extent(turned.pixels());
     assert!(th > tw * 2, "turned a quarter: {tw} x {th}");
     let mut small = stroke(&e, image, &b, None);
-    small.dab_turned(screen(0., 0.), 40., None, 1., 0.);
+    small.place_picture(screen(0., 0.), 40., 0.);
     assert!(
         extent(small.pixels()).0 < w,
         "smaller when dragged less far"

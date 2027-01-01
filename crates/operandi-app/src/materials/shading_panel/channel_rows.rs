@@ -173,6 +173,8 @@ impl Operandi {
             .as_ref()
             .map(|_| crate::material_layout::tab_for(&self.properties_tab));
         let mut shading_model = material.as_ref().map(|m| m.shading_model);
+        let mut kit =
+            super::kit_shading::KitShading::take(edited, &self.editor.scene.render.renderer);
         let mut reflection_type = material.as_ref().map(|m| m.more.reflection_type);
         let lights = self.layer_lights(node);
         let tree = self.editor.scene.shader_tree.clone();
@@ -202,6 +204,7 @@ impl Operandi {
                 &mut rows,
                 &mut channels,
                 &mut shading_model,
+                &mut kit,
                 &mut reflection_type,
             );
         } else {
@@ -216,6 +219,7 @@ impl Operandi {
             open_driver,
             ..
         } = rows;
+        kit.put_back(edited);
         if let NodeKind::Material(m) = &mut edited.kind {
             if let Some(model) = shading_model {
                 m.shading_model = model;
@@ -270,6 +274,7 @@ fn material_sections<'c>(
     rows: &mut ChannelRows<'_>,
     channels: &mut [Option<(&'static str, Channel<'c>)>],
     shading_model: &mut Option<operandi_core::shader_tree::ShadingModel>,
+    kit: &mut super::kit_shading::KitShading,
     reflection_type: &mut Option<operandi_core::shader_tree::ReflectionType>,
 ) {
     use crate::material_layout::{REFLECTION_TYPE, SHADING_MODEL, sections};
@@ -279,6 +284,9 @@ fn material_sections<'c>(
     for section in sections(tab) {
         crate::form::rows::section(ui, section.name, false, |ui| {
             for &row in section.rows {
+                if kit.leaves_out(row) {
+                    continue;
+                }
                 match row {
                     SHADING_MODEL => {
                         super::gang::field::<Node, _>(|n| match &mut n.kind {
@@ -287,14 +295,9 @@ fn material_sections<'c>(
                         });
                         if let Some(model) = shading_model {
                             crate::option_row::field_row(ui, row, |ui| {
-                                enum_combo(
-                                    ui,
-                                    "material-shading-model",
-                                    operandi_core::shader_tree::ShadingModel::ALL,
-                                    model,
-                                    |s| s.label(),
-                                );
+                                kit.combo(ui, model);
                             });
+                            kit.notes(ui);
                         }
                     }
                     REFLECTION_TYPE => {
@@ -329,6 +332,7 @@ fn material_sections<'c>(
                         }
                     }
                 }
+                rows.out.continuing |= kit.rows_after(ui, row);
             }
         });
     }

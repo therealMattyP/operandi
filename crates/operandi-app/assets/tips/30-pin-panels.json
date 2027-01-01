@@ -1,6 +1,7 @@
 {
   "title": "Keep Symmetry and Work Plane open",
   "text": "Click the circle at the top right to pin a panel. It stays put while you work, and comes back the next time you start.",
+  "added": "2026-12-25",
   "news": true,
   "tryIt": "symmetry"
 }

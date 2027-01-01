@@ -25,13 +25,19 @@ If the mesh has long, thin or uneven polygons, use
 
 Each stroke is one step to undo.
 
+The small panel at the bottom of the view is the [Sculpt HUD](sculpt-hud.md). It
+has the brush's strength and the mesh's levels, close to where you work.
+
+If **Smooth** flattens too much or too little, change its **Offset Amount**. For
+smoothing with **Shift**, change the **Smooth Amount** of the brush you're using.
+
 ## Pick a brush
 
 | Brush | Drag | With **Control** |
 |---|---|---|
 | **Push** | Raises the surface | Pushes it in |
 | [**Inflate**](inflate-brush.md) | Swells it outward | Shrinks it |
-| **Clay** | Builds it up to a level | Cuts it down to a level |
+| **Clay** | Builds it up as you drag | Cuts it down to a level |
 | **Smooth** | Evens it out | Evens it out and keeps the volume |
 | **Flatten** | Flattens it to a plane | Pushes it up |
 | [**Move**](move-brush.md) | Grabs it and drags it | Drags it the other way |

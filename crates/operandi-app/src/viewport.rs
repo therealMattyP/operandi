@@ -23,6 +23,9 @@ mod falloff_drag;
 mod frozen_view;
 mod gesture;
 mod handle_drag;
+mod handle_tip_place;
+#[cfg(test)]
+mod handle_tip_place_tests;
 mod handles;
 pub(crate) mod instance_batches;
 mod item_frame_markers;
@@ -45,8 +48,10 @@ mod pointer_press_gesture;
 mod pointer_release;
 pub(crate) mod precision_handles;
 pub(crate) mod replica_boxes;
+mod scale_haul;
 mod select_click;
 mod select_through;
+mod selection_normals;
 pub(crate) mod shift_new_step;
 mod sketch_pen;
 mod stack_ghost;
@@ -85,7 +90,9 @@ use operandi_core::click_select::{self, Click, ClickHow};
 use operandi_core::tool_card::{HandleAnchor, HandleAxes, HandleKind};
 use plane_handles::is_plane_handle;
 pub(crate) use select_through::SelectThroughTool;
+pub(crate) use selection_normals::SelectionNormalsMemo;
 pub(crate) use sketch_pen::PenPlane;
+pub(crate) use unpaired_points::UnpairedPointsMemo;
 #[cfg(test)]
 pub(crate) use view_components::weighted_edge_color;
 #[cfg(test)]
@@ -151,6 +158,7 @@ pub(crate) mod transform_switch_handles_tests;
 mod tweak_through;
 pub(crate) mod tweak_view;
 pub(crate) mod twist_bevel_handles;
+mod unpaired_points;
 mod vertex_connected_click;
 #[cfg(test)]
 mod vertex_connected_click_tests;

@@ -67,6 +67,37 @@ Finder files (`.DS_Store`, `._*`) are left out.
   `min_operandi` when the kit needs something from a later Operandi
   release ([kit.toml reference](manifest.md#which-operandi-min_operandi)).
 
+## Renderer kit updates
+
+In **Preferences > Rendering > Renderer Kit Updates**, find the enabled
+kit and check the repository shown beside its version. **Check for Updates**
+asks GitHub for the release list. **Check Daily** is off until you turn
+it on for that kit and repository. Operandi remembers the last check
+across restarts and waits 24 hours between automatic checks.
+
+When a newer package is available, click **Download** beside its version.
+Operandi checks the download and opens the usual **Install Kit** dialog.
+Cancel to keep the installed version. A matching checksum detects a
+damaged download. Choose a publisher you trust before installing.
+
+### Offering updates for your renderer
+
+1. Under `[kit]`, add `update_repo = "example/sketch"` with your own
+   public GitHub owner and repository. Older builds reject unknown
+   fields, so leave it out of packages intended for those builds.
+   Kits in the built-in download list use their listed repository.
+2. Give the kit a dotted numeric version and use **Making the package**
+   above. Keep the kit ID and version in the generated file name.
+3. Publish the platform packages together in a stable GitHub release.
+   Use a simple tag such as `v1.2.3`. Attach `SHA256SUMS.txt` from
+   `shasum -a 256 *.opkit > SHA256SUMS.txt` in the package folder.
+   Operandi skips drafts, prereleases and packages for other platforms.
+
+For an enabled kit named `sketch`, run `operandi.kit.get id:sketch check:true`
+to check and `operandi.kit.get id:sketch update:true` to download the offer
+for confirmation. Neither accepts `install:true`. Only the person using
+Preferences can turn on daily checks.
+
 ## Licences
 
 Operandi is GPL-3.0-or-later. A helper program is a separate program that

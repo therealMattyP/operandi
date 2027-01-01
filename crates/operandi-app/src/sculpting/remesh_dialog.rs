@@ -234,6 +234,7 @@ impl Operandi {
 
     /// The dialog and the progress window, once per frame.
     pub(crate) fn remesh_dialogs(&mut self, ctx: &Context) {
+        self.multires_off_dialog(ctx);
         self.poll_remesh_job();
         if let Some(job) = &self.remesh_job {
             let progress = job.progress.lock().map(|p| *p).unwrap_or(0.);

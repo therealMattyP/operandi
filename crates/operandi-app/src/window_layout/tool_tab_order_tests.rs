@@ -41,13 +41,13 @@ fn dragging_a_tab_moves_it_and_the_order_is_kept() {
     let shown = a.category;
     // Curve, the last tab, dropped above Create.
     let from = tab(&a, "Curve").center();
-    let to = pos2(from.x, tab(&a, "Create").top() + 2.);
+    let to = pos2(from.x, tab(&a, "Main").top() + 2.);
     drag(&mut a, &ctx, from, to);
     let order = a.ordered_tabs();
     assert_eq!(order[0], Category::Curve, "{order:?}");
     assert_eq!(order[1], Category::Create);
     assert!(
-        tab(&a, "Curve").top() < tab(&a, "Create").top(),
+        tab(&a, "Curve").top() < tab(&a, "Main").top(),
         "drawn first"
     );
     assert_eq!(a.category, shown, "a drag doesn't open the tab");
@@ -69,7 +69,7 @@ fn dragging_a_tab_moves_it_and_the_order_is_kept() {
 #[test]
 fn a_tab_dragged_down_moves_down() {
     let (mut a, ctx) = model();
-    let from = tab(&a, "Create").center();
+    let from = tab(&a, "Main").center();
     let to = pos2(from.x, tab(&a, "Edit").bottom() - 2.);
     drag(&mut a, &ctx, from, to);
     let order = a.ordered_tabs();
@@ -133,7 +133,7 @@ fn moving_visible_tabs_preserves_a_hidden_tab_across_restart() {
 #[test]
 fn releasing_outside_the_visible_strip_cancels_the_move() {
     let (mut a, ctx) = model();
-    let from = tab(&a, "Create").center();
+    let from = tab(&a, "Main").center();
     let target = tab(&a, "Edit").center() + vec2(120., 0.);
     drag(&mut a, &ctx, from, target);
     assert_eq!(a.ordered_tabs(), a.layouts.tool_set.tabs());
@@ -143,7 +143,7 @@ fn releasing_outside_the_visible_strip_cancels_the_move() {
 #[test]
 fn secondary_drag_leaves_tab_order_alone() {
     let (mut a, ctx) = model();
-    let from = tab(&a, "Create").center();
+    let from = tab(&a, "Main").center();
     let to = tab(&a, "Edit").center();
     draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(from)]);
     let secondary = |pos, pressed| Event::PointerButton {
@@ -164,7 +164,7 @@ fn escape_cancels_a_tab_drag_in_compact_mode() {
     a.execute("operandi.toolbox.mode compact");
     idle(&mut a, &ctx);
     let from = tab(&a, "Edit").center();
-    let to = tab(&a, "Create").center();
+    let to = tab(&a, "Main").center();
     draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(from)]);
     draw(
         &mut a,
@@ -190,7 +190,7 @@ fn collapsed_tab_drag_keeps_the_source_flyout_while_crossing_tabs() {
     let (mut a, ctx) = model();
     a.execute("operandi.toolbox.mode collapsed");
     idle(&mut a, &ctx);
-    let from = tab(&a, "Create").center();
+    let from = tab(&a, "Main").center();
     let to = tab(&a, "Edit").center();
     draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(from)]);
     draw(

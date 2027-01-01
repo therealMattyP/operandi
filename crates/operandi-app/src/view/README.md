@@ -28,7 +28,7 @@ The view itself (input and drawing) is in
 - `viewport_buttons.rs` (+ folder), `viewport_properties.rs` (+ folder):
   the header buttons and Viewport Properties.
 - `action_center_menu.rs`, `action_center_click.rs`, `handle_tips.rs`,
-  `handle_ids.rs`, `selection_normals.rs`.
+  `handle_ids.rs`.
 
 ## Testing
 

@@ -24,7 +24,8 @@ workbenches, per-layout keys, viewport zones and the Windows pie.
   row gaps, groups, dividers and section headers (TBH-05..07).
 - `find_window/`: Find (Cmd+F, UIC-333), one search for commands, items and
   Shader Tree rows. `mod.rs` says which file does what.
-- `tips_window/`: the Tips window at launch and from Help > Tips (UIC-334).
+- `tips_window/`: the Tips window at launch and from Help > Tips, and the
+  Tips panel (UIC-334).
   The tips are files: [assets/tips](../../assets/tips/README.md).
 - `panel_registry.rs`, `panels.rs`, `panel_docking.rs`, `panel_dot.rs`,
   `panel_close.rs`, `panel_popover.rs`, `popover_size.rs`, `popover_offset.rs`, `toolbox_columns.rs` (buttons side by side in a wide one), `tool_set_popover.rs` (F2, F3, F4), `panel_maximize.rs`,
@@ -32,6 +33,7 @@ workbenches, per-layout keys, viewport zones and the Windows pie.
   docked tab.
 - `workspace.rs`, `views.rs`, `floating.rs`, `floating_level.rs`,
   `window_state.rs`: the main window and its views.
+- `center_bar.rs`: the line of tool instructions under the views (UIC-05).
 - `layouts_edit.rs`, `layout_keys.rs`, `palettes.rs`, `workbench.rs`,
   `window_pie.rs`: layouts stages 2-7; `zone_toggles.rs`: the top bar's
   buttons for the Left, Lower and Right Viewport (#809).

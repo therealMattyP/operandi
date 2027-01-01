@@ -10,3 +10,12 @@ Rules: BRIDGE-OPERATION-POLYGONS.md (BMO-01..20).
   Type with a number of its own (BMO-03): a four-letter code, `POLY` for
   polygons. The import of Mesh Operations reads it
   (`lxo/mesh_stack_import.rs`).
+- **BMO-Q03 (answered 2026-12-31, BZT-01..03).** A column with no direction at
+  either end runs straight, in Curve and in Smooth. The limit is a length of
+  1e-10, so a direction that is zero only by rounding can go either way, as
+  in the reference (BZT-07).
+- **BMO-Q04 (open).** Curve between two sections in one plane, such as two holes
+  in a wall. Operandi arcs out of the plane there (`edges/bridge.rs`); the
+  rule above says straight, but it was measured on sections at an angle.
+  With one segment the sides of two aligned polygons there have no width, and
+  Bridge still refuses them; between sections at an angle it keeps them.

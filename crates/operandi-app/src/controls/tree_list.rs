@@ -1675,7 +1675,7 @@ fn row_head<K: Copy + Eq + Hash + Debug + 'static>(
             ui,
             Rect::from_center_size(disclosure.center(), Vec2::splat(9.)),
             if open { 1. } else { 0. },
-            palette::glyphs(),
+            palette::arrows(),
         );
         if hit.clicked() {
             events.push(TreeEvent::Disclosure {

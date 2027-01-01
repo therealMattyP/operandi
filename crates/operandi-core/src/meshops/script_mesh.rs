@@ -10,7 +10,8 @@
 //! polygons builds a new mesh: its UV maps, vertex maps, component
 //! selection and locked/hidden sets go, since they number the old
 //! elements (#1517: kept, they made the scene unsaveable); polygons take
-//! the first old polygon's material (or Default).
+//! the first old polygon's material (or Default), unless a `materials`
+//! list comes with them: then a null entry is Default.
 //!
 //! A write can also carry per-polygon data ([`POLYGON_DATA`]), in the
 //! shapes a Python Mesh Op hands back (`meshop_python_data.rs`):
@@ -255,9 +256,11 @@ impl Editor {
                 }
             }
             Some(polygons) => {
+                let listed = data.get("materials").is_some_and(|v| !v.is_null());
                 let material = old
                     .faces
                     .first()
+                    .filter(|_| !listed)
                     .map_or(crate::material::DEFAULT_MATERIAL.to_owned(), |f| {
                         f.material.to_string()
                     });

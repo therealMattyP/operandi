@@ -295,6 +295,15 @@ impl EvaluationPort {
             .map(|(response, _)| response.body))
     }
 
+    /// The answer to a submitted evaluation with its bulk data (an item
+    /// drawing's surface numbers), once it has come.
+    pub fn reply_bulk(&self, stamp: RequestStamp) -> Result<Option<(Reply, Vec<u8>)>, String> {
+        Ok(self.callbacks.reply_packet(stamp)?.map(|(response, page)| {
+            let bytes = page.map_or_else(Vec::new, |page| page.as_ref().to_vec());
+            (response.body, bytes)
+        }))
+    }
+
     /// Drop a submitted evaluation whose answer is no longer wanted.
     pub fn cancel(&self, stamp: RequestStamp) {
         self.callbacks.cancel_stamp(stamp);

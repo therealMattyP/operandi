@@ -108,6 +108,30 @@ fn float_and_set_color_images() {
 }
 
 #[test]
+fn set_color_is_encoded_on_colour_images_and_a_plain_number_on_masks() {
+    let half = || small(Some([0.5; 3]));
+    let red = |e: &Editor| {
+        let px = &e.scene.paint.buffers[&e.paint.last_image.unwrap()];
+        (px.get(0)[0] * 255.).round() as i32
+    };
+    let mut e = cube();
+    let group = base_group(&e);
+    e.dispatch(Command::Paint(PaintEdit::NewImage(half())))
+        .unwrap();
+    assert_eq!(red(&e), 188);
+    for (kind, stored) in [(TextureKind::Color, 188), (TextureKind::Mask, 128)] {
+        e.dispatch(Command::Paint(PaintEdit::AddTexture {
+            kind,
+            image: half(),
+            selected: Some(group),
+            item: None,
+        }))
+        .unwrap();
+        assert!((red(&e) - stored).abs() <= 1, "{kind:?} {}", red(&e));
+    }
+}
+
+#[test]
 fn color_texture_goes_on_top_of_the_selected_group_with_the_first_uv_map() {
     let mut e = cube();
     let group = base_group(&e);

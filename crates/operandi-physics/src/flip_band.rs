@@ -267,7 +267,9 @@ pub(crate) fn update_band(
             }
         })
         .collect();
+    let first = particles.len();
     seed_band(desc, d, particles, (&occupied, &before.liquid), &depth, s);
+    crate::flip_values::adopt(d, particles, first);
 }
 
 /// Seeds the band voxels below the surface layer that ran low (to a

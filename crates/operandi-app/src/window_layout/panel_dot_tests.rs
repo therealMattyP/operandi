@@ -167,7 +167,7 @@ fn hover_grip_reserves_no_toolbox_or_tool_tab_space() {
     assert!(
         toolbox
             .expand(0.5)
-            .contains_rect(a.toolbox_rects["Category Create"])
+            .contains_rect(a.toolbox_rects["Category Main"])
     );
 }
 
@@ -2132,7 +2132,7 @@ fn docking_tool_tabs_legacy_layouts_keep_the_vertical_strip_and_tool_positions()
             continue;
         }
         assert!(!a.dots.rects.contains_key(&Dot::ToolTabs), "{name}");
-        let create = a.toolbox_rects["Category Create"];
+        let create = a.toolbox_rects["Category Main"];
         let select = a.toolbox_rects["Category Select"];
         assert_eq!(create.right(), select.right(), "{name}");
         assert!(create.bottom() < select.top(), "{name}");
@@ -2166,7 +2166,7 @@ fn docking_toolbox_takes_its_tool_tabs_along() {
     drag_dot(&mut a, &ctx, source, to, Modifiers::NONE);
     assert!(a.views.main.tiles.find_pane(&Pane::ToolTabs).is_none());
     let tools = dock_leaf(&a, Pane::Toolbox);
-    assert!(tools.contains_rect(a.toolbox_rects["Category Create"]));
+    assert!(tools.contains_rect(a.toolbox_rects["Category Main"]));
     assert!(tools.contains_rect(a.toolbox_rects["Move"]));
     // Moving them on their own is refused.
     let target = DockTarget::Compass(Dot::View(0), Zone::Edge(Side::Right));
@@ -2350,7 +2350,7 @@ fn docking_side_column_collapse_restores_its_width() {
             idle(&mut a, &ctx);
             assert!(a.layouts.left_collapsed);
             assert!(
-                !a.toolbox_rects.contains_key("Category Create"),
+                !a.toolbox_rects.contains_key("Category Main"),
                 "the tabs collapse with their column"
             );
             // One message line: the bottom bar's row keeps it while the

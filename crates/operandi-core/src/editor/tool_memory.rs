@@ -57,6 +57,7 @@ pub const PARAMETER_AMOUNTS: &[&str] = &[
     "inset",
     "jitter.range",
     "linear_align.weight",
+    "offset_cut.width",
     "poly_haul_offset",
     "quantize.step",
     "radial_align.radius",

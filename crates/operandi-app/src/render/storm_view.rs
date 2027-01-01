@@ -243,6 +243,7 @@ impl StormView {
             perspective,
             near_or_range,
             own_sky,
+            light: None,
         });
     }
 

@@ -21,7 +21,8 @@
 //! rather than exactly: with the default depths the solid's top lies on the
 //! clicked face, give or take rounding.
 use crate::boolean::{BooleanOp, Gathered, Input, Tri, bbox, boolean_gathered};
-use crate::drill::{Cutter, area_2d, out_face, sample_point, split_polygon};
+use crate::drill::{Cutter, area_2d, out_face, sample_point};
+use crate::drill_split::split_polygon;
 use crate::edge_commands::{OutFace, rebuild};
 use crate::path_slice::{CutPath, PathCutResult, PathCutter, SliceOperation, path_cut};
 use crate::topology::edge_key;

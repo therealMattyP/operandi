@@ -79,6 +79,7 @@ fn old_symmetry(tool: Tool) -> symmetry_support::SymmetrySupport {
         | Tool::EdgeBevel
         | Tool::EdgeChamfer
         | Tool::EdgeRelax
+        | Tool::OffsetCut // added 2026-12-31
         | Tool::VertexBevel
         | Tool::VertexColor // added 2026-12-22
         | Tool::VertexMerge => ViaSelection,
@@ -137,6 +138,7 @@ fn old_multi_mesh(tool: Tool) -> bool {
             | Tool::EdgeBevel
             | Tool::EdgeChamfer
             | Tool::EdgeRelax
+            | Tool::OffsetCut // added 2026-12-31
             | Tool::VertexBevel
             | Tool::VertexExtrude
             | Tool::VertexMerge
@@ -217,6 +219,7 @@ fn old_family(tool: Tool) -> Option<Family> {
             | Tool::EdgeBevel
             | Tool::EdgeChamfer
             | Tool::EdgeRelax
+            | Tool::OffsetCut // added 2026-12-31
     ) {
         return Some(Family::Edge);
     }
@@ -357,7 +360,7 @@ fn the_falloff_refusal_names_the_falloff_tools() {
          Cube, Sphere, Cylinder, Bevel, Twist Bevel, Chamfer Edit, Poly Haul, Extrude, Smooth Shift, Thicken, Transform, \
          Move, Rotate, Scale, Extend, Edge Extrude, Slide, Edge Weight, Edge Bevel, Edge Chamfer, Edge Relax, \
          Vertex Bevel, Vertex Extrude, Merge Tool, Vertex Slide, Element Move, Push, Smooth, Jitter, Quantize, Radial Align, \
-         Linear Align, Bend, Bend++, Inset, Shift, UV Relax, Unwrap & Relax, Box Transform or Vertex Color"
+         Linear Align, Bend, DForm, Inset, Shift, UV Relax, Unwrap & Relax, Box Transform or Vertex Color"
     );
 }
 

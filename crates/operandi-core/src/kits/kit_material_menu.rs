@@ -64,7 +64,8 @@ pub(crate) fn menu_folders(manifest: &KitManifest, id: &str) -> Vec<String> {
 /// Add Layer's kit sub-menus for `kinds`, in the order the kits loaded.
 pub fn kit_layer_menus(kinds: &[KitMaterialKind]) -> Vec<KitLayerMenu> {
     let mut menus: Vec<KitLayerMenu> = Vec::new();
-    for kind in kinds {
+    // A Shading Model is chosen on a Material instead.
+    for kind in kinds.iter().filter(|k| k.renderer.is_none()) {
         let at = menus
             .iter()
             .position(|m| m.kit == kind.kit)

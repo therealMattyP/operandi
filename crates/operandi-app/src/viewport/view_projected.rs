@@ -748,6 +748,19 @@ impl Operandi {
         }
     }
 
+    /// The colour `item`'s unselected curves draw in: Set Curves Color
+    /// (CC-30), then a picked Curves colour, then a wire colour set for the
+    /// item or this view (CTC-03), then what the Curves swatch shows. Never
+    /// the black wire that filled and inactive meshes take: a curve has no
+    /// surface behind it, so black vanished on a dark background.
+    fn plain_curve_color(&self, item: &operandi_core::Item, active: bool) -> Color32 {
+        self.curve_override()
+            .or_else(palette::picked_curve)
+            .or_else(|| crate::item_extras_ui::draw_options_color(item))
+            .or_else(|| self.display.own_wire_color(active))
+            .unwrap_or_else(palette::curve)
+    }
+
     /// Line elements and curves, which never enter the filled-face
     /// tessellator.
     fn line_elements(
@@ -790,12 +803,7 @@ impl Operandi {
                 } else if pre {
                     palette::rollover()
                 } else {
-                    // Set Curves Color (CC-30) wins, then the theme's
-                    // Curves colour once set, then the item's plain wire (CTC-03).
-                    self.curve_override()
-                        .or_else(palette::curve)
-                        .or_else(|| crate::item_extras_ui::draw_options_color(item))
-                        .unwrap_or_else(|| self.plain_wire_as(active_now.contains(&item.id)))
+                    self.plain_curve_color(item, active_now.contains(&item.id))
                 };
                 // Smooth curves draw their sampled shape; the keys are
                 // made up so samples never merge with real edges.
@@ -952,4 +960,41 @@ fn depth_gradient(camera: &crate::Camera, r: Rect, points: &[(Pos2, f64)]) -> Ve
         (z1 * d2.y - z2 * d1.y) / determinant,
         (d1.x * z2 - d2.x * z1) / determinant,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Jason, 2026-12-31: the Curves swatch showed light grey while the
+    /// curve drew black. Unpicked, a curve draws what the swatch shows, in
+    /// active and inactive meshes and in every display style; a colour set
+    /// for the view, picked in Preferences or overridden wins, in that order.
+    #[test]
+    fn a_curve_draws_the_colour_its_swatch_shows() {
+        use crate::theme::ColorId;
+        use crate::view_display::Style;
+        let mut a = Operandi::empty();
+        a.run(Command::NewMesh);
+        let item = a.editor.scene.items[0].clone();
+        let swatch = theme::color(ColorId::Curve);
+        for style in [Style::Shaded, Style::Wireframe] {
+            a.display.settings.active.style = style;
+            for active in [true, false] {
+                assert_eq!(a.plain_curve_color(&item, active), swatch, "{active}");
+            }
+        }
+        a.execute("pref.value color.viewport.curve ?");
+        let [r, g, b, _] = swatch.to_array();
+        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        assert_eq!(a.status, hex, "scripts agree");
+        a.display.settings.active.wire_color = Some([1, 2, 3]);
+        assert_eq!(a.plain_curve_color(&item, true), Color32::from_rgb(1, 2, 3));
+        let picked = Color32::from_rgb(4, 5, 6);
+        theme::set_override(ColorId::Curve, Some(picked));
+        assert_eq!(a.plain_curve_color(&item, true), picked);
+        a.curve_color = Some([7, 8, 9]);
+        assert_eq!(a.plain_curve_color(&item, true), Color32::from_rgb(7, 8, 9));
+        theme::set_override(ColorId::Curve, None);
+    }
 }

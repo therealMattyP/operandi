@@ -542,6 +542,7 @@ fn one_picture() -> Scene {
 /// A surface with `e` as its base colour.
 fn coloured(e: &Expr) -> Principled {
     Principled {
+        kit: None,
         inputs: vec![(Input::BaseColor, e.clone())],
         shader: Default::default(),
         bump: None,

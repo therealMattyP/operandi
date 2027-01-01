@@ -192,3 +192,45 @@ fn convert_keeps_move_on() {
     convert(&mut e, Mode::Edge);
     assert_eq!((live(&e), mode(&e)), (Some(Tool::Move), Mode::Edge));
 }
+
+/// Bevel a closed ring of polygons out, then take its boundary, with
+/// Bevel still on or dropped first. Either way the bevel stays, the tool is
+/// off and the ring's two edge loops are selected and drawn.
+#[test]
+fn boundary_after_a_bevel_selects_both_loops_of_the_ring() {
+    let ops = [
+        SelectionOperation::Boundary,
+        SelectionOperation::BoundaryAdd,
+        SelectionOperation::BoundaryEdges,
+    ];
+    for op in ops {
+        for dropped in [true, false] {
+            let mut e = boxed();
+            let mesh = &e.scene.active().unwrap().mesh;
+            // The box's four sides: every polygon that isn't flat in Y.
+            let ring: Vec<u32> = (0..6u32)
+                .filter(|&f| {
+                    let y = |v: &u32| mesh.vertices[*v as usize].y;
+                    let corners = &mesh.faces[f as usize].vertices;
+                    corners.iter().any(|v| y(v) != y(&corners[0]))
+                })
+                .collect();
+            assert_eq!(ring.len(), 4);
+            e.scene.selection.faces = ring.into();
+            e.dispatch(Command::Activate(Tool::Bevel)).unwrap();
+            let mut p = e.session.live.as_ref().unwrap().params.clone();
+            p.shift = 0.2;
+            p.group_polygons = true;
+            e.dispatch(Command::Preview(p)).unwrap();
+            if dropped {
+                e.dispatch(Command::Drop).unwrap();
+            }
+            e.dispatch(Command::Selection(op)).unwrap();
+            let case = format!("{op:?}, dropped first: {dropped}");
+            assert_eq!((live(&e), mode(&e)), (None, Mode::Edge), "{case}");
+            assert!(e.inferred_mode().is_none(), "{case}");
+            assert!(faces(&e) > 6, "{case}: the bevel stays");
+            assert_eq!(e.scene.selection.edges.len(), 8, "{case}");
+        }
+    }
+}

@@ -398,14 +398,11 @@ fn bevel_polygons(
     // GitHub #85: grouped, a whole closed surface is one region with no
     // border; its points only shift (the box grows in every direction).
     let regions = source.polygon_regions_allowing_closed(selected, grouped)?;
-    check_regions(
-        source,
-        selected,
-        &regions,
-        divisions,
-        p.auto_weld,
-        placer.is_some(),
-    )?;
+    check_regions(source, &regions, divisions, p.auto_weld, placer.is_some())?;
+    if regions.iter().any(|r| !r.hinges.points.is_empty()) {
+        let plain = divisions == 1 && profile.is_none() && placer.is_none();
+        crate::polygons::bevel_hinge::check_options(plain, p)?;
+    }
     let zero = shift == 0. && inset == 0. && p.shift_range == 0. && p.inset_range == 0.;
     if zero && !build_zero {
         return Ok(BevelDraft {
@@ -659,7 +656,6 @@ const MAX_WELD_CHECK_CORNERS: usize = 8_000_000;
 /// can't carry.
 fn check_regions(
     source: &Mesh,
-    selected: &[u32],
     regions: &[Region],
     divisions: u32,
     auto_weld: bool,
@@ -676,7 +672,6 @@ fn check_regions(
     {
         return Err("Bevel weld exceeds 8 million cap-validation corner budget".into());
     }
-    source.require_disjoint_exception_component(selected)?;
     // Preserve the existing attribute boundary until a class has explicit
     // correspondence below. Never turn sparse absence into a dense zero map.
     // Named selection sets ride along (N29, Jason 2026-11-17): Bevel keeps
@@ -976,6 +971,14 @@ fn point_move(
         ..
     } = job;
     let at_point = job.faces_at(source, ask.point_faces, v);
+    if region.hinges.points.contains(&v) {
+        let (shift, inset) = region.hinges.point_move(source, region, &at_point, v)?;
+        let w = point_weights[&v];
+        return Ok((
+            shift * (sign * amount_shift * if p.falloff_shift { w } else { 1. }),
+            inset * (sign * amount_inset * if p.falloff_inset { w } else { 1. }),
+        ));
+    }
     let mut incident: Vec<_> = at_point
         .iter()
         .map(|&f| {
@@ -1359,7 +1362,9 @@ fn boundary_ordinals(job: &RegionJob) -> BTreeMap<u32, usize> {
         let mut v = start.a;
         while !ordinals.contains_key(&v) {
             ordinals.insert(v, ordinals.len());
-            v = outgoing[&v].b;
+            // An outline that branches at a hinge may stop there.
+            let Some(next) = outgoing.get(&v) else { break };
+            v = next.b;
         }
     }
     ordinals
@@ -1693,7 +1698,7 @@ fn add_walls(
         owners,
         ..
     } = build;
-    for e in &region.boundary {
+    for e in region.boundary.iter().chain(&region.hinges.walls) {
         if p.open_boundary && incidence[&edge_key(e.a, e.b)] == 1 {
             continue;
         }
@@ -1962,7 +1967,9 @@ fn bevel_region(
         ordinals: boundary_ordinals(&job),
         region_offset,
         total_boundary,
-        boundary: job.outgoing.keys().copied().collect(),
+        boundary: (job.outgoing.keys().copied())
+            .chain(region.hinges.points.iter().copied())
+            .collect(),
         square_points,
     };
     build_rings(ask, &job, &rings, build)?;
@@ -2387,6 +2394,7 @@ fn carry_creases(
 }
 
 fn record_edge_uses(out: &mut Mesh) {
+    out.attributes.extrude_edge_uses.clear();
     // Record only the exact incidences produced by this candidate, as the
     // existing format requires for independently thickened adjacent faces.
     // Sorted by edge, then polygon, then corner: each edge's uses sit

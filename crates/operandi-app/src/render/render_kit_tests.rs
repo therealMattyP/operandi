@@ -77,6 +77,7 @@ fn stand_in(dir: &Path) -> KitRenderer {
         command: None,
         live_command: None,
         ignores: Vec::new(),
+        uses: Vec::new(),
         reads_snapshot: true,
         helper: Some(helper),
         timeout: Duration::from_secs(60),

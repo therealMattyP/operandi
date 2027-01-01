@@ -193,12 +193,12 @@ mod tests {
     fn followers_without_their_own_colour_are_left_out_so_they_keep_following() {
         theme::set_overrides(&Overrides::new());
         let scheme = parse(&document(None)).unwrap();
-        assert!(!scheme.colors.contains_key(&ColorId::Curve));
+        assert!(!scheme.colors.contains_key(&ColorId::FieldText));
         assert!(scheme.colors.contains_key(&ColorId::Grid));
         let pinned = Color32::from_rgb(1, 2, 3);
-        theme::set_overrides(&Overrides::from([(ColorId::Curve, pinned)]));
+        theme::set_overrides(&Overrides::from([(ColorId::FieldText, pinned)]));
         let scheme = parse(&document(Some("Pinned"))).unwrap();
-        assert_eq!(scheme.colors.get(&ColorId::Curve), Some(&pinned));
+        assert_eq!(scheme.colors.get(&ColorId::FieldText), Some(&pinned));
         theme::set_overrides(&Overrides::new());
     }
 }

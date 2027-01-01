@@ -1219,7 +1219,7 @@
     },
     {
       "expect": [
-        "tool.set Bend on"
+        "tool.set operandi.bendBox on"
       ],
       "keys": "ctrl+e",
       "mode": "V",
@@ -1228,7 +1228,7 @@
     },
     {
       "expect": [
-        "tool.set Bend on"
+        "tool.set operandi.bendBox on"
       ],
       "keys": "ctrl+e",
       "mode": "E",
@@ -1237,7 +1237,7 @@
     },
     {
       "expect": [
-        "tool.set Bend on"
+        "tool.set operandi.bendBox on"
       ],
       "keys": "ctrl+e",
       "mode": "P",
@@ -1246,7 +1246,7 @@
     },
     {
       "expect": [
-        "tool.set Bend on"
+        "tool.set operandi.bendBox on"
       ],
       "keys": "ctrl+e",
       "mode": "I",

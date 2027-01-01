@@ -9,6 +9,8 @@ pub(crate) mod image_sequence_ui;
 pub(crate) mod images_panel;
 #[cfg(test)]
 pub(crate) mod images_panel_tests;
+#[cfg(test)]
+mod kit_shading_tests;
 pub(crate) mod layer_tags_ui;
 #[cfg(test)]
 pub(crate) mod material_editing_tests;

@@ -75,5 +75,9 @@ fn relink(data: &mut PhysicsData, ids: &NewIds) {
         }
         PhysicsData::ParticleSurface(s) => link(&mut s.source),
         PhysicsData::Whitewater(w) => link(&mut w.source),
+        PhysicsData::World(w) => {
+            link(&mut w.solver);
+            ids.keep(&mut w.links);
+        }
     }
 }

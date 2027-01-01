@@ -19,6 +19,7 @@ pub(crate) fn multires_answers(r: &mut Commands) {
         "operandi.multires.level",
         "operandi.multires.deleteHigher",
         "operandi.multires.apply",
+        "operandi.multires.off",
     ] {
         r.answer(name, |a, c| {
             let unavailable = match change(c.entry.name, c.rest) {

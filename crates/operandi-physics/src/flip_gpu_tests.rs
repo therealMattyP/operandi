@@ -202,6 +202,33 @@ fn a_run_on_the_card_matches_the_cpu() {
 }
 
 #[test]
+fn a_liquid_of_two_densities_on_the_card_matches_the_cpu() {
+    if !on_gpu() {
+        return;
+    }
+    // Light liquid under heavy (flip_density.rs): the card solves its
+    // pressure too, and the light part rises as on the CPU.
+    let setup = crate::flip_density_value_tests::layers_for(400.0, 1000.0, FRAMES);
+    let cpu = run(on(setup.clone(), Compute::Cpu), FRAMES);
+    let gpu = run(on(setup, Compute::Gpu), FRAMES);
+    let light_height = |sim: &Simulation| {
+        let l = liquid(sim, FRAMES);
+        let rho = l.values.get(crate::values::DENSITY).expect("densities");
+        let ys: Vec<f32> = (l.positions.iter().zip(rho))
+            .filter(|(_, r)| **r < 700.0)
+            .map(|(p, _)| p[1])
+            .collect();
+        ys.iter().sum::<f32>() / ys.len().max(1) as f32
+    };
+    let (c, g) = (light_height(&cpu), light_height(&gpu));
+    assert!(
+        (c - g).abs() < 2.0 * crate::flip_tests::DX,
+        "{c} against {g}"
+    );
+    assert!(matches!(gpu.compute_path(), ComputePath::Gpu { .. }));
+}
+
+#[test]
 fn a_run_on_the_card_is_the_same_twice() {
     if !on_gpu() {
         return;

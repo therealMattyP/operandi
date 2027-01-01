@@ -94,7 +94,7 @@ A scene with a rig but no workspace yet shows everything on one page called **Wo
   - **Expression** computes a formula of its inputs (see below).
 - Modifiers feed each other: drag from one's **Out** to another's input. One Out can also drive any number of channels: drag another wire from it. A wire that would close a loop is refused.
 - An input you don't wire has a value of its own. Select the modifier and set A, B, Min and so on in **Properties**. The exceptions are the choices of Switch and the inputs of Math Multi: those only count once they're wired.
-- When a node gives no value, because it's turned off or divides by zero, everything it feeds goes back to its own value, as if the wire weren't there.
+- A node that's turned off, or divides by zero, gives 0 to everything it feeds. To get a channel's own value back, take the wire off.
 - A new rig piece that touches an item on the page shows up beside that item.
 
 Added nodes land in the middle of the view, laid out together, and a line at the bottom of the page says what was added. Nodes already on the page aren't added twice.

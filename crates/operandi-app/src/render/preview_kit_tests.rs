@@ -66,7 +66,7 @@ for line in sys.stdin:
     draw()
 "#;
 
-fn folder(tag: &str) -> PathBuf {
+pub(super) fn folder(tag: &str) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("operandi-preview-kit-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -75,7 +75,7 @@ fn folder(tag: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn has_python() -> bool {
+pub(super) fn has_python() -> bool {
     let found = std::process::Command::new("python3")
         .arg("--version")
         .output()
@@ -87,7 +87,7 @@ fn has_python() -> bool {
 }
 
 /// A Hydra-like renderer whose helper is the stand-in.
-fn live_renderer(dir: &Path, live: bool) -> KitRenderer {
+pub(super) fn live_renderer(dir: &Path, live: bool) -> KitRenderer {
     let helper = dir.join("helper.py");
     std::fs::write(&helper, STAND_IN).unwrap();
     #[cfg(unix)]
@@ -108,6 +108,7 @@ fn live_renderer(dir: &Path, live: bool) -> KitRenderer {
         command: None,
         live_command: None,
         ignores: Vec::new(),
+        uses: Vec::new(),
         reads_snapshot: true,
         helper: Some(helper),
         timeout: Duration::from_secs(60),

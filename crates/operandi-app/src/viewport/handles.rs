@@ -1255,6 +1255,8 @@ fn axis_handle_label(tool: Tool, params: &Parameters, axis: usize) -> String {
         .into()
     } else if matches!(tool, Tool::EdgeChamfer | Tool::EdgeRelax) {
         "Offset".into()
+    } else if tool == Tool::OffsetCut {
+        "Width".into()
     } else if tool == Tool::VertexBevel {
         "Inset".into()
     } else if tool == Tool::VertexExtrude {

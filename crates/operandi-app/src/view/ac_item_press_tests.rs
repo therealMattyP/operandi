@@ -185,8 +185,9 @@ fn a_press_places_one_centre_for_every_item() {
     }
 }
 
-/// Element: a press picks the polygon under the pointer (the selection
-/// stays), and the items go round it.
+/// Element, ELP-05: in Items mode a press on a polygon or an edge puts the
+/// centre on the clicked place itself, on a point on the point (the
+/// selection stays), and the items go round it.
 #[test]
 fn element_picks_under_a_press_in_item_mode() {
     let mut rig = Rig::new(
@@ -197,16 +198,23 @@ fn element_picks_under_a_press_in_item_mode() {
     let selected = rig.a.editor.scene.selected_items();
     // The first item's quad: its middle is at (3, 3) from the pivot.
     let middle = FIRST + DVec3::new(3., 3., 0.);
-    rig.press(middle + DVec3::new(0.5, -0.5, 0.), Vec2::ZERO);
-    let CenterMode::Element(picked) = rig.a.editor.action_context.center else {
-        panic!("Element stays on");
-    };
-    close(picked.point(), middle, "the picked polygon's middle");
-    assert_eq!(rig.a.editor.scene.selected_items(), selected);
-    let pivots = rig.a.editor.live_pivots().unwrap().unwrap();
-    assert_eq!(pivots.item_targets.len(), 2);
-    for target in &pivots.item_targets {
-        close(target.frame.center, middle, "every item's centre");
+    // Each clear of the handle the last press left.
+    for (place, what) in [
+        (middle + DVec3::new(0.5, -1.1, 0.), "the clicked place"),
+        (FIRST + DVec3::new(2., 5., 0.), "the place on the edge"),
+        (FIRST + DVec3::new(5., 1., 0.), "the point"),
+    ] {
+        rig.press(place, Vec2::ZERO);
+        let CenterMode::Element(picked) = rig.a.editor.action_context.center else {
+            panic!("Element stays on");
+        };
+        close(picked.point(), place, what);
+        assert_eq!(rig.a.editor.scene.selected_items(), selected);
+        let pivots = rig.a.editor.live_pivots().unwrap().unwrap();
+        assert_eq!(pivots.item_targets.len(), 2);
+        for target in &pivots.item_targets {
+            close(target.frame.center, place, "every item's centre");
+        }
     }
 }
 

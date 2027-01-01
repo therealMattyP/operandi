@@ -680,7 +680,7 @@ impl Operandi {
         let active = g.active == Some(pid);
         let mut text = RichText::new(&p.name).strong();
         if active {
-            text = text.color(crate::theme::on_orange());
+            text = text.color(crate::theme::orange());
         }
         let r = ui
             .add(egui::Label::new(text).sense(egui::Sense::click()))

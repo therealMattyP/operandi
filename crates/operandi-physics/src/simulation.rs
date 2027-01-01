@@ -22,9 +22,10 @@ use crate::debug_draw::Segment;
 use crate::error::{PhysicsError, Result};
 use crate::results::{CacheStatus, Contact, FrameState, FrameStatus, Outcome, Progress};
 use crate::setup::SimSetup;
+use crate::setup::hash_json;
 use crate::shape_cache::ShapeCache;
 use crate::solver::{ComputePath, SolvedFrame};
-use crate::stepper::{CheckpointPlan, FrameStep, Remake, Stepped, Stepper, bodies_of};
+use crate::stepper::{CheckpointPlan, FrameStep, Remade, Remake, Stepped, Stepper, bodies_of};
 use crate::whitewater_world::WhitewaterRuns;
 
 #[cfg(test)]
@@ -348,7 +349,7 @@ impl Simulation {
         }
         // A frame stale in its whitewater alone is made valid where it
         // is; the solver needn't come to it.
-        let remake = match self.cache.only_whitewater(first_missing) {
+        let remake = match self.cache.only_layers(first_missing) {
             true => Some(self.remake_of(first_missing)?),
             false => None,
         };
@@ -383,19 +384,27 @@ impl Simulation {
         }))
     }
 
-    /// What frame `frame`, stale in its whitewater alone, is made valid
-    /// from: the whitewater of the frame before, and its own liquid and
-    /// bodies.
+    /// What frame `frame`, stale in its layers alone, is made valid
+    /// from: the whitewater and world frames of the frame before, and its
+    /// own liquid, bodies and the rest.
     fn remake_of(&mut self, frame: i32) -> Result<Remake> {
         let Some(stepper) = self.stepper.as_ref() else {
             return Err(stepping_elsewhere());
         };
         let before = self.cache.frames.get(&(frame - 1));
-        let state = stepper.whitewater_in(before.map(|c| &c.solved().state));
         let Some(cached) = self.cache.frames.get(&frame) else {
             return Err(PhysicsError::Solver(format!("frame {frame} isn't cached")));
         };
-        let remake = Remake::new(state, cached.solved());
+        let state = (cached.whitewater_stale)
+            .then(|| stepper.whitewater_in(before.map(|c| &c.solved().state)));
+        let mut remake = Remake::new(state, cached.solved());
+        if stepper.has_kit_worlds() {
+            remake.kits = Some(crate::stepper::KitRemake {
+                before: before.map(|c| bodies_of(c.small()).state),
+                prev: before.map_or_else(Vec::new, |c| c.solved().state.worlds.clone()),
+                now: cached.solved().state.clone(),
+            });
+        }
         if self.cache.read_error() {
             return Err(spill_lost());
         }
@@ -412,7 +421,7 @@ impl Simulation {
             return Ok(FrameEnd::Outdated);
         }
         self.out = None;
-        if stepped.whitewater_only {
+        if stepped.layers_only {
             return self.end_remake(stepped);
         }
         let Stepped {
@@ -465,18 +474,31 @@ impl Simulation {
             mut stepper,
             frame,
             remade,
+            result,
             ..
         } = stepped;
-        let Some(whitewaters) = remade else {
+        let Some(Remade {
+            whitewaters,
+            worlds,
+        }) = remade
+        else {
             self.stepper = Some(stepper);
-            return Ok(FrameEnd::GaveUp);
+            return result.map(|_| FrameEnd::GaveUp);
         };
-        if stepper.at == Some(frame) {
-            stepper.whitewater_state = whitewaters.clone();
+        if let Some(w) = &whitewaters
+            && stepper.at == Some(frame)
+        {
+            stepper.whitewater_state = w.clone();
         }
         self.stepper = Some(stepper);
         if let Some(cached) = self.cache.frames.get_mut(&frame) {
-            cached.put_whitewaters(whitewaters);
+            if let Some(w) = whitewaters {
+                cached.put_whitewaters(w);
+            }
+            if let Some(w) = worlds {
+                cached.put_worlds(w);
+            }
+            cached.layers_made();
         }
         if self.cache.read_error() {
             return Err(spill_lost());
@@ -692,8 +714,8 @@ impl Simulation {
         if new_hash == self.hash {
             return Ok(());
         }
-        if new.hash_without_whitewater() == self.setup.hash_without_whitewater() {
-            return self.update_whitewater(new, new_hash);
+        if new.hash_without_layers() == self.setup.hash_without_layers() {
+            return self.update_layers(new, new_hash);
         }
         let only_tracks_or_end = new.static_hash() == self.setup.static_hash();
         let mut stepper = Stepper::new(&new, &mut self.shapes)?;
@@ -716,22 +738,44 @@ impl Simulation {
     }
 }
 
+/// The whitewater and the rules, which may hold rules on it: when this
+/// changes with nothing else, the whitewater is made again.
+fn whitewater_hash(setup: &SimSetup) -> u64 {
+    hash_json(&(&setup.whitewaters, &setup.rules))
+}
+
 impl Simulation {
-    /// Takes a setup that differs in its whitewater alone. The solver,
-    /// its checkpoints and every frame's bodies and liquid are as they
-    /// were: the frames after the start turn stale in their whitewater
-    /// only, and `begin_frame` makes that again without stepping.
-    fn update_whitewater(&mut self, new: SimSetup, new_hash: u64) -> Result<()> {
+    /// [`SimSetup::hash_without_layers`] and the whitewater's hash, as a
+    /// file keeps them.
+    pub(crate) fn layer_hashes(&self) -> [u64; 2] {
+        [
+            self.setup.hash_without_layers(),
+            whitewater_hash(&self.setup),
+        ]
+    }
+
+    /// Takes a setup that differs in its one-way layers alone: the
+    /// whitewater, the kit worlds or both. The solver, its checkpoints and
+    /// every frame's bodies and liquid are as they were: the frames after
+    /// the start turn stale in their layers only, and `begin_frame` makes
+    /// the whitewater (when it changed) and the kit worlds of an older key
+    /// again without stepping.
+    fn update_layers(&mut self, new: SimSetup, new_hash: u64) -> Result<()> {
+        let whitewater = whitewater_hash(&new) != whitewater_hash(&self.setup);
+        let kits_too =
+            new.worlds.iter().any(|w| w.is_kit()) || self.setup.worlds.iter().any(|w| w.is_kit());
         match self.stepper.as_mut() {
-            Some(stepper) => {
+            Some(stepper) if !kits_too => {
                 stepper.whitewaters = WhitewaterRuns::new(&new, &mut self.shapes);
                 // Only the rules on the whitewater differ, if any.
                 let clock = crate::clock::Clock::new(&new.settings);
                 stepper.rules = crate::rules::Rules::new(&new.rules, &clock)?;
             }
-            // The step that is out has the whitewater before: what it
-            // brings back is thrown away, and a new stepper carries on.
-            None => {
+            // The step that is out has the layers before: what it brings
+            // back is thrown away, and a new stepper carries on. Kit
+            // worlds are made again whole, and brought to where the
+            // stepper was by `load_lists` on its next step.
+            _ => {
                 let mut stepper = Stepper::new(&new, &mut self.shapes)?;
                 self.arm(&mut stepper);
                 self.replace_stepper(stepper);
@@ -739,18 +783,38 @@ impl Simulation {
         }
         self.setup = Arc::new(new);
         self.hash = new_hash;
-        // The start frame holds no whitewater whatever the setup.
+        self.fresh_start_layers(whitewater)?;
+        self.cache
+            .mark_layers_stale_from(self.start() + 1, whitewater);
+        Ok(())
+    }
+
+    /// The start frame's layers for this setup: no whitewater whatever
+    /// the setup, and each kit world's start where its key changed.
+    fn fresh_start_layers(&mut self, whitewater: bool) -> Result<()> {
         let start = self.start();
-        let fresh = (self.stepper.as_ref()).map_or_else(Vec::new, Stepper::fresh_whitewater);
+        let Some(stepper) = self.stepper.as_mut() else {
+            return Ok(());
+        };
+        let fresh = stepper.fresh_whitewater();
+        let mut worlds = None;
         if let Some(cached) = self.cache.frames.get_mut(&start) {
-            cached.put_whitewaters(fresh.clone());
+            if whitewater {
+                cached.put_whitewaters(fresh.clone());
+            }
+            if stepper.has_kit_worlds() {
+                let now = cached.solved().state.clone();
+                let made = stepper.start_kit_worlds(now, start)?;
+                cached.put_worlds(made.clone());
+                worlds = Some(made);
+            }
         }
-        if let Some(stepper) = self.stepper.as_mut()
-            && stepper.at == Some(start)
-        {
+        if stepper.at == Some(start) {
             stepper.whitewater_state = fresh;
+            if let Some(worlds) = worlds {
+                stepper.world_state = worlds;
+            }
         }
-        self.cache.mark_whitewater_stale_from(start + 1);
         Ok(())
     }
 }

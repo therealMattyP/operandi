@@ -22,6 +22,8 @@ pub struct Surface {
     /// Diffuse Color (OpenPBR switches, native v41).
     pub thin_walled: bool,
     pub subsurface_uses_diffuse: bool,
+    /// The topmost applied Material's kit shader (Shading Model), if any.
+    pub kit: Option<std::sync::Arc<KitShader>>,
     /// The enclosing groups' Scale factors while folding (group extras
     /// §1), in [`ScaleOf`] order; 1 outside any scaled group. Only the UV
     /// and Size factors are read (texture placement); the distances are
@@ -41,6 +43,44 @@ pub struct Surface {
     pub stack: Option<std::sync::Arc<GraphStack>>,
     /// The value a texture bake takes from here (baked_value.rs).
     pub baked: Option<BakedValue>,
+}
+
+/// A Shading Model a kit adds, on its way to the kit's renderer. Every other
+/// renderer shades the Material's Principled settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KitShader {
+    /// `<kit id>.<name>`.
+    pub kind: String,
+    pub version: u32,
+    /// The values the layer stores; the kind has the defaults of the rest.
+    pub values: serde_json::Value,
+    /// Material settings that aren't channels.
+    pub coat_darkening: f64,
+    pub coat_anisotropy: f64,
+    /// A layer mixes it with another Material: there is no single shader to
+    /// hand over, so its renderer shades the Principled settings too.
+    pub mixed: bool,
+    /// What Principled leaves out or folds together, as OpenPBR's own inputs
+    /// (`Surface::principled` fills it).
+    pub inputs: Vec<(crate::openpbr::Param, Expr)>,
+}
+impl KitShader {
+    /// `top` laid over `below`, covering the `whole` surface or not.
+    fn over(
+        below: Option<std::sync::Arc<Self>>,
+        top: Option<std::sync::Arc<Self>>,
+        whole: bool,
+    ) -> Option<std::sync::Arc<Self>> {
+        if whole {
+            return top;
+        }
+        top.or(below).map(|k| {
+            std::sync::Arc::new(Self {
+                mixed: true,
+                ..(*k).clone()
+            })
+        })
+    }
 }
 
 /// A Node Material over the folded surface (NM-11..13, NM-31): the
@@ -95,6 +135,7 @@ impl Surface {
             use_refractive_index: m.more.use_refractive_index,
             thin_walled: m.openpbr.thin_walled,
             subsurface_uses_diffuse: m.openpbr.subsurface_uses_diffuse,
+            kit: None,
             scale: [1.; 6],
             node: None,
             under: Vec::new(),
@@ -1384,6 +1425,9 @@ impl ShaderTree {
     ) {
         state.rescale_specular(m.shading_model);
         state.cover_graph(&c, true);
+        let own = self.kit_shader(id, m);
+        let whole = layer.blend == BlendMode::Normal && c == Expr::scalar(1.);
+        state.kit = KitShader::over(state.kit.take(), own, whole);
         for ch in Ch::ALL {
             if ch.is_texture_only() {
                 continue;
@@ -1402,6 +1446,20 @@ impl ShaderTree {
         state.use_refractive_index = m.more.use_refractive_index;
         state.thin_walled = m.openpbr.thin_walled;
         state.subsurface_uses_diffuse = m.openpbr.subsurface_uses_diffuse;
+    }
+
+    /// The shader a kit adds to Material layer `id`, if it has one.
+    fn kit_shader(&self, id: NodeId, m: &MaterialChannels) -> Option<std::sync::Arc<KitShader>> {
+        let kit = self.get(id)?.extras.kit.as_deref()?;
+        Some(std::sync::Arc::new(KitShader {
+            kind: kit.kind.clone(),
+            version: kit.version,
+            values: kit.values.clone(),
+            coat_darkening: m.openpbr.coat_darkening,
+            coat_anisotropy: m.openpbr.coat_roughness_anisotropy,
+            mixed: false,
+            inputs: Vec::new(),
+        }))
     }
 
     /// Node Material layer `layer` as it covers the surface; `None` when it
@@ -1501,6 +1559,10 @@ impl ShaderTree {
         }
         state.take_graphs(&mut inner, &c, alone);
         state.shading_model = inner.shading_model;
+        if inner.kit != state.kit {
+            let whole = alone || (layer.blend == BlendMode::Normal && c == Expr::scalar(1.));
+            state.kit = KitShader::over(state.kit.take(), inner.kit.take(), whole);
+        }
         state.match_specular = inner.match_specular;
         state.use_refractive_index = inner.use_refractive_index;
         state.thin_walled = inner.thin_walled;

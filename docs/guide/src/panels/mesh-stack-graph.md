@@ -351,6 +351,13 @@ set an Array's count.
   too, between the item's node and the mesh's node. The rig
   works out first, then the stack: move the locator and the step follows
   it. The value saved in the step stays as it was; Properties shows it.
+- **Drive the step's on/off switch:** pick **enabled** from **+ IN**. A
+  value above 0 turns the step on, however small; 0 turns it off. Below 0
+  it's off, except when a rig node (Math, Expression) gives the number:
+  then only 0 is off. While it's driven, the eye in the Mesh Stack panel is dimmed and shows whether the
+  step is on now; clicking it does nothing but tell you why. Take the wire
+  off and the step goes back to its own setting. You can also key it, in
+  the **Channels** list: it switches at the key, with no blend between.
 - **Take a wire off:** drag it off the value port into empty space, or
   click it and press Delete. A wire that would make a value depend on
   itself is refused, and the status line says why.

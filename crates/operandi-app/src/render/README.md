@@ -39,7 +39,8 @@ renderer: [`operandi-cycles`](../../../operandi-cycles/README.md).
   Texture.
 - `cycles_view.rs`: live Cycles in one Perspective view, using the Preview
   worker and raster depth. Camera changes reuse the prepared mesh export and
-  render at reduced resolution until the view settles.
+  render at reduced resolution until the view settles, reusing the last
+  clean picture's light (`graphics/reuse_light.rs`); any other change doesn't.
 - `cycles_view/plain.rs`: its plain step (Cmd+Numpad 1, second press): no
   textures or bump, nothing see-through or reflective, no bounced light.
 - `cycles_view_settings.rs`: the viewport's saved quality controls and

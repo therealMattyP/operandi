@@ -99,7 +99,13 @@ pub(super) struct WorldFrame<'a> {
 /// (kits/kit_item_draw.rs), so the view doesn't depend on the kits area.
 pub(crate) trait KitItemDrawings {
     /// Add `item`'s depth-tested drawing, if it has one, to `draw`.
-    fn add_to_world(&mut self, draw: &mut crate::gpu::WorldDraw, item: KitItemView<'_>);
+    /// Answers when the view should draw again by itself (a changed ray
+    /// marched surface sharpens).
+    fn add_to_world(
+        &mut self,
+        draw: &mut crate::gpu::WorldDraw,
+        item: KitItemView<'_>,
+    ) -> Option<std::time::Duration>;
 }
 
 /// One kit item as this frame's view sees it.
@@ -111,6 +117,10 @@ pub(crate) struct KitItemView<'a> {
     pub live: bool,
     pub camera: &'a Camera,
     pub rect: Rect,
+    /// Kit Surfaces at Half Resolution While Moving is on.
+    pub half_while_moving: bool,
+    /// The view is being moved.
+    pub navigating: bool,
 }
 
 /// What one frame's walks over the items share.
@@ -192,6 +202,7 @@ impl<'a> WorldFrame<'a> {
         draw.materials = self.resident_cache.gpu_materials();
         draw.point_values = self.point_values();
         draw.point_colours = self.point_colours();
+        draw.polygon_colours = self.polygon_colours();
         draw.replica_boxes = self.marked_boxes(draw.outline);
         self.add_point_dots(&mut draw, selection, &pass);
         self.add_edge_mode_edges(&mut draw, selection, &pass);
@@ -227,6 +238,12 @@ impl<'a> WorldFrame<'a> {
     fn point_colours(&mut self) -> Option<crate::gpu::point_values::PointValues> {
         let item = self.listed(crate::gpu_scene::looked_up_colours::listed_item());
         self.resident_cache.point_colours(item)
+    }
+
+    /// The edited mesh's UV distortion colours, the same way.
+    fn polygon_colours(&mut self) -> Option<crate::gpu::point_values::PointValues> {
+        let item = self.listed(crate::gpu_scene::looked_up_distortion::listed_item());
+        self.resident_cache.distortion_colours(item)
     }
 
     /// Item `id` as this frame draws it.
@@ -304,6 +321,7 @@ impl<'a> WorldFrame<'a> {
         let looks = crate::gpu::Look::pair(self.display, mode).map(|look| crate::gpu::Look {
             fade_small_wire: self.viewport_preferences.fade_small_wire,
             checker: self.display.settings.drawing.checker,
+            checker_picture: self.display.settings.drawing.checker_picture,
             // FS-01: a shown falloff draws as the weight tint too.
             weights: self.display.settings.drawing.weights || crate::gpu_scene::falloff_tinted(),
             distortion: self.display.settings.drawing.distortion,
@@ -373,6 +391,7 @@ impl<'a> WorldFrame<'a> {
             materials: None,
             point_values: None,
             point_colours: None,
+            polygon_colours: None,
             env_picture: None,
             whole_selected: Default::default(),
             whole_dots: self.editor.scene.selection.mode == Mode::Polygon,
@@ -1661,8 +1680,12 @@ impl WorldFrame<'_> {
                 live: pass.live,
                 camera: self.camera,
                 rect: self.r,
+                half_while_moving: self.viewport_preferences.kit_half_res_moving,
+                navigating: self.navigation.is_some(),
             };
-            self.kit_draws.add_to_world(draw, view);
+            if let Some(again) = self.kit_draws.add_to_world(draw, view) {
+                self.ctx.request_repaint_after(again);
+            }
         }
     }
 }

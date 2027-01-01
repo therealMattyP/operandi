@@ -19,6 +19,8 @@
 use parry3d::math::Matrix;
 use rapier3d::math::Vector;
 
+use crate::cloth_extension::Frames;
+
 /// Below this compliance (m/N) a spring counts as this stiff: "doesn't
 /// stretch" is a very stiff spring, not an infinite one. Stiffer than
 /// 10⁴ N/m, the sweeps in f32 grew unstable on a cloth folding over a
@@ -135,22 +137,28 @@ pub(crate) struct Step<'a> {
     pub planes: &'a [Option<Plane>],
     pub h: f32,
     pub passes: usize,
+    /// The spectral radius for Chebyshev acceleration of the sweeps;
+    /// `None` sweeps plainly.
+    pub chebyshev: Option<f32>,
 }
 
 /// `passes` sweeps over the points, moving each `x` toward the minimum of
-/// `m/(2h²)|x - y|²` plus its springs and contacts, `y` being the
-/// predicted place. Points with no inverse mass (pinned) stay put.
-pub(crate) fn descend(springs: &Springs, step: &Step, x: &mut [Vector]) {
+/// `m/(2h²)|x - y|²` plus its springs, contacts and the extensions'
+/// energies (`more`), `y` being the predicted place. Points with no
+/// inverse mass (pinned) stay put.
+pub(crate) fn descend(springs: &Springs, step: &Step, more: &mut Frames, x: &mut [Vector]) {
     let Step {
         inv_mass,
         predicted: y,
         planes,
         h,
         passes,
+        chebyshev,
     } = *step;
     let over_h2 = 1.0 / (h * h);
 
     let n = x.len();
+    let mut speedup = chebyshev.map(|rho| Chebyshev::new(rho, x));
     for pass in 0..passes {
         // Every other sweep runs backwards (symmetric Gauss-Seidel), so
         // the visiting order doesn't push the cloth one way.
@@ -166,23 +174,85 @@ pub(crate) fn descend(springs: &Springs, step: &Step, x: &mut [Vector]) {
                 .flatten()
                 .map(|p| (p, inertia * CONTACT));
             let around = &springs.around[i];
-            let (force, hessian, before) = block(around, x, i, inertia, y[i], contact);
+            let (mut force, mut hessian, mut before) = block(around, x, i, inertia, y[i], contact);
+            for f in more.iter_mut() {
+                if let Some((df, dh, de)) = f.vbd_point(i, x[i], x) {
+                    (force, hessian, before) = (force + df, hessian + dh, before + de);
+                }
+            }
             if hessian.determinant().abs() <= SINGULAR {
                 continue;
             }
-            let newton = clamp(hessian.inverse() * force, springs.reach[i]);
+            let reach = (more.iter().filter_map(|f| f.reach(i))).fold(springs.reach[i], f32::min);
+            let newton = clamp(hessian.inverse() * force, reach);
             // Backtracking: the projected Hessian is a model, and on a
             // strongly compressed spring a full Newton step can climb.
             let mut scale = 1.0;
             for _ in 0..BACKTRACKS {
                 let tried = x[i] + newton * scale;
-                if energy(around, x, tried, inertia, y[i], contact) <= before {
+                let mut e = energy(around, x, tried, inertia, y[i], contact);
+                for f in more.iter_mut() {
+                    e += f.vbd_point(i, tried, x).map_or(0.0, |r| r.2);
+                }
+                if e <= before {
                     x[i] = tried;
+                    for f in more.iter_mut() {
+                        f.moved(i, x);
+                    }
                     break;
                 }
                 scale *= 0.5;
             }
         }
+        if let Some(speedup) = &mut speedup {
+            speedup.after_pass(pass, inv_mass, more, x);
+        }
+    }
+}
+
+/// Chebyshev semi-iterative acceleration of the sweeps (Wang 2015,
+/// "A Chebyshev Semi-Iterative Approach for Accelerating Projective and
+/// Position-based Dynamics"; used with VBD in Chen et al. 2024): from the
+/// second pass on, each pass's result is pushed further along from two
+/// passes back, by a weight that grows toward its limit.
+struct Chebyshev {
+    rho2: f32,
+    omega: f32,
+    /// The points after the pass before the last, and after the last.
+    older: Vec<Vector>,
+    last: Vec<Vector>,
+}
+
+impl Chebyshev {
+    fn new(rho: f32, x: &[Vector]) -> Chebyshev {
+        Chebyshev {
+            rho2: rho * rho,
+            omega: 1.0,
+            older: x.to_vec(),
+            last: x.to_vec(),
+        }
+    }
+
+    fn after_pass(&mut self, pass: usize, inv_mass: &[f32], more: &mut Frames, x: &mut [Vector]) {
+        self.omega = match pass {
+            0 => 1.0,
+            1 => 2.0 / (2.0 - self.rho2),
+            _ => 4.0 / (4.0 - self.rho2 * self.omega),
+        };
+        if pass > 0 {
+            for i in 0..x.len() {
+                if inv_mass[i] > 0.0 {
+                    x[i] = self.older[i] + (x[i] - self.older[i]) * self.omega;
+                }
+            }
+            for i in (0..x.len()).filter(|&i| inv_mass[i] > 0.0) {
+                for f in more.iter_mut() {
+                    f.moved(i, x);
+                }
+            }
+        }
+        std::mem::swap(&mut self.older, &mut self.last);
+        self.last.copy_from_slice(x);
     }
 }
 

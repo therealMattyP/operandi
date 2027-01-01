@@ -59,6 +59,9 @@ impl Operandi {
         crate::form::rows::section(ui, "Shape", false, |ui| {
             shape_rows(ui, &mut next, &light);
         });
+        crate::form::rows::section(ui, "Solid", false, |ui| {
+            crate::physics_cloth_solid_ui::solid_rows(ui, &mut next, &light);
+        });
         crate::form::rows::section(ui, "Strands", false, |ui| {
             crate::physics_strand_ui::strand_rows(ui, &mut next.strands, &light);
         });
@@ -207,18 +210,24 @@ fn cloth_rows(
     )
     .response
     .on_hover_text("The Dynamics Solver that simulates this cloth");
-    light(
-        &["clothMassPerArea"],
-        next.mass_per_area != new.mass_per_area,
-    );
-    number(
-        ui,
-        "Mass",
-        &mut next.mass_per_area,
-        0.01,
-        (1.0e-6, 1.0e4),
-        " kg/m²",
-    );
+    let solid = next
+        .solid
+        .on
+        .then_some(crate::physics_cloth_solid_ui::SOLID_ON);
+    ui.gated_ui(solid, |ui| {
+        light(
+            &["clothMassPerArea"],
+            next.mass_per_area != new.mass_per_area,
+        );
+        number(
+            ui,
+            "Mass",
+            &mut next.mass_per_area,
+            0.01,
+            (1.0e-6, 1.0e4),
+            " kg/m²",
+        );
+    });
     light(
         &["clothGravityScale"],
         next.gravity_scale != new.gravity_scale,
@@ -307,17 +316,23 @@ fn method_rows(ui: &mut Ui, id: u64, next: &mut ClothSettings, light: RowLights)
 /// Length.
 fn shape_rows(ui: &mut Ui, next: &mut ClothSettings, light: RowLights) {
     let new = ClothSettings::default();
-    light(&["clothStretch"], next.stretch != new.stretch);
-    number(
-        ui,
-        "Stretch",
-        &mut next.stretch,
-        0.0001,
-        (0.0, 1.0e3),
-        " m/N",
-    );
-    light(&["clothBend"], next.bend != new.bend);
-    number(ui, "Bend", &mut next.bend, 0.001, (0.0, 1.0e3), " m/N");
+    let solid = next
+        .solid
+        .on
+        .then_some(crate::physics_cloth_solid_ui::SOLID_ON);
+    ui.gated_ui(solid, |ui| {
+        light(&["clothStretch"], next.stretch != new.stretch);
+        number(
+            ui,
+            "Stretch",
+            &mut next.stretch,
+            0.0001,
+            (0.0, 1.0e3),
+            " m/N",
+        );
+        light(&["clothBend"], next.bend != new.bend);
+        number(ui, "Bend", &mut next.bend, 0.001, (0.0, 1.0e3), " m/N");
+    });
     light(&["clothStrainLimit"], next.strain_limit != new.strain_limit);
     number(
         ui,
@@ -464,7 +479,8 @@ fn cloth_change(old: &ClothSettings, new: &ClothSettings) -> Option<ClothEdit> {
         (old.push_bodies != new.push_bodies).then_some(ClothEdit::PushBodies(new.push_bodies)),
         (old.meet_cloths != new.meet_cloths).then_some(ClothEdit::MeetCloths(new.meet_cloths)),
     ];
-    edits.into_iter().flatten().next()
+    (edits.into_iter().flatten().next())
+        .or_else(|| crate::physics_cloth_solid_ui::solid_change(&old.solid, &new.solid))
 }
 
 impl Operandi {

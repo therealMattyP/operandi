@@ -23,6 +23,7 @@ The entries of the **Window** menu, in order. A **▸** opens a submenu. Keys in
   - **Vertex Normal Tools** · `operandi.panel.show kind:{Vertex Normal Tools}`
   - **Smoothing Group Manager** · `operandi.panel.show kind:{Smoothing Group Manager}`
   - **Statistics** · `operandi.panel.show kind:{Statistics}`
+  - **Tips** · `operandi.panel.show kind:{Tips}`
   - **Tool Presets** · `operandi.panel.show kind:{Tool Presets}`
   - **Import Structure** · `operandi.panel.show kind:{Import Structure}`
   - **Render Passes** · `operandi.panel.show kind:{Render Passes}`

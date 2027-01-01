@@ -152,7 +152,7 @@ impl Operandi {
         Some(Numbers {
             home: Home::Step(op),
             fields: def.fields().to_vec(),
-            values: kind.values(),
+            values: def.shown(kind.values()),
             def,
         })
     }
@@ -224,7 +224,7 @@ impl Operandi {
         };
         let own = |key: &str| {
             let hauls = &self.editor.scene.animation.hauls;
-            // A Bend++ ring's numbers are assigned ring by ring.
+            // A DForm ring's numbers are assigned ring by ring.
             let name = ring_channel(n.def.id(), &n.values, key);
             hauls.get(&n.home.channel(&name)).copied()
         };

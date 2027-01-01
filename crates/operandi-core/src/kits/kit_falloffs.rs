@@ -378,6 +378,7 @@ fn saved_field(key: &str, value: &Value) -> Result<MeshOpField> {
         choices: Vec::new(),
         hint: None,
         port: None,
+        after: None,
     })
 }
 

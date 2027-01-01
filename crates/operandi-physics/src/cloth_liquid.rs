@@ -168,6 +168,66 @@ impl LiquidField {
     }
 }
 
+impl LiquidField {
+    /// Where each liquid's surface stands round the box `lo`..`hi`: the
+    /// highest water in the ring of voxel columns just round it,
+    /// from a voxel under the box to two over it, with that water's mean
+    /// velocity and its density. A floating body pushed its own voxels
+    /// dry, so the level is read off the water beside it.
+    pub fn level_round(&self, lo: Vector, hi: Vector) -> Vec<Level> {
+        (self.liquids.iter())
+            .filter_map(|l| l.level_round(lo, hi))
+            .collect()
+    }
+}
+
+/// A liquid's surface round a body (`LiquidField::level_round`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Level {
+    pub height: f32,
+    pub velocity: Vector,
+    pub density: f32,
+    pub dx: f32,
+}
+
+impl Counted {
+    fn level_round(&self, lo: Vector, hi: Vector) -> Option<Level> {
+        let dx = self.of.dx;
+        let cell = |v: f32| (v / dx).floor() as i32;
+        let (x0, x1) = (cell(lo.x) - 1, cell(hi.x) + 1);
+        let (z0, z1) = (cell(lo.z) - 1, cell(hi.z) + 1);
+        let (y0, y1) = (cell(lo.y) - 1, cell(hi.y) + 2);
+        let mut best: Option<(f32, [i32; 3])> = None;
+        // In key order, so the same particles give the same level.
+        // Only the ring of columns beside the body: water that leaked in
+        // or splashed on top of it isn't the surface it floats in.
+        let beside = |k: &[i32; 3]| !((x0 + 1..x1).contains(&k[0]) && (z0 + 1..z1).contains(&k[2]));
+        let mut keys: Vec<&[i32; 3]> = (self.cells.keys())
+            .filter(|k| (x0..=x1).contains(&k[0]) && (z0..=z1).contains(&k[2]))
+            .filter(|k| (y0..=y1).contains(&k[1]) && beside(k))
+            .collect();
+        keys.sort();
+        for key in keys {
+            let share = (self.cells[key].0 / self.of.per_cell).min(1.0);
+            if share < SURFACE_SHARE {
+                continue;
+            }
+            let top = (key[1] as f32 + share) * dx;
+            if best.is_none_or(|(h, _)| top > h) {
+                best = Some((top, *key));
+            }
+        }
+        let (height, key) = best?;
+        let (n, momentum) = self.cells[&key];
+        Some(Level {
+            height,
+            velocity: momentum / n.max(TINY),
+            density: self.of.density,
+            dx,
+        })
+    }
+}
+
 impl Counted {
     /// The liquid at `x`, trilinear between voxel centres: its share of
     /// the space (each voxel at most full), particles and momentum.

@@ -34,6 +34,9 @@
       "command": "Edge Chamfer"
     },
     {
+      "command": "Offset Cut"
+    },
+    {
       "command": "Add Loop",
       "label": "Add Loop",
       "icon": "loop-cut",

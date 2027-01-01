@@ -644,3 +644,18 @@ fn an_out_of_range_uv_can_be_moved_back_inside_the_proxy_coordinate_limit() {
     e.dispatch(Command::Drop).unwrap();
     assert!(uvs(&e).iter().flatten().all(|uv| uv.x.abs() < 2.));
 }
+
+/// A UV map is flat, so Radial Align's Keep Curve does nothing there.
+#[test]
+fn keep_curve_changes_nothing_in_a_uv_view() {
+    let run = |keep: bool| {
+        let mut e = editor_with(grid(), Mode::Polygon);
+        e.scene.selection.faces = vec![0, 1, 2].into();
+        uv_preview(&mut e, Command::Activate(Tool::RadialAlign), |_, p| {
+            p.radial_align.keep_curve = keep;
+        });
+        uvs(&e)
+    };
+    assert_ne!(run(false), uvs(&editor_with(grid(), Mode::Polygon)));
+    assert_eq!(run(true), run(false));
+}

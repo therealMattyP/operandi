@@ -120,6 +120,10 @@ pub struct ClothSettings {
     /// file while there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ClothAttach>,
+    /// Filled with tetrahedra: a closed mesh becomes a solid soft body
+    /// (`physics_cloth_solid.rs`). Left out of the file at its default.
+    #[serde(skip_serializing_if = "crate::physics_cloth_solid::SolidFill::is_default")]
+    pub solid: crate::physics_cloth_solid::SolidFill,
     /// The lines as strands: hair, fur, cables (physics_strands.rs). Left
     /// out of the file at their defaults.
     #[serde(skip_serializing_if = "crate::physics_strands::StrandSettings::is_default")]
@@ -241,6 +245,7 @@ impl Default for ClothSettings {
             passes: PASSES,
             values: crate::physics_values::GivenValues::new(),
             attachments: Vec::new(),
+            solid: Default::default(),
             strands: Default::default(),
             ride_on: None,
             velocity: DVec3::ZERO,
@@ -277,6 +282,7 @@ pub enum ClothEdit {
     Velocity(DVec3),
     /// A simulation value, or `None` to take it away.
     Value(String, Option<f64>),
+    Solid(crate::physics_cloth_solid::SolidEdit),
     /// A strand setting (physics_strands.rs).
     Strand(crate::physics_strands::StrandEdit),
     /// The item the pinned points ride on, or `None` for the item itself.
@@ -323,6 +329,7 @@ impl ClothEdit {
             ClothEdit::Passes(_) => "Cloth Passes",
             ClothEdit::Velocity(_) => "Cloth Start Velocity",
             ClothEdit::Value(..) => "Cloth Value",
+            ClothEdit::Solid(e) => e.label(),
             ClothEdit::Strand(e) => e.label(),
         }
     }
@@ -350,6 +357,7 @@ impl ClothEdit {
                 Err(format!("Passes must be between 1 and {MAX_PASSES}"))
             }
             ClothEdit::Value(name, v) => crate::physics_values::check(name, *v),
+            ClothEdit::Solid(e) => e.check(),
             ClothEdit::Strand(e) => e.check(),
             ClothEdit::Velocity(v) if !v.is_finite() => Err("Start Velocity must be finite".into()),
             _ => Ok(()),
@@ -384,6 +392,7 @@ impl ClothEdit {
             ClothEdit::Passes(v) => c.passes = *v,
             ClothEdit::Velocity(v) => c.velocity = *v,
             ClothEdit::Value(name, v) => crate::physics_values::set(&mut c.values, name, *v),
+            ClothEdit::Solid(e) => e.apply(&mut c.solid),
             ClothEdit::Strand(e) => e.apply(&mut c.strands),
         }
     }

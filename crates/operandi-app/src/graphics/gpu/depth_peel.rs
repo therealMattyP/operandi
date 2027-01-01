@@ -608,6 +608,7 @@ impl ViewportGpu {
                     depth,
                     &self.reflection_placeholder,
                     &self.colour_lut,
+                    &self.checker_pictures,
                     &self.point_lists,
                 ),
             )

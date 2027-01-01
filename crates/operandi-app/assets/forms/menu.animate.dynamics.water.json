@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "id": "menu.animate.dynamics.water",
+  "label": "Water",
+  "style": "menu",
+  "controls": [
+    { "command": "operandi.physics.world.add kind:shallow_water links:[]", "label": "Add Shallow Water" }
+  ]
+}

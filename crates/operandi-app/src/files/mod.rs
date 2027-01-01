@@ -54,6 +54,9 @@ pub(crate) mod recovery_read;
 pub(crate) mod reference_ui;
 pub(crate) mod report_bug_dialog;
 pub(crate) mod resource_write;
+pub(crate) mod scene_revert;
+#[cfg(test)]
+pub(crate) mod scene_revert_tests;
 pub(crate) mod scenes;
 #[cfg(test)]
 pub(crate) mod scenes_tests;
@@ -62,6 +65,7 @@ pub(crate) mod startup_log;
 pub(crate) mod stdio_guard;
 pub(crate) mod system_open;
 pub(crate) mod timeline_audio_ui;
+pub(crate) mod update_admin;
 pub(crate) mod update_check;
 pub(crate) mod update_check_ui;
 pub(crate) mod update_install;

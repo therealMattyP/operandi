@@ -62,6 +62,7 @@ A table's plain fields come before its sub-tables (a TOML rule):
 | `discover` | `false` | The helper lists its renderers itself (see [Listing renderers](#listing-renderers)). Each one it lists becomes its own Renderer entry; this entry's `name`, `label` and `outputs` stand in when the list can't be read. |
 | `live` | `false` | The helper runs [live sessions](#live-sessions): the Preview window draws with this renderer instead of Cycles, and the 3D view's Display menu lists it beside Storm. Every renderer a `discover` helper lists shares it. |
 | `ignores` | `[]` | Rows of the Render item your renderer doesn't use, which then grey out with "Not used by MoonRay". Only `"samples"` (**Maximum Quality**) for now, for a renderer with a sample setting of its own. The Render window then counts no samples either. |
+| `uses` | `[]` | Rows of the Render item that are Cycles' own, but that your renderer uses too, so they stay live. Only `"transparent_background"` (**Transparent Background**, the snapshot's [`transparent_film`](ors.md#render)) for now. An Operandi from before `uses` refuses a manifest with it; a `discover` helper can list it instead, which older ones pass over. |
 | `command` | | The kit's command that renders, instead of a helper. See [Render with a command](#render-with-a-command). |
 | `live_command` | | The kit's command that draws the Preview window and 3D views live. Needs `command`. See [Draw live with a command](#draw-live-with-a-command). |
 | `[[renderer.setting]]` | | The renderer's own [settings](#renderer-settings), one table each. A list from a `discover` helper replaces them. |
@@ -204,6 +205,7 @@ and `OPERANDI_KIT_CACHE` set, and reads one JSON document from stdout:
 | `settings` | `[]` | The renderer's own settings (below). |
 | `buttons` | `[]` | [Buttons](#add-buttons) among them. |
 | `ignores` | the manifest's | As the manifest's `ignores`. |
+| `uses` | the manifest's | As the manifest's `uses`. Words this Operandi doesn't know do nothing. |
 
 Each setting has a `key` (what the helper gets back), a `label` (shown
 in Title Case), a `type` (`bool`, `int`, `float` or `string`) and a
@@ -773,6 +775,8 @@ With Cycles it is **Render** again.
 With a kit's renderer chosen, the rows only Cycles reads (Noise
 Threshold, the ray depths, Maximum Radiance, the Global Illumination tab)
 stay where they are but grey out, with the tooltip "Used by Cycles".
+**Transparent Background** on the **Frame** tab does too, unless the
+renderer lists it in `uses`.
 Frame size, camera, samples, the frame range and the Render Outputs list
 stay live: they go into the snapshot.
 

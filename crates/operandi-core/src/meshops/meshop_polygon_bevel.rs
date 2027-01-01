@@ -1,15 +1,14 @@
 //! Polygon Bevel as a Mesh Stack operation (#872).
 use super::mesh_stack_builtin::{FRONT_SIDES, check, choice, distance, front_and_sides};
+use super::meshop_bevel_profile::{self, DETAIL, Laid, POLYGON_BEVEL};
 use super::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::{Mesh, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// Polygon Bevel's values. Every option of the Bevel tool has a value
-/// here (MFP lane 4, 2026-12-16) except the profile-only ones (Reverse
-/// Direction, Reverse Inset, Keep Aspect, Profile Start Index): a step
-/// can't use a profile yet, and nothing stores an unbacked setting
-/// (Jason 2026-12-12). Saved under the reference's names
+/// here (MFP lane 4, 2026-12-16) except Profile Start Index. A profile is
+/// a curve of another item (`meshop_bevel_profile.rs`). Saved under the reference's names
 /// (`srand`, `edgeRail`, ...) so `item.channel` scripts port. Values
 /// added later are read as their defaults from older files.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,6 +50,37 @@ pub struct BevelOp {
     pub falloff_weight: u32,
     pub falloff_shift: bool,
     pub falloff_inset: bool,
+    /// The mesh item whose first curve gives the rings; 0 = none. This and
+    /// the settings that go with it are saved only once they are changed.
+    #[serde(skip_serializing_if = "is_start")]
+    pub profile_curve: u64,
+    /// Keep Aspect: Shift sizes the curve both ways, and Inset isn't used.
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub aspect: bool,
+    #[serde(rename = "reversex", skip_serializing_if = "is_start")]
+    pub reverse_direction: bool,
+    #[serde(rename = "reversey", skip_serializing_if = "is_start")]
+    pub reverse_inset: bool,
+    /// The part of the curve used, as shares of it, and how far it slides.
+    #[serde(skip_serializing_if = "is_start")]
+    pub start: f64,
+    #[serde(skip_serializing_if = "is_whole")]
+    pub end: f64,
+    #[serde(skip_serializing_if = "is_start")]
+    pub slide: f64,
+    /// Rings per span at Segments 1, in twos.
+    #[serde(rename = "resmultiplier", skip_serializing_if = "is_start_detail")]
+    pub detail: u32,
+}
+
+fn is_start<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+fn is_whole(end: &f64) -> bool {
+    *end == 1.
+}
+fn is_start_detail(detail: &u32) -> bool {
+    *detail == DETAIL
 }
 
 /// Choice orders as saved (the reference's option order).
@@ -101,6 +131,14 @@ impl Default for BevelOp {
             falloff_weight: index_of(&FALLOFF_WEIGHTS, &o.falloff),
             falloff_shift: o.falloff_shift,
             falloff_inset: o.falloff_inset,
+            profile_curve: 0,
+            aspect: true,
+            reverse_direction: false,
+            reverse_inset: false,
+            start: 0.,
+            end: 1.,
+            slide: 0.,
+            detail: DETAIL,
         }
     }
 }
@@ -110,7 +148,14 @@ impl BevelOp {
     /// script's) is an error, not a guess (SAFE-10).
     fn options(&self) -> Result<crate::BevelOptions> {
         super::mesh_stack_builtin::finite(
-            &[self.shift_range, self.inset_range, self.max_angle],
+            &[
+                self.shift_range,
+                self.inset_range,
+                self.max_angle,
+                self.start,
+                self.end,
+                self.slide,
+            ],
             "Polygon Bevel",
         )?;
         Ok(crate::BevelOptions {
@@ -140,20 +185,14 @@ impl BevelOp {
 
 pub(crate) fn entry() -> Arc<dyn OpDef> {
     Arc::new(
-        Typed::<BevelOp>::new(
-            "poly.bevel.item",
-            "Polygon Bevel",
-            "Polygon",
-            true,
-            fields(),
-        )
-        .with_groups(FRONT_SIDES),
+        Typed::<BevelOp>::new(POLYGON_BEVEL, "Polygon Bevel", "Polygon", true, fields())
+            .with_groups(FRONT_SIDES),
     )
 }
 
 /// The rows in the tool panel's order.
 fn fields() -> Vec<Field> {
-    vec![
+    let mut fields = vec![
         distance("shift", "Shift"),
         distance("srand", "Shift +/-"),
         distance("inset", "Inset"),
@@ -187,7 +226,9 @@ fn fields() -> Vec<Field> {
         check("falloffShift", "Falloff Shift"),
         check("falloffInset", "Falloff Inset"),
         choice("uvs", "Make UVs", &["Connected", "U", "V"]),
-    ]
+    ];
+    fields.extend(meshop_bevel_profile::fields());
+    fields
 }
 
 /// UIC-117: why a stored value has no effect with these values (greyed,
@@ -198,7 +239,7 @@ fn unavailable(key: &str, values: &serde_json::Value) -> Option<&'static str> {
         "matName" if values["useMat"] != true => Some("Turn on Use Material first"),
         "edgeRail" if values["group"] == false => Some("Turn on Group Polygons first"),
         "falloffAveraged" if values["group"] != false => Some("Turn off Group Polygons first"),
-        _ => None,
+        _ => meshop_bevel_profile::unavailable(key, values),
     }
 }
 
@@ -214,11 +255,21 @@ impl TypedOp for BevelOp {
         unavailable(key, values).map(Into::into)
     }
 
+    fn unsaved() -> Vec<(&'static str, serde_json::Value)> {
+        vec![
+            ("aspect", true.into()),
+            ("start", 0f64.into()),
+            ("end", 1f64.into()),
+            ("slide", 0f64.into()),
+            ("resmultiplier", DETAIL.into()),
+        ]
+    }
+
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let o = self;
         let whole = ctx.chosen()?.is_empty();
         let faces = ctx.chosen_or_all()?;
-        let options = self.options()?;
+        let laid = meshop_bevel_profile::laid(o, self.options()?, ctx)?;
         // #43: the Falloff below weighs the shift and inset, as the tool's.
         let weights = ctx.point_weights();
         let bevel = |group: bool| {
@@ -226,11 +277,11 @@ impl TypedOp for BevelOp {
                 ctx.input,
                 &faces,
                 o.shift,
-                o.inset,
+                laid.inset,
                 group,
-                &options,
+                &laid.options,
                 weights.as_deref(),
-                None,
+                laid.profile.as_ref(),
             )
         };
         let r = match bevel(o.group) {
@@ -243,7 +294,7 @@ impl TypedOp for BevelOp {
             // touching at a corner, a whole closed part). Bevel each
             // region on its own instead of failing (MOQ-31, provisional).
             Err(e) if o.group => {
-                match bevel_by_region(ctx.input, &faces, o, &options, weights.as_deref()) {
+                match bevel_by_region(ctx.input, &faces, o.shift, &laid, weights.as_deref()) {
                     Some(r) => r,
                     None => return Err(e),
                 }
@@ -269,8 +320,8 @@ impl TypedOp for BevelOp {
 fn bevel_by_region(
     input: &Mesh,
     faces: &[u32],
-    o: &BevelOp,
-    options: &crate::BevelOptions,
+    shift: f64,
+    laid: &Laid,
     weights: Option<&[f64]>,
 ) -> Option<crate::BevelResult> {
     let regions = edge_connected_regions(input, faces);
@@ -289,12 +340,12 @@ fn bevel_by_region(
             crate::bevel_geometry_applied(
                 m,
                 &region,
-                o.shift,
-                o.inset,
+                shift,
+                laid.inset,
                 group,
-                options,
+                &laid.options,
                 w.as_deref(),
-                None,
+                laid.profile.as_ref(),
             )
         };
         let r = run(&mesh, true).or_else(|_| run(&mesh, false)).ok()?;
@@ -395,10 +446,10 @@ mod tests {
             assert!(unavailable(key, &values).is_some(), "{key}");
         }
         assert!(unavailable("edgeRail", &values).is_none());
-        // No unbacked settings (Jason 2026-12-12): the profile-only rows
-        // wait until a step can have a profile.
-        for key in ["reversex", "reversey", "aspect", "profRotate"] {
+        // The profile's rows wait for a Profile Curve.
+        for key in ["reversex", "reversey", "aspect", "start"] {
             assert!(values.get(key).is_none(), "{key}");
+            assert!(unavailable(key, &values).is_some(), "{key}");
         }
         let every: Vec<String> = values.as_object().unwrap().keys().cloned().collect();
         let shown: Vec<String> = fields().iter().map(|f| f.key.to_string()).collect();

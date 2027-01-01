@@ -1,4 +1,4 @@
-//! Bend++'s rows in Tool Properties (`operandi_core::bend_box`; the handles
+//! DForm's rows in Tool Properties (`operandi_core::bend_box`; the handles
 //! are in `viewport/bend_box_view.rs`).
 use crate::form::Unit;
 use crate::live_fields::pick;

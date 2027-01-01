@@ -569,6 +569,10 @@ pub struct Material {
     /// `materials/<id>.mtlx` relative to the snapshot folder, or null
     /// (the studio clay).
     pub materialx: Option<String>,
+    /// The kit's own Shading Model, for its renderer. `openpbr` then has
+    /// every OpenPBR input as the Material sets it. Absent for Operandi's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader: Option<KitShader>,
     /// OpenPBR parameter name to value: a number, an RGB triple or an
     /// image read ([`Param`]).
     pub openpbr: BTreeMap<String, Param>,
@@ -587,6 +591,19 @@ pub struct Material {
     /// The MaterialX text, written to `materialx`.
     #[serde(skip)]
     pub materialx_text: Option<String>,
+}
+
+/// A Shading Model a kit adds (`[[material]] renderer`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct KitShader {
+    /// `<kit id>.<name>`.
+    pub kind: String,
+    pub version: u32,
+    pub values: serde_json::Value,
+    /// Mixed with another Material: `openpbr` is the Principled surface and
+    /// the values can't apply to it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mixed: bool,
 }
 
 /// An OpenPBR parameter's value.
@@ -840,6 +857,7 @@ mod tests {
             names: vec!["a".into(), "b".into()],
         });
         s.materials.push(Material {
+            shader: None,
             id: "m0".into(),
             name: "Default".into(),
             materialx: Some("materials/m0.mtlx".into()),

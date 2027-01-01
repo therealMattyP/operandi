@@ -8,6 +8,7 @@
 //! core command (one undo step, SC-90), and turning on any modeling tool
 //! turns the brush off, and the other way round.
 use crate::form::Unit;
+use crate::input_devices::pointer_sample::{PointerSample, PointerTime};
 use crate::theme::viewport as palette;
 use crate::tool_form::{self as tf, ToolFields, ToolForm};
 use crate::*;
@@ -141,6 +142,9 @@ pub(crate) struct LiveStroke {
     /// Pen pressure (0..1, after the curve) at the last dab; dabs between
     /// two pointer events blend from it to the new event's (SC-45).
     pressure: f64,
+    /// When the last pointer move happened (Spin turns by it, SPN-05);
+    /// `None` until the first move after the press.
+    moved_at: Option<PointerTime>,
     /// Input > Pen Tablet: Pressure Sets Brush Size, read at the press.
     pressure_size: bool,
     /// Painting builds: the Tablet Nozzle's seed and the dabs laid
@@ -162,11 +166,6 @@ impl LiveStroke {
             1.
         }
     }
-}
-
-/// The pen pressure (0..1, curved) for a pointer event at `p`.
-fn pen_pressure(p: Pos2) -> f64 {
-    f64::from(crate::tablet::pressure_at([p.x, p.y])).clamp(0., 1.)
 }
 
 /// Brush settings as saved in the data folder.
@@ -229,6 +228,8 @@ pub(crate) struct SculptState {
     /// The New Weight Map form's fields (VM-03).
     pub new_map: NewMapDraft,
     hover: std::cell::RefCell<Option<(HoverKey, Option<Hover>)>>,
+    /// The HUD in the 3D view (sculpt_hud.rs).
+    pub hud: crate::sculpting::sculpt_hud::SculptHud,
 }
 
 impl SculptState {
@@ -542,9 +543,10 @@ fn row_field(
             |p, on| p.normalize_weights = on,
         )
         .tip("With several weight maps, lower the others so a point's total stays at 100 %"),
-        Row::Level => pct("sculpt_level", "Level", |p| p.level, |p, v| p.level = v)
-            .tip("How high Clay builds, as a percentage of the brush radius"),
-        Row::SmoothAmount => smooth_amount_field(brush, p),
+        Row::Level => pct("sculpt_level", "Level", |p| p.level, |p, v| p.level = v).tip(
+            "How far above the surface each dab builds toward, as a percentage of the brush radius",
+        ),
+        Row::SmoothAmount => smooth_amount_field(brush),
         Row::SmoothMode => smooth_mode_field(ctx),
         Row::NormalMode => {
             normal_mode_field(brush).enabled_if(!grab, "Move doesn't use a direction")
@@ -623,10 +625,6 @@ fn sculpt_mode_field(foundation: bool) -> tf::Field<BrushSettings> {
 /// alone for the same reason.
 fn offset_amount_unused(brush: SculptBrush, p: &BrushSettings) -> Option<&'static str> {
     match brush {
-        // SF-17.
-        SculptBrush::Smooth => {
-            Some("Smooth always works at full strength. Drag over an area again to smooth it more")
-        }
         SculptBrush::VmErase => Some("Erase always clears the weight completely"),
         // Move follows the pointer whatever Offset Mode says.
         SculptBrush::Move => None,
@@ -634,19 +632,6 @@ fn offset_amount_unused(brush: SculptBrush, p: &BrushSettings) -> Option<&'stati
             && toolbox_rows(brush).0.contains(&Row::OffsetMode))
         .then_some("Offset Mode is Absolute: Offset Distance sets the strength"),
     }
-}
-
-/// Why `brush` doesn't use Smooth Amount with the settings `p`, or `None`
-/// when it does: only Low Pressure and Uniform read it, never Shift
-/// (SF-19).
-fn smooth_amount_unused(brush: SculptBrush, p: &BrushSettings) -> Option<&'static str> {
-    if !toolbox_rows(brush).0.contains(&Row::SmoothMode) {
-        return Some("Only Shift smooths with this brush, and it always works at full strength");
-    }
-    (p.smooth_mode == SmoothMode::ShiftKey).then_some(
-        "Smooth Mode is Shift Key: Shift always smooths at full strength. \
-         Low Pressure and Uniform use this amount",
-    )
 }
 
 /// Offset Amount, relabelled per brush (SCT-45, VMT).
@@ -661,6 +646,9 @@ fn offset_amount_field(brush: SculptBrush, p: &BrushSettings) -> tf::Field<Brush
     };
     let tip = match brush {
         SculptBrush::Move => "How closely the grabbed points follow the pointer",
+        SculptBrush::Smooth => {
+            "How strongly the brush smooths as you drag. Middle-drag in the viewport to change it"
+        }
         _ => "Strength as a percentage of the brush size. Middle-drag in the viewport to change it",
     };
     let unused = offset_amount_unused(brush, p);
@@ -674,24 +662,25 @@ fn offset_amount_field(brush: SculptBrush, p: &BrushSettings) -> tf::Field<Brush
     .enabled_if(unused.is_none(), unused.unwrap_or_default())
 }
 
-/// Smooth Amount (SC-61), relabelled on Attenuate (SCT-45).
-fn smooth_amount_field(brush: SculptBrush, p: &BrushSettings) -> tf::Field<BrushSettings> {
+/// Smooth Amount (SC-61), relabelled on Attenuate (SCT-45). Never greyed:
+/// Shift reads it whatever Smooth Mode says (SML-10).
+fn smooth_amount_field(brush: SculptBrush) -> tf::Field<BrushSettings> {
     let label = match brush {
         SculptBrush::Attenuate => "Smooth",
         _ => "Smooth Amount",
     };
-    let unused = smooth_amount_unused(brush, p);
+    let tip = if toolbox_rows(brush).0.contains(&Row::SmoothMode) {
+        "How strongly the brush smooths while you hold Shift, and with Low Pressure and Uniform"
+    } else {
+        "How strongly the brush smooths while you hold Shift"
+    };
     pct(
         "sculpt_smooth_amount",
         label,
         |p| p.smooth_amount,
         |p, v| p.smooth_amount = v,
     )
-    .tip(
-        "How strongly Uniform smooths, and light pen strokes with Low Pressure. \
-         Shift always smooths at full strength",
-    )
-    .enabled_if(unused.is_none(), unused.unwrap_or_default())
+    .tip(tip)
 }
 
 /// Smooth Mode (SI-15); Low Pressure greys without a tablet.
@@ -1272,6 +1261,7 @@ impl Operandi {
             active: self.sculpt.brush == Some(brush),
             unavailable: brush.unavailable_on(&self.editor.scene, &self.sculpt_targets()),
             shortcut: Some(key),
+            cue: pinch,
         };
         let response = self.command_button(ui, button);
         let mut chosen = None;
@@ -1668,6 +1658,7 @@ impl Operandi {
             anchor: hit.point,
             fixed_radius,
             pressure,
+            moved_at: None,
             pressure_size: self.input_preferences.pen_pressure_size,
             nozzle: (self.painting.brush.stroke_seed(), 0),
         };
@@ -1732,6 +1723,12 @@ impl Operandi {
     }
 
     fn lay_dabs(&mut self, live: &mut LiveStroke, p: Pos2, r: Rect) {
+        let sample = PointerSample::take(p);
+        let before = live.moved_at;
+        // An event in the same place is no move: the time runs on.
+        if live.last.is_none_or(|(q, _, _)| q != p) {
+            live.moved_at = Some(sample.time);
+        }
         let (origin, dir) = self.camera.ray(p, r);
         let Some(hit) = live.stroke.pick(origin, dir) else {
             // SC-43: off the surface the stroke pauses.
@@ -1739,13 +1736,15 @@ impl Operandi {
             return;
         };
         if live.stroke.per_sample() {
-            self.sculpt_sample(live, p, r, hit.point, hit.normal);
+            let seconds = before.map_or(0., |t| sample.time.seconds_since(t));
+            let at = (hit.point, hit.normal);
+            self.sculpt_sample(live, p, r, at, sample.pressure, seconds);
             return;
         }
         let spacing = live.stroke.setup().settings.spacing();
         // This pointer event's pen pressure; dabs blend to it from the last
         // dab's (SC-45).
-        let to_pressure = pen_pressure(p);
+        let to_pressure = sample.pressure;
         let radius_at = |app: &mut Self, at: DVec3| -> Option<f64> {
             match live.fixed_radius {
                 Some(r) => Some(r),
@@ -1809,11 +1808,20 @@ impl Operandi {
     /// A per-sample brush (Smooth, Shift smoothing, the pinches, Spin):
     /// one application at the pointer for each pointer motion event, not
     /// spaced dabs; holding still adds nothing (SF-15, SF-26..28).
-    fn sculpt_sample(&mut self, live: &mut LiveStroke, p: Pos2, r: Rect, at: DVec3, normal: DVec3) {
+    /// `at`: the surface point and normal under the pointer; `seconds`: the
+    /// time since the last pointer move.
+    fn sculpt_sample(
+        &mut self,
+        live: &mut LiveStroke,
+        p: Pos2,
+        r: Rect,
+        (at, normal): (DVec3, DVec3),
+        pressure: f64,
+        seconds: f64,
+    ) {
         if live.last.is_some_and(|(q, _, _)| q == p) {
             return;
         }
-        let pressure = pen_pressure(p);
         let radius = match live.fixed_radius {
             Some(radius) => Some(radius),
             None => self.sculpt_radius(at, r),
@@ -1831,7 +1839,7 @@ impl Operandi {
                 live.nozzle.1 += 1;
                 self.sculpt_nozzle(dab, live.nozzle.0, n, 0.)
             };
-            live.stroke.dab(dab);
+            live.stroke.pointer_move(dab, seconds);
         }
         live.last = Some((p, at, normal));
         live.pressure = pressure;

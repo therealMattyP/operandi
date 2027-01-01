@@ -12,6 +12,7 @@ use crate::physics_cloth::{
     ClothAttach, ClothEdit, ClothSettings, attach_map, local_points, pinned_points, set_pins,
     set_weights, weighted_points,
 };
+use crate::physics_cloth_solid::SolidEdit;
 use crate::physics_commands::{PhysicsCommand, boolean, id_arg, number, text, vector};
 use crate::physics_items::PhysicsData;
 use crate::physics_strands::StrandEdit;
@@ -26,8 +27,8 @@ pub enum ClothCommand {
     /// none).
     Make {
         items: Vec<u64>,
-        /// Starts as a soft body (`ClothSettings::soft_body`).
-        soft: bool,
+        /// What it starts as.
+        preset: ClothPreset,
     },
     /// Takes the cloth block off.
     Remove {
@@ -62,48 +63,102 @@ pub enum ClothCommand {
     },
 }
 
+/// What Make Cloth starts a mesh as (`preset:` of
+/// `operandi.physics.cloth.make`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClothPreset {
+    /// Plain cloth (`ClothSettings::default`).
+    #[default]
+    Cloth,
+    /// A skin that keeps its shape (`ClothSettings::soft_body`).
+    SoftBody,
+    /// Filled with tetrahedra (`ClothSettings::solid_body`); needs a
+    /// closed mesh.
+    SolidBody,
+}
+
+impl ClothPreset {
+    /// The name `preset:` takes.
+    pub fn name(self) -> &'static str {
+        match self {
+            ClothPreset::Cloth => "cloth",
+            ClothPreset::SoftBody => "softBody",
+            ClothPreset::SolidBody => "solidBody",
+        }
+    }
+
+    fn parse(name: Option<&str>) -> Result<Self> {
+        [
+            ClothPreset::Cloth,
+            ClothPreset::SoftBody,
+            ClothPreset::SolidBody,
+        ]
+        .into_iter()
+        .find(|p| name.is_none_or(|n| n == p.name()))
+        .ok_or_else(|| format!("Unknown cloth preset {}", name.unwrap_or_default()))
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            ClothPreset::Cloth => "Make Cloth",
+            ClothPreset::SoftBody => "Make Soft Body",
+            ClothPreset::SolidBody => "Make Solid Body",
+        }
+    }
+}
+
 const NOT_CLOTH: &str = "Select cloth meshes";
 
 impl Editor {
+    /// Makes `items` cloth started as `preset` (`ClothCommand::Make`).
+    fn make_cloth(&mut self, items: Vec<u64>, preset: ClothPreset) -> Result<()> {
+        let items: Vec<u64> = items
+            .into_iter()
+            .filter(|&id| {
+                self.scene
+                    .item(id)
+                    .is_some_and(|i| i.can_be_cloth() && !i.is_cloth())
+            })
+            .collect();
+        if items.is_empty() {
+            return Err("Select the meshes to make cloth".into());
+        }
+        for &id in &items {
+            let item = self.scene.item(id).expect("filtered");
+            if item.mesh.faces.is_empty() {
+                return Err(format!(
+                    "{} has no polygons or lines to be cloth",
+                    item.name
+                ));
+            }
+            if preset == ClothPreset::SolidBody && !item.mesh.is_closed() {
+                return Err(format!(
+                    "{} isn't closed: a solid body needs a closed mesh",
+                    item.name
+                ));
+            }
+        }
+        let before = self.scene.clone();
+        if self.scene.dynamics_solvers().next().is_none() {
+            self.scene.add_dynamics_solver()?;
+        }
+        for id in items {
+            if let Some(item) = self.scene.item_mut(id) {
+                let settings = match preset {
+                    ClothPreset::Cloth => ClothSettings::default(),
+                    ClothPreset::SoftBody => ClothSettings::soft_body(),
+                    ClothPreset::SolidBody => ClothSettings::solid_body(item.mesh.vertices.len()),
+                };
+                item.common.physics = Some(Box::new(PhysicsData::Cloth(settings)));
+            }
+        }
+        self.record(preset.label().into(), before);
+        Ok(())
+    }
+
     pub(crate) fn physics_cloth(&mut self, cmd: ClothCommand) -> Result<()> {
         match cmd {
-            ClothCommand::Make { items, soft } => {
-                let items: Vec<u64> = items
-                    .into_iter()
-                    .filter(|&id| {
-                        self.scene
-                            .item(id)
-                            .is_some_and(|i| i.can_be_cloth() && !i.is_cloth())
-                    })
-                    .collect();
-                if items.is_empty() {
-                    return Err("Select the meshes to make cloth".into());
-                }
-                if let Some(id) = items
-                    .iter()
-                    .find(|&&id| self.scene.item(id).is_some_and(|i| i.mesh.faces.is_empty()))
-                {
-                    let name = &self.scene.item(*id).expect("checked").name;
-                    return Err(format!("{name} has no polygons or lines to be cloth"));
-                }
-                let before = self.scene.clone();
-                if self.scene.dynamics_solvers().next().is_none() {
-                    self.scene.add_dynamics_solver()?;
-                }
-                let settings = if soft {
-                    ClothSettings::soft_body()
-                } else {
-                    ClothSettings::default()
-                };
-                for id in items {
-                    if let Some(item) = self.scene.item_mut(id) {
-                        item.common.physics = Some(Box::new(PhysicsData::Cloth(settings.clone())));
-                    }
-                }
-                let label = if soft { "Make Soft Body" } else { "Make Cloth" };
-                self.record(label.into(), before);
-                Ok(())
-            }
+            ClothCommand::Make { items, preset } => self.make_cloth(items, preset),
             ClothCommand::Remove { items } => {
                 let items = self.cloths_among(items)?;
                 let before = self.scene.clone();
@@ -431,6 +486,12 @@ fn cloth_edit(a: &Args) -> Result<ClothEdit> {
         "massPerLength" => ClothEdit::MassPerLength(number(a)?),
         "substeps" => ClothEdit::Substeps(whole(a, "substeps")?),
         "passes" => ClothEdit::Passes(whole(a, "passes")?),
+        "solid" => ClothEdit::Solid(SolidEdit::On(boolean(a)?)),
+        "tetSize" => ClothEdit::Solid(SolidEdit::TetSize(number(a)?)),
+        "density" => ClothEdit::Solid(SolidEdit::Density(number(a)?)),
+        "stiffness" => ClothEdit::Solid(SolidEdit::Stiffness(number(a)?)),
+        "poisson" => ClothEdit::Solid(SolidEdit::Poisson(number(a)?)),
+        "cage" => ClothEdit::Solid(SolidEdit::Cage(boolean(a)?)),
         "strands" => ClothEdit::Strand(StrandEdit::Enabled(boolean(a)?)),
         "strandTwist" => ClothEdit::Strand(StrandEdit::TwistScale(number(a)?)),
         "rootsFollow" => ClothEdit::Strand(StrandEdit::RootsFollow(boolean(a)?)),
@@ -549,11 +610,7 @@ pub fn run(e: &mut Editor, name: &str, a: &Args) -> Result<Option<Command>> {
     let cmd = match name {
         "operandi.physics.cloth.make" => ClothCommand::Make {
             items: items_arg(e, a)?,
-            soft: match a.get("preset").and_then(Value::as_str) {
-                None | Some("cloth") => false,
-                Some("softBody") => true,
-                Some(other) => return Err(format!("Unknown cloth preset {other}")),
-            },
+            preset: ClothPreset::parse(a.get("preset").and_then(Value::as_str))?,
         },
         "operandi.physics.cloth.remove" => ClothCommand::Remove {
             items: items_arg(e, a)?,
@@ -609,6 +666,7 @@ pub fn query(e: &Editor) -> Vec<Value> {
                 "massPerLength": c.mass_per_length,
                 "method": c.method.name(),
                 "passes": c.passes,
+                "fill": crate::physics_cloth_solid::SolidEdit::json(&c.solid),
                 "strands": c.strands,
                 "velocity": c.velocity.to_array(),
                 "pinned": pinned_points(&item.mesh),

@@ -173,6 +173,11 @@
       "label": "Sharp..."
     },
     {
+      "command": "operandi.select.booleanSeam",
+      "label": "Boolean Seam",
+      "tooltip": "Boolean Seam · select the edges the latest Boolean or drill made where the surfaces cross"
+    },
+    {
       "space": 6
     },
     {

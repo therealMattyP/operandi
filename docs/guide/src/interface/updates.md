@@ -39,6 +39,11 @@ With **Install Updates** on (the default):
    same folder) and, after a restart, opens. The status line then says
    Operandi was updated.
 
+On Windows, if Operandi is in a folder only an administrator may change (such
+as Program Files), Windows asks whether to allow the change once Operandi
+starts closing. Answer **Yes** and the update installs. Answer **No** and the
+old copy stays.
+
 If anything goes wrong, the old copy is put back and the next launch says
 what happened. Help > Check for Updates offers the update again.
 
@@ -49,10 +54,10 @@ build's name, so the name always matches what you're running.
 ## When Operandi can't install it itself
 
 Operandi then opens the download in your browser instead, as it does with
-**Install Updates** off, and the status line says why. That happens when:
+**Install Updates** off, and a message says why. That happens when:
 
-- Operandi can't write to the folder it's in (for example an app folder only
-  an administrator may change). Move Operandi to a folder you own.
+- On a Mac or Linux, Operandi can't write to the folder it's in. Move
+  Operandi to a folder you own.
 - On a Mac, macOS is running Operandi from a temporary place because it was
   opened straight from Downloads. Move it into Applications and open it from
   there.

@@ -612,6 +612,10 @@ impl State {
             && let Some(button) = translate_mouse_button(button)
         {
             let pressed = state == winit::event::ElementState::Pressed;
+            // OPERANDI PATCH (pointer times, 2027-01-01).
+            if pressed {
+                operandi_pointer_times::clear();
+            }
 
             self.egui_input.events.push(egui::Event::PointerButton {
                 pos,
@@ -661,6 +665,8 @@ impl State {
         );
         self.pointer_pos_in_points = Some(pos_in_points);
         self.last_pointer_pos_in_points = Some(pos_in_points);
+        // OPERANDI PATCH (pointer times, 2027-01-01).
+        operandi_pointer_times::record([pos_in_points.x, pos_in_points.y]);
 
         if self.simulate_touch_screen {
             if self.any_pointer_button_down {
@@ -1987,6 +1993,57 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+/// OPERANDI PATCH: when each pointer move reached the window. egui's
+/// `PointerMoved` has no time, and several arrive in one frame. See
+/// `OPERANDI-PATCH.md`.
+pub mod operandi_pointer_times {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    /// Far more than one frame's worth; the oldest are dropped past it.
+    const LIMIT: usize = 1024;
+    static MOVES: Mutex<VecDeque<([f32; 2], Instant)>> = Mutex::new(VecDeque::new());
+
+    fn moves() -> std::sync::MutexGuard<'static, VecDeque<([f32; 2], Instant)>> {
+        MOVES.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A pointer move to `pos` (window points) arrived now.
+    pub fn record(pos: [f32; 2]) {
+        let mut moves = moves();
+        if moves.len() >= LIMIT {
+            moves.pop_front();
+        }
+        moves.push_back((pos, Instant::now()));
+    }
+
+    /// A button went down: older moves belong to events already handled.
+    pub fn clear() {
+        moves().clear();
+    }
+
+    /// When the move to `pos` arrived, for moves asked about in order: the
+    /// oldest one there, forgetting it and those before it.
+    pub fn take(pos: [f32; 2]) -> Option<Instant> {
+        let mut moves = moves();
+        let i = moves.iter().position(|(p, _)| *p == pos)?;
+        moves.drain(..=i).next_back().map(|(_, at)| at)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn moves_are_taken_in_order() {
+        clear();
+        for x in [1., 2., 1.] {
+            record([x, 0.]);
+        }
+        let first = take([1., 0.]).unwrap();
+        assert!(take([1., 0.]).unwrap() >= first);
+        assert_eq!(take([2., 0.]), None);
     }
 }
 

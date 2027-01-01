@@ -679,10 +679,6 @@ fn solve_on_card(
     tolerance: f32,
 ) -> Option<(Vec<f64>, u32)> {
     use crate::flip_gpu_pressure::{LowRank, MAX_CARD_FLOATERS};
-    if b.lightness.is_some() {
-        // The card solves one density only.
-        return None;
-    }
     let card = b.card?;
     let gives_way = |f: &&Floater| f.light.iter().flatten().any(|l| *l != 0.0);
     let floaters: Vec<&Floater> = b.floaters.iter().filter(gives_way).collect();
@@ -870,6 +866,124 @@ pub(crate) fn liquid_outflow(d: &Dims, vel: &Faces, b: &LiquidBoundary) -> Vec<f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rows as the card takes them (`flip_gpu_pressure::box_rows`) times
+    /// `x`: the diagonal less the links to both sides.
+    fn times_rows(n: [usize; 3], rows: &[[f32; 4]], x: &[f64]) -> Vec<f64> {
+        let stride = [1, n[0], n[0] * n[1]];
+        (0..x.len())
+            .map(|c| {
+                let ijk = [c % n[0], (c / n[0]) % n[1], c / (n[0] * n[1])];
+                let mut sum = f64::from(rows[c][0]) * x[c];
+                for a in 0..3 {
+                    if ijk[a] + 1 < n[a] {
+                        sum -= f64::from(rows[c][a + 1]) * x[c + stride[a]];
+                    }
+                    if ijk[a] > 0 {
+                        sum -= f64::from(rows[c - stride[a]][a + 1]) * x[c - stride[a]];
+                    }
+                }
+                sum
+            })
+            .collect()
+    }
+
+    /// The card's method on the CPU: multigrid-preconditioned conjugate
+    /// gradients over the box-wide rows.
+    fn multigrid_cg(n: [usize; 3], rows: Vec<[f32; 4]>, b: &[f64]) -> Vec<f64> {
+        let mut mg = crate::smoke_multigrid::Multigrid::new(n, rows.clone());
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let mut x = vec![0.0f64; b.len()];
+        let mut r = b.to_vec();
+        let mut z = vec![0.0f64; b.len()];
+        mg.apply(&r, &mut z);
+        let mut q = z.clone();
+        let mut rz = dot(&r, &z);
+        for _ in 0..200 {
+            let aq = times_rows(n, &rows, &q);
+            let alpha = rz / dot(&q, &aq);
+            for c in 0..x.len() {
+                x[c] += alpha * q[c];
+                r[c] -= alpha * aq[c];
+            }
+            if dot(&r, &r).sqrt() < 1.0e-9 * dot(b, b).sqrt() {
+                break;
+            }
+            mg.apply(&r, &mut z);
+            let next = dot(&r, &z);
+            for c in 0..x.len() {
+                q[c] = z[c] + next / rz * q[c];
+            }
+            rz = next;
+        }
+        x
+    }
+
+    /// The card takes a liquid of two densities as the CPU builds it: the
+    /// lightness is in the rows, and the card's multigrid method finds the
+    /// CPU's pressure in them.
+    #[test]
+    fn the_cards_method_solves_a_liquid_of_two_densities() {
+        let d = Dims {
+            n: [6, 8, 5],
+            dx: 0.1,
+            origin: [0.0; 3],
+        };
+        let height = |c: usize| (c / 6) % 8;
+        let liquid: Vec<bool> = (0..d.cells()).map(|c| height(c) < 6).collect();
+        let phi: Vec<f32> = (0..d.cells())
+            .map(|c| if liquid[c] { -0.05 } else { 0.05 })
+            .collect();
+        let rho: Vec<f32> = (0..d.cells())
+            .map(|c| if height(c) < 3 { 1000.0 } else { 400.0 })
+            .collect();
+        let matter = crate::flip_density::CellMatter {
+            density: Some(rho),
+            ..Default::default()
+        };
+        let lightness = matter
+            .lightness(&d, &liquid, 1000.0)
+            .expect("two densities");
+        let mut open: Faces = [0, 1, 2].map(|a| vec![1.0f32; d.face_size(a).iter().product()]);
+        for axis in 0..3 {
+            let s = d.face_size(axis);
+            for (f, w) in open[axis].iter_mut().enumerate() {
+                let at = [f % s[0], (f / s[0]) % s[1], f / (s[0] * s[1])][axis];
+                if at == 0 || at == d.n[axis] {
+                    *w = 0.0;
+                }
+            }
+        }
+        let zero: Faces = [0, 1, 2].map(|a| vec![0.0f32; d.face_size(a).iter().product()]);
+        let mut vel = zero.clone();
+        for (i, v) in vel[1].iter_mut().enumerate() {
+            *v = -1.0 + 0.01 * (i % 13) as f32;
+        }
+        let b = LiquidBoundary {
+            keep: false,
+            liquid: &liquid,
+            phi: &phi,
+            open: &open,
+            solid_velocity: &zero,
+            closed: [true; 6],
+            surface_pressure: None,
+            target: None,
+            floaters: &[],
+            card: None,
+            density: f64::from(crate::flip::WATER_DENSITY),
+            lightness: Some(&lightness),
+        };
+        enforce_shut(&mut vel, b.open, b.solid_velocity);
+        let mut sys = System::new(&d, &vel, &b);
+        relax_pockets(&mut sys);
+        let (cpu, _) = solve_packed(&d, &sys, 500, 1.0e-9);
+        let rows = crate::flip_gpu_pressure::box_rows(&sys.diag, &sys.link);
+        let card = multigrid_cg(d.n, rows, &sys.rhs);
+        let most = cpu.iter().fold(0.0f64, |m, p| m.max(p.abs()));
+        let gap = (cpu.iter().zip(&card)).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        // The card's rows are f32.
+        assert!(most > 0.0 && gap < 1.0e-4 * most, "gap {gap} of {most}");
+    }
 
     #[test]
     fn a_projection_leaves_no_outflow() {

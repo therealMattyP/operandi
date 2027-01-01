@@ -5,6 +5,7 @@
 //! Scale also gets a larger circle at its center for uniform scale.
 use super::handle_drag::clamp_drag_scale;
 use super::*;
+use crate::handle_tips::HandleTip;
 use operandi_core::ExtendPlane;
 
 /// Handle ids: `PLANE_HANDLE_BASE + n` is the circle whose plane has handle
@@ -291,16 +292,19 @@ impl Operandi {
         at.distance(p) <= self.scale_center_size() / 2. + PLANE_HANDLE_PICK_SLACK
     }
     /// PH-10: the circle's tooltip (UIC-05).
-    pub(crate) fn plane_handle_tooltip(tool: Tool, id: usize) -> String {
+    pub(crate) fn plane_handle_tooltip(tool: Tool, id: usize) -> HandleTip {
         let (_, a, b) = plane_axes_of(id);
         let axes = ["X", "Y", "Z"];
         if tool == Tool::Scale {
-            format!(
-                "Plane handle: drag to scale {} and {} equally",
-                axes[a], axes[b]
+            HandleTip::new(
+                format!("Scale {}{}", axes[a], axes[b]),
+                format!("Drag: scale {} and {} equally", axes[a], axes[b]),
             )
         } else {
-            format!("Plane handle: drag to move in the {} plane", plane_name(id))
+            HandleTip::new(
+                format!("Move {}", plane_name(id)),
+                format!("Drag: move in the {} plane", plane_name(id)),
+            )
         }
     }
     /// How far a Scale plane-circle drag has gone, in px, measured along

@@ -3,12 +3,14 @@
 
 **Twist** wrings the mesh along a line: one end turns fully, the other stays, and everything between turns part way.
 
+[DForm](dform.md) now has this tool's place on the **Deform** tab. Twist is still here: type `twist` on the command line.
+
 ![A 2 m column twisted 90 degrees with Twist](../images/twist.png)
 
 ## How to use
 
 1. Select what you want to change, or nothing to work on the whole mesh.
-2. Click **Twist** in the **Rotate Tools** section of the **Deform** tool tab.
+2. Type `twist` on the command line and press **Enter**.
 3. Drag round the rotate ring, or type **Rotation (degrees)**. Keep going
    round for more than one turn.
 4. Drag the falloff's ends to set where the twist starts and ends.

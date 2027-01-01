@@ -46,6 +46,7 @@ pub const TOOL_IDS: &[&str] = &[
     "edge.bevel",
     "edge.chamfer",
     "edge.relax",
+    "edge.offsetCut",
     "edge.knife",
     "edge.addLoop",
     "edge.addPoint",

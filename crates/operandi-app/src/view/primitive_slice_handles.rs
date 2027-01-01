@@ -3,6 +3,7 @@
 //! with arrows in the middle. Once the shape is drawn they size and move
 //! it. What a drag does to the shape is in
 //! `operandi_core::primitive_slice_handles`.
+use crate::handle_tips::HandleTip;
 use crate::path_slice_view::PathDrag;
 use crate::slice_view::{GRAB, SliceDrag};
 use crate::*;
@@ -143,24 +144,27 @@ impl Operandi {
     }
 
     /// UIC-05: what dragging the handle under the pointer does.
-    pub(crate) fn primitive_slice_tooltip(&self, pos: Pos2, r: Rect) -> Option<&'static str> {
+    pub(crate) fn primitive_slice_tooltip(&self, pos: Pos2, r: Rect) -> Option<HandleTip> {
         if self.slice_tool() != Some(Tool::PrimitiveSlice) {
             return None;
         }
         let p = self.slice_params()?;
         let handle = self.primitive_slice_handle_at(&p.slice.primitive_slice, pos, r)?;
-        Some(match handle {
-            ShapeHandle::SideX(_) | ShapeHandle::SideY(_) => {
-                "Drag to change the size. The middle stays where it is."
-            }
-            ShapeHandle::Corner(..) => {
-                "Drag to change the size. The opposite corner stays, or the middle with Edit From Center or a circle."
-            }
-            ShapeHandle::Middle => "Drag to move the shape.",
+        let (name, how) = match handle {
+            ShapeHandle::SideX(_) | ShapeHandle::SideY(_) => (
+                "Size",
+                "Drag: change the size; the middle stays where it is",
+            ),
+            ShapeHandle::Corner(..) => (
+                "Size",
+                "Drag: change the size; the opposite corner stays, or the middle with Edit From Center or a circle",
+            ),
+            ShapeHandle::Middle => ("Move", "Drag: move the shape"),
             ShapeHandle::AlongX | ShapeHandle::AlongY | ShapeHandle::AlongNormal => {
-                "Drag to move the shape in this direction only."
+                ("Move", "Drag: move the shape in this direction only")
             }
-        })
+        };
+        Some(HandleTip::new(name, how))
     }
 
     /// The handles, once the shape is drawn: never while it is being drawn

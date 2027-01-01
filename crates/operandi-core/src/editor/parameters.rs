@@ -34,6 +34,8 @@ pub struct Parameters {
     pub shift: f64,
     /// Edge Relax's options besides Offset, which is `shift` (ER-10, ER-11).
     pub edge_relax: crate::edge_relax::EdgeRelaxOptions,
+    /// Offset Cut's options; its distance is `offset_cut.width`.
+    pub offset_cut: crate::offset_cut::OffsetCutSettings,
     /// Smart Inset's options; its distance is `smart_inset.offset`.
     pub smart_inset: crate::SmartInsetParameters,
     pub extent: DVec3,
@@ -166,7 +168,7 @@ pub struct Parameters {
     pub linear_align: crate::LinearAlignOptions,
     /// Bend's options.
     pub bend: crate::BendOptions,
-    /// Bend++'s options.
+    /// DForm's options.
     pub bend_box: crate::BendBoxOptions,
     /// The Symmetry Tool's options.
     pub symmetry_fix: crate::symmetry_fix::SymmetryFix,
@@ -233,6 +235,7 @@ impl Default for Parameters {
             inset: 0.,
             shift: 0.,
             edge_relax: Default::default(),
+            offset_cut: Default::default(),
             smart_inset: Default::default(),
             extent: DVec3::ZERO,
             group_polygons: true,

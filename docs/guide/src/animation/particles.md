@@ -25,7 +25,7 @@ Particles are part of [rigid-body physics](rigid-body-physics.md): they belong t
 | **Point** | At the emitter. |
 | **Sphere**, **Box** | Anywhere inside the shape, drawn dotted. **Size** sets its radius (X) or half sizes; scaling the item scales it. |
 | **Disc** | On a flat disc around the emitter's Y axis. |
-| **Surface** | On the polygons of a mesh (**Surface**), leaving along their normals. Select the mesh before **Add Particles (Surface Emitter)**. |
+| **Surface** | On the polygons of a mesh (**Surface**), leaving along their normals. Select the mesh before **Add Particles (Surface Emitter)**. A mesh its Mesh Stack makes (live text, a primitive) emits from the stack's result as it is when the simulation is set up; no need to freeze it. |
 | **Body Impacts** | Where two rigid bodies hit each other at least **Min Impulse** hard: dust where a crate lands. |
 | **Particle Hits**, **Particle Deaths** | Where particles of a system (**Event System**, its own by default) hit a body or die: sparks that spray where rain lands. |
 | **Bond Breaks** | Where a Dynamics Constraint breaks, such as a [shattered](shatter.md) object's bonds: crumbs and dust where it cracks. **Rate** is particles per break; they start with the broken piece's motion times **Inherit Motion**. |
@@ -110,7 +110,7 @@ Every Particles setting but **Solver** is a channel too (`particlesDrag`, `parti
 
 ## Forces
 
-Every [force](rigid-body-physics.md#push-bodies-with-forces) pushes particles as well as bodies. A force whose **All Dynamic Bodies** is off can list a Particles item too. A **Water** force lifts and carries them too: particles lighter than water (by their **Mass** and **Radius**) float on top and drift, heavier ones sink slowly.
+Every [force](rigid-body-physics.md#push-bodies-with-forces) pushes particles as well as bodies. A force whose **Everything** is off can list a Particles item too. A **Water** force lifts and carries them too: particles lighter than water (by their **Mass** and **Radius**) float on top and drift, heavier ones sink slowly.
 
 ## Faster with the graphics card
 

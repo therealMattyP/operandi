@@ -13,6 +13,8 @@
 
 use std::collections::HashMap;
 
+use crate::flip_values::Kin;
+
 use crate::flip::FlipFrame;
 use crate::flip_grid::cell_of;
 use crate::smoke_advect::Dims;
@@ -45,8 +47,10 @@ impl<'a> StepValues<'a> {
             .map_or_else(|| default_of(name), |g| g.1)
     }
 
-    /// The particle `id`'s value of `name`.
-    pub(crate) fn value(&self, name: &str, id: u64) -> f32 {
+    /// The particle `id`'s value of `name`; a particle made during the
+    /// frame beside another (`kin`) has that one's.
+    pub(crate) fn value(&self, name: &str, id: u64, kin: &Kin) -> f32 {
+        let id = kin.root(id, |k| self.at.contains_key(&k)).unwrap_or(id);
         match (self.at.get(&id), self.values.get(name)) {
             (Some(&i), Some(data)) => data[i],
             (Some(_), None) => default_of(name),
@@ -74,7 +78,7 @@ impl<'a> StepValues<'a> {
             };
             count[k] += 1;
             for (sum, name) in sums.iter_mut().zip(names) {
-                sum[k] += map(self.value(name, *id));
+                sum[k] += map(self.value(name, *id, &particles.kin));
             }
         }
         let channels = (names.iter().zip(sums))

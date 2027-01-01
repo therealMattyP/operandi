@@ -1780,7 +1780,7 @@ fn common_rows() -> [Field; 3] {
     ]
 }
 
-/// The primitive ops, in Add Operator order (the Create tab's order), with
+/// The primitive ops, in Add Operator order (the Main tab's order), with
 /// their tools' rows in the tools' order.
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
     const FOLDER: &str = "Create/Primitives";

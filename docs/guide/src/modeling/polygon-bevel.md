@@ -90,6 +90,11 @@ These are in **Tool Properties** while Bevel is active. Distances use your
   top of the old edges. That's useful as a start for a second bevel, but it
   leaves overlapping points if you stop there; press **Ctrl+Z** to take it
   back.
+- Where three polygons share an edge, **Group Polygons** folds the bevel
+  round that edge: the polygons you picked stay joined there. This works
+  with **Segments** 1 and the other options at their starting values. If the
+  polygons beside each other face opposite ways, use **Flip** or **Align**
+  first, or turn **Group Polygons** off.
 - Bevel remembers its values when you drop it, so the next bevel starts
   where the last one left off. Use **Reset Tool Attributes** to start
   fresh.

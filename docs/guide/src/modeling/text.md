@@ -11,7 +11,7 @@
    mesh selected, the shape goes into the mesh you selected last. If
    there is none, a new **Mesh** item appears to hold it; drop the tool
    without drawing and that empty mesh goes away again.
-2. Click **Text** in the **Primitives** section of the **Create** tool tab.
+2. Click **Text** in the **Primitives** section of the **Main** tool tab.
 3. Type your words in the **Text** field of **Tool Properties**.
 4. Drag in the **3D view** to move the text, or drag one of the arrows at its
    centre to move it along just X, Y or Z.
@@ -56,5 +56,5 @@ on the command line does the same.
 
 ## Related
 
-- [Primitives](../interface/window.md): the **Toolbox** on the **Create** tab
+- [Primitives](../interface/window.md): the **Toolbox** on the **Main** tab
 - [Interface](../interface/window.md): the **Work Plane** and **Tool Properties**

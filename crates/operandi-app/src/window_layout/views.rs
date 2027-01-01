@@ -50,6 +50,10 @@ struct Views<'a> {
     count: usize,
     window: Option<u32>,
     dock_tabs: bool,
+    /// In the main window's dock tree: its area, and the side columns'
+    /// panes. Every other pane that reaches the bottom leaves room there
+    /// for the center bar (center_bar.rs).
+    center: Option<(Rect, Vec<egui_tiles::TileId>)>,
     tab_row: Option<(egui_tiles::TileId, Vec<egui_tiles::TileId>)>,
     /// A split's resize line was under the pointer or being dragged this
     /// frame (#83): the next frame's views leave such presses alone.
@@ -80,6 +84,17 @@ impl egui_tiles::Behavior<Pane> for Views<'_> {
         tile: egui_tiles::TileId,
         pane: &mut Pane,
     ) -> egui_tiles::UiResponse {
+        let mut above_bar;
+        let ui: &mut Ui = match &self.center {
+            Some((area, columns))
+                if ui.max_rect().bottom() > area.bottom() - 1. && !columns.contains(&tile) =>
+            {
+                let room = self.app.center_bar.make_room(ui.max_rect());
+                above_bar = ui.new_child(UiBuilder::new().max_rect(room));
+                &mut above_bar
+            }
+            _ => ui,
+        };
         // A viewport zone and the views beside one wear a strip of content
         // icons on top (window_pie.rs).
         let mut strip_body;
@@ -522,6 +537,27 @@ fn side_column_tiles(tree: &egui_tiles::Tree<Pane>, side: &str) -> Vec<egui_tile
     tiles
 }
 
+/// The panes of both side columns. `columns` are the tiles the columns are
+/// made of.
+fn column_panes(
+    tree: &egui_tiles::Tree<Pane>,
+    columns: &[egui_tiles::TileId],
+) -> Vec<egui_tiles::TileId> {
+    let in_column = |id, pane: &Pane| {
+        LEFT_COLUMN.contains(pane)
+            || RIGHT_COLUMN.contains(pane)
+            || std::iter::successors(Some(id), |&at| tree.tiles.parent_of(at))
+                .any(|at| columns.contains(&at))
+    };
+    tree.tiles
+        .iter()
+        .filter_map(|(&id, tile)| match tile {
+            egui_tiles::Tile::Pane(pane) => in_column(id, pane).then_some(id),
+            egui_tiles::Tile::Container(_) => None,
+        })
+        .collect()
+}
+
 /// Whether `tile` holds a side column's own panel.
 fn holds_side_pane(tree: &egui_tiles::Tree<Pane>, tile: egui_tiles::TileId) -> bool {
     holds(tree, tile, &LEFT_COLUMN) || holds(tree, tile, &RIGHT_COLUMN)
@@ -821,10 +857,11 @@ impl Operandi {
         if let Some(view) = requests.close.and_then(Pane::view_key) {
             self.close_view(view);
         }
-        // Side and registry panels stay available when their window closes.
+        // The Toolbox, Tool Properties and the side columns' groups dock
+        // back: a layout always has them.
         // View-only windows keep their existing close behaviour (LAY-52).
         for id in closed {
-            // The Node View closes with its window (panel_close.rs).
+            // Other panels close with their window (panel_close.rs).
             if self.close_panels_with_window(id) {
                 continue;
             }
@@ -849,6 +886,7 @@ impl Operandi {
         for view in std::mem::take(&mut self.uv_views_to_close) {
             self.uv_views.remove(&view);
         }
+        self.apply_uv_checker_press();
         self.corner_requests();
         self.dot_requests();
         self.layout_requests();
@@ -1466,8 +1504,18 @@ impl Operandi {
         if dock_tabs && tree.dragged_id(ui.ctx()).is_some() {
             ui.ctx().stop_dragging();
         }
+        let area = ui.max_rect();
+        let center = (window.is_none() && self.layouts.mixed_dock).then(|| {
+            let mut columns = side_column_tiles(tree, "left");
+            columns.extend(side_column_tiles(tree, "right"));
+            // A viewport zone belongs to the views, not to the column.
+            columns.retain(|&id| !self.holds_zone(tree, id));
+            (area, column_panes(tree, &columns))
+        });
+        let center_bar = center.is_some();
         let mut behavior = Views {
             app: self,
+            center,
             requests,
             count,
             window,
@@ -1478,6 +1526,9 @@ impl Operandi {
         tree.ui(&mut behavior, ui);
         let resize_hot = behavior.resize_hot.get();
         self.resize_line_hot_now |= resize_hot;
+        if center_bar {
+            self.draw_center_bar(ui, area);
+        }
         // UIC-155 / D-05: main-window tabs share the app's docking
         // gesture. Stop the library from applying its own drop.
         if dock_tabs && tree.dragged_id(ui.ctx()).is_some() {

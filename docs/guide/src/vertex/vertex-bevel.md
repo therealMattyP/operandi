@@ -30,6 +30,7 @@ With nothing selected, Vertex Bevel cuts off every point of the mesh, as
 ## Tips
 
 - On a scaled item, the distances you type are in the mesh's own units: 0.2 on an item scaled by 2 looks like 0.4 in the scene. Dragging still follows the pointer.
+- At a point where three polygons share an edge, every edge there gets its new point and one polygon closes them all. **Round Level** has to be 0 there.
 
 ## Related
 

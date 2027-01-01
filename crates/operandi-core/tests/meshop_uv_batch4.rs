@@ -100,7 +100,12 @@ fn convert_uv_to_mesh_lays_the_map_flat() {
     let (mut e, id) = with_base(cube());
     add(&mut e, id, "uv.create.item", json!({ "proj": 6 }));
     let (mut e, id) = with_base(ok(&e, id));
-    add(&mut e, id, "uvconvert.meshop.item", json!({}));
+    add(
+        &mut e,
+        id,
+        "uvconvert.meshop.item",
+        json!({ "keepMesh": false }),
+    );
     let m = ok(&e, id);
     assert_eq!(m.faces.len(), 6);
     assert!(m.vertices.iter().all(|v| v.z == 0.));

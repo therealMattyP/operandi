@@ -19,5 +19,9 @@ additional-css = ["theme/operandi.css"]
 additional-js = ["theme/operandi.js"]
 no-section-label = true
 
+# Pages that moved: the old address still opens the page.
+[output.html.redirect]
+"/deform/bend-plus-plus.html" = "dform.html"
+
 [output.html.search]
 enable = true

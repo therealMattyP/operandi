@@ -92,37 +92,8 @@ pub(crate) fn flip_winding(scene: &Scene) -> Result<Scene> {
     }
     let mut candidate = scene.clone();
     let out = &mut candidate.active_mut().ok_or("Missing Flip target")?.mesh;
-    // The first corner stays first; the rest are reversed (rule 1).
-    fn flip<T>(row: &mut [T]) {
-        if row.len() > 1 {
-            row[1..].reverse();
-        }
-    }
     for &fi in &selected {
-        flip(&mut out.faces[fi].vertices);
-        if let Some(uv) = &mut out.faces[fi].uv {
-            flip(uv);
-        }
-        for map in out.uv_maps.values_mut() {
-            flip(&mut map[fi]);
-        }
-        for map in out.attributes.uv_records.values_mut() {
-            flip(&mut map[fi]);
-        }
-        for map in out.attributes.corner_weights.values_mut() {
-            flip(&mut map[fi]);
-        }
-        for map in out.attributes.corner_colors.values_mut() {
-            flip(&mut map[fi]);
-        }
-        for map in out.attributes.corner_normals.values_mut() {
-            flip(&mut map[fi]);
-        }
-        for map in out.attributes.typed_maps.values_mut() {
-            if !map.corners.is_empty() {
-                flip(&mut map.corners[fi]);
-            }
-        }
+        turn_over(out, fi);
     }
     for (edge, records) in &mut uses {
         for record in records.iter_mut() {
@@ -141,6 +112,40 @@ pub(crate) fn flip_winding(scene: &Scene) -> Result<Scene> {
     }
     candidate.validate()?;
     Ok(candidate)
+}
+
+/// Reverse polygon `fi`'s corners and every record that hangs on them. The
+/// first corner stays first (rule 1). The caller updates the bad edges.
+pub(crate) fn turn_over(mesh: &mut Mesh, fi: usize) {
+    fn flip<T>(row: &mut [T]) {
+        if row.len() > 1 {
+            row[1..].reverse();
+        }
+    }
+    flip(&mut mesh.faces[fi].vertices);
+    if let Some(uv) = &mut mesh.faces[fi].uv {
+        flip(uv);
+    }
+    for map in mesh.uv_maps.values_mut() {
+        flip(&mut map[fi]);
+    }
+    for map in mesh.attributes.uv_records.values_mut() {
+        flip(&mut map[fi]);
+    }
+    for map in mesh.attributes.corner_weights.values_mut() {
+        flip(&mut map[fi]);
+    }
+    for map in mesh.attributes.corner_colors.values_mut() {
+        flip(&mut map[fi]);
+    }
+    for map in mesh.attributes.corner_normals.values_mut() {
+        flip(&mut map[fi]);
+    }
+    for map in mesh.attributes.typed_maps.values_mut() {
+        if !map.corners.is_empty() {
+            flip(&mut map.corners[fi]);
+        }
+    }
 }
 
 /// Every polygon side on the `affected` edges (sorted, unique, low point

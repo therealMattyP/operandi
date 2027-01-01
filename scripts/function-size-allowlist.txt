@@ -18,7 +18,6 @@
 253 crates/operandi-app/src/materials/shading_panel/menus.rs layer_menu
 173 crates/operandi-app/src/menus/pie_forms.rs pie_run
 171 crates/operandi-app/src/painting_ui/painting.rs commands
-158 crates/operandi-app/src/painting_ui/painting_brush.rs draw_paint_cursor
 296 crates/operandi-app/src/polygons/edit_panel.rs loop_slice_form
 257 crates/operandi-app/src/presets/preset_browser.rs browser_load
 191 crates/operandi-app/src/presets/preset_browser_ui.rs preset_browser_questions
@@ -86,9 +85,7 @@
 162 crates/operandi-core/src/scene_items/statistics.rs build_topology
 169 crates/operandi-core/src/scene_items/statistics.rs count_mesh
 222 crates/operandi-core/src/selections/selection_polygon_loop.rs polygon_loops
-181 crates/operandi-core/src/slicing/drill.rs cut_polygon
 239 crates/operandi-core/src/slicing/path_slice.rs path_cut
-163 crates/operandi-core/src/slicing/slice.rs edge_slice_geometry
 194 crates/operandi-core/src/uv/uv_charts.rs charts
 163 crates/operandi-core/src/uv/uv_peel.rs peel_mesh
 198 crates/operandi-cycles/src/lib.rs scene_lights

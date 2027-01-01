@@ -130,6 +130,7 @@ app/materials -> app/(root)
 app/materials -> app/commands
 app/materials -> app/files
 app/materials -> app/graphics
+app/materials -> app/items
 app/materials -> app/presets
 app/materials -> app/render
 app/materials -> app/view
@@ -532,6 +533,7 @@ core/preset -> core/materialx
 core/preset -> core/meshops
 core/preset -> core/nodes
 core/preset -> core/openpbr
+core/preset -> core/physics
 core/preset -> core/render
 core/preset -> core/rigging
 core/preset -> core/scene_items

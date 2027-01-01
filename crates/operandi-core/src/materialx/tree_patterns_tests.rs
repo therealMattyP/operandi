@@ -10,6 +10,7 @@ use crate::shader_eval::{
 /// A surface with `e` as its base colour.
 fn coloured(e: Expr) -> Principled {
     Principled {
+        kit: None,
         inputs: vec![(Input::BaseColor, e)],
         shader: Default::default(),
         bump: None,

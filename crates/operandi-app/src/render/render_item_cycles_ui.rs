@@ -11,6 +11,7 @@ use crate::form::rows::{check_d, choice_d, number_d, section};
 use crate::render::render_rows::RenderRows;
 use crate::unavailable::Gate;
 use crate::*;
+use operandi_core::kit_render::TRANSPARENT_BACKGROUND;
 use operandi_core::render_settings::{
     DirectLightSampling, MAX_CLAMP_DIRECT, MAX_DEPTH, MAX_EXTRA_SAMPLES, MAX_FILTER_GLOSSY,
     MAX_FINAL_MINUTES, MAX_LIGHT_THRESHOLD, MAX_SCRAMBLING_DISTANCE, MAX_TEXTURE_LIMIT,
@@ -316,17 +317,17 @@ pub(crate) fn path_guiding_section(
     });
 }
 
-/// Frame ▸ Frame Options: Transparent Background (RS-C27). Only Cycles
-/// reads it; with a kit's renderer it greys (UIC-92).
+/// Frame ▸ Frame Options: Transparent Background (RS-C27). With a kit's
+/// renderer it greys unless that renderer says it uses it, and the two rows
+/// under it, which the snapshot doesn't carry, always do (UIC-92).
 pub(crate) fn transparent_background_row(
     ui: &mut Ui,
     s: &mut RenderSettings,
     defaults: &RenderRows<'_>,
     note: &mut impl FnMut(Response),
 ) {
-    let cycles_only =
-        crate::unavailable::unless(!s.uses_kit_renderer(), crate::render_item_ui::CYCLES_ONLY);
-    ui.gated_ui(cycles_only, |ui| {
+    let unused = crate::render_item_ui::cycles_row_unused(s, TRANSPARENT_BACKGROUND);
+    ui.gated_ui(unused, |ui| {
         defaults.channel("transparentBackground");
         note(check_d(
             ui,
@@ -337,10 +338,14 @@ pub(crate) fn transparent_background_row(
              see-through, for putting the picture over another",
         ));
         // CP-16, CP-17: only matter with a transparent background (UIC-92).
-        let glass = crate::unavailable::unless(
-            s.cycles.transparent_background,
-            "Turn on Transparent Background first",
-        );
+        let glass = if s.uses_kit_renderer() {
+            Some(crate::render_item_ui::CYCLES_ONLY)
+        } else {
+            crate::unavailable::unless(
+                s.cycles.transparent_background,
+                "Turn on Transparent Background first",
+            )
+        };
         ui.gated_ui(glass, |ui| {
             defaults.channel("transparentGlass");
             note(check_d(

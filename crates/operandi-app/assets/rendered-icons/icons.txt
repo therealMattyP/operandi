@@ -229,6 +229,7 @@ edge-fill-quads EdgeFillQuads
 edge-grow-quads EdgeGrowQuads
 edge-join EdgeJoin
 edge-join-averaged EdgeJoinAveraged
+edge-offset-cut EdgeOffsetCut
 edge-position EdgePosition
 edge-relax EdgeRelax
 edge-remove EdgeRemove

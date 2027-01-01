@@ -179,10 +179,10 @@ impl Action {
     }
 
     /// The action's own values, then each layer's.
-    pub(super) fn maps(&self) -> impl Iterator<Item = &BTreeMap<ChannelKey, Held>> {
+    pub(crate) fn maps(&self) -> impl Iterator<Item = &BTreeMap<ChannelKey, Held>> {
         std::iter::once(&self.values).chain(self.layers.iter().map(|l| &l.values))
     }
-    pub(super) fn maps_mut(&mut self) -> impl Iterator<Item = &mut BTreeMap<ChannelKey, Held>> {
+    pub(crate) fn maps_mut(&mut self) -> impl Iterator<Item = &mut BTreeMap<ChannelKey, Held>> {
         std::iter::once(&mut self.values).chain(self.layers.iter_mut().map(|l| &mut l.values))
     }
 

@@ -13,7 +13,7 @@ Use **(none)** or **Automatic** in the **Action Center** menu.
    mesh selected, the shape goes into the mesh you selected last. If
    there is none, a new **Mesh** item appears to hold it; drop the tool
    without drawing and that empty mesh goes away again.
-2. Click **Torus** in the **Primitives** section of the **Create** tool tab.
+2. Click **Torus** in the **Primitives** section of the **Main** tool tab.
 3. Drag in the **3D view**. The drag draws the torus's base flat on the
    **Work Plane**, centred on where you press.
    While you drag, a shaded yellow circle on the plane shows the radius
@@ -124,6 +124,6 @@ With the step selected in the stack and no tool on, its handles show in the
 
 ## Related
 
-- [Primitives](../interface/window.md): the **Toolbox** on the **Create** tab
+- [Primitives](../interface/window.md): the **Toolbox** on the **Main** tab
 - [Interface](../interface/window.md): the **Work Plane** and **Tool Properties**
 - [Capsule](capsule.md)

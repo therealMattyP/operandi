@@ -1,24 +1,30 @@
-//! The Screw op's heads (`meshop_screw.rs`): procedural heads (Torx,
-//! Polydrive, hex socket, Phillips, slots, serrations, knurls), the hex
-//! head (ISO 4017), the nut's hex shell (ISO 4032) and washers (ISO
-//! 7089 / 7093).
+//! The Screw op's procedural heads (`meshop_screw.rs`): Torx, Polydrive,
+//! hex socket, Phillips, Pozidriv, slots, serrations and knurls.
 //!
-//! Ported from Leonard's own Modo kit (Quadratkollektiv) "qk screws"
-//! (`screw_heads.py`, `screw_hex.py`), contributed by its author (GitHub
-//! #185). Built like a modelled turned part: a polar grid of rays (angles)
-//! times profile stations; the drive and slot are cut from the outline
-//! ray by ray, with a rounded edge where they enter. Quads throughout, the
-//! seat at y = 0 and an open bore (radius d/2) that the thread body closes.
-use crate::screw_parts::{Part, Piece, Procedural, clean_quad, point_key, round_to};
+//! Ported from the author's own Modo screw kit (`screw_heads.py`),
+//! contributed by its author (GitHub #185), and reworked for clean
+//! topology. Built like a modelled turned part: a polar grid of rays times
+//! profile stations; the drive and slot are cut from the outline ray by
+//! ray, with a rounded edge where they enter.
+//!
+//! The rays start evenly spaced at the shank (so the head meets the
+//! thread quad for quad), bend under the head to catch the slot's edges
+//! and bend again across the top to follow the drive's outline at even
+//! steps along it, corners included. The drill cone at the bottom of the
+//! drive is closed with quads. The seat is at y = 0 and the bore (radius
+//! d/2) is left open for the thread body.
+use crate::screw_fill::{CapFill, disc_fill, grid_quads, ray_lengths};
+use crate::screw_parts::{Part, Piece, Procedural, point_key, round_to};
+use crate::screw_uv::CHART_HEAD;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
-/// A head ready to be welded onto a thread.
+/// A head ready to be joined to a thread.
 pub struct HeadMesh {
     pub part: Part,
-    /// The open bottom edge (fillet at the shank), in `ring_angles` order.
+    /// The open bottom edge (fillet at the shank), `rays` points evenly
+    /// spaced from angle 0.
     pub ring: Vec<u32>,
-    pub ring_angles: Vec<f64>,
     /// Height of the seat (0, or the tooth tips when serrated).
     pub seat: f64,
     /// Lowest point of `ring`.
@@ -28,6 +34,8 @@ pub struct HeadMesh {
     /// The free ring on top for markings, (inner, outer radius).
     pub band: Option<(f64, f64)>,
     pub slot_half: Option<f64>,
+    /// Details left out at this resolution (for the op's notes).
+    pub notes: Vec<String>,
 }
 
 // --------------------------------------------------------------------------
@@ -48,13 +56,37 @@ enum Drive {
     },
     /// Hex socket, across flats `s`.
     HexSocket { ra: f64, rb: f64 },
-    /// Cross recess (Phillips, simplified): two bars of diameter m and
-    /// half width w. The walls stand upright, which is enough for a
-    /// picture; a real Phillips recess is conical.
+    /// Cross recess (Phillips): two bars of diameter m and half width w.
+    /// The wings' floors slope up towards their tips
+    /// ([`HeadFrame::wing_floor`]), an approximation of the conical
+    /// recess.
     Cross { ra: f64, w: f64 },
+    /// Pozidriv (simplified): the cross plus a thin, shorter diagonal
+    /// cross for the tick marks.
+    Pozi { ra: f64, w: f64 },
     /// No drive (knurled thumb screw): a small flat centre.
     None { r: f64 },
 }
+/// Distance from the axis to a cross of two bars (length 2 `ra`, half
+/// width `w`) along the angle `theta`.
+fn cross_radius(theta: f64, ra: f64, w: f64) -> f64 {
+    let mut best: f64 = 0.;
+    for arm in [0., 0.5 * PI] {
+        let mut phi = (theta - arm).rem_euclid(PI);
+        if phi > 0.5 * PI {
+            phi = PI - phi;
+        }
+        let (s_, c_) = (phi.sin().abs(), phi.cos().abs());
+        let r = (if s_ > 1e-9 { w / s_ } else { f64::INFINITY }).min(if c_ > 1e-9 {
+            ra / c_
+        } else {
+            f64::INFINITY
+        });
+        best = best.max(r);
+    }
+    best
+}
+
 impl Drive {
     fn hexalobular(a: f64, b: f64, lobe_ratio: f64) -> Self {
         let ra = 0.5 * a;
@@ -88,17 +120,26 @@ impl Drive {
     }
     fn ra(&self) -> f64 {
         match *self {
-            Self::Hexalobular { ra, .. } | Self::HexSocket { ra, .. } | Self::Cross { ra, .. } => {
-                ra
-            }
+            Self::Hexalobular { ra, .. }
+            | Self::HexSocket { ra, .. }
+            | Self::Cross { ra, .. }
+            | Self::Pozi { ra, .. } => ra,
             Self::None { r } => r,
         }
     }
     fn rb(&self) -> f64 {
         match *self {
             Self::Hexalobular { rb, .. } | Self::HexSocket { rb, .. } => rb,
-            Self::Cross { w, .. } => w,
+            Self::Cross { w, .. } | Self::Pozi { w, .. } => w,
             Self::None { r } => r,
+        }
+    }
+    /// The outline's rotational symmetry (1 when it has none to use).
+    fn symmetry(&self) -> usize {
+        match self {
+            Self::Hexalobular { .. } | Self::HexSocket { .. } => 6,
+            Self::Cross { .. } | Self::Pozi { .. } => 4,
+            Self::None { .. } => 1,
         }
     }
     fn radius(&self, theta: f64) -> f64 {
@@ -131,22 +172,9 @@ impl Drive {
                 let th = theta.rem_euclid(seg) - seg / 2.; // 0 = middle of a flat
                 rb / th.cos().max(1e-9)
             }
-            Self::Cross { ra, w } => {
-                let mut best: f64 = 0.;
-                for arm in [0., 0.5 * PI] {
-                    let mut phi = (theta - arm).rem_euclid(PI);
-                    if phi > 0.5 * PI {
-                        phi = PI - phi;
-                    }
-                    let (s_, c_) = (phi.sin().abs(), phi.cos().abs());
-                    let r = (if s_ > 1e-9 { w / s_ } else { f64::INFINITY }).min(if c_ > 1e-9 {
-                        ra / c_
-                    } else {
-                        f64::INFINITY
-                    });
-                    best = best.max(r);
-                }
-                best
+            Self::Cross { ra, w } => cross_radius(theta, ra, w),
+            Self::Pozi { ra, w } => {
+                cross_radius(theta, ra, w).max(cross_radius(theta - 0.25 * PI, 0.62 * ra, 0.32 * w))
             }
             Self::None { r } => r,
         }
@@ -299,16 +327,17 @@ fn bezier(a: P2, c: P2, b: P2, t: f64) -> P2 {
 
 /// Points of a turned part, merged when equal.
 #[derive(Default)]
-struct Pts {
-    points: Vec<[f64; 3]>,
+pub struct Pts {
+    pub points: Vec<[f64; 3]>,
     index: HashMap<[u64; 3], u32>,
 }
 impl Pts {
-    fn add(&mut self, r: f64, y: f64, cs: f64, sn: f64) -> u32 {
+    /// The point at radius `r`, height `y` and angle `th` around Y.
+    pub fn add(&mut self, r: f64, y: f64, th: f64) -> u32 {
         let p = if r == 0. {
             [0., y, 0.]
         } else {
-            [r * cs, y, -r * sn]
+            [r * th.cos(), y, -r * th.sin()]
         };
         let points = &mut self.points;
         *self.index.entry(point_key(p)).or_insert_with(|| {
@@ -318,72 +347,145 @@ impl Pts {
     }
 }
 
-/// Newell normal of a polygon.
-fn normal(points: &[[f64; 3]], poly: &[u32]) -> [f64; 3] {
-    let mut n = [0.; 3];
-    for i in 0..poly.len() {
-        let pa = points[poly[i] as usize];
-        let pb = points[poly[(i + 1) % poly.len()] as usize];
-        n[0] += (pa[1] - pb[1]) * (pa[2] + pb[2]);
-        n[1] += (pa[2] - pb[2]) * (pa[0] + pb[0]);
-        n[2] += (pa[0] - pb[0]) * (pa[1] + pb[1]);
-    }
-    n
-}
-
-fn centroid(points: &[[f64; 3]], poly: &[u32]) -> [f64; 3] {
-    let mut c = [0.; 3];
-    for &v in poly {
-        for k in 0..3 {
-            c[k] += points[v as usize][k];
-        }
-    }
-    c.map(|x| x / poly.len() as f64)
-}
-
-/// Whether the polygons around the rim face inwards (polygons whose
-/// centre lies beyond `rim` × the largest radius vote).
-fn faces_inwards(points: &[[f64; 3]], polys: &[Vec<u32>], rim: f64) -> bool {
-    let rmax = points.iter().map(|p| p[0].hypot(p[2])).fold(0., f64::max);
-    let mut score = 0.;
-    for poly in polys {
-        let c = centroid(points, poly);
-        if c[0].hypot(c[2]) > rim * rmax {
-            let n = normal(points, poly);
-            score += n[0] * c[0] + n[2] * c[2];
-        }
-    }
-    score < 0.
-}
-
 // --------------------------------------------------------------------------
-// Procedural head
+// Ray angles
 // --------------------------------------------------------------------------
 
-/// Everything a procedural head's rays share: its outline from the shank
-/// fillet over the top, its drive, slot, knurl and serration.
-struct HeadFrame {
-    d: f64,
-    ds: f64,
-    /// The smoothed outer profile.
-    prof: Vec<P2>,
-    base: Outline,
-    drive: Drive,
-    y_floor: f64,
-    y_cone: f64,
-    slot: Option<[f64; 2]>,
-    y_slot: Option<f64>,
-    half_w: Option<f64>,
-    ch: f64,
-    knurl: Option<[f64; 4]>,
-    r_floor: f64,
-    serr_idx: HashMap<usize, f64>,
-    teeth: f64,
-    tooth_h: f64,
-    sd: f64,
-    subd: bool,
-    seat: f64,
-    k_r: f64,
+/// `m` angles evenly spaced from 0.
+pub fn even_angles(m: usize) -> Vec<f64> {
+    (0..m).map(|j| 2. * PI * j as f64 / m as f64).collect()
+}
+
+/// Even angles with the nearest ones moved onto `targets` (slot edges,
+/// hex corners' support edges); the angles between two moved ones are
+/// spread evenly again. Left even when there are too many targets.
+pub fn snap_to_rays(m: usize, targets: &[f64]) -> Vec<f64> {
+    let even = even_angles(m);
+    let mut targets: Vec<f64> = targets
+        .iter()
+        .map(|a| round_to(a.rem_euclid(2. * PI), 12))
+        .collect();
+    targets.sort_by(f64::total_cmp);
+    targets.dedup();
+    if targets.is_empty() || 2 * targets.len() > m {
+        return even;
+    }
+    let step = 2. * PI / m as f64;
+    let mut fixed: Vec<(usize, f64)> = Vec::new();
+    for &a in &targets {
+        let mut j = ((a / step).round() as usize) % m;
+        if let Some(&(pj, _)) = fixed.last()
+            && j <= pj
+        {
+            j = pj + 1;
+        }
+        if j >= m || (j == 0 && a > PI) {
+            return even;
+        }
+        fixed.push((j, a));
+    }
+    let mut out = even;
+    for (k, &(j, a)) in fixed.iter().enumerate() {
+        out[j] = a;
+        // Spread the rays up to the next moved one (wrapping around).
+        let (jn, an) = if k + 1 < fixed.len() {
+            fixed[k + 1]
+        } else {
+            (fixed[0].0 + m, fixed[0].1 + 2. * PI)
+        };
+        for jj in j + 1..jn {
+            let t = (jj - j) as f64 / (jn - j) as f64;
+            out[jj % m] = (a + (an - a) * t).rem_euclid(2. * PI);
+        }
+    }
+    out
+}
+
+/// Angles for `m` rays that sample the drive's outline at even steps
+/// along it, its corners included, the same in every symmetric sector.
+/// None for drives without an outline.
+fn drive_angles(drive: &Drive, m: usize) -> Option<Vec<f64>> {
+    if matches!(drive, Drive::None { .. }) {
+        return None;
+    }
+    let mut sym = drive.symmetry();
+    if !m.is_multiple_of(sym) {
+        sym = 1;
+    }
+    let k = m / sym;
+    let period = 2. * PI / sym as f64;
+    const DENSE: usize = 2048;
+    let th: Vec<f64> = (0..=DENSE)
+        .map(|i| period * i as f64 / DENSE as f64)
+        .collect();
+    let pt: Vec<P2> = th
+        .iter()
+        .map(|&t| {
+            let r = drive.radius(t);
+            (r * t.cos(), r * t.sin())
+        })
+        .collect();
+    let mut s = vec![0.];
+    for w in pt.windows(2) {
+        s.push(s[s.len() - 1] + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
+    }
+    // Corners: the outline turns by more than 20° between dense samples.
+    let mut fixed = vec![0usize];
+    for i in 1..DENSE {
+        if turn_degrees(pt[i - 1], pt[i], pt[i + 1], 0.) > 20. {
+            fixed.push(i);
+        }
+    }
+    if fixed.len() > k {
+        fixed.truncate(1);
+    }
+    fixed.push(DENSE);
+    let lengths: Vec<f64> = fixed.windows(2).map(|w| s[w[1]] - s[w[0]]).collect();
+    let extra = distribute(k - (fixed.len() - 1), &lengths);
+    let mut picks: Vec<f64> = Vec::with_capacity(k);
+    for (g, w) in fixed.windows(2).enumerate() {
+        let (a, b) = (s[w[0]], s[w[1]]);
+        for e in 0..=extra[g] {
+            let target = a + (b - a) * e as f64 / (extra[g] + 1) as f64;
+            let i = s.partition_point(|&x| x < target).min(DENSE);
+            picks.push(th[i]);
+        }
+    }
+    Some(
+        (0..sym)
+            .flat_map(|q| picks.iter().map(move |&a| a + period * q as f64))
+            .collect(),
+    )
+}
+
+/// Shares `count` points out over segments of these lengths (largest
+/// remainder).
+fn distribute(count: usize, lengths: &[f64]) -> Vec<usize> {
+    let total: f64 = lengths.iter().sum::<f64>().max(1e-30);
+    let exact: Vec<f64> = lengths.iter().map(|l| count as f64 * l / total).collect();
+    let mut out: Vec<usize> = exact.iter().map(|x| x.floor() as usize).collect();
+    let mut left = count - out.iter().sum::<usize>();
+    let mut order: Vec<usize> = (0..lengths.len()).collect();
+    order.sort_by(|&a, &b| (exact[b] - exact[b].floor()).total_cmp(&(exact[a] - exact[a].floor())));
+    for &i in order.iter().cycle() {
+        if left == 0 {
+            break;
+        }
+        out[i] += 1;
+        left -= 1;
+    }
+    out
+}
+
+/// The most teeth (up to `teeth`) that `m` rays can draw evenly: two rays
+/// per tooth. None when not even one fits.
+pub fn fitting_teeth(teeth: usize, m: usize) -> Option<usize> {
+    (2..=teeth).rev().find(|t| m.is_multiple_of(2 * t))
+}
+
+fn smoothstep(t: f64) -> f64 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 /// The outline's underside: fillet at the shank, then the serration zone
@@ -397,10 +499,17 @@ fn head_underside(
 ) -> (Vec<P2>, HashMap<usize, f64>) {
     let fillet = 0.06;
     let rf = fillet * d;
+    // A square neck starts right at the seat: the fillet's stations lie
+    // flat on it instead.
+    let neck = spec.vierkant.is_some();
     let mut under: Vec<P2> = (0..5)
         .map(|k| {
             let a = 0.5 * PI * k as f64 / 4.;
-            (hole_r + rf - rf * a.cos(), -rf + rf * a.sin())
+            if neck {
+                (hole_r + rf * k as f64 / 4., 0.)
+            } else {
+                (hole_r + rf - rf * a.cos(), -rf + rf * a.sin())
+            }
         })
         .collect();
     let rz = if serrated { spec.riffel } else { None };
@@ -417,6 +526,48 @@ fn head_underside(
     (under, serr_idx)
 }
 
+/// Everything a procedural head's rays share: its outline from the shank
+/// fillet over the top, its drive, slot, knurl, serration and ray angles.
+struct HeadFrame {
+    d: f64,
+    ds: f64,
+    /// The smoothed outer profile.
+    prof: Vec<P2>,
+    base: Outline,
+    drive: Drive,
+    y_floor: f64,
+    y_cone: f64,
+    slot: Option<[f64; 2]>,
+    y_slot: Option<f64>,
+    half_w: Option<f64>,
+    ch: f64,
+    /// Knurl [y from, y to, teeth, depth], teeth fitted to the rays.
+    knurl: Option<[f64; 4]>,
+    r_floor: f64,
+    serr_idx: HashMap<usize, f64>,
+    teeth: f64,
+    tooth_h: f64,
+    sd: f64,
+    subd: bool,
+    seat: f64,
+    k_r: f64,
+    /// Outline stations before this are the underside.
+    n_under: usize,
+    /// Length along the outline where the top begins (the rim's last
+    /// point).
+    s_rim: f64,
+    even: Vec<f64>,
+    rim: Vec<f64>,
+    inner: Vec<f64>,
+}
+
+/// How far a cross recess's wing floor rises towards the wing tip, as a
+/// share of the recess depth there.
+const WING_RISE: f64 = 0.7;
+
+/// Stations of the fillet at the shank (always on the even angles).
+const FILLET_STATIONS: usize = 5;
+
 impl HeadFrame {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -425,13 +576,14 @@ impl HeadFrame {
         drive_ab: (f64, f64),
         hole_r: f64,
         serrated: bool,
-        subd: bool,
+        detail: HeadDetail,
         scale: f64,
+        notes: &mut Vec<String>,
     ) -> Self {
-        let smooth = 3;
+        let (m, subd) = (detail.rays, detail.subd);
         let ds = d * scale; // head dimensions (design scale per size)
         let prof_raw: Vec<P2> = spec.profil.iter().map(|&[r, y]| (r * ds, y * ds)).collect();
-        let prof = smooth_profile(&prof_raw, smooth);
+        let prof = smooth_profile(&prof_raw, detail.smooth.clamp(1, 3));
         let slot = spec.schlitz;
         let drive = match spec.antrieb.as_deref() {
             Some("polydrive") => Drive::hexalobular(drive_ab.0 * 0.80, drive_ab.0 * 0.67, 0.16),
@@ -440,12 +592,21 @@ impl HeadFrame {
                 ra: 0.5 * drive_ab.0,
                 w: drive_ab.1,
             },
+            Some("pozi") => Drive::Pozi {
+                ra: 0.5 * drive_ab.0,
+                w: drive_ab.1,
+            },
             Some("keiner") => Drive::None { r: 0.06 * d },
             _ => Drive::hexalobular(drive_ab.0, drive_ab.1, 0.05),
         };
-        let r_floor = 0.92 * drive.rb();
-        let (under, serr_idx) = head_underside(spec, d, ds, hole_r, serrated);
-        let last_under = under[under.len() - 1];
+        let teeth = fitting_teeth(24, m);
+        let serrated = serrated && spec.riffel.is_some();
+        if serrated && teeth.is_none() {
+            notes.push("Too few segments for the serration: left smooth".into());
+        }
+        let (under, serr_idx) = head_underside(spec, d, ds, hole_r, serrated && teeth.is_some());
+        let n_under = under.len();
+        let last_under = under[n_under - 1];
         let mut outline_pts: Vec<P2> = under.clone();
         outline_pts.extend(
             prof.iter()
@@ -454,91 +615,116 @@ impl HeadFrame {
         );
         let sd = 0.012 * d; // distance of the SubD support edges
         if subd {
-            let n_under = under.len();
             let supported = support(&outline_pts[n_under - 1..], sd);
             outline_pts = under.clone();
             outline_pts.extend_from_slice(&supported[1..]);
         }
-        let tooth_h = 0.045 * d;
-        let serrated_seat = serrated && spec.riffel.is_some();
         let k_r = prof.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-        HeadFrame {
+        let base = Outline::new(outline_pts);
+        let s_rim = (0..base.pts.len())
+            .filter(|&i| base.pts[i].0 >= k_r - 1e-9)
+            .map(|i| base.s[i])
+            .fold(0., f64::max);
+        let knurl = spec.raendel.and_then(|k| {
+            let fitted = fitting_teeth(k[2] as usize, m);
+            if fitted.is_none() {
+                notes.push("Too few segments for the knurl: left smooth".into());
+            }
+            fitted.map(|t| [k[0], k[1], t as f64, k[3]])
+        });
+        let tooth_h = 0.045 * d;
+        let half_w = slot.map(|s| 0.5 * s[1] * ds);
+        let mut f = HeadFrame {
             d,
             ds,
-            base: Outline::new(outline_pts),
-            drive,
+            base,
             y_floor: spec.boden * ds,
             y_cone: spec.kegel * ds,
             slot,
             y_slot: slot.map(|s| s[0] * ds),
-            half_w: slot.map(|s| 0.5 * s[1] * ds),
+            half_w,
             ch: spec.senkung.unwrap_or(0.03) * d, // rounding at the entry edges
-            // Knurl: [y from, y to] (/d), tooth count, depth (/d), cut ray
-            // by ray into the head's outer wall as a triangle tooth.
-            knurl: spec.raendel,
-            r_floor,
+            knurl,
+            r_floor: 0.92 * drive.rb(),
+            drive,
             serr_idx,
-            teeth: 24.,
+            teeth: teeth.unwrap_or(24) as f64,
             tooth_h,
             sd,
             subd,
-            seat: if serrated_seat { -tooth_h } else { 0. },
+            seat: if serrated && teeth.is_some() {
+                -tooth_h
+            } else {
+                0.
+            },
             k_r,
+            n_under,
+            s_rim,
+            even: even_angles(m),
+            rim: Vec::new(),
+            inner: Vec::new(),
             prof,
-        }
+        };
+        f.rim = snap_to_rays(m, &f.slot_edges());
+        f.inner = match (half_w, drive_angles(&f.drive, m)) {
+            (None, Some(a)) => a,
+            _ => f.rim.clone(),
+        };
+        f
     }
 
-    /// Ray angles: even, plus extra angles at the slot edges.
-    fn angles(&self, rays: usize) -> Vec<f64> {
-        let mut angles: Vec<f64> = (0..rays)
-            .map(|j| 2. * PI * j as f64 / rays as f64)
-            .collect();
+    /// The angles where the slot's walls meet the rim and the drive.
+    fn slot_edges(&self) -> Vec<f64> {
         let Some(hw) = self.half_w else {
-            return angles;
+            return Vec::new();
         };
-        let rmax = self
-            .prof
-            .iter()
-            .map(|p| p.0)
-            .fold(f64::NEG_INFINITY, f64::max);
-        for r_edge in [rmax, self.drive.ra()] {
+        let mut out = Vec::new();
+        for r_edge in [self.k_r, self.drive.ra()] {
             if hw < r_edge {
                 let a0 = (hw / r_edge).asin();
                 for a in [a0, PI - a0, PI + a0, 2. * PI - a0] {
-                    angles.push(a);
+                    out.push(a);
                     if self.subd {
                         let da = self.sd / r_edge;
-                        angles.extend([a - da, a + da]);
+                        out.extend([a - da, a + da]);
                     }
                 }
             }
         }
-        angles = angles
-            .into_iter()
-            .map(|a| round_to(a.rem_euclid(2. * PI), 12))
-            .collect();
-        angles.sort_by(f64::total_cmp);
-        angles.dedup();
-        angles
+        out
+    }
+
+    /// The angle of ray `j` at outline station `i` (point `p`): even at
+    /// the fillet, on the rim angles from the outer edge, on the drive's
+    /// angles from where the top reaches the drive.
+    fn station_angle(&self, j: usize, i: usize, s: f64, p: P2) -> f64 {
+        let span = (self.n_under - FILLET_STATIONS).max(1) as f64;
+        let w_rim = ((i as f64 - (FILLET_STATIONS - 1) as f64) / span).clamp(0., 1.);
+        let r_entry = self.drive.ra() + self.ch;
+        let w_in = if s > self.s_rim + 1e-12 && self.k_r > r_entry {
+            smoothstep((self.k_r - p.0) / (self.k_r - r_entry))
+        } else {
+            0.
+        };
+        let (e, a, b) = (self.even[j], self.rim[j], self.inner[j]);
+        e + w_rim * (a - e) + w_in * (b - a)
     }
 
     /// The outline up to the drive's entry (`s_c`), with knurl and
-    /// serration cut in for the ray at `th`.
-    fn outer_stations(&self, th: f64, s_c: f64) -> Vec<P2> {
+    /// serration cut in, for ray `j`.
+    fn outer_stations(&self, j: usize, s_c: f64) -> Vec<(f64, f64, f64)> {
         let ds = self.ds;
-        let mut ray: Vec<P2> = Vec::with_capacity(self.base.s.len() + 16);
-        let ktri = self.knurl.map(|k| {
-            let kph = (th / (2. * PI) * k[2]).rem_euclid(1.);
-            1. - (2. * kph - 1.).abs()
-        });
+        let mut ray = Vec::with_capacity(self.base.s.len() + 16);
         for (i, &s) in self.base.s.iter().enumerate() {
             let (mut r, mut y) = self.base.at(s.min(s_c));
-            if let (Some(k), Some(ktri)) = (self.knurl, ktri)
+            let th = self.station_angle(j, i, s.min(s_c), (r, y));
+            if let Some(k) = self.knurl
                 && r >= self.k_r - 1e-9
                 && k[0] * ds <= y
                 && y <= k[1] * ds
             {
-                r -= k[3] * self.d * ktri;
+                let kph = (th / (2. * PI) * k[2]).rem_euclid(1.);
+                r -= k[3] * self.d * (1. - (2. * kph - 1.).abs());
             }
             if let Some(&f) = self.serr_idx.get(&i)
                 && s < s_c
@@ -547,16 +733,18 @@ impl HeadFrame {
                 let tri = 1. - (2. * ph - 1.).abs(); // triangle tooth
                 y -= self.tooth_h * tri * f;
             }
-            ray.push((r, y));
+            ray.push((r, y, th));
         }
         ray
     }
 
-    /// One ray's stations (r, y) at angle `th`: outline, rounded entry,
-    /// drive or slot walls, floor and drill cone.
-    fn ray(&self, th: f64) -> Vec<P2> {
+    /// Ray `j`'s stations (r, y, angle): outline, rounded entry, drive or
+    /// slot walls and floor, ending on the drill cone's rim (`r_floor`),
+    /// which [`build_head`] closes.
+    fn ray(&self, j: usize) -> Vec<(f64, f64, f64)> {
         let d = self.d;
         let (ch, sd, y_floor) = (self.ch, self.sd, self.y_floor);
+        let th = self.inner[j];
         let rt = self.drive.radius(th);
         let s_th = th.sin().abs();
         let rc = match self.half_w {
@@ -590,10 +778,16 @@ impl HeadFrame {
             Kind::Drive
         };
         let s_c = (s_star - ch).max(0.);
-        let mut ray = self.outer_stations(th, s_c);
-        let a = ray[ray.len() - 1];
-
+        let outer = self.outer_stations(j, s_c);
+        let last = outer[outer.len() - 1];
+        let a = (last.0, last.1);
         let (r_s, y_s) = pp;
+        // Where the wall meets the recess floor: deeper towards the axis
+        // in a cross recess's wings.
+        let y_floor = match kind {
+            Kind::Drive => self.wing_floor(rt, y_s),
+            _ => y_floor,
+        };
         let (b, corner, e3, g1, g2, gc);
         match kind {
             Kind::Drive => {
@@ -622,35 +816,68 @@ impl HeadFrame {
             }
         }
         // Rounded entry edge (a quadratic Bézier over the corner).
-        ray.extend([
+        let mut inner: Vec<P2> = vec![
             bezier(a, corner, b, 1. / 3.),
             bezier(a, corner, b, 2. / 3.),
             b,
-        ]);
+        ];
         if self.subd {
             // Support points at the slot floor edge (they fall on B
             // without a slot).
             if e3 != b {
-                ray.extend([(e3.0, b.1.min(e3.1 + sd)), e3, (g1.0.max(e3.0 - sd), e3.1)]);
+                inner.extend([(e3.0, b.1.min(e3.1 + sd)), e3, (g1.0.max(e3.0 - sd), e3.1)]);
             } else {
-                ray.extend([b, b, b]);
+                inner.extend([b, b, b]);
             }
         } else {
-            ray.push(e3);
+            inner.push(e3);
         }
-        ray.extend([g1, bezier(g1, gc, g2, 0.5), g2]);
+        inner.extend([g1, bezier(g1, gc, g2, 0.5), g2]);
         if self.subd {
-            ray.push((rt, g2.1.min(y_floor + sd)));
+            inner.push((rt, g2.1.min(y_floor + sd)));
         }
-        ray.push((rt, y_floor));
+        inner.push((rt, y_floor));
         if self.subd {
-            ray.push((self.r_floor.max(rt - sd), y_floor));
+            // On the floor's slope between the wall and the centre.
+            let r = self.r_floor.max(rt - sd);
+            let t = if rt > self.r_floor {
+                (rt - r) / (rt - self.r_floor)
+            } else {
+                1.
+            };
+            inner.push((r, y_floor + (self.y_floor - y_floor) * t));
         }
-        // Drill cone: starts at the wall and runs straight to the tip.
-        for f in [1., 0.5, 0.] {
-            ray.push((self.r_floor * f, self.y_cone + (y_floor - self.y_cone) * f));
-        }
+        inner.push((self.r_floor, self.y_floor));
+        let mut ray = outer;
+        ray.extend(inner.into_iter().map(|(r, y)| (r, y, th)));
         ray
+    }
+
+    /// The recess floor under the wall at radius `rt` (the top surface at
+    /// `y_top`). Flat for most drives; a cross recess's wings slope up
+    /// from the centre towards their tips, like the conical Phillips and
+    /// Pozidriv recesses, so the wall is shallow at the tip.
+    fn wing_floor(&self, rt: f64, y_top: f64) -> f64 {
+        let (ra, w) = match self.drive {
+            Drive::Cross { ra, w } | Drive::Pozi { ra, w } => (ra, w),
+            _ => return self.y_floor,
+        };
+        let r_c = w * std::f64::consts::SQRT_2; // the corner between the bars
+        if ra <= r_c || rt <= r_c {
+            return self.y_floor;
+        }
+        let t = ((rt - r_c) / (ra - r_c)).clamp(0., 1.);
+        self.y_floor + (y_top - self.y_floor) * WING_RISE * t
+    }
+
+    /// The drill cone's height at radius `r` (the tip on the axis).
+    fn cone_y(&self, r: f64) -> f64 {
+        let t = if self.r_floor > 0. {
+            (r / self.r_floor).clamp(0., 1.)
+        } else {
+            1.
+        };
+        self.y_cone + (self.y_floor - self.y_cone) * t
     }
 
     /// The top surface y(r) and the widest flat ring on it (slope under
@@ -693,90 +920,69 @@ impl HeadFrame {
     }
 }
 
-/// Quads between neighbouring rays of a head (UVs by angle and station),
-/// facing out.
-fn head_quads(grid: &[Vec<u32>], angles: &[f64], points: &[[f64; 3]]) -> Assembled {
-    let m = angles.len();
-    let l = grid[0].len();
-    let mut polys: Vec<Vec<u32>> = Vec::new();
-    let mut puv: Vec<Vec<u32>> = Vec::new();
-    let mut uvs: Vec<[f64; 2]> = Vec::new();
-    for j in 0..m {
-        let j1 = (j + 1) % m;
-        let u0 = angles[j] / (2. * PI);
-        let u1 = if j1 != 0 { angles[j1] / (2. * PI) } else { 1. };
-        for i in 0..l - 1 {
-            let quad = [
-                (grid[j][i], (u0, i)),
-                (grid[j1][i], (u1, i)),
-                (grid[j1][i + 1], (u1, i + 1)),
-                (grid[j][i + 1], (u0, i + 1)),
-            ];
-            let Some(corners) = clean_quad(&quad) else {
-                continue;
-            };
-            polys.push(corners.iter().map(|c| c.0).collect());
-            puv.push(
-                corners
-                    .iter()
-                    .map(|&(_, (u, st))| {
-                        uvs.push([u, st as f64 / (l - 1) as f64]);
-                        uvs.len() as u32 - 1
-                    })
-                    .collect(),
-            );
-        }
-    }
-    // Facing: a rim polygon's normal points outwards.
-    if faces_inwards(points, &polys, 0.98) {
-        polys.iter_mut().for_each(|p| p.reverse());
-        puv.iter_mut().for_each(|t| t.reverse());
-    }
-    (polys, uvs, puv)
+/// How finely a head is built.
+#[derive(Clone, Copy, Debug)]
+pub struct HeadDetail {
+    pub rays: usize,
+    pub subd: bool,
+    /// Closes the drive's drill cone.
+    pub fill: CapFill,
+    /// Points per catalog profile point on curved stretches (1 to 3).
+    pub smooth: usize,
 }
 
-/// A procedural head from its catalog entry. `d`, `drive_ab` and `hole_r`
-/// in metres; `scale` is the head's size factor for this thread.
-#[allow(clippy::too_many_arguments)]
+/// A procedural head from its catalog entry. `d`, `drive_ab` and
+/// `hole_r` in metres; `scale` is the head's size factor for this thread.
 pub fn build_head(
     spec: &Procedural,
     d: f64,
     drive_ab: (f64, f64),
     hole_r: f64,
     serrated: bool,
-    rays: usize,
-    subd: bool,
+    detail: HeadDetail,
     scale: f64,
 ) -> HeadMesh {
-    let f = HeadFrame::new(spec, d, drive_ab, hole_r, serrated, subd, scale);
-    let angles = f.angles(rays);
+    let mut notes = Vec::new();
+    let HeadDetail { rays, fill, .. } = detail;
+    let f = HeadFrame::new(
+        spec, d, drive_ab, hole_r, serrated, detail, scale, &mut notes,
+    );
     let mut pts = Pts::default();
-    let grid: Vec<Vec<u32>> = angles
-        .iter()
-        .map(|&th| {
-            let (cs, sn) = (th.cos(), th.sin());
-            f.ray(th)
-                .iter()
-                .map(|&(r, y)| pts.add(r, y, cs, sn))
-                .collect()
-        })
-        .collect();
+    let mut grid: Vec<Vec<u32>> = Vec::with_capacity(rays);
+    let mut lengths: Vec<Vec<f64>> = Vec::with_capacity(rays);
+    for j in 0..rays {
+        let st = f.ray(j);
+        let rz: Vec<P2> = st.iter().map(|&(r, y, _)| (r, y)).collect();
+        lengths.push(ray_lengths(&rz));
+        grid.push(st.iter().map(|&(r, y, th)| pts.add(r, y, th)).collect());
+    }
     let ring: Vec<u32> = grid.iter().map(|g| g[0]).collect();
-    let (polys, uvs, puv) = head_quads(&grid, &angles, &pts.points);
+    let cone_rim: Vec<u32> = grid.iter().map(|g| g[g.len() - 1]).collect();
+    let mut part = Part {
+        points: pts.points,
+        ..Default::default()
+    };
+    grid_quads(&mut part, &grid, &lengths, false, &|_| {
+        (Piece::Head, CHART_HEAD)
+    });
+    let flat = (f.y_floor - f.y_cone).abs() < 1e-9 * d;
+    for poly in disc_fill(&mut part, &cone_rim, &|r| f.cone_y(r), fill, false, flat) {
+        part.push_poly(poly, None, Piece::Head, CHART_HEAD);
+    }
     let (top, band) = f.marking_band();
     let ring_y = ring
         .iter()
-        .map(|&i| pts.points[i as usize][1])
+        .map(|&i| part.points[i as usize][1])
         .fold(f64::INFINITY, f64::min);
     HeadMesh {
-        part: Part::from_lists(pts.points, polys, uvs, puv, Piece::Head),
+        part,
         ring,
-        ring_angles: angles,
         seat: f.seat,
         ring_y,
         top,
         band,
         slot_half: f.half_w,
+        notes,
     }
 }
 
@@ -796,255 +1002,4 @@ pub fn top_height(top: &[P2], r: f64) -> Option<f64> {
         }
     }
     None
-}
-
-// --------------------------------------------------------------------------
-// Hex head, nut shell, washer (screw_hex.py)
-// --------------------------------------------------------------------------
-
-/// Distance from the axis to a hexagon of across-flats `s` (corners at
-/// 0°, 60°, 120° ...).
-fn hex_radius(s: f64, theta: f64) -> f64 {
-    let a = theta.rem_euclid(PI / 3.) - PI / 6.;
-    0.5 * s / a.cos()
-}
-
-/// Polygons, UVs and the UV ids per polygon corner.
-type Assembled = (Vec<Vec<u32>>, Vec<[f64; 2]>, Vec<Vec<u32>>);
-
-/// Quads between neighbouring rays; repeated corners drop out. `outward`:
-/// the rim polygons face away from the axis.
-fn assemble(
-    grid: &[Vec<u32>],
-    angles: &[f64],
-    points: &[[f64; 3]],
-    closed_profile: bool,
-) -> Assembled {
-    let m = angles.len();
-    let l = grid[0].len();
-    let last = if closed_profile { l } else { l - 1 };
-    let (mut polys, mut uvs, mut puv) = (Vec::new(), Vec::new(), Vec::new());
-    for j in 0..m {
-        let j1 = (j + 1) % m;
-        let u0 = angles[j] / (2. * PI);
-        let u1 = if j1 != 0 { angles[j1] / (2. * PI) } else { 1. };
-        for i in 0..last {
-            let i1 = (i + 1) % l;
-            let quad = [
-                (grid[j][i], (u0, i)),
-                (grid[j1][i], (u1, i)),
-                (grid[j1][i1], (u1, i + 1)),
-                (grid[j][i1], (u0, i + 1)),
-            ];
-            let Some(corners) = clean_quad(&quad) else {
-                continue;
-            };
-            polys.push(corners.iter().map(|c| c.0).collect::<Vec<u32>>());
-            puv.push(
-                corners
-                    .iter()
-                    .map(|&(_, (u, st))| {
-                        uvs.push([u, st as f64 / l as f64]);
-                        uvs.len() as u32 - 1
-                    })
-                    .collect::<Vec<u32>>(),
-            );
-        }
-    }
-    if faces_inwards(points, &polys, 0.97) {
-        polys.iter_mut().for_each(|p| p.reverse());
-        puv.iter_mut().for_each(|t| t.reverse());
-    }
-    (polys, uvs, puv)
-}
-
-fn hex_angles(rays: usize, subd: bool, s: f64) -> Vec<f64> {
-    let mut angles: Vec<f64> = (0..rays)
-        .map(|j| 2. * PI * j as f64 / rays as f64)
-        .collect();
-    if subd {
-        let da = 0.012 * s / (0.5 * s / (PI / 6.).cos());
-        for k in 0..6 {
-            let a = k as f64 * PI / 3.;
-            angles.extend([(a - da).rem_euclid(2. * PI), a + da]);
-        }
-    }
-    let mut angles: Vec<f64> = angles.into_iter().map(|a| round_to(a, 12)).collect();
-    angles.sort_by(f64::total_cmp);
-    angles.dedup();
-    angles
-}
-
-/// A hex head (ISO 4017) with a 30° chamfer on top, a small chamfer
-/// below and the fillet at the shank.
-pub fn build_hex_head(s: f64, k: f64, d: f64, hole_r: f64, rays: usize, subd: bool) -> HeadMesh {
-    let rf = 0.06 * d;
-    let cb = 0.02 * s; // bottom edge chamfer
-    let r_t = 0.95 * 0.5 * s; // top chamfer circle, just inside the flats
-    let t30 = 30f64.to_radians().tan();
-    let sd = 0.012 * s;
-    let angles = hex_angles(rays, subd, s);
-    let mut pts = Pts::default();
-    let mut grid = Vec::with_capacity(angles.len());
-    for &th in &angles {
-        let rh = hex_radius(s, th);
-        let y_c = k - (rh - r_t) * t30;
-        let mut ray: Vec<P2> = (0..5)
-            .map(|q| {
-                let a = 0.5 * PI * q as f64 / 4.; // fillet
-                (hole_r + rf - rf * a.cos(), -rf + rf * a.sin())
-            })
-            .collect();
-        ray.push((0.5 * (hole_r + rf + rh), 0.));
-        if subd {
-            ray.push((rh - cb - sd, 0.));
-        }
-        ray.push((rh - cb, 0.));
-        ray.push((rh, cb));
-        if subd {
-            ray.extend([(rh, cb + sd), (rh, y_c - sd)]);
-        }
-        ray.push((rh, y_c));
-        if subd {
-            let f = sd / (rh - r_t).hypot(k - y_c);
-            ray.push((rh - (rh - r_t) * f, y_c + (k - y_c) * f));
-            ray.push((r_t + (rh - r_t) * f, k - (k - y_c) * f));
-        }
-        ray.push((r_t, k));
-        if subd {
-            ray.push((r_t - sd, k));
-        }
-        for f in [0.7, 0.4, 0.15, 0.] {
-            ray.push((r_t * f, k));
-        }
-        let (cs, sn) = (th.cos(), th.sin());
-        grid.push(
-            ray.iter()
-                .map(|&(r, y)| pts.add(r, y, cs, sn))
-                .collect::<Vec<u32>>(),
-        );
-    }
-    let (polys, uvs, puv) = assemble(&grid, &angles, &pts.points, false);
-    let ring: Vec<u32> = grid.iter().map(|g| g[0]).collect();
-    let ring_y = ring
-        .iter()
-        .map(|&i| pts.points[i as usize][1])
-        .fold(f64::INFINITY, f64::min);
-    HeadMesh {
-        part: Part::from_lists(pts.points, polys, uvs, puv, Piece::Head),
-        ring,
-        ring_angles: angles,
-        seat: 0.,
-        ring_y,
-        top: vec![(r_t, k), (0., k)],
-        band: Some((0.40 * r_t, 0.92 * r_t)),
-        slot_half: None,
-    }
-}
-
-/// The nut's hex shell (outside), with its top surface and marking band.
-pub struct Shell {
-    pub part: Part,
-    pub top: Vec<P2>,
-    pub band: P2,
-}
-
-/// The nut's outer skin: faces from the countersink ring `r_c`, chamfers
-/// on both sides, hex flanks. One ray per thread segment (`n`), so the
-/// countersink rings meet the internal thread point for point.
-pub fn build_nut_shell(s: f64, m: f64, r_c: f64, n: usize, subd: bool) -> Shell {
-    let r_t = 0.95 * 0.5 * s;
-    let t30 = 30f64.to_radians().tan();
-    let sd = 0.012 * s;
-    let angles: Vec<f64> = (0..n).map(|j| 2. * PI * j as f64 / n as f64).collect();
-    let mut pts = Pts::default();
-    let mut grid = Vec::with_capacity(n);
-    for &th in &angles {
-        let rh = hex_radius(s, th);
-        let hc = (rh - r_t) * t30;
-        let mut ray = vec![(r_c, 0.)];
-        if subd {
-            ray.push((r_c + sd, 0.));
-        }
-        ray.push((0.5 * (r_c + r_t), 0.));
-        if subd {
-            ray.push((r_t - sd, 0.));
-        }
-        ray.push((r_t, 0.));
-        ray.push((rh, hc));
-        if subd {
-            ray.extend([(rh, hc + sd), (rh, m - hc - sd)]);
-        }
-        ray.push((rh, m - hc));
-        ray.push((r_t, m));
-        if subd {
-            ray.push((r_t - sd, m));
-        }
-        ray.push((0.5 * (r_c + r_t), m));
-        if subd {
-            ray.push((r_c + sd, m));
-        }
-        ray.push((r_c, m));
-        // The same angle arithmetic as the thread's rays, bit for bit.
-        let (cs, sn) = (th.cos(), th.sin());
-        grid.push(
-            ray.iter()
-                .map(|&(r, y)| pts.add(r, y, cs, sn))
-                .collect::<Vec<u32>>(),
-        );
-    }
-    let (polys, uvs, puv) = assemble(&grid, &angles, &pts.points, false);
-    Shell {
-        part: Part::from_lists(pts.points, polys, uvs, puv, Piece::Nut),
-        top: vec![(r_t, m), (r_c, m)],
-        band: (r_c + 0.12 * (r_t - r_c), r_t - 0.08 * (r_t - r_c)),
-    }
-}
-
-/// A flat washer: inner edge slightly chamfered, outer edge rounded.
-pub fn build_washer(d1: f64, d2: f64, h: f64, rays: usize, subd: bool) -> Shell {
-    let (ri, ro) = (0.5 * d1, 0.5 * d2);
-    let c = 0.08 * h;
-    let rr = 0.25 * h;
-    let sd = 0.04 * h;
-    let mut prof = vec![(ri + c, 0.)];
-    if subd {
-        prof.push((ri + c + sd, 0.));
-    }
-    prof.push((0.5 * (ri + ro), 0.));
-    for q in 0..4 {
-        let a = -0.5 * PI + 0.5 * PI * q as f64 / 3.; // rounding, bottom outside
-        prof.push((ro - rr + rr * a.cos(), rr + rr * a.sin()));
-    }
-    for q in 1..4 {
-        let a = 0.5 * PI * q as f64 / 3.; // rounding, top outside
-        prof.push((ro - rr + rr * a.cos(), h - rr + rr * a.sin()));
-    }
-    prof.push((0.5 * (ri + ro), h));
-    if subd {
-        prof.push((ri + c + sd, h));
-    }
-    prof.push((ri + c, h));
-    prof.push((ri, h - c));
-    if subd {
-        prof.extend([(ri, h - c - sd), (ri, c + sd)]);
-    }
-    prof.push((ri, c));
-    let angles: Vec<f64> = (0..rays)
-        .map(|j| 2. * PI * j as f64 / rays as f64)
-        .collect();
-    let mut pts = Pts::default();
-    let grid: Vec<Vec<u32>> = angles
-        .iter()
-        .map(|&th| {
-            let (cs, sn) = (th.cos(), th.sin());
-            prof.iter().map(|&(r, y)| pts.add(r, y, cs, sn)).collect()
-        })
-        .collect();
-    let (polys, uvs, puv) = assemble(&grid, &angles, &pts.points, true);
-    Shell {
-        part: Part::from_lists(pts.points, polys, uvs, puv, Piece::Washer),
-        top: vec![(ro - rr, h), (ri + c, h)],
-        band: (ri + 0.15 * (ro - ri), ro - 0.2 * (ro - ri)),
-    }
 }

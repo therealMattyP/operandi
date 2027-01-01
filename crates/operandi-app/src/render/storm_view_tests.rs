@@ -41,6 +41,7 @@ fn storm(dir: &Path, script: &str) -> KitRenderer {
         command: None,
         live_command: None,
         ignores: Vec::new(),
+        uses: Vec::new(),
         reads_snapshot: true,
         helper: Some(helper),
         timeout: Duration::from_secs(60),
@@ -723,6 +724,7 @@ fn the_display_menu_lists_every_live_kit_renderer_storm_first() {
         command: None,
         live_command: None,
         ignores: Vec::new(),
+        uses: Vec::new(),
         reads_snapshot: true,
         helper: None,
         ..storm(&dir, QUIET)

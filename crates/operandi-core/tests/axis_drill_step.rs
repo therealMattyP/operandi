@@ -1,6 +1,7 @@
 //! The Axis Drill step's Axis Auto, Select Sliced Edges and Front Face Only
 //! (booleans/BOOLEAN-TYPES.md BTY-21..25), through the Mesh Stack.
 use glam::{DVec3, EulerRot};
+use operandi_core::mesh_attributes::BOOLEAN_SEAM_KEY;
 use operandi_core::mesh_stack::OpStatus;
 use operandi_core::mesh_stack_editor::OpRef;
 use operandi_core::*;
@@ -126,7 +127,9 @@ fn sliced_edges_go_into_the_named_set() {
         }
     }
     let m = drill(unit(), above(), json!({ "axis": 1 })).unwrap();
-    assert!(m.attributes.edge_sets.is_empty());
+    // Unnamed, the edges are only in the kept seam (Select > Boolean Seam).
+    let sets: Vec<&String> = m.attributes.edge_sets.keys().collect();
+    assert_eq!(sets, [BOOLEAN_SEAM_KEY]);
     let values = json!({ "axis": 1, "selectEdges": true, "selectionSetName": " " });
     let err = drill(unit(), above(), values).unwrap_err();
     assert!(err.contains("Edge Selection Set name"), "{err}");
@@ -248,4 +251,71 @@ fn an_older_steps_values_still_read() {
         "selectionSetName": "Sliced Edges", "frontOnly": false });
     let m = drill(unit(), square(DVec3::Y * 3., DVec3::Y, 0.5), values).unwrap();
     close(area(&m), 22.);
+}
+
+/// Walls along X over the lines of a (y, z) picture, from `x.0` to `x.1`.
+fn walls(x: (f64, f64), lines: &[[(f64, f64); 2]]) -> Mesh {
+    let mut m = Mesh::default();
+    for [a, b] in lines {
+        let i = m.vertices.len() as u32;
+        m.vertices.extend([
+            DVec3::new(x.0, a.0, a.1),
+            DVec3::new(x.1, a.0, a.1),
+            DVec3::new(x.1, b.0, b.1),
+            DVec3::new(x.0, b.0, b.1),
+        ]);
+        m.faces.push(Face {
+            vertices: vec![i, i + 1, i + 2, i + 3],
+            uv: None,
+            material: "M".into(),
+            smooth: false,
+            part: None,
+            material_label: None,
+        });
+    }
+    m
+}
+
+#[test]
+fn front_face_only_with_a_cutter_that_is_all_lines() {
+    // EOC-11: only the side facing it, and the sides a line runs into stay
+    // whole. BTY-23: nothing from the minus side or from inside.
+    let across = [[(0.1, -1.5), (0.1, 1.5)]];
+    let ring = [(-0.4, -0.3), (-0.4, 0.6), (0.5, 0.6), (0.5, -0.3)];
+    let ring = [0, 1, 2, 3].map(|i| [ring[i], ring[(i + 1) % 4]]);
+    let front = json!({ "mode": SLICE, "axis": 0, "frontOnly": true });
+    for x in [(0.5, 1.5), (1., 1.5), (1.2, 1.6), (-2., 2.)] {
+        let m = drill(unit(), walls(x, &across), front.clone()).unwrap();
+        assert_eq!((m.vertices.len(), m.faces.len()), (10, 7), "{x:?}");
+        let m = drill(unit(), walls(x, &ring), front.clone()).unwrap();
+        assert_eq!((m.vertices.len(), m.faces.len()), (12, 8), "{x:?}");
+        close(area(&m), 24.);
+    }
+    for x in [(-1.5, -0.5), (-0.5, 0.5)] {
+        let err = drill(unit(), walls(x, &across), front.clone()).unwrap_err();
+        assert!(err.contains("doesn't reach"), "{err}");
+    }
+    // Two sides that face it, one behind the other, both reached.
+    let mut stacked = unit();
+    append_mesh(
+        &mut stacked,
+        cube(DVec3::new(2., -1., -1.), DVec3::new(3., 1., 1.)),
+    )
+    .unwrap();
+    let err = drill(stacked, walls((0.5, 3.5), &across), front).unwrap_err();
+    assert!(err.contains("can't tell the front side"), "{err}");
+}
+
+#[test]
+fn sliced_edges_of_a_line_leave_out_what_ties_it() {
+    // BTY-22 with EOC-08.
+    let wall = walls((0.5, 1.5), &[[(0.1, -0.3), (0.1, 0.6)]]);
+    let values = json!({ "mode": SLICE, "axis": 0, "selectEdges": true,
+        "selectionSetName": "Cut" });
+    let m = drill(unit(), wall, values).unwrap();
+    let set = &m.attributes.edge_sets["Cut"];
+    assert_eq!(set.len(), 2);
+    for &(a, b) in set {
+        close(m.vertices[a as usize].distance(m.vertices[b as usize]), 0.9);
+    }
 }

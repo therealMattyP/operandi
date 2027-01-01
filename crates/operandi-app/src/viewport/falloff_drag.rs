@@ -1,7 +1,7 @@
 //! Selection falloff right-drags (Steps and radius) and the falloff drawn on
 //! screen: its handles, shape and per-point weights (drawn as surface
 //! shading, FS-01).
-use super::falloff_marks_gpu::{Marks, MarksPaint};
+use super::falloff_marks_gpu::{Look, Marks, MarksPaint};
 use super::falloff_weights::{FALLOFF_PAINTED_POINTS, FalloffWeights, shows};
 use super::*;
 
@@ -13,7 +13,7 @@ pub(super) const DOT_RADIUS: [f32; 2] = [2., 2.];
 pub(super) const FAINTEST: f32 = 0.25;
 /// From this many the graphics card draws the marks. Fewer are painted as
 /// shapes, which costs nothing worth saving.
-const MARKS_ON_CARD: usize = 1_000;
+pub(super) const MARKS_ON_CARD: usize = 1_000;
 
 impl Operandi {
     /// Falloff handles in world space: Linear Start (0) and End (1); Radial
@@ -127,7 +127,7 @@ impl Operandi {
         };
         let count = match marks {
             Marks::Points(points) => points.len(),
-            Marks::EveryPoint | Marks::Edges => item.mesh.vertices.len(),
+            Marks::EveryPoint | Marks::Edges | Marks::Polygons => item.mesh.vertices.len(),
         };
         let card = (count >= MARKS_ON_CARD).then(|| self.marks_paint(r, item, shown, marks));
         if let Some(paint) = card.flatten() {
@@ -147,11 +147,16 @@ impl Operandi {
     ) -> Option<MarksPaint> {
         let format = self.viewport_gpu.as_ref()?.state.target_format;
         Some(MarksPaint {
-            view: (self.drawing_view, marks == Marks::Edges),
+            view: self.drawing_view,
+            look: if marks == Marks::Edges {
+                Look::Lines
+            } else {
+                Look::Dots
+            },
             projector: self.camera.projector(r),
             world: self.editor.scene.world_matrix(item.id).ok()?,
             format,
-            lists: (self.falloff_marks_memo).lists(item.mesh.shared(), &shown.weights, marks),
+            lists: (self.falloff_marks_memo).lists(item.mesh.shared(), Some(&shown.weights), marks),
         })
     }
 
@@ -183,6 +188,8 @@ impl Operandi {
         match marks {
             Marks::EveryPoint => (0..item.mesh.vertices.len() as u32).for_each(dot),
             Marks::Points(points) => points.iter().copied().for_each(dot),
+            // A falloff fills nothing here; its shading does that.
+            Marks::Polygons => {}
             Marks::Edges => {
                 for (a, b) in item.mesh.edges() {
                     let w = at(a).min(at(b));
@@ -214,7 +221,7 @@ impl Operandi {
     /// Falloff Range sets others, in place of the per-point
     /// dots testers found ugly and hard to read (2026-12-14). `None` when
     /// no falloff shows, FO-06 Show Falloffs is off, or FO-47 Show Vertex
-    /// is off. Without a falloff, Bend++'s current ring shades its reach.
+    /// is off. Without a falloff, DForm's current ring shades its reach.
     pub(crate) fn falloff_tint(&self) -> Option<crate::gpu_scene::FalloffTint> {
         // Asked first: with no falloff it lets go of its last mesh.
         let shown = self.falloff_weights();

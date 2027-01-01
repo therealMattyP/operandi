@@ -347,10 +347,12 @@ pub(crate) fn keep_sheets(
     if apic {
         particles.affine.resize(particles.len(), [0.0; 9]);
     }
+    let first = particles.len();
     for &(p, v, a) in &new[..take] {
         particles.push(p, v, desc.rest.as_ref());
         if apic && let Some(last) = particles.affine.last_mut() {
             *last = a;
         }
     }
+    crate::flip_values::adopt(d, particles, first);
 }

@@ -26,7 +26,10 @@ the next step:
 On a Mac, the first start can take a few minutes. macOS prepares Cycles for
 your graphics card once and keeps the result, so later starts take seconds.
 The wait can come back after a macOS update, or after an Operandi update
-that changes Cycles. The view shows a note while it waits.
+that changes Cycles. While it waits, the view counts the render kernels
+(the pieces of Cycles that run on the graphics card) as they get ready,
+such as "12 of 80 render kernels loaded". The last few take the longest.
+**Preview** and the **Render** window show the same count.
 
 The first picture is coarse. It sharpens as Cycles gathers samples. Mesh
 wire uses the **Active Meshes** and **Inactive Meshes** settings in
@@ -38,8 +41,12 @@ occlusion. Selection outlines and tool handles appear over the settled picture.
 Selected polygons have a translucent selection fill over the rendered surface.
 
 Cycles keeps rendering the view while you work. When you
-orbit, pan or zoom, or change a setting, it starts the picture again from
-the new view: first at a low resolution, then sharper as it adds samples.
+orbit, pan or zoom, it keeps the light it already worked out and moves it
+along with the view, so what you were looking at stays sharp. Parts that come
+into sight, and reflections, are soft until you stop. The kept light fades out as
+new samples arrive, and the finished picture is made of new samples only.
+When you change the scene or a setting, it starts the picture again: first
+at a low resolution, then sharper as it adds samples.
 On a graphics card it denoises from the **Denoise Start Sample** on; on
 the processor it denoises once, when the picture is finished. It stops
 once the picture is finished. The last picture stays visible until the new one
@@ -57,8 +64,12 @@ To see how far the picture is, turn on **Live Renderer Progress** in
 
 Paint on an image shows after each brush stroke, before you save the image.
 
-Quick edits can also update live. During edits that take longer to prepare,
-the view uses regular shading and resumes Cycles when the edit settles.
+While you reshape or move a mesh, the wire, selection and tool handles stay
+visible, and Cycles only shows sharp, denoised pictures. When it can't draw
+those in time, or **Denoise** is off, the view uses regular shading, so you
+always see the mesh as it is, and goes back to Cycles when you pause or let go.
+While you change a material or a light, the pictures can be coarse, as when you
+orbit.
 A final render takes priority and the viewport preview resumes afterwards.
 
 One view at a time can use Cycles. Orthographic and scene-camera views use

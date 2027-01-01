@@ -19,7 +19,7 @@ fn rows(on: bool, rgb: [u8; 3]) -> Vec<form::Row> {
     let colour = rgb.map(|c| c as f64 / 255.);
     vec![
         Row::check("override", "Override", on).tip(
-            "Draw every curve in this view in the colour below; off uses the usual wire colour",
+            "Draw every curve in this view in the colour below; off uses the usual curve colour",
         ),
         Row::colour("color", "Color", colour).tip("The colour curves draw in while Override is on"),
     ]
@@ -84,7 +84,7 @@ impl Operandi {
         self.curve_color = colour;
         self.status = match colour {
             Some(_) => "Curves draw in the override colour in this view".into(),
-            None => "Curves draw in the usual wire colour".into(),
+            None => "Curves draw in the usual curve colour".into(),
         };
     }
 

@@ -13,8 +13,22 @@ One-click commands on the selected edges.
 | **Collapse** | **Control+Backspace** | Removes the edges and joins their polygons. |
 | **Remove** | **Shift+Backspace** | Removes the edges, merging the polygons either side into one. |
 | **Edges To Curves** |  | Makes curves along the selected edges; a dialog asks for the Curve Type (see below). |
-| **Unbevel** |  | Turns a bevel's rows of edges back into a sharp edge. |
+| **Unbevel** |  | Turns a bevel back into a sharp edge (see below). |
 | **Edge Subdivide** | **D** | Adds a point in the middle of each selected edge. Hold **Alt** (**Option** on a Mac) for its options (see below). |
+
+## Unbevel: which edges to select
+
+**Unbevel** closes a bevel up again, with any number of rows. Select one of
+these first:
+
+- The **long edges along the bevel**: all of its rows, or just the outer edge
+  on each side.
+- The **short edges across the bevel**, all of them, at both ends.
+
+To make a whole beveled cube sharp again, select all the long edges of all
+its bevels. The corners close together with them. The sides next to a bevel
+have to be flat. If **Unbevel** finds nothing it can take back, it says so and
+changes nothing.
 
 ## Join pairs edges by the order you select them
 

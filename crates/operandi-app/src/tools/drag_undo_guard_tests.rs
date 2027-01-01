@@ -45,6 +45,7 @@ fn mode_for(tool: Tool) -> Mode {
         | Tool::EdgeSlide
         | Tool::EdgeCrease
         | Tool::EdgeRelax
+        | Tool::OffsetCut
         | Tool::LoopSlice => Mode::Edge,
         Tool::VertexBevel
         | Tool::VertexExtrude

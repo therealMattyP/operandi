@@ -186,8 +186,8 @@ fn faster_drawing_makes_the_same_pictures() {
 /// A giant mesh's wire, kept one record per stroke and drawn as six-corner
 /// instances (gpu_scene.rs `ItemGeometry::strokes`), draws exactly the
 /// picture the six stored corners do: plain, selected whole, under a fade
-/// (a 200 × 200 grid is big enough for the fade's clusters) and with
-/// polygons selected.
+/// (a 200 × 200 grid is big enough for the fade's clusters) and, to a
+/// rounding step, with polygons selected.
 #[test]
 fn wire_kept_per_stroke_makes_the_same_pictures() {
     type Setup = Box<dyn Fn(&mut Operandi)>;
@@ -247,15 +247,21 @@ fn wire_kept_per_stroke_makes_the_same_pictures() {
             println!("no graphics device");
             return;
         };
-        assert!(pieces.as_ref() == Some(&corners), "{name}: in pieces");
-        assert!(instanced.as_ref() == Some(&corners), "{name}: instanced");
-        assert_eq!(strokes.len(), corners.len(), "{name}");
-        let changed = strokes
-            .chunks(4)
-            .zip(corners.chunks(4))
-            .filter(|(p, q)| p != q)
-            .count();
-        assert_eq!(changed, 0, "{name}: {changed} pixels differ");
+        // Selected polygons' outlines are the wire's own strokes, in its
+        // order rather than the polygons' (gpu/picked_wire.rs): where soft
+        // edges of two cross, the same blend can round one step apart.
+        let allowed = u8::from(*name == "polygons selected");
+        for (way, drawn) in [
+            ("a table", Some(strokes)),
+            ("in pieces", pieces),
+            ("instanced", instanced),
+        ] {
+            let drawn = drawn.expect("a graphics device");
+            assert_eq!(drawn.len(), corners.len(), "{name}: {way}");
+            let apart = drawn.iter().zip(&corners).map(|(p, q)| p.abs_diff(*q));
+            let most = apart.max().unwrap_or(0);
+            assert!(most <= allowed, "{name}: {way} differs by {most}/255");
+        }
         assert!(corners.chunks(4).any(|p| p[3] > 0), "{name}: nothing drawn");
     }
 }

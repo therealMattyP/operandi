@@ -10,6 +10,7 @@
 //! helper's camera sits at the orthographic depth offset). Everything
 //! drawn after it (grid, selection wire, points, handles) is then
 //! depth-tested against Storm's surfaces as it is against Operandi's own.
+use crate::graphics::reuse_light::{Kept, LivePixels, PictureCamera, Reuser};
 use egui_wgpu::wgpu;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -40,6 +41,16 @@ pub struct ViewportPicture {
     /// nothing, the view's own background shows, as in every other display
     /// style (Jason 2026-12-21).
     pub own_sky: bool,
+    /// Cycles' picture, whose light the next ones reuse (reuse_light.rs);
+    /// `rgba` is empty then.
+    pub light: Option<LiveLight>,
+}
+
+/// A picture that reuses light, and the camera the view shows it from now.
+#[derive(Clone)]
+pub struct LiveLight {
+    pub pixels: LivePixels,
+    pub camera: PictureCamera,
 }
 
 /// A [`ViewportPicture::pixel_size`]: stretch the picture over the view.
@@ -132,12 +143,18 @@ pub struct Renderer {
     colour_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     pictures: HashMap<u32, Picture>,
+    samples: u32,
+    /// Made with the first picture that reuses light.
+    reuser: Option<Reuser>,
+    kept: HashMap<u32, Option<Kept>>,
 }
 
 /// A view's bindings for this frame.
 pub struct Prepared {
     view: u32,
     pub writes_depth: bool,
+    /// The picture of a view that reuses light.
+    light: Option<wgpu::BindGroup>,
 }
 
 impl Renderer {
@@ -224,6 +241,9 @@ impl Renderer {
             colour_pipeline: pipeline(false),
             layout,
             pictures: HashMap::new(),
+            samples,
+            reuser: None,
+            kept: HashMap::new(),
         }
     }
 
@@ -235,6 +255,10 @@ impl Renderer {
         view: u32,
         frame: &ViewportPicture,
     ) -> Prepared {
+        if let Some(light) = &frame.light {
+            return self.prepare_light(device, queue, view, frame.key, light);
+        }
+        self.kept.remove(&view);
         let size = [frame.width.max(1), frame.height.max(1)];
         let writes_depth = frame.depth.is_some();
         let fits = frame.rgba.len() == (size[0] * size[1] * 4) as usize
@@ -349,12 +373,43 @@ impl Renderer {
         .flat_map(|f| f.to_le_bytes())
         .collect();
         queue.write_buffer(&picture.params, 0, &params);
-        Prepared { view, writes_depth }
+        Prepared {
+            view,
+            writes_depth,
+            light: None,
+        }
+    }
+
+    fn prepare_light(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: u32,
+        key: u64,
+        light: &LiveLight,
+    ) -> Prepared {
+        self.pictures.remove(&view);
+        let samples = self.samples;
+        let reuser = self
+            .reuser
+            .get_or_insert_with(|| Reuser::new(device, samples));
+        let kept = self.kept.entry(view).or_default();
+        reuser.take(device, queue, kept, key, &light.pixels);
+        let light = kept
+            .as_mut()
+            .and_then(|kept| reuser.to_draw(device, queue, kept, light.camera));
+        Prepared {
+            view,
+            writes_depth: false,
+            light,
+        }
     }
 
     /// Draw the picture (first in the view's main pass).
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &Prepared) {
-        if let Some(p) = self.pictures.get(&prepared.view) {
+        if let Some((reuser, light)) = self.reuser.as_ref().zip(prepared.light.as_ref()) {
+            reuser.draw(pass, light);
+        } else if let Some(p) = self.pictures.get(&prepared.view) {
             pass.set_pipeline(if prepared.writes_depth {
                 &self.pipeline
             } else {
@@ -368,5 +423,6 @@ impl Renderer {
     /// Free a view's picture (Storm turned off, the view closed).
     pub fn forget(&mut self, view: u32) {
         self.pictures.remove(&view);
+        self.kept.remove(&view);
     }
 }

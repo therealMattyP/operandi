@@ -321,6 +321,38 @@ fn edge_chamfer_boundary_extend_script_attribute() {
     assert_eq!(mesh(&a).faces.len(), 2);
 }
 
+/// Edge Bevel's Auto Weld (the maintainer, 2026-12-31) by script; the typed
+/// Inset stays. Its panel row: `auto_weld_is_on_both_tools` (live_fields.rs).
+#[test]
+fn edge_bevel_auto_weld_script_attribute() {
+    let probe = box_app();
+    let edges = mesh(&probe).edges().to_vec();
+    let before = mesh(&probe).vertices.len();
+    let mut a = live(Mode::Edge, Tool::EdgeBevel, |a| {
+        a.editor.scene.selection.edges = edges.into();
+    });
+    a.execute("tool.attr edge.bevel autoWeld ?");
+    assert_eq!(a.status, "0");
+    a.execute("tool.attr edge.bevel autoWeld on");
+    a.execute("tool.attr edge.bevel autoWeld ?");
+    assert_eq!(a.status, "1");
+    a.execute("tool.attr edge.bevel segments 1");
+    a.fields.insert("chamfer_offset".into(), "50 m".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    let live = a.editor.session.live.as_ref().unwrap();
+    assert_eq!(live.params.chamfer.offset, 50.);
+    // Every side closed to one point: a box becomes an octahedron.
+    assert_eq!(
+        (before, mesh(&a).vertices.len(), mesh(&a).faces.len()),
+        (8, 6, 8)
+    );
+    // Edge Chamfer keeps its own.
+    a.run(Command::Cancel);
+    a.execute("tool.set edge.chamfer on");
+    a.execute("tool.attr edge.chamfer autoWeld ?");
+    assert_eq!(a.status, "0");
+}
+
 /// Edge Bevel's Mitering Style dropdown (2026-11-24; Corner Pattern until
 /// 2026-11-25): Default first and the default (2026-11-26), set by script,
 /// and Uniform and Pinch fill the corner where the box's three edges meet

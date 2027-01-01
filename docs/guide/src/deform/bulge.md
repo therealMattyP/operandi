@@ -3,12 +3,14 @@
 
 **Bulge** scales with a round, smooth falloff: it swells or pinches the middle and leaves the edges alone.
 
+[DForm](dform.md) now has this tool's place on the **Deform** tab. Bulge is still here: type `bulge` on the command line. The [UV tab](../uv/uv-tab.md) still has its button, called **Pole**.
+
 ![The middle of a 2 m grid swelled with Bulge, Scale Factor X and Z 1.6](../images/bulge.png)
 
 ## How to use
 
 1. Select what you want to change, or nothing to work on the whole mesh.
-2. Click **Bulge** in the **Scale Tools** section of the **Deform** tool tab.
+2. Type `bulge` on the command line and press **Enter**.
 3. Click in the view to place the tool (and its falloff) there.
 4. Drag the scale handles, or type **Scale Factor**: more than 1 swells,
    less than 1 pinches.

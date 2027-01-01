@@ -1,0 +1,8 @@
+## What's new
+
+- Two parts of one liquid unmix and keep a clean border: a liquid's **Separation** lets particles of a lighter `density` drift up through the mix and heavier ones down, so oil stirred into water rises out of it again; **Interface Tension** pulls the border between the parts smooth and round. In a test tank, the share of light liquid left down in the heavy after 2 s fell from about a fifth to under 5 %.
+- Interface Tension and Separation cost nothing on a liquid of one density.
+
+## Build log
+
+- `operandi-physics` `flip_interface.rs` (PHYS-Q73, provisional): `push_border` adds the ghost-fluid pressure jump σκ to the faces the border between the heavier and lighter particles cuts, before the projection (the level set of the heavier particles from `liquid_level_on`, curvature from `flip_curvature.rs`); `separate` lets a lighter particle trade places with a heavier one in the voxel above at the slip rate τ (ρ_heavy − ρ_light)/ρ_mix · g, at most half a voxel a step, only between liquid, non-solid voxels (moving particles alone packed the layers, and reseeding then thinned the liquid by up to 30 %). `FlipDesc::interface_tension` and `separation`; `capillary_steps` counts the interface tension at half the liquid's density, and only while the particles' densities differ (`densities_differ`). `CellMatter::particles` holds each particle's density when either is on. Core: `ContinuumSettings::interface_tension` and `separation`, commands `interfaceTension` and `separation`, channels, panel rows, scene feature `liquid_interface`. Tests: `flip_interface_tests` (incl. `interface_tension_changes_nothing_at_one_density`), core `physics_liquid_interface`.

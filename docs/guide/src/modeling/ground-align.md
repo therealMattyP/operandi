@@ -8,7 +8,7 @@
 ## How to use
 
 1. Make sure the mesh you want to work on is selected in the **Items list**.
-2. Click **Ground Align** in the **Align** section of the **Create** tool tab.
+2. Click **Ground Align** in the **Align Tools** section of the **Deform** tool tab.
 3. Click in the **3D view**. The selection (or, with nothing selected, the
    whole mesh) drops so its lowest point rests on the ground.
 4. Press **Q**, or click **Drop**, to keep it and close the tool.

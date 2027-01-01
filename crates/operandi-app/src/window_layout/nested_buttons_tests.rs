@@ -124,14 +124,14 @@ fn a_picked_entry_and_unmatched_keys_do_not_swap() {
     }
 }
 
-/// OPS-07: a stack whose form names no alternate never swaps, even one
-/// that holds just two entries.
+/// OPS-07: a stack whose form names no alternate never swaps.
 #[test]
 fn a_stack_without_its_own_alternate_does_not_swap() {
     let (mut a, ctx) = duplicate_tab();
     a.category = toolbox::Category::Deform;
     draw(&mut a, &ctx, SIZE, vec![]);
-    assert_eq!(reads(&mut a, &ctx, "Bulge", Modifiers::ALT), "Bulge");
+    let face = reads(&mut a, &ctx, "Soft Drag", Modifiers::ALT);
+    assert!(face.starts_with("Soft Drag"), "{face}");
 }
 
 /// OPS table: the swaps that aren't stacked buttons, on Shift, Ctrl and
@@ -163,15 +163,15 @@ fn single_buttons_swap_on_their_own_keys() {
         let free = draw(&mut a, &ctx, SIZE, vec![]);
         assert_ne!(label_in(&free, rect), want);
     }
-    // An icon-only button swaps its picture: Ellipsoid becomes the teapot.
+    // An icon-only button swaps its picture: Text becomes the plane.
     let (mut a, ctx) = duplicate_tab();
     a.category = Category::Create;
-    let teapots =
-        |out: &FullOutput| crate::button_badge::icon_count(&ctx, out, icons::Icon::PrimTeapot);
+    let planes =
+        |out: &FullOutput| crate::button_badge::icon_count(&ctx, out, icons::Icon::PrimPlane);
     draw(&mut a, &ctx, SIZE, vec![]);
-    assert_eq!(teapots(&draw(&mut a, &ctx, SIZE, vec![])), 0);
+    assert_eq!(planes(&draw(&mut a, &ctx, SIZE, vec![])), 0);
     let held = draw_held(&mut a, &ctx, SIZE, vec![], Modifiers::SHIFT);
-    assert_eq!(teapots(&held), 1);
+    assert_eq!(planes(&held), 1);
 }
 
 /// The mode bar's Work Plane does the same, without changing width.
@@ -196,11 +196,11 @@ fn work_plane_reads_options_while_option_is_held() {
     assert_eq!(held_rect, rect);
 }
 
-/// #2217: Mesh Paint is a stack in both tabs, so Mesh Paint Instance and
+/// #2217: Mesh Paint is a stack on the Duplicate tab, so Mesh Paint Instance and
 /// Mesh Paint Instancer can be picked with the mouse alone; the picked one
 /// starts and the button wears it. The keys still swap it (UIC-27).
 #[test]
-fn mesh_paint_lists_its_three_kinds_in_both_tabs() {
+fn mesh_paint_lists_its_three_kinds() {
     const KINDS: [&str; 3] = ["Mesh Paint", "Mesh Paint Instance", "Mesh Paint Instancer"];
     let right = |pos, pressed| Event::PointerButton {
         pos,
@@ -208,7 +208,8 @@ fn mesh_paint_lists_its_three_kinds_in_both_tabs() {
         pressed,
         modifiers: Modifiers::NONE,
     };
-    for category in [toolbox::Category::Create, toolbox::Category::Duplicate] {
+    {
+        let category = toolbox::Category::Duplicate;
         for kind in KINDS {
             let (mut a, ctx) = duplicate_tab();
             a.category = category;

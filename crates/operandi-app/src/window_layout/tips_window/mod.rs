@@ -4,11 +4,17 @@
 //!
 //! - It opens at launch, last: after the recovery question, the crash
 //!   prompt and the update question, and never before the first frame.
-//! - Each launch shows the next tip; the arrows go round.
-//! - Don't Show This Again stops the everyday tips. A tip marked as news
-//!   still shows once, after the update that brings it.
+//! - A launch shows the first tip not shown yet, newest first, and no
+//!   window once every tip was shown (Jason, 2026-12-31). The arrows go
+//!   through every tip, the seen ones last, and round.
+//! - Don't Show This Again stops that. A tip marked as news still shows
+//!   once, after the update that brings it.
 //! - It is a floating window (UIC-183), so what a tip shows can be tried
 //!   beside it, but Esc closes it.
+//! - Window > Panels > Tips keeps the tips as a panel instead (Jason,
+//!   2026-12-31), docked, tabbed or floated like any other. While that
+//!   panel shows, no window opens: the launch's tip comes up in it, and an
+//!   open window hands its tip over.
 //!
 //! `tip.rs` holds the tips (`assets/tips`: one text file and one picture
 //! each) and `ui.rs` draws the window. What was seen is in `tips.json`
@@ -38,13 +44,15 @@ const TRY_GAP: f32 = 24.;
 #[derive(Default)]
 pub(crate) struct TipsWindow {
     open: Option<Open>,
+    /// The Tips panel's tips, from the first time it draws.
+    panel: Option<Open>,
     /// This launch showed its tip, or never will.
     launch_done: bool,
     /// When the launch started to wait for the update check.
     waiting_since: Option<f64>,
 }
 
-/// The open window.
+/// What the open window, or the panel, goes through.
 struct Open {
     /// The tips it goes through, as places in `Tip::all()`.
     pages: Vec<usize>,
@@ -121,49 +129,40 @@ impl Open {
         }
     }
 
-    /// What a launch shows, if anything.
-    fn at_launch(tips: &[Tip], seen: &Tips) -> Option<Self> {
-        let unseen: Vec<usize> = (0..tips.len())
-            .filter(|&i| tips[i].news)
-            .filter(|&i| {
-                // No list yet: the first launch with tips, where nothing
-                // is news.
-                let list = seen.seen_news.as_ref();
-                list.is_some_and(|ids| !ids.contains(&tips[i].id))
-            })
-            .collect();
-        if seen.hide {
-            return (!unseen.is_empty()).then(|| Self::new(unseen, 0, true, true));
+    /// What a launch shows, if anything: the tips not shown yet, and with
+    /// every one shown nothing. The arrows go on to the seen ones.
+    fn at_launch(tips: &[Tip], seen: &Tips, usable: &dyn Fn(&Tip) -> bool) -> Option<Self> {
+        if !seen.hide {
+            let (pages, unseen) = unseen_first(tips, seen, usable);
+            return (unseen > 0).then(|| Self::new(pages, 0, false, false));
         }
-        let next = tips
-            .iter()
-            .position(|t| t.id == seen.last_tip)
-            .map_or(0, |i| (i + 1) % tips.len().max(1));
-        let at = unseen.first().copied().unwrap_or(next);
-        (!tips.is_empty()).then(|| Self::new((0..tips.len()).collect(), at, false, false))
+        // No list yet: the first launch with tips, where nothing is news.
+        let known = seen.seen_news.as_ref()?;
+        let news: Vec<usize> = newest_first(tips)
+            .filter(|&i| tips[i].news && usable(&tips[i]) && !known.contains(&tips[i].id))
+            .collect();
+        (!news.is_empty()).then(|| Self::new(news, 0, true, true))
     }
 
-    /// Help > Tips: every tip, from the one seen last.
-    fn from_help(tips: &[Tip], seen: &Tips) -> Self {
-        let last = tips.iter().position(|t| t.id == seen.last_tip);
-        let pages = (0..tips.len()).collect();
-        Self::new(pages, last.unwrap_or(0), false, seen.hide)
+    /// Help > Tips and the panel: every tip, from the first not shown yet,
+    /// else from the one seen last. None when every tip is about a key the
+    /// user hasn't set.
+    fn every(tips: &[Tip], seen: &Tips, usable: &dyn Fn(&Tip) -> bool) -> Option<Self> {
+        let (pages, unseen) = unseen_first(tips, seen, usable);
+        let last = pages.iter().position(|&p| tips[p].id == seen.last_tip);
+        let at = if unseen > 0 { 0 } else { last.unwrap_or(0) };
+        (!pages.is_empty()).then(|| Self::new(pages, at, false, seen.hide))
     }
 
-    /// Leaves out the tips about a key the user hasn't set. None when no
-    /// other is left.
-    fn without_unset_keys(mut self, tips: &[Tip], is_set: impl Fn(&str) -> bool) -> Option<Self> {
-        let usable = |page: &usize| {
-            let mut keys = tips[*page].keys.iter().filter(|k| k.fixed.is_none());
-            keys.all(|k| is_set(&k.action))
-        };
-        // The one it was going to show, or the next that can be shown.
-        self.pages.rotate_left(self.at);
-        let first = self.pages.iter().copied().find(|p| usable(p))?;
-        self.pages.retain(usable);
-        self.pages.sort_unstable();
-        self.at = self.pages.iter().position(|p| *p == first)?;
-        Some(self)
+    /// The same tip, with every other one to go on to.
+    fn with_the_rest(mut self, tips: &[Tip], usable: &dyn Fn(&Tip) -> bool) -> Self {
+        for (i, tip) in tips.iter().enumerate() {
+            if usable(tip) && !self.pages.contains(&i) {
+                self.pages.push(i);
+            }
+        }
+        self.news_only = false;
+        self
     }
 
     fn page(&self) -> usize {
@@ -176,9 +175,51 @@ impl Open {
     }
 }
 
+/// The places of the tips, newest first; of one day, in file order.
+fn newest_first(tips: &[Tip]) -> impl Iterator<Item = usize> {
+    let mut places: Vec<usize> = (0..tips.len()).collect();
+    places.sort_by(|&a, &b| tips[b].added.cmp(&tips[a].added));
+    places.into_iter()
+}
+
+/// The ids of the tips already shown. A file from before every tip was
+/// written down has the news and how far the round had come, in file order.
+fn shown(seen: &Tips, tips: &[Tip]) -> Vec<String> {
+    if let Some(ids) = &seen.seen {
+        return ids.clone();
+    }
+    let round = tips.iter().position(|t| t.id == seen.last_tip);
+    let before = tips.iter().take(round.map_or(0, |i| i + 1));
+    let news = seen.seen_news.iter().flatten().cloned();
+    before.map(|t| t.id.clone()).chain(news).collect()
+}
+
+/// The `usable` tips, those not shown yet first (the maintainer,
+/// 2026-12-31), and how many those are. They go newest first; for someone
+/// new everything is, so they get the file order. The rest follows in file
+/// order.
+fn unseen_first(tips: &[Tip], seen: &Tips, usable: &dyn Fn(&Tip) -> bool) -> (Vec<usize>, usize) {
+    let shown = shown(seen, tips);
+    let mut pages: Vec<usize> = if shown.is_empty() {
+        (0..tips.len()).collect()
+    } else {
+        newest_first(tips).collect()
+    };
+    pages.retain(|&i| usable(&tips[i]) && !shown.contains(&tips[i].id));
+    let unseen = pages.len();
+    pages.extend((0..tips.len()).filter(|&i| usable(&tips[i]) && shown.contains(&tips[i].id)));
+    (pages, unseen)
+}
+
 /// Writes down that `tip` was shown. The first launch with tips counts all
 /// of today's news as seen: there, everything is new.
-fn note_shown(seen: &mut Tips, tips: &[Tip], tip: &Tip, news_only: bool) {
+fn note_shown(seen: &mut Tips, tips: &[Tip], tip: &Tip) {
+    let mut ids = shown(seen, tips);
+    if !ids.contains(&tip.id) {
+        ids.push(tip.id.clone());
+    }
+    seen.seen = Some(ids);
+    seen.last_tip = tip.id.clone();
     let news = seen.seen_news.get_or_insert_with(|| {
         let news = tips.iter().filter(|t| t.news);
         news.map(|t| t.id.clone()).collect()
@@ -186,24 +227,38 @@ fn note_shown(seen: &mut Tips, tips: &[Tip], tip: &Tip, news_only: bool) {
     if tip.news && !news.contains(&tip.id) {
         news.push(tip.id.clone());
     }
-    // The everyday round goes on where it was.
-    if !news_only {
-        seen.last_tip = tip.id.clone();
-    }
 }
 
 impl Operandi {
     /// `operandi.help.tips`: opens the window, or brings it to the front
-    /// with every tip in it.
+    /// with every tip in it. The Tips panel comes to the front instead
+    /// where it is open.
     pub(crate) fn show_tips(&mut self) {
         self.tips.launch_done = true;
-        if let Some(open) = self.tips.open.as_mut().filter(|o| !o.news_only) {
-            open.raise = true;
+        if self.registry_panel_open(PanelKind::Tips) {
+            if let Err(e) = self.reveal_registry_panel(PanelKind::Tips) {
+                self.status = e;
+            }
             return;
         }
+        if let Some(open) = self.tips.open.take() {
+            let mut open = open.with_the_rest(Tip::all(), &|tip| self.tip_usable(tip));
+            open.raise = true;
+            self.tips.open = Some(open);
+            return;
+        }
+        self.tips.open = self.every_tip();
+    }
+
+    fn every_tip(&self) -> Option<Open> {
         let seen = Tips::load(&self.environment.paths().tips());
-        self.tips.open = Open::from_help(Tip::all(), &seen)
-            .without_unset_keys(Tip::all(), |action| self.tip_key(action).is_some());
+        Open::every(Tip::all(), &seen, &|tip| self.tip_usable(tip))
+    }
+
+    /// A tip about a key the user hasn't set is left out.
+    fn tip_usable(&self, tip: &Tip) -> bool {
+        let mut keys = tip.keys.iter().filter(|k| k.fixed.is_none());
+        keys.all(|k| self.tip_key(&k.action).is_some())
     }
 
     /// Each frame: the launch's tip once it's due, then the open window.
@@ -214,15 +269,46 @@ impl Operandi {
         let Some(mut open) = self.tips.open.take() else {
             return;
         };
+        self.note_tip(&mut open);
+        let (did, place) = self.draw_tips(ctx, &mut open);
+        if did == Some(Did::Close) {
+            return;
+        }
+        self.do_tip(ctx, &mut open, did, place);
+        self.tips.open = Some(open);
+    }
+
+    /// The Tips panel (`PanelKind::Tips`).
+    pub(crate) fn tips_panel(&mut self, ui: &mut Ui, area: Rect) {
+        // The launch's tip comes up here, not in a window on top.
+        self.tips.launch_done = true;
+        // One Tips at a time: an open window hands over to the panel.
+        let window = self.tips.open.take();
+        let usable = |tip: &Tip| self.tip_usable(tip);
+        let window = window.map(|open| open.with_the_rest(Tip::all(), &usable));
+        let kept = self.tips.panel.take();
+        let Some(mut open) = window.or(kept).or_else(|| self.every_tip()) else {
+            return;
+        };
+        self.note_tip(&mut open);
+        let did = self.draw_tips_panel(ui, area, &mut open);
+        let ctx = ui.ctx().clone();
+        self.do_tip(&ctx, &mut open, did, None);
+        self.tips.panel = Some(open);
+    }
+
+    /// Writes down the tip that shows, once.
+    fn note_tip(&mut self, open: &mut Open) {
         let page = open.page();
         if open.noted != Some(page) {
             open.noted = Some(page);
-            let news_only = open.news_only;
-            self.change_tips(|seen| note_shown(seen, Tip::all(), &Tip::all()[page], news_only));
+            self.change_tips(|seen| note_shown(seen, Tip::all(), &Tip::all()[page]));
         }
-        let (did, place) = self.draw_tips(ctx, &mut open);
+    }
+
+    /// Does what was clicked. `place`: where the Tips window is.
+    fn do_tip(&mut self, ctx: &Context, open: &mut Open, did: Option<Did>, place: Option<Rect>) {
         match did {
-            Some(Did::Close) => return,
             Some(Did::Step { back }) => open.step(back),
             Some(Did::Hide(hide)) => {
                 open.hide = hide;
@@ -231,9 +317,9 @@ impl Operandi {
             Some(Did::Try(what)) => self.try_tip(ctx, what, place),
             // The command Help > Star Us on GitHub runs.
             Some(Did::Star) => self.execute("operandi.help.starOnGitHub"),
-            None => {}
+            // The window's alone (`tips_frame`).
+            Some(Did::Close) | None => {}
         }
-        self.tips.open = Some(open);
     }
 
     fn tips_at_launch(&mut self, ctx: &Context) {
@@ -266,9 +352,7 @@ impl Operandi {
             LaunchStep::Show => {
                 self.tips.launch_done = true;
                 let seen = Tips::load(&self.environment.paths().tips());
-                self.tips.open = Open::at_launch(Tip::all(), &seen).and_then(|open| {
-                    open.without_unset_keys(Tip::all(), |action| self.tip_key(action).is_some())
-                });
+                self.tips.open = Open::at_launch(Tip::all(), &seen, &|tip| self.tip_usable(tip));
             }
         }
     }

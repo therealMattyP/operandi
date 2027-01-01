@@ -389,7 +389,7 @@ pub(crate) fn distance(
     let mut near = |d: f32| nearest = Some(nearest.map_or(d, |n| n.min(d)));
     for draw in &drawing.list {
         match &draw.primitive {
-            Primitive::Label { .. } => {}
+            Primitive::Label { .. } | Primitive::Sdf { .. } => {}
             Primitive::Mesh {
                 points, triangles, ..
             } => {
@@ -410,6 +410,11 @@ pub(crate) fn distance(
                     }
                 }
             }
+        }
+    }
+    for surface in &drawing.surfaces {
+        if surface_covers(world, surface.bounds, camera, rect, p) {
+            near(0.);
         }
     }
     nearest
@@ -450,10 +455,9 @@ impl crate::viewport::KitItemDrawings for super::ItemDraws {
         &mut self,
         draw: &mut crate::gpu::WorldDraw,
         item: crate::viewport::KitItemView<'_>,
-    ) {
-        let Some(drawing) = self.drawing(item.id).cloned() else {
-            return;
-        };
+    ) -> Option<std::time::Duration> {
+        let drawing = self.drawing(item.id).cloned()?;
+        let again = add_surfaces(draw, &drawing, &item);
         let (strokes, generation, placement) =
             self.strokes
                 .strokes(item.id, &drawing, item.world, item.selected, item.live);
@@ -486,5 +490,72 @@ impl crate::viewport::KitItemDrawings for super::ItemDraws {
             item.rect,
             &mut draw.overlay.edges,
         );
+        again
     }
+}
+
+/// Queue `drawing`'s ray marched surfaces for `graphics/kit_raymarch_gpu.rs`.
+/// Answers when to draw again, while a changed surface marches coarser.
+fn add_surfaces(
+    draw: &mut crate::gpu::WorldDraw,
+    drawing: &Drawing,
+    item: &crate::viewport::KitItemView<'_>,
+) -> Option<std::time::Duration> {
+    use crate::graphics::kit_raymarch_gpu::{self, Payload};
+    if drawing.surfaces.is_empty() {
+        return None;
+    }
+    let changed = drawing.changed.then_some(drawing.came);
+    let (half, again) =
+        kit_raymarch_gpu::half_now(item.half_while_moving, item.navigating, changed);
+    for (index, surface) in drawing.surfaces.iter().enumerate() {
+        draw.kinds.push(crate::graphics::item_kinds_gpu::KindDraw {
+            kind: kit_raymarch_gpu::KIND,
+            item: item.id,
+            world: item.world,
+            selected: item.selected,
+            payload: Arc::new(Payload {
+                shader: surface.shader.clone(),
+                shader_key: surface.key,
+                params: surface.params.clone(),
+                params_key: (drawing.id, index),
+                bounds: surface.bounds,
+                half,
+            }),
+        });
+    }
+    again
+}
+
+/// The twelve triangles of a box's faces, by corner (bit 0 x, 1 y, 2 z).
+const BOX_TRIANGLES: [[u32; 3]; 12] = [
+    [0, 1, 3],
+    [0, 3, 2],
+    [4, 6, 7],
+    [4, 7, 5],
+    [0, 4, 5],
+    [0, 5, 1],
+    [2, 3, 7],
+    [2, 7, 6],
+    [0, 2, 6],
+    [0, 6, 4],
+    [1, 5, 7],
+    [1, 7, 3],
+];
+
+/// Whether a surface's bounds box covers `p` on screen. The surface
+/// itself is traced on the graphics card, so a click anywhere on its box
+/// picks it (as a VDB Volume's box does).
+fn surface_covers(world: DMat4, bounds: [DVec3; 2], camera: &Camera, rect: Rect, p: Pos2) -> bool {
+    let [lo, hi] = bounds;
+    let corners: Vec<[f64; 3]> = (0..8)
+        .map(|i| {
+            [
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            ]
+        })
+        .collect();
+    mesh_covers(world, &corners, &BOX_TRIANGLES, camera, rect, p)
 }

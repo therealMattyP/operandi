@@ -607,7 +607,21 @@ fn radial_align_form(p: &Parameters, f: &mut ToolForm<Parameters>) {
             |p| p.radial_align.flatten,
             |p, on| p.radial_align.flatten = on,
         )
+        .enabled_if(
+            !p.radial_align.keep_curve || p.uv.is_some(),
+            "Keep Curve puts them on the surface instead",
+        )
         .tip("Polygon selections: put the inner points on the circle's plane first"),
+    )
+    .field(
+        check(
+            "radial_keep_curve",
+            "Keep Curve",
+            |p| p.radial_align.keep_curve,
+            |p, on| p.radial_align.keep_curve = on,
+        )
+        .enabled_if(p.uv.is_none(), "A UV map is flat already")
+        .tip("Lay the shape on the mesh's curved surface instead of flattening it. It is round seen from straight on"),
     )
     .field(
         tf::number(

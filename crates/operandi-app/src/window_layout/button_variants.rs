@@ -158,7 +158,7 @@ pub(crate) struct Variant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Template {
     /// Component-mode buttons: Alt → "Convert" the selection to that mode.
-    /// (The Create tab's primitive-quick Shift / Ctrl variants live in its
+    /// (The Main tab's primitive-quick Shift / Ctrl variants live in its
     /// form since layouts stage 3 batch 7.)
     ConvertSelection,
 }

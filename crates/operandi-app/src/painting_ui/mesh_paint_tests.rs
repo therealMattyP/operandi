@@ -1,6 +1,6 @@
 //! Mesh Paint's placer in the app (missing-tools-g6 MP-03..08, MP-15,
 //! MP-18): each paint mode driven through the viewport gesture, from the
-//! Duplicate and Create tab buttons' commands.
+//! Duplicate and Main tab buttons' commands.
 use crate::create_utility::Utility;
 use crate::tests::draw;
 use crate::*;
@@ -217,13 +217,14 @@ fn without_a_background_it_says_so() {
     assert_eq!(a.status, operandi_core::mesh_paint::NO_SOURCE);
 }
 
-/// MP-18: both tabs' Mesh Paint buttons wear the rendered icons, the Alt
-/// variant its own.
+/// MP-18: the Duplicate tab's Mesh Paint button wears the rendered icons,
+/// the Alt variant its own.
 #[test]
 fn the_buttons_wear_their_rendered_icons() {
     use crate::form::command_form::{FormRef, Variant};
     let a = Operandi::empty();
-    for form in ["toolbox.create", "toolbox.duplicate"] {
+    {
+        let form = "toolbox.duplicate";
         // #2217: the first entry of the Mesh Paint menu.
         let menu = a.forms.get(form).unwrap().controls.iter();
         let mut menu = menu.filter_map(|c| match &c.form {

@@ -26,7 +26,7 @@ right = { sideways = "loop_slice_count" }
 
 [[tool]]
 tool = "BendBox"
-# Left is Bend++'s own drag (Strength). Middle steps through its rings, as
+# Left is DForm's own drag (Strength). Middle steps through its rings, as
 # Loop Slice's does through its slices. Up and down it sets how softly the
 # bend starts or stops at an end one, and how much a ring in between bends.
 # Right shapes the current one. A double-click on the curve adds rings, so
@@ -272,6 +272,11 @@ left = { sideways = "inset", up = "shift" }
 [[meshop]]
 tool = "edge.relax.item"
 left = { sideways = "offset" }
+
+[[meshop]]
+tool = "edge.offsetCut.item"
+left = { sideways = "width" }
+middle = { sideways = "rows" }
 
 [[meshop]]
 tool = "edge.slide.item"

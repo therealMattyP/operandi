@@ -213,6 +213,18 @@ pub(crate) static CONTINUUM: &[Channel] = &[
         |v| float(v).map(ContinuumEdit::LiquidViscosity)
     ),
     continuum!(
+        "continuumInterfaceTension",
+        ChannelType::Float,
+        |x| ChannelValue::Float(x.interface_tension),
+        |v| float(v).map(ContinuumEdit::InterfaceTension)
+    ),
+    continuum!(
+        "continuumSeparation",
+        ChannelType::Float,
+        |x| ChannelValue::Float(x.separation),
+        |v| float(v).map(ContinuumEdit::Separation)
+    ),
+    continuum!(
         "continuumLiquidDensity",
         ChannelType::Float,
         |x| ChannelValue::Float(x.liquid_density),

@@ -100,7 +100,10 @@ fn airbrush_paints_white_and_one_undo_removes_it_exactly() {
     let before = e.scene.paint.buffers[&image].clone();
     let mut s = stroke(&e, image, front(), PaintTool::Airbrush, settings(30.));
     assert!(s.reachable() > 0);
-    drag(&mut s, 30.);
+    // One Airbrush pass isn't quite white (PBF-02).
+    for _ in 0..3 {
+        drag(&mut s, 30.);
+    }
     assert!(max_red(s.pixels()) > 0.99, "white at the stroke's centre");
     assert!(
         s.take_dirty().is_some(),
@@ -181,7 +184,8 @@ fn opacity_is_a_ceiling_for_one_stroke() {
         drag(&mut s, 30.);
     }
     let first = max_red(s.pixels());
-    assert!((first - 0.5).abs() < 0.01, "{first}");
+    // Half of white's light, as sRGB stores it (PBF-03).
+    assert!((first - 0.735).abs() < 0.01, "{first}");
     // A second stroke over the first goes further.
     let mut e2 = e.clone();
     e2.scene
@@ -190,35 +194,26 @@ fn opacity_is_a_ceiling_for_one_stroke() {
         .insert(image, Arc::new(s.pixels().clone()));
     let mut again = stroke(&e2, image, front(), PaintTool::Airbrush, s50);
     drag(&mut again, 30.);
-    assert!(max_red(again.pixels()) > 0.7);
+    assert!(max_red(again.pixels()) > 0.85);
 }
 
 #[test]
-fn paintbrush_overlaps_dont_darken_and_low_density_airbrush_builds_up() {
+fn low_density_paintbrush_and_airbrush_build_up_and_line_keeps_the_strongest_dab() {
     let (e, image) = sphere();
     let mut soft = settings(30.);
     soft.density = 0.2;
-    let mut once = stroke(&e, image, front(), PaintTool::Paintbrush, soft);
-    once.dab(DVec2::new(200., 200.), 30., None, 1.);
-    let mut twice = stroke(&e, image, front(), PaintTool::Paintbrush, soft);
-    twice.dab(DVec2::new(200., 200.), 30., None, 1.);
-    twice.dab(DVec2::new(200., 200.), 30., None, 1.);
-    assert_eq!(
-        once.pixels(),
-        twice.pixels(),
-        "Paintbrush: no build-up within a stroke"
-    );
-    let mut air = stroke(&e, image, front(), PaintTool::Airbrush, soft);
-    air.dab(DVec2::new(200., 200.), 30., None, 1.);
-    let one = max_red(air.pixels());
-    for _ in 0..10 {
-        air.dab(DVec2::new(200., 200.), 30., None, 1.);
+    let dabs = |tool, n| {
+        let mut s = stroke(&e, image, front(), tool, soft);
+        for _ in 0..n {
+            s.dab(DVec2::new(200., 200.), 30., None, 1.);
+        }
+        max_red(s.pixels())
+    };
+    for tool in [PaintTool::Airbrush, PaintTool::Paintbrush] {
+        let (one, many) = (dabs(tool, 1), dabs(tool, 10));
+        assert!(many > one + 0.3, "{tool:?} builds up: {one} -> {many}");
     }
-    let many = max_red(air.pixels());
-    assert!(
-        one < 0.25 && many > 0.8,
-        "Airbrush builds up: {one} -> {many}"
-    );
+    assert_eq!(dabs(PaintTool::Line, 1), dabs(PaintTool::Line, 10));
 }
 
 #[test]
@@ -275,7 +270,7 @@ fn attenuation_steps_fade_the_stroke_out() {
         late.dab(DVec2::new(-500., -500.), 10., None, 1.);
     }
     late.dab(DVec2::new(200., 200.), 10., None, 1.);
-    assert!(max_red(late.pixels()) < max_red(first.pixels()) * 0.2);
+    assert!(max_red(late.pixels()) < max_red(first.pixels()) * 0.5);
 }
 
 #[test]
@@ -305,7 +300,7 @@ fn every_blend_mode_matches_the_shader_tree_formula() {
         s.blend = mode;
         for g in 0..=10 {
             let below = [0., g as f32 / 10., 1. - g as f32 / 10., 1.];
-            let out = mix(PaintTool::Paintbrush, &s, below, 0.6, true);
+            let out = mix(PaintTool::Paintbrush, &s, below, 0.6, true, MixIn::Stored);
             match blend {
                 Some(b) => {
                     for k in 0..3 {

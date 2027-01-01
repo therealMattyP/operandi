@@ -48,8 +48,16 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
 - **UIC-04** Every button shows a tooltip on hover: its name, its keyboard
   shortcut if it has one, and for some commands a one-line usage hint.
   Modifier alternates (UIC-27) are listed in the tooltip too. [ref]
-- **UIC-05** Hovering a tool handle that is highlighted shows a tooltip for
-  that handle, saying what dragging it does. [ref]
+- **UIC-05** Hovering a tool handle that is highlighted shows a tooltip that
+  only names it, in a few words ("Strength", "Move X"). [ref] It shows
+  beside the pointer, just above or below the handle on the side away from
+  what the tool works on, and stays inside the view: white text on black at
+  50%, so the model shows through. One handle, one tooltip. What dragging it
+  does, and any Ctrl or right-drag, goes in the **center bar**: one line of
+  tool instructions at the bottom, between the message line and Command,
+  each mouse action with what it does, split by dots, ending in "…" where
+  there is no room. It covers no view. Messages stay in the message line.
+  (The maintainer, 2026-12-31.) [OP]
 - **UIC-06** Context help: F1, or a Help menu entry, enters help mode. The
   cursor becomes a question mark and the next click on any control opens
   the help page for that control instead of using it. Esc or right-click
@@ -413,8 +421,8 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   out of reach (#445; same idea as the tab row's ▾, UIC-155).
   [The maintainer's OK, 2026-12-03]
   Update (2026-12-17): the zone buttons at the bar's right end reserve
-  their room first and never move into the **»** menu; the tool set
-  segment at the left end has its own ▾ (UIC-197).
+  their room first and never move into the **»** menu; nor does the tool
+  set segment at the left end (UIC-197).
 - **UIC-330** A mode bar button whose text changes with its state is
   always as wide as its longest text, so it and the parts after it never
   move or resize. The icon stays at the left; the text is centred in the
@@ -485,7 +493,7 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   a preference can force one value for every tool. Picking and dropping a
   tool never changes the mesh, and with a tool that starts live neither does
   a click without a drag (typed values, **Apply** and drags do). One
-  exception: with Bend++ a click on the mesh sets where the bend starts, so a
+  exception: with DForm a click on the mesh sets where the bend starts, so a
   bend already made follows (the maintainer, 2026-12-30). A builder adding a tool
   applies the rule; if it's unclear which kind a tool is, log a spec
   question. [OP] (the maintainer, 2026-11-24; click without a drag and the
@@ -544,6 +552,18 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   panel (UIC-66) and shows no strip. (Approved deviations, Jason
   2026-12-24: every tool and drag shows it, also where the reference shows
   none; Tab opens the dragged value, where the reference opens the first.)
+- **UIC-336** Sculpt HUD: while a sculpt or weight map brush is on, the active 3D view
+  shows a small panel at its bottom centre with MultiRes, Level Down and
+  Up, a button per level, Offset, Step and an × at its right end. It is an
+  in-view panel like UIC-188's, but fixed in place, with no name strip, and
+  it goes with the brush. Offset and Step are tracks: the value fills the
+  track, a click jumps there, and a drag changes the brush's own Tool
+  Properties value live (an exception to UIC-113's "No long sliders", for
+  this panel only). The fill is neutral; only MultiRes on and the current
+  level are in accent (UIC-01). The × hides it for every brush until Sculpt
+  HUD in the Sculpt Tools tab turns it on again, also after a restart. The
+  value strip (UIC-332) stands above it, and presses on it never reach the
+  brush. [OP]
 - **UIC-306** Grow and Shrink keep a transform tool live. While Move,
   Rotate, Scale or Transform is on, Grow (Shift+Up) and Shrink
   (Shift+Down) change the component selection without dropping the tool:
@@ -567,9 +587,9 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   run with the tool on drops the tool first, and the status line says so.
   Builders don't add a "drop the tool first" guard to a panel or command;
   if one seems needed, log a spec question. One exception: Convert
-  (Alt+1, 2, 3 or the buttons) closes Bevel and Edge Bevel, keeps the
-  bevel, and shows the converted selection. [ref] (#2472, Jason
-  2026-12-26.) [OP] (Jason 2026-11-27, from issue #36.)
+  (Alt+1, 2, 3 or the buttons, Boundary included) closes Bevel and Edge
+  Bevel, keeps the bevel, and shows the converted selection. [ref]
+  (#2472, Jason 2026-12-26.) [OP] (Jason 2026-11-27, from issue #36.)
 - **UIC-316** Item mode: a selected item shows only its outer silhouette
   outline in accent (UIC-01); no fill tint, interior edges keep their
   normal colour; rollover outlines in the rollover colour. Preferences >
@@ -1112,7 +1132,7 @@ type icons and names; the selected rows darker with names in accent.
   Change (the maintainer, 2026-11-23): dragging a tab sideways **within its
   own tab row** reorders it at any time, outside UI build mode. Dragging a
   tab **out** of its row (to dock or float it) still needs UI build mode,
-  like every other panel move. Tool tabs (Create, Select…) reorder within their own
+  like every other panel move. Tool tabs (Main, Select…) reorder within their own
   vertical strip under TMB-41.
   Change (the maintainer, 2026-11-29; may be revisited): tabs can leave
   their panel **outside UI build mode**. Dragging a tab out of its tab row
@@ -1261,13 +1281,20 @@ Added 2026-11-14, the maintainer's OK.
   pop-up or a badge (2026-12-26). It opens by
   itself at launch, last: after the first frame, the recovery question, the
   crash prompt and the update question, and never on top of another. Each
-  launch shows the next tip. The checkbox stops that, but a tip marked as
+  launch shows a tip not seen yet, newest first, and no window once all were
+  seen (the maintainer, 2026-12-31). The checkbox stops that, but a tip marked as
   news still shows once, after the update that brings it. Help > Tips opens
   it any time. Esc closes it (exception to UIC-183: nobody asked for it to
   open), and Left and Right change the tip. Try It opens the panel beside
   it, pinned where it can be, and the window stays. Keys in a tip are the
   user's own, and a tip never names another app. (the maintainer,
   2026-12-25.)
+  Window > Panels > Tips has the same as a panel that docks, tabs and floats
+  like any other (the maintainer, 2026-12-31). The picture fits its width, and
+  in a narrow one the star link goes under the text and the checkbox under the
+  buttons. While it is open, Help > Tips brings it forward, and while it shows
+  the launch's tip comes up in it and no window opens. The arrow keys and Esc
+  stay the scene's there.
 - **UIC-182** **Changes in a popover apply live**, as you make them. No OK,
   Cancel or Apply. Each change is one undo step (a whole drag counts as one).
   Closing it, any way, keeps the changes. Esc during a drag cancels only that
@@ -1399,6 +1426,13 @@ until then the current behaviour stays. 1: UIC-190, 191, 195, 196, 198,
   switches through Render/Preview are centred in the window between them,
   coming no further left than the toolbox column's edge (nor onto the
   set buttons), then overflow as UIC-323 says.
+  Update (the maintainer, 2026-12-31): the set buttons don't fold away
+  with the tool bar. In Compact and Collapsed (TMB-01) their segment stays
+  as wide as Open's shipped column, so all of them show and the selection
+  switches don't move.
+  Update (the maintainer, 2027-01-01): the same in Open at any width.
+  Dragging the tool bar's edge never moves or hides the set buttons or the
+  selection switches, so the set buttons no longer have a ▾ menu.
 - **UIC-198** Every way of switching runs one command, `layout.restore`.
   Switching back shows a layout exactly as it was left. [ref]
 - **UIC-199** Changes are remembered automatically. Save Layout, Save
@@ -1463,7 +1497,7 @@ until then the current behaviour stays. 1: UIC-190, 191, 195, 196, 198,
 Added 2026-11-28, the maintainer's OK (Sylvain's proposal). The full rule
 set is TMB-01..45 in the build spec; rules bind as each build step lands.
 Steps 1 and 2: TMB-01..11, TMB-13, TMB-15, TMB-21..26, TMB-28..30,
-TMB-32, TMB-43..45.
+TMB-32, TMB-43..46.
 - **TMB-01** The tool bar has modes: **Open** (default; icon and name per
   button, group labels, Tool Properties below), **Compact** (one column
   of icons, Tool Properties as a popover) and **Collapsed** (the tabs
@@ -1476,7 +1510,14 @@ TMB-32, TMB-43..45.
   it could dock at a side of a panel). Layouts saved with the tabs as a
   panel of their own (the old top row, or a docked or floating strip)
   open with them inside the Toolbox. Updates UIC-197 (the set buttons
-  stay in the tool set bar).
+  stay in the tool set bar). Each name has 5 points of room at both ends,
+  less only when the strip is too short for that (the maintainer,
+  2026-12-31).
+- **TMB-46** A tool button's key sits in its bottom-right corner, long or
+  short (B, Ctrl+E), left of the triangle when a list is behind it
+  (UIC-25). A key that would cover the name shows only in the tooltip. A
+  short command row has its key in line with its name (the maintainer,
+  2026-12-31).
 - **TMB-03 / TMB-04** Compact keeps Open's order and grouping (groups split
   by a gap instead of a label), never two buttons on a row. Its buttons
   are icons by default, one icon wide; a button without an icon shows its
@@ -1504,7 +1545,11 @@ TMB-32, TMB-43..45.
   icon wide, still one per row); with names the pop-out is as wide as
   the longest tool name in the set's tabs needs, as Compact's column
   with names (was a quarter narrower than the bar in Open; Sylvain,
-  2026-12-02, the maintainer's OK 2026-12-02); it shows no keys on its buttons
+  2026-12-02, the maintainer's OK 2026-12-02). A row of centered words
+  that all have an icon lists each with its icon, like the tools. Same as Open, a choice in
+  the Form Editor for Collapsed only, shows Open's rows side by side, as
+  wide as Open's tools, with centered words that have an icon (Main's
+  Cut, Copy, Paste, Measure) as icons (the maintainer, 2026-12-31). It shows no keys on its buttons
   (they stay in the tooltips). The pop-out is centred on the hovered tab
   but stays inside the view, below its header row, is only as tall as its
   tools (taller than the view, it scrolls) and opens in place without a
@@ -1781,5 +1826,6 @@ UIC-329 · 7 Viewports · Viewport clicks act on mouse down; buttons on release.
 UIC-331 · 7 Viewports · Kit item drawings act like locators; kit colours, selection wins.
 UIC-332 · 7 Viewports · Value strip: dragged values at the view's bottom, Tab to type.
 UIC-333 · 13 Popovers · Find: one search for commands, items and Shader Tree rows.
-UIC-334 · 13 Popovers · Tips: a tip at launch and from Help > Tips.
+UIC-334 · 13 Popovers · Tips: a tip at launch, from Help > Tips and as a panel.
 UIC-335 · 9 Property panels · Search field in Properties and Preferences.
+UIC-336 · 7 Viewports · Sculpt HUD: MultiRes, levels, Offset and Step in the 3D view.

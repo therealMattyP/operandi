@@ -43,6 +43,8 @@ pub(crate) struct OpenScenes {
     pub confirm_close_all: bool,
     /// Close All is closing scenes one at a time.
     pub closing_all: bool,
+    /// Revert's question is showing (scene_revert.rs).
+    pub confirm_revert: bool,
     /// Delete's "delete the child items too?" question is showing (GL-Q4).
     pub confirm_delete_children: bool,
     /// Delete's "only one mesh item" question is showing (Jason,
@@ -100,6 +102,7 @@ impl Default for OpenScenes {
             quit_discarded: BTreeSet::new(),
             confirm_close_all: false,
             closing_all: false,
+            confirm_revert: false,
             confirm_delete_children: false,
             confirm_last_mesh: None,
             drop_rects: Vec::new(),
@@ -546,6 +549,33 @@ impl Operandi {
         self.scenes.active = if next > closing { next - 1 } else { next };
         self.after_scene_change();
         self.status = format!("Scene closed; now {}", self.scene_label());
+    }
+
+    /// Revert: `scene`, just read from `path`, takes the place of the scene
+    /// being edited, in the same tab. Everything `exchange` counts as the
+    /// scene's own goes with the old one, as when it closes; only the views
+    /// stay, so the reverted scene is seen from where the work was.
+    pub(crate) fn replace_active_scene(&mut self, path: PathBuf, scene: Scene) {
+        self.mesh_paint_scene_closing();
+        self.drop_journal_of_closed_scene();
+        self.cameras.insert(self.active_view, self.camera.clone());
+        let revision = self.editor.revision;
+        let mut old = Box::<SceneState>::default();
+        self.exchange(&mut old);
+        std::mem::swap(&mut self.cameras, &mut old.cameras);
+        // A view looking through a camera or light takes its place from the
+        // file, instead of moving the item to where the view was.
+        for camera in self.cameras.values_mut() {
+            camera.synced = None;
+            camera.settling = None;
+        }
+        free_in_background(&mut old.editor);
+        background_drop::drop_in_background(old);
+        self.fill_document(path, scene);
+        // A new editor counts from 0, which could be a number the views and
+        // renders have already drawn.
+        self.editor.revision = revision;
+        self.after_scene_change();
     }
 
     /// On quit, after everything is saved: leave every open scene, its

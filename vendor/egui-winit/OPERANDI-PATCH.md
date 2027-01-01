@@ -50,6 +50,11 @@ module at the end of `src/lib.rs`):
   13 and 12 with the main row's = and -. Not in `operandi.patch`; re-apply
   by hand.
 
+- When each pointer move arrived (2027-01-01, `operandi_pointer_times`):
+  `on_cursor_moved` records the time, a button press clears the list, and
+  the app asks with `take(pos)`. egui's `PointerMoved` has no time, and the
+  sculpt Spin brush turns by it. Not in `operandi.patch`; re-apply by hand.
+
 **Upgrading eframe/egui:** copy the new egui-winit release here, re-apply
 `operandi.patch` (`patch -p0 src/lib.rs < operandi.patch` from this
 folder, or by hand), and check `cargo test -p egui-winit`. Drop this copy

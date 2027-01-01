@@ -57,7 +57,7 @@ For Jason or Codex (Claude can't click in Operandi). QA build:
 17. Type Vortex: the arrow becomes a ring with a green axis; Simulate: the
     cubes turn around the item. Falloff Sphere, Size X 1 m: a dotted
     sphere; only cubes inside move. Invert: only the ones outside move.
-18. All Dynamic Bodies off: the first cube's switch is on, only it moves.
+18. Everything off: the first cube's switch is on, only it moves.
     Type Turbulence, Seed 3: Simulate twice, the same motion both times.
 19. Goal: a locator animated from 0 to 3 m on X over 48 frames; a cube's
     Physics tab Goal = that locator: Simulate, the cube follows it and

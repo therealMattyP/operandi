@@ -43,6 +43,11 @@ pub(crate) const TAG_MADE_BY: [u8; 4] = *b"MADE";
 /// Which constraints are broken at which frames (stage 2); only written
 /// when one is.
 pub(crate) const TAG_BROKEN: [u8; 4] = *b"BRKN";
+/// The setup's hash without its one-way layers and its whitewater's hash
+/// (`SimSetup::hash_without_layers`): a file whose setup differs in its
+/// kit worlds or whitewater alone keeps its frames, stale in those only.
+/// Builds before it skip the chunk.
+pub(crate) const TAG_LAYERS: [u8; 4] = *b"LAYR";
 /// The shapes of bodies that change theirs (reshape.rs): a format byte,
 /// then postcard `Vec<(i32, Vec<ShapeFrame>)>`, the frames that have any.
 pub(crate) const TAG_SHAPES: [u8; 4] = *b"SHPS";
@@ -104,8 +109,9 @@ pub(crate) const SMOKES_FORMAT_DENSE: u8 = 1;
 const TAG_WHITEWATERS: [u8; 4] = *b"WHWT";
 pub(crate) const WHITEWATERS_FORMAT: u8 = 2;
 pub(crate) const WHITEWATERS_FORMAT_NO_VALUES: u8 = 1;
-/// The worlds on the common solver interface: each frame's `WorldFrame`s.
-/// Builds before it skip the chunk.
+/// The worlds on the common solver interface: per frame, each world's
+/// `WorldFrame` as its own postcard bytes, so one that doesn't read is
+/// dropped alone. Builds before it skip the chunk.
 const TAG_WORLDS: [u8; 4] = *b"WRLD";
 pub(crate) const WORLDS_FORMAT: u8 = 1;
 pub(crate) const PATH_CPU: u8 = 0;
@@ -116,7 +122,10 @@ pub(crate) const FLAG_STALE: u8 = 1;
 /// A stale frame whose bodies, liquid and all else still stand: only its
 /// whitewater is to be made again. A build that doesn't know the bit
 /// reads the frame as stale and steps it again.
-pub(crate) const FLAG_ONLY_WHITEWATER: u8 = 2;
+pub(crate) const FLAG_ONLY_LAYERS: u8 = 2;
+/// With `FLAG_ONLY_LAYERS`: the whitewater is not stale, only kit worlds
+/// are. Builds before it make the whitewater again too, which is safe.
+pub(crate) const FLAG_WHITEWATER_KEPT: u8 = 4;
 pub(crate) const FLAG_ASLEEP: u8 = 1;
 
 /// What a save wrote.
@@ -147,6 +156,9 @@ pub struct SolverBlock {
     pub frame_rate: FrameRate,
     /// Which path made the frames.
     pub made_by: ComputePath,
+    /// The setup's hash without its layers, and its whitewater's
+    /// (`TAG_LAYERS`); `None` from a file without them.
+    pub layers: Option<[u64; 2]>,
     pub(crate) cache: SimCache,
 }
 
@@ -258,7 +270,9 @@ pub fn read_all(path: &Path) -> Result<Vec<SolverBlock>> {
     for head in heads {
         let mut cache = SimCache::default();
         let made_by = file.read_block(&head, &mut cache, &Keep::everything())?;
+        let layers = file.layer_hashes(&head)?;
         blocks.push(SolverBlock {
+            layers,
             key: head.key,
             setup_hash: head.setup_hash,
             solver_name: head.solver_name,
@@ -292,6 +306,7 @@ impl Simulation {
             frame_end: s.frame_end,
             frame_rate: s.frame_rate,
             made_by: self.compute_path(),
+            layers: Some(self.layer_hashes()),
             cache: self.cache.clone(),
         }
     }
@@ -315,14 +330,27 @@ impl Simulation {
             return Ok(sim);
         };
         let matches = head.setup_hash == sim.hash;
+        // Another setup that differs in its layers alone: the frames
+        // stand, stale in those.
+        let layers = match matches {
+            true => None,
+            false => file.layer_hashes(&head)?,
+        };
+        let [core, whitewater] = sim.layer_hashes();
+        let same_core = layers.is_some_and(|l| l[0] == core);
+        let start = sim.setup.settings.frame_start;
         let keep = Keep {
             // The start frame is fresh from the setup.
-            first: sim.setup.settings.frame_start.saturating_add(1),
+            first: start.saturating_add(1),
             last: sim.setup.settings.frame_end,
-            stale: !matches,
-            checkpoints: matches,
+            stale: !matches && !same_core,
+            checkpoints: matches || same_core,
         };
         file.read_block(&head, &mut sim.cache, &keep)?;
+        if let Some(l) = layers.filter(|_| same_core) {
+            sim.cache
+                .mark_layers_stale_from(start + 1, l[1] != whitewater);
+        }
         Ok(sim)
     }
 }
@@ -389,6 +417,7 @@ fn write_block(out: &mut Out, block: &mut SolverBlock, watch: &mut Watch) -> Sav
     let has = |kind: &Kind| cache.frames.values().any(|f| f.has(*kind));
     let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(has).collect();
     let chunks = 2
+        + u32::from(block.layers.is_some())
         + u32::from(broken.is_some())
         + u32::from(shapes.is_some())
         + u32::from(body_values.is_some())
@@ -432,6 +461,12 @@ fn write_block(out: &mut Out, block: &mut SolverBlock, watch: &mut Watch) -> Sav
             Ok(chunk.write(&snapshot.read().map_err(|_| spill_lost())?)?)
         })?;
         watch.piece()?;
+    }
+    if let Some(layers) = block.layers {
+        let mut raw = Vec::new();
+        put_u64(&mut raw, layers[0]);
+        put_u64(&mut raw, layers[1]);
+        put_chunk(out, TAG_LAYERS, &raw)?;
     }
     Ok(())
 }
@@ -539,11 +574,14 @@ fn write_frames(chunk: &mut ChunkBody, cache: &SimCache) -> Saved<()> {
 
 fn encode_frame(out: &mut Vec<u8>, frame: i32, cached: &CachedFrame) {
     put_i32(out, frame);
-    out.push(match (cached.stale, cached.only_whitewater) {
-        (false, _) => 0,
-        (true, false) => FLAG_STALE,
-        (true, true) => FLAG_STALE | FLAG_ONLY_WHITEWATER,
-    });
+    out.push(
+        match (cached.stale, cached.only_layers, cached.whitewater_stale) {
+            (false, _, _) => 0,
+            (true, false, _) => FLAG_STALE,
+            (true, true, true) => FLAG_STALE | FLAG_ONLY_LAYERS,
+            (true, true, false) => FLAG_STALE | FLAG_ONLY_LAYERS | FLAG_WHITEWATER_KEPT,
+        },
+    );
     let bodies = &cached.small().state.bodies;
     put_u32(out, bodies.len() as u32);
     for b in bodies {
@@ -641,7 +679,10 @@ fn write_kind(
             Kind::Mpms => chunk.postcard(&(frame, lists.mpms()), what)?,
             Kind::Smokes => chunk.postcard(&(frame, lists.smokes()), what)?,
             Kind::Whitewaters => chunk.postcard(&(frame, lists.whitewaters()), what)?,
-            Kind::Worlds => chunk.postcard(&(frame, lists.worlds()), what)?,
+            Kind::Worlds => {
+                let each = crate::solver_world::FrameBytes::pack(lists.worlds())?;
+                chunk.postcard(&(frame, each), what)?
+            }
         }
         drop(lists);
         if !later.iter().any(|&k| cached.has(k)) {

@@ -450,14 +450,15 @@ impl Operandi {
             let scrub = self.scrub.take().unwrap();
             self.editor.end_tweak();
             // Move/Rotate/Scale/Transform record each drag as its own undo
-            // step, as their viewport handles do; other tools' sessions are
-            // already one step.
+            // step, as their viewport handles do, and the field keeps the
+            // dragged value (#3156); other tools' sessions are already one
+            // step.
             if !scrub.cancelled
                 && scrub.accepted != 0.
                 && !key.starts_with("falloff")
                 && tool.is_some_and(|t| t.is_transform())
             {
-                self.run(Command::CommitTransformStep);
+                self.run(Command::CommitViewportTransformStep);
                 self.clear_fields();
             }
         }

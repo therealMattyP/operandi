@@ -31,6 +31,7 @@ pub(crate) struct KitManager {
     listing: Option<Vec<FoundKit>>,
     install: Option<InstallAsk>,
     ask: Option<Ask>,
+    pub(crate) updates: Box<super::kit_updates::Updates>,
     /// Get Arnold Kit… downloads (kit_get_ui.rs).
     pub(crate) get: crate::kits::kit_get_ui::KitGet,
 }
@@ -382,6 +383,7 @@ impl Operandi {
     /// One frame of the open kit dialog, if any.
     pub(crate) fn kit_manager_dialogs(&mut self, ctx: &Context) {
         self.poll_kit_get();
+        self.poll_kit_updates(ctx);
         if let Some(mut ask) = self.kit_manager.install.take() {
             let outcome = self.show_form(ctx, &mut ask.dialog);
             self.kit_manager.install = Some(ask);

@@ -1,6 +1,6 @@
 //! Closing a registry panel (UIC-156, UIC-157): the × and the Close Panel
 //! entry on a docked registry panel's header, the Node View's toggle and
-//! its floating window's close button all come through here (Jason,
+//! a floating window's close button all come through here (Jason,
 //! 2026-11-21: "once the node editor opens there doesn't seem to be a way
 //! to close it").
 //!
@@ -46,31 +46,10 @@ impl Operandi {
     /// Close `kind` now (the dock tree must be in `views`, as it is between
     /// frames). Nothing to close is not an error.
     pub(crate) fn close_registry_panel(&mut self, kind: PanelKind) -> Result<(), String> {
-        let name = crate::window_layout::kit_panel_tab::label(kind);
         if let Some(pane) = self.registry_dock_pane(kind) {
-            if super::view_panels::in_view_area(&self.views, pane) {
-                return self.close_panel_in_view(pane);
-            }
-            if self.panel_maximized == Some(pane) {
-                self.panel_maximized = None;
-            }
-            let mut next = self.views.clone();
-            if next.dock_slot(pane).is_some()
-                || next.main.tiles.find_pane(&pane).is_some()
-                || next.window_of(pane).is_some()
-            {
-                next.remove(pane)?;
-            }
-            if let Pane::DockTab(key) = pane {
-                next.dock_tabs.remove(&key);
-                if self.dots.active_side == Some(crate::panel_dot::Dot::Tab(key)) {
-                    self.dots.active_side = None;
-                }
-            }
-            self.install_dock_tree(next);
-            self.status = format!("{name} closed");
-            return Ok(());
+            return self.close_dock_pane(pane, kind);
         }
+        let name = crate::window_layout::kit_panel_tab::label(kind);
         for row in [Panel::Items, Panel::Properties] {
             let group = self.sidebar_group_mut(row);
             if !group.contains(kind) {
@@ -89,6 +68,33 @@ impl Operandi {
         Ok(())
     }
 
+    /// Close `kind` where it is docked on its own, in `pane`.
+    fn close_dock_pane(&mut self, pane: Pane, kind: PanelKind) -> Result<(), String> {
+        if super::view_panels::in_view_area(&self.views, pane) {
+            return self.close_panel_in_view(pane);
+        }
+        if self.panel_maximized == Some(pane) {
+            self.panel_maximized = None;
+        }
+        let mut next = self.views.clone();
+        if next.dock_slot(pane).is_some()
+            || next.main.tiles.find_pane(&pane).is_some()
+            || next.window_of(pane).is_some()
+        {
+            next.remove(pane)?;
+        }
+        if let Pane::DockTab(key) = pane {
+            next.dock_tabs.remove(&key);
+            if self.dots.active_side == Some(crate::panel_dot::Dot::Tab(key)) {
+                self.dots.active_side = None;
+            }
+        }
+        self.install_dock_tree(next);
+        let name = crate::window_layout::kit_panel_tab::label(kind);
+        self.status = format!("{name} closed");
+        Ok(())
+    }
+
     /// `kind` is open and can be seen: its dock tab is the one in front, or
     /// it is the front tab of a sidebar group that shows.
     pub(crate) fn registry_panel_in_front(&self, kind: PanelKind) -> bool {
@@ -98,19 +104,25 @@ impl Operandi {
             })
     }
 
-    /// A floating window's close button was pressed: the Schematic panel
-    /// in it closes with it (the window was its place; the Node View's
-    /// rule before #1953). Returns whether the
-    /// window is gone, so nothing else in it needs a home.
+    /// UIC-183: a floating window's close button was pressed, so the
+    /// registry panels in it close with it (#3166; the Node View's rule
+    /// before #1953). Their key or the Window menu opens them again. A
+    /// missing panel's place stays: nothing could open it again. Returns
+    /// whether the window is gone, so nothing else in it needs a home.
     pub(crate) fn close_panels_with_window(&mut self, window: u32) -> bool {
-        let Some(pane) = self.registry_dock_pane(PanelKind::Schematic) else {
-            return false;
-        };
-        if self.views.window_of(pane) != Some(window) {
-            return false;
-        }
-        if let Err(e) = self.close_registry_panel(PanelKind::Schematic) {
-            self.status = e;
+        let panels: Vec<(Pane, PanelKind)> = (self.views.dock_tabs.iter())
+            .filter_map(|(&key, slot)| {
+                let kind = crate::layouts::kind_named(&slot.kind)?;
+                Some((Pane::DockTab(key), kind))
+            })
+            .filter(|&(pane, kind)| {
+                !matches!(kind, PanelKind::Missing(_)) && self.views.window_of(pane) == Some(window)
+            })
+            .collect();
+        for (pane, kind) in panels {
+            if let Err(e) = self.close_dock_pane(pane, kind) {
+                self.status = e;
+            }
         }
         !self.views.windows.iter().any(|w| w.id == window)
     }

@@ -46,6 +46,16 @@ A drag beside the handle moves only the handle, not your mesh.
 
 **Center > Part** also has the top, the sides and the middle.
 
+## Turn something about any point, edge or polygon
+
+1. Pick **Element** and press **E** for **Rotate**.
+2. Hover over your mesh. The point, edge or polygon you would pick lights up.
+3. Click it. The handle jumps there and lines up with it.
+
+This works in every selection mode, and your selection stays as it is. For example,
+stay in **Polygons** and click a corner to turn your polygons about it. The handle goes
+to the middle of an edge or polygon. In **Items** mode it goes exactly where you click.
+
 ## Mix two of them
 
 **Center** and **Axis** in the menu change one half and keep the other. For example,

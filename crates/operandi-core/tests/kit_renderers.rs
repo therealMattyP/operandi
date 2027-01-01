@@ -280,6 +280,7 @@ fn renderer(tag: &str, script: &str) -> (KitRenderer, PathBuf, PathBuf) {
         command: None,
         live_command: None,
         ignores: Vec::new(),
+        uses: Vec::new(),
         reads_snapshot: true,
         helper: Some(helper),
         timeout: Duration::from_secs(20),
@@ -474,7 +475,7 @@ if [ "$1" = list ]; then
   cat <<'JSON'
 {"protocol": 2, "renderers": [
  {"name": "fast", "label": "Fast (Test)", "supported": true, "renderer_displacement": true,
-  "outputs": ["combined", "depth", "segment", "no_such_output"],
+  "uses": ["transparent_background", "a_row_of_a_later_operandi"], "outputs": ["combined", "depth", "segment", "no_such_output"],
   "settings": [
    {"key": "culling", "label": "Enable tiny prim culling", "type": "bool", "default": false},
    {"key": "maxLights", "label": "Maximum number of lights", "type": "int", "default": 16},
@@ -509,6 +510,8 @@ fn a_helper_that_lists_renderers_gives_one_choice_each() {
     let report = kit_render::load(&found, &state, &root.join("caches"));
     assert!(report.renderers[0].renderer_displacement);
     assert!(!report.renderers[1].renderer_displacement);
+    let uses = |r: &KitRenderer| r.uses(kit_render::TRANSPARENT_BACKGROUND);
+    assert!(uses(&report.renderers[0]) && !uses(&report.renderers[1]));
     assert!(report.problems.is_empty(), "{:?}", report.problems);
     let ids: Vec<&str> = report.renderers.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids, ["moon.fast", "moon.gpu_only"]);

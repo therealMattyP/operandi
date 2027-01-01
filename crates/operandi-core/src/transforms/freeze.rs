@@ -124,6 +124,71 @@ pub fn curve_samples(
     (samples, counts)
 }
 
+/// Where Freeze cuts a curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CurveCuts {
+    /// By the options, as the direct command (FRZ-05/06).
+    Options,
+    /// As the Mesh Stack's step, with the Curve Refinement Angle in radians
+    /// (FZC-01..12). Closed curves aren't measured and follow the options.
+    Step { angle: f64 },
+}
+
+/// A curve's samples, each with the control point it stands on, if any.
+struct FrozenCurve {
+    samples: Vec<glam::DVec3>,
+    stands_on: Vec<Option<usize>>,
+}
+
+fn cut_curve(
+    control: &[glam::DVec3],
+    kind: CurveKind,
+    closed: bool,
+    options: &FreezeOptions,
+    cuts: CurveCuts,
+) -> FrozenCurve {
+    if let (CurveCuts::Step { angle }, false) = (cuts, closed)
+        && let Some(cut) =
+            crate::curve_tools::curve_walk::cut_open(control, kind, options.fixed_spans, angle)
+    {
+        let spans = curves::span_count(control, kind, closed);
+        let mut on = curves::on_curve_points(control.len(), kind, closed, spans);
+        // An open B-Spline runs from its first point to its last (FZC-05).
+        if kind == CurveKind::BSpline
+            && let [first, .., last] = on.as_mut_slice()
+        {
+            (*first, *last) = (Some(0), Some(control.len() - 1));
+        }
+        let stands_on = cut
+            .places
+            .iter()
+            .map(|&s| {
+                on.get(s as usize)
+                    .copied()
+                    .flatten()
+                    .filter(|_| s == s.floor())
+            })
+            .collect();
+        return FrozenCurve {
+            samples: cut.points,
+            stands_on,
+        };
+    }
+    let (samples, counts) = curve_samples(control, kind, closed, options);
+    let mut stands_on = vec![None; samples.len()];
+    if !counts.is_empty() {
+        let on = curves::on_curve_points(control.len(), kind, closed, counts.len());
+        let mut at = 0usize;
+        for (j, point) in on.iter().enumerate() {
+            if let (Some(p), Some(slot)) = (point, stands_on.get_mut(at)) {
+                *slot = Some(*p);
+            }
+            at += counts.get(j).copied().unwrap_or(0);
+        }
+    }
+    FrozenCurve { samples, stands_on }
+}
+
 /// What Freeze acts on (FRZ-01).
 #[derive(Clone, Debug, PartialEq)]
 pub enum FreezeScope {
@@ -139,6 +204,17 @@ pub fn freeze(
     settings: &SubdivisionSettings,
     options: &FreezeOptions,
     scope: &FreezeScope,
+) -> Result<Mesh> {
+    freeze_with(mesh, settings, options, scope, CurveCuts::Options)
+}
+
+/// [`freeze`] with curves cut as `cuts` says.
+pub(crate) fn freeze_with(
+    mesh: &Mesh,
+    settings: &SubdivisionSettings,
+    options: &FreezeOptions,
+    scope: &FreezeScope,
+    cuts: CurveCuts,
 ) -> Result<Mesh> {
     // FRZ-07 (v2, observed): Tessellation off leaves everything alone.
     if !options.tessellation {
@@ -173,7 +249,7 @@ pub fn freeze(
     let (mut out, chosen) = if curves.is_empty() {
         (mesh.clone(), chosen)
     } else {
-        freeze_curves(mesh, &curves, options, chosen)?
+        freeze_curves(mesh, &curves, options, cuts, chosen)?
     };
     if !surfaces && !froze_patches && out == *mesh {
         return Err(NOTHING_TO_FREEZE.into());
@@ -194,6 +270,7 @@ fn freeze_curves(
     mesh: &Mesh,
     curves: &[usize],
     options: &FreezeOptions,
+    cuts: CurveCuts,
     chosen: Vec<bool>,
 ) -> Result<(Mesh, Vec<bool>)> {
     let line = |closed| PolygonRepresentation::Polyline {
@@ -204,6 +281,7 @@ fn freeze_curves(
     // Generated point -> the source point it stands for.
     let mut reuse: Vec<Option<u32>> = Vec::new();
     let mut frozen = BTreeSet::new();
+    let mut left_loose = BTreeSet::new();
     for &f in curves {
         let Some(PolygonRepresentation::Polyline { closed, curve }) =
             mesh.attributes.representations.get(f).copied()
@@ -216,7 +294,18 @@ fn freeze_curves(
             .iter()
             .map(|&v| mesh.vertices[v as usize])
             .collect();
-        let (samples, counts) = curve_samples(&control, curve, closed, options);
+        // The step gives no polygon for a Curve of only two points, just the
+        // points (FZC-05).
+        if cuts != CurveCuts::Options
+            && control.len() == 2
+            && matches!(curve, CurveKind::Curve { .. })
+            && options.curves_as == FreezeCurves::Faces
+        {
+            frozen.insert(f);
+            left_loose.insert(f);
+            continue;
+        }
+        let FrozenCurve { samples, stands_on } = cut_curve(&control, curve, closed, options, cuts);
         if samples.len() < 2 {
             // Too few points to draw a curve: leave it as it is.
             continue;
@@ -230,18 +319,8 @@ fn freeze_curves(
         frozen.insert(f);
         let base = generated.vertices.len() as u32;
         let n = samples.len() as u32;
-        let mut stands_for = vec![None; samples.len()];
-        if !counts.is_empty() {
-            let on = curves::on_curve_points(control.len(), curve, closed, counts.len());
-            let mut at = 0usize;
-            for (j, point) in on.iter().enumerate() {
-                if let (Some(p), Some(slot)) = (point, stands_for.get_mut(at)) {
-                    *slot = Some(source.vertices[*p]);
-                }
-                at += counts.get(j).copied().unwrap_or(0);
-            }
-        }
-        reuse.extend(stands_for);
+        let on_source = |p: Option<usize>| p.map(|p| source.vertices[p]);
+        reuse.extend(stands_on.into_iter().map(on_source));
         generated.vertices.extend(samples);
         let face = |vertices: Vec<u32>| Face {
             vertices,
@@ -317,7 +396,14 @@ fn freeze_curves(
     out.attributes
         .creases
         .retain(|c| keep[c.a as usize] && keep[c.b as usize]);
-    crate::smooth_shift::compact(mesh, &mut out);
+    if left_loose.is_empty() {
+        crate::smooth_shift::compact(mesh, &mut out);
+    } else {
+        // Points left without a polygon stay, as loose points do.
+        let mut without = mesh.clone();
+        without.remove_faces(&left_loose)?;
+        crate::smooth_shift::compact(&without, &mut out);
+    }
     out.attributes.extrude_edge_uses = crate::interchange::edge_exceptions(&out);
     Ok((out, kept))
 }

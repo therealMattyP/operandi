@@ -8,7 +8,8 @@
 ## How to use
 
 1. Make sure the mesh you want to work on is selected in the **Items list**.
-2. Click **Ruler** in the **Measure** section of the **Create** tool tab.
+2. Click **Measure** in the **Edit and Measure** section of the **Main** tool
+   tab, then pick **Ruler**.
 3. A 200 mm ruler appears in the middle of the view, on the **Work Plane**.
 4. Drag each end to a point you want to measure; drag the middle to move
    the whole ruler.

@@ -11,7 +11,7 @@
    mesh selected, the shape goes into the mesh you selected last. If
    there is none, a new **Mesh** item appears to hold it; drop the tool
    without drawing and that empty mesh goes away again.
-2. Click **Arc** in the **Draw** section of the **Create** tool tab.
+2. Click **Arc** in the **Draw** section of the **Main** tool tab.
 3. Drag in the **3D view** to draw the arc on the **Work Plane**.
 4. Drag one of the arrows at its centre to move it along just X, Y or Z.
    Drag the square at its start to turn the whole arc and set its
@@ -49,5 +49,5 @@
 
 ## Related
 
-- [Primitives](../interface/window.md): the **Toolbox** on the **Create** tab
+- [Primitives](../interface/window.md): the **Toolbox** on the **Main** tab
 - [Interface](../interface/window.md): the **Work Plane** and **Tool Properties**

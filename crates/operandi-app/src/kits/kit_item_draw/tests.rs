@@ -69,6 +69,9 @@ struct Fake {
     calls: Vec<Value>,
     answers: BTreeMap<u64, Vec<DrawPrimitive>>,
     draw: Answer,
+    /// How many looks for a reply find it still being worked out.
+    slow: usize,
+    looks: BTreeMap<u64, usize>,
 }
 
 #[derive(Clone)]
@@ -98,7 +101,14 @@ impl DrawPort for FakePort {
     }
 
     fn reply(&self, stamp: RequestStamp) -> std::result::Result<Option<Reply>, String> {
-        let draw = self.0.borrow_mut().answers.remove(&stamp.sequence.0);
+        let mut fake = self.0.borrow_mut();
+        let slow = fake.slow;
+        let looks = fake.looks.entry(stamp.sequence.0).or_default();
+        *looks += 1;
+        if *looks <= slow {
+            return Ok(None);
+        }
+        let draw = fake.answers.remove(&stamp.sequence.0);
         Ok(draw.map(|draw| Reply::Drawn {
             basis: SnapshotBasis {
                 document: Document(0),
@@ -169,6 +179,8 @@ impl Rig {
             calls: Vec::new(),
             answers: BTreeMap::new(),
             draw,
+            slow: 0,
+            looks: BTreeMap::new(),
         })));
         Self {
             a,
@@ -301,6 +313,71 @@ fn a_value_change_asks_once_and_undo_shows_the_old_drawing() {
     rig.frame();
     assert_eq!(rig.calls(), 2, "the old answer is kept");
     assert_eq!(rig.a.kit_pythons.item_draws.drawing(id).unwrap().id, first);
+}
+
+/// The radius of the ring `id` shows; `None` while it shows its box.
+fn shown_radius(rig: &Rig, id: u64) -> Option<f64> {
+    let drawing = rig.a.kit_pythons.item_draws.drawing(id)?;
+    drawing.list.iter().find_map(|mark| match mark.primitive {
+        Primitive::Ring { radius, .. } => Some(radius),
+        _ => None,
+    })
+}
+
+/// A drag changes the value every frame while the worker needs a few frames
+/// for each answer: no answer is ever for the newest value.
+#[test]
+fn a_drag_faster_than_the_kit_follows_behind_and_never_shows_the_box() {
+    let mut rig = Rig::new("fast", false, Box::new(ring_and_label));
+    let id = rig.add();
+    rig.frame();
+    assert!(rig.drawn(id));
+    rig.fake.0.borrow_mut().slow = 3;
+    let mut shown = Vec::new();
+    for step in 1..=40 {
+        let radius = 1. + f64::from(step) * 0.01;
+        rig.a
+            .execute(&format!("item.channel radius {radius} item:{id}"));
+        rig.frame();
+        shown.push(shown_radius(&rig, id).unwrap_or_else(|| panic!("the box at step {step}")));
+    }
+    assert!(
+        shown.is_sorted(),
+        "never back to an older answer: {shown:?}"
+    );
+    assert!(shown[39] > 1.3, "it follows the drag: {shown:?}");
+    for _ in 0..12 {
+        rig.frame();
+    }
+    assert_eq!(
+        shown_radius(&rig, id),
+        Some(1.4),
+        "at rest it is the newest"
+    );
+}
+
+#[test]
+fn an_answer_that_comes_after_an_undo_does_not_replace_the_wanted_one() {
+    let mut rig = Rig::new("late", false, Box::new(ring_and_label));
+    let id = rig.add();
+    rig.frame();
+    for radius in [2, 3] {
+        rig.a
+            .execute(&format!("item.channel radius {radius} item:{id}"));
+        rig.frame();
+        rig.frame();
+    }
+    assert_eq!(shown_radius(&rig, id), Some(3.));
+    rig.fake.0.borrow_mut().slow = 3;
+    rig.a.execute(&format!("item.channel radius 4 item:{id}"));
+    rig.frame();
+    rig.a.run(Command::Undo);
+    rig.a.run(Command::Undo);
+    for _ in 0..8 {
+        rig.frame();
+        assert_eq!(shown_radius(&rig, id), Some(2.));
+    }
+    assert_eq!(rig.calls(), 4, "the answer for 2 was kept all along");
 }
 
 #[test]
@@ -508,7 +585,14 @@ fn item_drawing_speed_probe() {
     );
     assert!(bytes <= ITEM_BUDGET_BYTES);
     assert!(bytes as u64 * ITEMS <= KIT_BUDGET_BYTES as u64);
-    let drawing = Drawing { list, bytes, id: 1 };
+    let drawing = Drawing {
+        list,
+        bytes,
+        id: 1,
+        surfaces: Vec::new(),
+        came: std::time::Instant::now(),
+        changed: false,
+    };
     let mut cache = view::StrokeCache::default();
     let start = std::time::Instant::now();
     let mut vertices = 0;
@@ -528,6 +612,7 @@ fn item_drawing_speed_probe() {
 use glam::DMat4;
 
 mod mesh_tests;
+mod surface_tests;
 
 /// A ring in the kit's own orange and a label in its role's colour.
 fn orange_ring(arguments: &Value) -> Vec<DrawPrimitive> {

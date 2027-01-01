@@ -93,7 +93,7 @@ impl ModeBarPart {
 
 /// The room kept at the bar's end for the overflow button: the "»" glyph
 /// and egui's button padding, with a little to spare.
-const OVERFLOW_BUTTON_WIDTH: f32 = 24.;
+pub(crate) const OVERFLOW_BUTTON_WIDTH: f32 = 24.;
 
 /// The overflow button's glyph.
 pub(crate) const OVERFLOW_GLYPH: &str = "»";

@@ -397,12 +397,14 @@ fn dr_f2_open_driver_is_refused_with_its_problem_edges() {
 
 #[test]
 fn dr_f3_driver_edge_on_to_the_axis() {
+    // Edge-on polygons cut lines now (EOC-02, `drill_open_cutters.rs`); this
+    // one passes the target by.
     let flat_in_xy = grid(1, -0.5, 0.5, (0, 1, 2), 3.);
     let (mut e, _) = scene(grid_target(), vec![flat_in_xy]);
     refuses_unchanged(
         &mut e,
         Command::AxisDrill(opts(DrillOp::Tunnel)),
-        "no outline along Y",
+        "doesn't reach",
     );
 }
 

@@ -220,6 +220,23 @@ impl PreviewState {
         }
     }
 
+    /// Render kernels loaded, of how many, while Cycles waits for them.
+    fn kernels(&self) -> Option<(u32, u32)> {
+        self.job.as_ref()?.control.progress().kernels
+    }
+
+    /// The status bar's text while Cycles renders the Preview.
+    fn cycles_status(&self) -> String {
+        let status = self.status();
+        match self.kernels().filter(|_| status == Status::Rendering) {
+            Some(kernels) => preview::kernels_text(kernels),
+            None => {
+                let (done, total) = self.samples();
+                preview::status_text(status, done, total)
+            }
+        }
+    }
+
     /// Look at the scene on the next poll (tests).
     #[cfg(test)]
     pub(crate) fn poll_now(&mut self) {
@@ -1425,7 +1442,7 @@ impl Operandi {
             (Some(e), _) => e.clone(),
             // A kit renderer counts no samples Operandi can see.
             (None, Some(label)) => format!("{} · {label}", status.label()),
-            (None, None) => preview::status_text(status, done, total),
+            (None, None) => self.preview.cycles_status(),
         };
         // Renderer kits slice A: the Preview stays Cycles.
         let left = match preview_kit_note(&self.editor.scene) {
@@ -1853,6 +1870,22 @@ mod tests {
         assert!(!a.preview.open && !a.preview.has_picture());
         a.open_preview();
         assert_eq!(a.preview.status(), Status::Paused);
+    }
+
+    #[test]
+    fn the_count_shows_while_kernels_load_and_goes_with_the_first_sample() {
+        let (mut a, _ctx) = app();
+        let control = Arc::new(RenderControl::default());
+        a.preview.job = Some(Job {
+            control: Arc::clone(&control),
+            rx: mpsc::channel().1,
+            full: false,
+            seen: 0,
+        });
+        control.report_cycles_status("12 / 80 render kernels loaded (a note)");
+        assert_eq!(a.preview.cycles_status(), "12 of 80 render kernels loaded");
+        control.report_fraction(0.5, 8);
+        assert!(a.preview.cycles_status().starts_with("Rendering – "));
     }
 
     #[test]

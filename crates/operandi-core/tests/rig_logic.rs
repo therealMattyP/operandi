@@ -556,23 +556,80 @@ fn enable(e: &mut Editor, piece: u64, on: bool) {
 }
 
 #[test]
-fn a_node_without_a_value_leaves_every_target_its_own() {
+fn a_node_that_is_off_or_divides_by_zero_gives_0() {
     let (mut e, math, targets) = two_targets();
     let both = |e: &Editor| targets.map(|i| shown(e, i, "pos.X"));
     assert_eq!(both(&e), [5., 5.]);
     enable(&mut e, math, false);
-    assert_eq!(both(&e), [3., 3.], "turned off");
+    assert_eq!(both(&e), [0., 0.], "turned off");
     enable(&mut e, math, true);
     assert_eq!(both(&e), [5., 5.]);
     ok(
         &mut e,
         &format!("operandi.rig.modifierSet piece:{math} op:divide"),
     );
-    assert_eq!(both(&e), [3., 3.], "5 / 0");
+    assert_eq!(both(&e), [0., 0.], "5 / 0");
+    set(&mut e, &format!("piece:{math}.B"), 2.);
+    assert_eq!(both(&e), [2.5, 2.5]);
+    // RNB-20: a tiny divisor counts as 0.
+    set(&mut e, &format!("piece:{math}.B"), 1e-12);
+    assert_eq!(both(&e), [0., 0.], "5 / 1e-12");
+}
+
+/// RNB-21, 23: a formula with no answer drives 0. The next node still reads
+/// infinity, so what it makes of it can be a plain number again.
+#[test]
+fn a_formula_without_an_answer_drives_0() {
+    let mut e = Editor::default();
+    let i = item(&mut e);
+    e.scene.item_mut(i).unwrap().transform.translation.x = 3.;
+    let math = node(&mut e, "math");
+    set(&mut e, &format!("piece:{math}.B"), 2.);
+    let formula = node(&mut e, "expression");
+    let (from, to) = (format!("piece:{formula}.out"), format!("item:{i}.pos.X"));
+    connect(&mut e, &from, &to);
+    let mut shows = |expr: &str| {
+        let line = format!("operandi.rig.modifierSet piece:{formula} expr:{{{expr}}}");
+        ok(&mut e, &line);
+        shown(&e, i, "pos.X")
+    };
+    assert_eq!(shows("6 / 2"), 3.);
+    for expr in ["5 / 0", "-5 / 0", "0 / 0", "1 / (1 / 0)"] {
+        assert_eq!(shows(expr), 0., "{expr}");
+    }
+    shows("5 / 0");
+    let last = item(&mut e);
+    connect(&mut e, &from, &format!("piece:{math}.A"));
+    ok(
+        &mut e,
+        &format!("operandi.rig.modifierSet piece:{math} op:min"),
+    );
+    connect(
+        &mut e,
+        &format!("piece:{math}.out"),
+        &format!("item:{last}.pos.X"),
+    );
+    assert_eq!(
+        shown(&e, last, "pos.X"),
+        2.,
+        "the smaller of infinity and 2"
+    );
+}
+
+/// An off node doesn't take a channel from a wire that is on.
+#[test]
+fn a_wire_that_is_on_wins_over_a_node_that_is_off() {
+    let (mut e, math, [first, _]) = two_targets();
+    let source = item(&mut e);
+    e.scene.item_mut(source).unwrap().transform.translation.y = 8.;
+    enable(&mut e, math, false);
+    let line = format!("operandi.rig.linkAdd driven:{first}:pos.X driver:{source}:pos.Y");
+    ok(&mut e, &line);
+    assert_eq!(shown(&e, first, "pos.X"), 8.);
 }
 
 #[test]
-fn an_input_fed_by_a_node_without_a_value_reads_its_own() {
+fn an_input_fed_by_a_node_that_is_off_reads_0() {
     let (mut e, math, _) = two_targets();
     let (plus, multi, switch) = (
         node(&mut e, "math"),
@@ -610,9 +667,7 @@ fn an_input_fed_by_a_node_without_a_value_reads_its_own() {
     let all = |e: &Editor| outs.map(|i| shown(e, i, "pos.Y"));
     assert_eq!(all(&e), [6., 20., 5.]);
     enable(&mut e, math, false);
-    // Math reads its own A, Math Multi leaves the input out, and Switch has
-    // nothing to pass on.
-    assert_eq!(all(&e), [11., 4., 7.]);
+    assert_eq!(all(&e), [1., 0., 0.]);
 }
 
 #[test]

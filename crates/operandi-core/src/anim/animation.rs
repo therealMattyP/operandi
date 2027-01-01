@@ -936,6 +936,9 @@ pub fn is_stepped(scene: &Scene, key: &ChannelKey) -> bool {
     {
         return false;
     }
+    if crate::rig::is_step_switch(scene, key.item, &key.channel) {
+        return true;
+    }
     let base = key.channel.split('.').next().unwrap_or("");
     channels::find(scene, Target::Item(key.item), base).is_some_and(|c| {
         matches!(

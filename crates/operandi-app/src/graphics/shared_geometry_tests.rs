@@ -334,11 +334,13 @@ fn selecting_polygons_on_one_instance_colours_only_that_one() {
     let picked = Some((false, [3u32].into(), Default::default()));
     let (own, second, patch, _) = resident.item_placed(&instance, aside(), picked, None, &s, false);
     assert!(patch.is_none() && second != first && !Arc::ptr_eq(&own, &shared));
-    // (A big mesh: its highlight is one record per stroke, as its wire.)
-    assert!(own.fill != shared.fill && !own.highlight_strokes.is_empty());
+    // (A big mesh: its wire says which of its strokes are its highlight.)
+    let outlines = |g: &crate::gpu_scene::ItemGeometry| g.picked.as_ref().map_or(0, |p| p.count());
+    assert!(own.fill != shared.fill && outlines(&own) > 0);
     let (other, same, ..) = resident.item_placed(&source, DMat4::IDENTITY, None, None, &s, false);
     assert!(Arc::ptr_eq(&other, &shared) && same == first);
     assert!(other.highlight.is_empty() && other.highlight_strokes.is_empty());
+    assert_eq!(outlines(&other), 0);
     assert_eq!((resident.builds(), resident.sharing()), (1, (1, 1)));
 }
 
@@ -1366,10 +1368,12 @@ fn an_edit_of_a_big_mesh_rewrites_its_stroke_records() {
         // (Lifting the corner makes two more edges sharp: the list of
         // strokes that never fade is made again.)
         assert_eq!(patch.features, crate::gpu_scene::WireFeatures::Remade);
-        // (Polygon 0 is selected and has the moved point.)
-        assert_eq!(patch.highlight, selection.is_some());
-        assert!(patched.highlight_strokes == fresh.highlight_strokes);
-        assert_eq!(patched.highlight_strokes.is_empty(), selection.is_none());
+        // (Polygon 0 is selected and has the moved point: its outline is the
+        // wire's strokes, which moved, so nothing else is made again.)
+        assert!(!patch.highlight && patched.highlight_strokes.is_empty());
+        assert!(patched.picked.is_some() && patched.picked == fresh.picked);
+        let outlines = patched.picked.as_ref().map_or(0, |p| p.count());
+        assert_eq!(outlines > 0, selection.is_some());
     }
 }
 
@@ -2160,6 +2164,32 @@ fn uvs_nobody_reads_dont_keep_corners_apart() {
     assert!(kept < all / 5, "{kept} of {all} corners");
     let (kept, all) = corners(true);
     assert!(kept > all / 2, "{kept} of {all} corners");
+}
+
+/// UVC-05: the Checker shows through the selected UV map, and with none
+/// selected through no map, rather than one picked for the user.
+#[test]
+fn no_selected_uv_map_means_no_checker() {
+    let mut mesh = wavy_grid(4);
+    let row = vec![Some(glam::DVec2::splat(0.25)); 4];
+    mesh.uv_maps
+        .insert("Texture".into(), vec![row; mesh.faces.len()]);
+    let shows = |mesh: &operandi_core::Mesh| {
+        let (_, mut item, _) = source_and_instance();
+        item.mesh = mesh.clone().into();
+        crate::gpu_scene::set_tints(crate::gpu_scene::Tints {
+            checker: true,
+            ..Default::default()
+        });
+        let uvs = crate::gpu_scene::checker_uvs_for_tests(&item);
+        crate::gpu_scene::set_tints(Default::default());
+        assert!(!uvs.is_empty());
+        uvs.iter().all(|uv| *uv != crate::uv_checker::NO_UV)
+    };
+    assert!(shows(&mesh));
+    mesh.attributes.current_uv_map = Some(String::new());
+    assert!(operandi_core::uv_maps::none_selected(&mesh));
+    assert!(!shows(&mesh));
 }
 
 /// Runs of a fill close together go in one draw call, and a mesh's fill

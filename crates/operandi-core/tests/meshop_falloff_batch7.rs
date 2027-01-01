@@ -412,7 +412,7 @@ fn the_falloffs_slot_list_is_the_specs() {
     // The spec's 64 less the two retired deformers, plus TypeOp's Rich
     // Text and Text Modifier, plus Thicken and Primitive Slice (G4, MFP-12),
     // plus the nine clone-family ops (MFP-12, G4), plus Grow, Jitter, Remap
-    // and Smooth Weight (meshops-full-pass 2026-12-16), plus Bend++
+    // and Smooth Weight (meshops-full-pass 2026-12-16), plus DForm
     // (Operandi's own, tests/bend_box_step.rs), plus the Deformers tab's
     // Wrap, Spline and Bezier (MSF-08: every deformer has the slot).
     assert_eq!(FALLOFF_OPS.len(), 83);

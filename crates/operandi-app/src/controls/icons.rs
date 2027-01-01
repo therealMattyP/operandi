@@ -441,6 +441,7 @@ pub enum Icon {
     NextKey,
     FirstKey,
     LastKey,
+    EdgeOffsetCut,
     KeyActor,
     KeyChannels,
     KeyItems,
@@ -857,7 +858,7 @@ pub enum Icon {
     HaulMouseRight,
     /// Mode bar: Center selection mode (nested with Pivot).
     CenterMode,
-    /// Deform tab: Bend++.
+    /// Deform tab: DForm.
     BendPlusPlus,
     DropAction,
     MeshConstraint,
@@ -1365,6 +1366,7 @@ icon_files! {
     NextKey => "next-key",
     FirstKey => "first-key",
     LastKey => "last-key",
+    EdgeOffsetCut => "edge-offset-cut",
     KeyActor => "key-actor",
     KeyChannels => "key-channels",
     KeyItems => "key-items",

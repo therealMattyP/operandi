@@ -13,6 +13,19 @@ with **Alt** to zoom. Other presets, including **Custom**, use their
 stays flat during a tumble gesture. The mouse wheel zooms about the
 pointer in every preset. Navigation works the same with a tool on.
 
+## The grid
+
+The grid runs from -1 to 2 in U and V, so there is room to lay pieces out
+around the texture's own square, 0 to 1, which is a little lighter. Main
+lines are 0.1 apart, with a finer grid between them, and the darkest lines
+are the tile borders. The numbers on the axes count every 0.2, or only the
+whole numbers when you zoom far out. Each tile shows its UDIM number in its
+lower-left corner.
+
+To carry the grid across the whole view, wherever you pan, turn on
+**Fill Grid** at the top of the UV view. In a narrow view, the buttons that
+don't fit there are under the **»** at the end.
+
 ## Points along a UV seam
 
 A point on a UV seam shows up as more than one dot in the UV view, one on

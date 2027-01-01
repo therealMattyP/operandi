@@ -1,4 +1,5 @@
-//! The Tips window's picture, text and bottom row.
+//! The Tips window's picture, text and bottom row, and the same in the
+//! Tips panel, fitted to its width.
 use super::tip::{PICTURE, PictureKey, Tip, key_words, with_keys};
 use super::{Did, Open};
 use crate::floating::OsWindow;
@@ -10,6 +11,8 @@ pub(super) const TEXT_HEIGHT: f32 = 104.;
 const ROW_HEIGHT: f32 = 48.;
 const SIZE: Vec2 = vec2(PICTURE.x, PICTURE.y + TEXT_HEIGHT + ROW_HEIGHT);
 const MARGIN: f32 = 24.;
+/// The panel's own, smaller margin.
+const PANEL_MARGIN: f32 = 12.;
 /// Above the title.
 const TEXT_TOP: f32 = 12.;
 const TITLE_SIZE: f32 = 18.;
@@ -18,6 +21,14 @@ const TRY_SIZE: Vec2 = vec2(72., 26.);
 const ARROW_SIZE: Vec2 = vec2(36., 26.);
 /// "1 of 4", between the arrows.
 const COUNTER_WIDTH: f32 = 64.;
+/// Both arrows and the counter.
+const ARROWS_WIDTH: f32 = COUNTER_WIDTH + 2. * ARROW_SIZE.x;
+/// Between what shares a row in the panel.
+const GAP: f32 = 8.;
+/// The narrowest panel row that holds everything, as in the window.
+const ONE_ROW: f32 = 480.;
+/// A key's text shrinks with the picture, but stays readable.
+const SMALLEST_KEY: f32 = 0.65;
 /// The link to the project's page, at the right of the title.
 const STAR: &str = "Star Us on GitHub";
 const STAR_TIP: &str = "Opens Operandi's page on GitHub in your browser";
@@ -89,6 +100,39 @@ impl Operandi {
         (did, place)
     }
 
+    /// The Tips panel: the picture as wide as the panel, up to its own
+    /// size, and everything else under it. It scrolls when it is short.
+    pub(super) fn draw_tips_panel(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        open: &mut Open,
+    ) -> Option<Did> {
+        #[cfg(test)]
+        RECTS.with(|r| r.borrow_mut().clear());
+        let tip = &Tip::all()[open.page()];
+        let width = area.width() - crate::window_layout::form::layout::scroll_bar_room(ui);
+        let width = width.max(1.);
+        let scroll = ScrollArea::vertical()
+            .id_salt("tips-panel")
+            .auto_shrink([false, false]);
+        let shown = scroll.show(ui, |ui| {
+            let height = PICTURE.y * (width / PICTURE.x).min(1.);
+            let (band, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            self.tip_picture(ui, band, open, tip);
+            let inner = width - 2. * PANEL_MARGIN;
+            let margin = Margin::symmetric(PANEL_MARGIN as i8, 0);
+            let text = Frame::new().inner_margin(margin).show(ui, |ui| {
+                ui.set_width(inner);
+                self.tip_words(ui, tip);
+                let star = star(ui);
+                star.or(panel_rows(ui, inner, open, tip))
+            });
+            text.inner
+        });
+        shown.inner
+    }
+
     fn tip_page(&self, ui: &mut Ui, open: &mut Open) -> Option<Did> {
         let tip = &Tip::all()[open.page()];
         let area = ui.max_rect();
@@ -110,7 +154,8 @@ impl Operandi {
     fn tip_picture(&self, ui: &Ui, area: Rect, open: &mut Open, tip: &Tip) {
         ui.painter()
             .rect_filled(area, 0., theme::workspace::tab_strip());
-        let at = Rect::from_center_size(area.center(), PICTURE);
+        let scale = (area.width() / PICTURE.x).min(1.);
+        let at = Rect::from_center_size(area.center(), PICTURE * scale);
         let page = open.page();
         if !open.pictures.contains_key(&page)
             && let Ok(png) = eframe::icon_data::from_png_bytes(tip.picture)
@@ -128,13 +173,18 @@ impl Operandi {
         }
         for key in &tip.keys {
             let words = key.fixed.clone().or_else(|| self.tip_key(&key.action));
-            draw_key(ui, at.min, key, words.as_deref());
+            draw_key(ui, at, key, words.as_deref());
         }
     }
 
     fn tip_text(&self, ui: &mut Ui, area: Rect, tip: &Tip) {
-        let words = |text: &str| with_keys(text, |action| self.tip_key(action));
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        self.tip_words(&mut ui, tip);
+    }
+
+    /// The title and the text.
+    fn tip_words(&self, ui: &mut Ui, tip: &Tip) {
+        let words = |text: &str| with_keys(text, |action| self.tip_key(action));
         ui.spacing_mut().item_spacing.y = 6.;
         ui.add_space(TEXT_TOP);
         ui.label(
@@ -181,7 +231,11 @@ fn star_link(ui: &mut Ui, area: Rect) -> Option<Did> {
             .max_rect(Rect::from_min_max(area.min + vec2(0., TEXT_TOP), area.max))
             .layout(egui::Layout::right_to_left(egui::Align::Min)),
     );
-    let link = corner
+    star(&mut corner)
+}
+
+fn star(ui: &mut Ui) -> Option<Did> {
+    let link = ui
         .link(
             egui::RichText::new(STAR)
                 .size(STAR_SIZE)
@@ -194,32 +248,69 @@ fn star_link(ui: &mut Ui, area: Rect) -> Option<Did> {
 
 /// Try It at the left, the arrows in the middle, the checkbox at the right.
 fn bottom_row(ui: &mut Ui, area: Rect, open: &Open, tip: &Tip) -> Option<Did> {
+    let tried = try_button(ui, area, tip, "Opens it beside this window");
+    let hints = ["Previous tip (Left Arrow)", "Next tip (Right Arrow)"];
+    let stepped = arrows(ui, area.center(), open, hints);
+    let hidden = hide_box(ui, area, egui::Layout::right_to_left(Align::Center), open);
+    tried.or(stepped).or(hidden)
+}
+
+/// The panel's bottom rows: one where it is wide enough, else the checkbox
+/// goes under the buttons. The arrow keys stay the scene's.
+fn panel_rows(ui: &mut Ui, width: f32, open: &Open, tip: &Tip) -> Option<Did> {
+    let mut row = || {
+        let size = vec2(width, ROW_HEIGHT - GAP);
+        ui.allocate_exact_size(size, Sense::hover()).0
+    };
+    let first = row();
+    let one_row = width >= ONE_ROW;
+    // Too narrow for Try It beside the arrows: the arrows move down.
+    let buttons = TRY_SIZE.x + GAP + ARROWS_WIDTH;
+    let stepping = if tip.try_it.is_some() && width < buttons {
+        row()
+    } else {
+        first
+    };
+    let center = if one_row {
+        stepping.center()
+    } else {
+        stepping.right_center() - vec2(ARROWS_WIDTH / 2., 0.)
+    };
+    let (last, layout) = if one_row {
+        (first, egui::Layout::right_to_left(Align::Center))
+    } else {
+        (row(), egui::Layout::left_to_right(Align::Center))
+    };
+    let tried = try_button(ui, first, tip, "Opens it over the 3D view");
+    let stepped = arrows(ui, center, open, ["Previous tip", "Next tip"]);
+    tried.or(stepped).or(hide_box(ui, last, layout, open))
+}
+
+fn try_button(ui: &mut Ui, area: Rect, tip: &Tip, beside: &str) -> Option<Did> {
+    let what = tip.try_it?;
+    let rect = Rect::from_center_size(
+        pos2(area.left() + TRY_SIZE.x / 2., area.center().y),
+        TRY_SIZE,
+    );
+    let button = ui
+        .put(rect, egui::Button::new("Try It"))
+        .on_hover_text(match what.width() {
+            Some(_) => beside,
+            None => "Shows it in the main window",
+        });
+    record("try", rect);
+    button.clicked().then_some(Did::Try(what))
+}
+
+/// The arrows with "1 of 4" between them, around `center`.
+fn arrows(ui: &mut Ui, center: Pos2, open: &Open, hints: [&str; 2]) -> Option<Did> {
     let mut did = None;
-    if let Some(what) = tip.try_it {
-        let rect = Rect::from_center_size(
-            pos2(area.left() + TRY_SIZE.x / 2., area.center().y),
-            TRY_SIZE,
-        );
-        let button = ui
-            .put(rect, egui::Button::new("Try It"))
-            .on_hover_text(match what.width() {
-                Some(_) => "Opens it beside this window",
-                None => "Shows it in the main window",
-            });
-        record("try", rect);
-        if button.clicked() {
-            did = Some(Did::Try(what));
-        }
-    }
     let count = open.pages.len();
     if count > 1 {
         let away = (COUNTER_WIDTH + ARROW_SIZE.x) / 2.;
-        for (name, back, tip) in [
-            ("back", true, "Previous tip (Left Arrow)"),
-            ("forward", false, "Next tip (Right Arrow)"),
-        ] {
+        for (name, back, tip) in [("back", true, hints[0]), ("forward", false, hints[1])] {
             let side = if back { -away } else { away };
-            let rect = Rect::from_center_size(area.center() + vec2(side, 0.), ARROW_SIZE);
+            let rect = Rect::from_center_size(center + vec2(side, 0.), ARROW_SIZE);
             let button = ui.put(rect, egui::Button::new("")).on_hover_text(tip);
             draw_arrow(ui, rect.center(), back);
             record(name, rect);
@@ -228,27 +319,24 @@ fn bottom_row(ui: &mut Ui, area: Rect, open: &Open, tip: &Tip) -> Option<Did> {
             }
         }
         ui.painter().text(
-            area.center(),
+            center,
             Align2::CENTER_CENTER,
             format!("{} of {count}", open.at + 1),
             crate::typography::standard_font(),
             theme::text(),
         );
     }
+    did
+}
+
+fn hide_box(ui: &mut Ui, area: Rect, layout: egui::Layout, open: &Open) -> Option<Did> {
     let mut hide = open.hide;
-    let mut right = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(area)
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    let checkbox = right
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
+    let checkbox = row
         .checkbox(&mut hide, "Don't show this again")
         .on_hover_text(HIDE_TIP);
     record("hide", checkbox.rect);
-    if checkbox.changed() {
-        did = Some(Did::Hide(hide));
-    }
-    did
+    checkbox.changed().then_some(Did::Hide(hide))
 }
 
 fn draw_arrow(ui: &Ui, center: Pos2, back: bool) {
@@ -261,9 +349,11 @@ fn draw_arrow(ui: &Ui, center: Pos2, back: bool) {
 }
 
 /// "Tap [Space]", or "[Option] + [Shift] + [Space]", around the key's place.
-fn draw_key(ui: &Ui, picture: Pos2, key: &PictureKey, words: Option<&str>) {
-    const GAP: f32 = 8.;
-    const PAD: Vec2 = vec2(16., 5.);
+fn draw_key(ui: &Ui, picture: Rect, key: &PictureKey, words: Option<&str>) {
+    let scale = picture.width() / PICTURE.x;
+    let size = scale.max(SMALLEST_KEY);
+    let gap = GAP * size;
+    let pad = vec2(16., 5.) * size;
     /// A key is at least this wide.
     const NARROWEST: f32 = 34.;
     const RADIUS: f32 = 5.;
@@ -273,7 +363,7 @@ fn draw_key(ui: &Ui, picture: Pos2, key: &PictureKey, words: Option<&str>) {
     let layout = |text: &str| {
         painter.layout_no_wrap(
             text.to_owned(),
-            FontId::proportional(TEXT_SIZE),
+            FontId::proportional(TEXT_SIZE * size),
             theme::text(),
         )
     };
@@ -290,20 +380,20 @@ fn draw_key(ui: &Ui, picture: Pos2, key: &PictureKey, words: Option<&str>) {
     }
     let width = |(text, cap): &(std::sync::Arc<Galley>, bool)| {
         if *cap {
-            (text.size().x + 2. * PAD.x).max(NARROWEST)
+            (text.size().x + 2. * pad.x).max(NARROWEST * size)
         } else {
             text.size().x
         }
     };
-    let total = parts.iter().map(width).sum::<f32>() + GAP * (parts.len() - 1) as f32;
-    let middle = picture + Vec2::from(key.at);
+    let total = parts.iter().map(width).sum::<f32>() + gap * (parts.len() - 1) as f32;
+    let middle = picture.min + Vec2::from(key.at) * scale;
     let mut x = middle.x - total / 2.;
     for part in &parts {
         let wide = width(part);
         let (text, cap) = part;
         let rect = Rect::from_center_size(
             pos2(x + wide / 2., middle.y),
-            vec2(wide, text.size().y + 2. * PAD.y),
+            vec2(wide, text.size().y + 2. * pad.y),
         );
         if *cap {
             let edge = Stroke::new(1_f32, theme::border());
@@ -320,6 +410,6 @@ fn draw_key(ui: &Ui, picture: Pos2, key: &PictureKey, words: Option<&str>) {
             text.clone(),
             theme::text(),
         );
-        x += wide + GAP;
+        x += wide + gap;
     }
 }

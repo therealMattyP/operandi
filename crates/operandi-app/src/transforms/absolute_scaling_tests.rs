@@ -19,7 +19,7 @@ fn frame(a: &mut Operandi, ctx: &Context, events: Vec<Event>) {
         },
     );
 }
-/// A 1 × 1 × 1 box about the origin, selected, Create tab open.
+/// A 1 × 1 × 1 box about the origin, selected, Main tab open.
 fn app() -> (Operandi, Context) {
     let mut a = Operandi::empty();
     a.run(Command::NewMesh);

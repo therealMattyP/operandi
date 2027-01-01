@@ -272,8 +272,8 @@ fn mix<T: Copy + std::ops::Mul<f64, Output = T> + std::ops::Add<Output = T>>(
 /// Apply `cuts`, then cut each polygon listed in `splits` between the two
 /// new points on its edges. Returns the mesh and the new point index per
 /// cut. An edge may take several cuts (Edge Subdivide), all oriented the
-/// same way with rising `t`; the polygon loop then runs once for all of
-/// them instead of once per cut.
+/// same way and each at a `t` of its own; the polygon loop then runs once
+/// for all of them instead of once per cut.
 fn apply(mesh: &Mesh, cuts: &[Cut], splits: &[(usize, [usize; 2])]) -> Result<(Mesh, Vec<u32>)> {
     let mut out = mesh.clone();
     // Per cut edge, its new points in order from the cuts' `a` end.
@@ -286,13 +286,13 @@ fn apply(mesh: &Mesh, cuts: &[Cut], splits: &[(usize, [usize; 2])]) -> Result<(M
         let index = u32::try_from(out.vertices.len()).map_err(|_| "Mesh point budget exceeded")?;
         out.vertices.push(p);
         let chain = new_point.entry(edge_key(cut.a, cut.b)).or_default();
-        if chain
-            .last()
-            .is_some_and(|&(_, last): &(u32, Cut)| last.a != cut.a || last.t >= cut.t)
+        let place = chain.partition_point(|(_, other)| other.t < cut.t);
+        if chain.first().is_some_and(|(_, first)| first.a != cut.a)
+            || chain.get(place).is_some_and(|(_, next)| next.t == cut.t)
         {
-            return Err("Cuts on one edge must run one way, in order".into());
+            return Err("Cuts on one edge must run one way, each at its own place".into());
         }
-        chain.push((index, *cut));
+        chain.insert(place, (index, *cut));
         point_of_cut.push(index);
     }
     // Insert new points into every face using a cut edge; remember where.
@@ -433,6 +433,16 @@ fn apply(mesh: &Mesh, cuts: &[Cut], splits: &[(usize, [usize; 2])]) -> Result<(M
 fn new_point_of(cuts: &[Cut], index: usize, point_of_cut: &[u32]) -> Result<u32> {
     cuts.get(index).ok_or("Missing loop cut")?;
     Ok(point_of_cut[index])
+}
+
+/// Split polygon `face` between its points `a` and `b`: the piece running
+/// from `a` to `b` keeps the slot, the other is appended.
+pub(crate) fn split_between(mesh: &mut Mesh, face: usize, a: u32, b: u32) -> Result<()> {
+    let corner = |v: u32| mesh.faces[face].vertices.iter().position(|&x| x == v);
+    let (Some(i), Some(j)) = (corner(a), corner(b)) else {
+        return Err("The polygon doesn't have both points to split between".into());
+    };
+    split_face(mesh, face, i, j)
 }
 
 /// Split face `fi` of `mesh` along the chord between corner positions
@@ -604,7 +614,7 @@ pub fn add_point_with(
 /// edge of the band at `t` (0..1, measured from the `a` side of the band).
 /// Returns the mesh and the new edges of the loop.
 pub fn add_loop(mesh: &Mesh, a: u32, b: u32, t: f64) -> Result<(Mesh, Vec<(u32, u32)>)> {
-    add_loop_placed(mesh, a, b, t, &EdgeInsertOptions::default())
+    add_loop_placed(mesh, a, b, t, &EdgeInsertOptions::default(), None)
 }
 
 /// Crossed edges and the pairs of them new edges join.
@@ -694,13 +704,14 @@ fn walk_ring(mesh: &Mesh, a: u32, b: u32, allowed: Option<&BTreeSet<usize>>) -> 
 }
 
 /// Add Loop's checks before any cut: a valid mesh and options, and a
-/// quad band crossing `a`–`b`.
+/// quad band crossing `a`–`b` (inside `within`, when given).
 pub(crate) fn add_loop_preflight(
     mesh: &Mesh,
     a: u32,
     b: u32,
     t: f64,
     options: &EdgeInsertOptions,
+    within: Option<&BTreeSet<usize>>,
 ) -> Result<()> {
     mesh.validate()?;
     check_options(options)?;
@@ -712,7 +723,7 @@ pub(crate) fn add_loop_preflight(
     if at_edge_end(t) && !(options.split && options.absolute) {
         return Err("There is no loop at the end of the edge (0% or 100%)".into());
     }
-    walk_ring(mesh, a, b, None).map(|_| ())
+    walk_ring(mesh, a, b, within).map(|_| ())
 }
 
 /// Add Loop with placement options. With Both Sides a second loop is cut
@@ -721,15 +732,18 @@ pub(crate) fn add_loop_preflight(
 /// loop is made (AL-05). Returns the mesh and the new edges of every loop.
 /// Split, Cap Sections and Gap are ignored here: the public
 /// `add_loop_with` (slicing area) handles them with Loop Slice's engine.
+/// With `within`, only those polygons are cut (SAS-30). Every new polygon is
+/// added at the end; the cut ones keep their numbers.
 pub(crate) fn add_loop_placed(
     mesh: &Mesh,
     a: u32,
     b: u32,
     t: f64,
     options: &EdgeInsertOptions,
+    within: Option<&BTreeSet<usize>>,
 ) -> Result<(Mesh, Vec<(u32, u32)>)> {
-    add_loop_preflight(mesh, a, b, t, options)?;
-    let ring = walk_ring(mesh, a, b, None)?;
+    add_loop_preflight(mesh, a, b, t, options, within)?;
+    let ring = walk_ring(mesh, a, b, within)?;
     let places: Vec<(f64, f64)> = ring
         .edges
         .iter()
@@ -832,9 +846,38 @@ impl crate::Editor {
         label: &str,
         loop_edges: Option<Vec<(u32, u32)>>,
     ) -> Result<()> {
+        self.publish_edge_edit_selecting(item, mesh, label, |selection| {
+            if let Some(loop_edges) = loop_edges
+                && selection.mode == crate::Mode::Edge
+            {
+                selection.edges = loop_edges.into();
+            }
+        })
+    }
+
+    /// `publish_edge_edit`, with `select` setting what is selected after it,
+    /// in the same undo step.
+    pub(crate) fn publish_edge_edit_selecting(
+        &mut self,
+        item: u64,
+        mesh: Mesh,
+        label: &str,
+        select: impl FnOnce(&mut crate::Selection),
+    ) -> Result<()> {
         let before = self.scene.clone();
         let ids_before = self.identities.current.clone();
-        self.scene.active_mut().ok_or("Select a mesh")?.mesh = mesh.into();
+        let active = self.scene.active_mut().ok_or("Select a mesh")?;
+        // Points or polygons went: the numbers another mode's selection
+        // holds mean others now, or none ("Invalid component selection").
+        let fewer_points = mesh.vertices.len() < active.mesh.vertices.len();
+        let fewer_faces = mesh.faces.len() < active.mesh.faces.len();
+        active.mesh = mesh.into();
+        if fewer_points {
+            self.scene.selection.vertices.clear();
+        }
+        if fewer_faces {
+            self.scene.selection.faces.clear();
+        }
         let edges: BTreeSet<(u32, u32)> = self
             .scene
             .active()
@@ -844,11 +887,7 @@ impl crate::Editor {
         selection
             .edges
             .retain(|&(x, y)| edges.contains(&edge_key(x, y)));
-        if let Some(loop_edges) = loop_edges
-            && selection.mode == crate::Mode::Edge
-        {
-            selection.edges = loop_edges.into();
-        }
+        select(selection);
         if let Err(e) = self
             .scene
             .validate()

@@ -195,6 +195,14 @@ fn api4_item_drawings_are_checked_before_anything_runs() {
     assert!(
         refused(&DRAWN_ITEM.replace("draw = \"draw_shape\"\n", "")).contains("draw_time needs")
     );
+    let inputs = DRAWN_ITEM
+        .replace("draw = \"draw_shape\"\n", "")
+        .replace("draw_time = true", "draw_inputs = [\"children\"]");
+    assert!(
+        refused(&inputs).contains("draw_inputs need"),
+        "{}",
+        refused(&inputs)
+    );
     // The API 3 checks apply too.
     assert!(
         refused(&DRAWN_ITEM.replace("name = \"shape\"", "name = \"Shape\"")).contains("Item kind")

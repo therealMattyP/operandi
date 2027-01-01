@@ -87,7 +87,7 @@ fn acceptance_29_the_paint_layout_opens_the_set_the_strip_and_textured_view() {
             "{name} tab"
         );
     }
-    assert!(!a.toolbox_rects.contains_key("Category Create"));
+    assert!(!a.toolbox_rects.contains_key("Category Main"));
     // The brush preset strip runs along the view's bottom.
     let strip = a.strip_rect().expect("the strip shows");
     assert!(a.viewport_rect.contains_rect(strip));
@@ -130,7 +130,7 @@ fn acceptance_29_the_paint_layout_opens_the_set_the_strip_and_textured_view() {
     frames(&mut a, &ctx, 2);
     assert!(a.paint_set_tabs().is_none());
     assert!(a.strip_rect().is_none());
-    assert!(a.toolbox_rects.contains_key("Category Create"));
+    assert!(a.toolbox_rects.contains_key("Category Main"));
     let _ = std::fs::remove_file(crate::painting_brush::brush_folder(&a).join("StripHard.opbrush"));
 }
 

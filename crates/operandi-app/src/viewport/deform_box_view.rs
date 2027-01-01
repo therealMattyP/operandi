@@ -1,6 +1,6 @@
 //! What any box-driven deform tool shows in the view
 //! (`operandi_core::deformers::deform_box`): its outline, and drags along a
-//! line in the scene. Bend++ (`bend_box_view.rs`) is the first user.
+//! line in the scene. DForm (`bend_box_view.rs`) is the first user.
 use super::*;
 use operandi_core::deformers::deform_box::DeformBox;
 

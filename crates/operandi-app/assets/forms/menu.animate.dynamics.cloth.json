@@ -6,6 +6,7 @@
   "controls": [
     { "command": "operandi.physics.cloth.make", "label": "Make Cloth" },
     { "command": "operandi.physics.cloth.make preset:softBody", "label": "Make Soft Body" },
+    { "command": "operandi.physics.cloth.make preset:solidBody", "label": "Make Solid Body" },
     { "command": "operandi.physics.cloth.pin", "label": "Pin Selected Points" },
     { "command": "operandi.physics.cloth.remove", "label": "Remove Cloth" },
     { "divider": "" },

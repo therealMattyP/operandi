@@ -231,6 +231,9 @@ mod tests {
             unset: Default::default(),
             grad_forms: BTreeMap::new(),
             tags: BTreeMap::new(),
+            ident: None,
+            blocks: BTreeMap::new(),
+            lists: BTreeMap::new(),
         }
     }
     fn n(v: f64) -> Value {

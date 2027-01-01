@@ -12,8 +12,8 @@
 //! Text a kit's own threads print (outside a job) is kept in
 //! [`take_printed`] for the Script Console.
 use crate::Printed;
-use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 /// Python a kit wants to run on the app's turn.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,11 +34,17 @@ pub const MAX_WAITING: usize = 10_000;
 
 static JOBS: Mutex<VecDeque<KitJob>> = Mutex::new(VecDeque::new());
 
+type Jobs = Arc<Mutex<VecDeque<KitJob>>>;
+
+/// Kits whose own threads' posts go to one thread's queue ([`own_posts`];
+/// tests only). Weak: a test's queue ends with its thread.
+static OWNED_POSTS: Mutex<BTreeMap<String, Weak<Mutex<VecDeque<KitJob>>>>> =
+    Mutex::new(BTreeMap::new());
+
 thread_local! {
     /// A queue of this thread's own, once [`own_queue_on_this_thread`]
     /// was called (tests only).
-    static OWN: std::cell::RefCell<Option<VecDeque<KitJob>>> =
-        const { std::cell::RefCell::new(None) };
+    static OWN: std::cell::RefCell<Option<Jobs>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Gives the calling thread a job queue of its own: from now on its
@@ -48,31 +54,45 @@ thread_local! {
 /// (`python_next_kit_job`), so a test reading the queue it filled must
 /// keep its jobs out of it. The app never calls this.
 pub fn own_queue_on_this_thread() {
-    OWN.with(|q| {
-        q.borrow_mut().get_or_insert_with(VecDeque::new);
-    });
+    own_queue();
 }
 
-/// Moves what `kit`'s own threads posted, which goes to the shared queue,
-/// to the calling thread's own. For the tests above.
-pub fn adopt_posts(kit: &str) {
-    let mut shared = JOBS.lock().unwrap_or_else(|e| e.into_inner());
-    let (posts, rest) = shared.drain(..).partition(|j| j.kit == kit);
-    *shared = rest;
-    drop(shared);
-    let mut posts: VecDeque<KitJob> = posts;
-    with_jobs(|jobs| jobs.append(&mut posts));
+fn own_queue() -> Jobs {
+    OWN.with(|q| Arc::clone(q.borrow_mut().get_or_insert_default()))
+}
+
+/// What `kit`'s own threads post goes to the calling thread's own queue
+/// from now on, until the thread ends. They have no queue of their own, so
+/// it would go to the shared one, where another test's frame can take it
+/// and end before it has run: the kit then waits for an answer for ever.
+/// For the tests above.
+pub fn own_posts(kit: &str) {
+    lock(&OWNED_POSTS).insert(kit.to_owned(), Arc::downgrade(&own_queue()));
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Runs `f` on this thread's own queue if it has one, else the shared one.
 fn with_jobs<R>(f: impl FnOnce(&mut VecDeque<KitJob>) -> R) -> R {
-    let mut f = Some(f);
-    let own = OWN.with(|q| q.borrow_mut().as_mut().map(|q| (f.take().unwrap())(q)));
-    match own {
-        Some(r) => r,
-        None => (f.take().unwrap())(&mut JOBS.lock().unwrap_or_else(|e| e.into_inner())),
+    match OWN.with(|q| q.borrow().clone()) {
+        Some(own) => f(&mut lock(&own)),
+        None => f(&mut lock(&JOBS)),
     }
 }
+
+/// [`with_jobs`] for a job of `kit` coming in ([`own_posts`]).
+fn with_jobs_for<R>(kit: &str, f: impl FnOnce(&mut VecDeque<KitJob>) -> R) -> R {
+    if OWN.with(|q| q.borrow().is_none()) {
+        let owner = lock(&OWNED_POSTS).get(kit).and_then(Weak::upgrade);
+        if let Some(owner) = owner {
+            return f(&mut lock(&owner));
+        }
+    }
+    with_jobs(f)
+}
+
 static PRINTED: Mutex<Vec<Printed>> = Mutex::new(Vec::new());
 type Waker = Box<dyn Fn() + Send + Sync>;
 static WAKER: OnceLock<Waker> = OnceLock::new();
@@ -102,7 +122,8 @@ pub fn wake() {
 
 /// Queues a job and wakes the app.
 pub fn push(job: KitJob) {
-    with_jobs(|jobs| {
+    let kit = job.kit.clone();
+    with_jobs_for(&kit, |jobs| {
         if jobs.len() >= MAX_WAITING
             && let Some(dropped) = jobs.pop_front()
         {
@@ -113,6 +134,12 @@ pub fn push(job: KitJob) {
         }
         jobs.push_back(job);
     });
+    wake();
+}
+
+/// Puts a job back that couldn't start yet: the next to go again.
+pub fn put_back(job: KitJob) {
+    with_jobs(|jobs| jobs.push_front(job));
     wake();
 }
 
@@ -323,6 +350,31 @@ pub fn changes_job(kit: &str) -> KitJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The kit's own thread posts while other tests take jobs from the
+    /// shared queue.
+    #[test]
+    fn a_kit_threads_posts_reach_the_test_that_owns_them() {
+        let post = || {
+            let job = posted_job("own_posts_kit", "Read", None);
+            std::thread::spawn(move || push(job)).join().unwrap();
+        };
+        let others_see_it = || {
+            std::thread::spawn(|| next_of("own_posts_kit").is_some())
+                .join()
+                .unwrap()
+        };
+        own_posts("own_posts_kit");
+        post();
+        assert!(!others_see_it());
+        assert!(next_of("own_posts_kit").is_some());
+        // Owned by a thread that has ended: back to the shared queue.
+        std::thread::spawn(|| own_posts("own_posts_kit"))
+            .join()
+            .unwrap();
+        post();
+        assert!(others_see_it());
+    }
 
     #[test]
     fn strings_are_python_literals() {

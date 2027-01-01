@@ -198,7 +198,7 @@ fn a_fresh_install_opens_model_and_writes_no_copy_until_it_changes() {
         ]
     );
     assert_eq!(a.lower_frame.front(), Some(PanelKind::Properties));
-    let tabs = a.toolbox_rects["Category Create"];
+    let tabs = a.toolbox_rects["Category Main"];
     let bar = a
         .dot_panel_rect(panel_dot::Dot::Side(floating::Panel::Toolbox))
         .unwrap();
@@ -216,7 +216,7 @@ fn a_fresh_install_opens_model_and_writes_no_copy_until_it_changes() {
     assert!(toolbox.right() < viewport.left());
     assert!(viewport.right() < items.left());
     assert!(items.bottom() < properties.top());
-    let create = a.toolbox_rects["Category Create"];
+    let create = a.toolbox_rects["Category Main"];
     let select = a.toolbox_rects["Category Select"];
     // One vertical strip (TMB-02).
     assert_eq!(create.left(), select.left());

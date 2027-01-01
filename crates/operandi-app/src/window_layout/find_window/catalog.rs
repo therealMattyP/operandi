@@ -50,6 +50,9 @@ pub(super) struct CommandRow {
     pub name: String,
     /// The tab or menu it was found in.
     pub place: String,
+    /// Other names it answers to, such as the one it had before: they find
+    /// it, but the row doesn't show them.
+    pub also: String,
     /// The line it runs, as its button does.
     pub line: String,
     /// The Input Map action whose key it shows.
@@ -77,6 +80,7 @@ const TABS: [&str; 15] = [
     "toolbox.vertex",
     "toolbox.edge",
     "toolbox.polygon",
+    "toolbox.items",
     "toolbox.create",
     "toolbox.edit",
     "toolbox.select",
@@ -84,7 +88,6 @@ const TABS: [&str; 15] = [
     "toolbox.duplicate",
     "toolbox.curve",
     "toolbox.topology",
-    "toolbox.items",
     "toolbox.center",
     "toolbox.pivot",
     "toolbox.uv",
@@ -133,6 +136,20 @@ fn full_name(label: &str, line: &str) -> String {
         return format!("{}{dots}", line.trim_end_matches('.'));
     }
     format!("{short}{dots}")
+}
+
+/// The single-purpose tools DForm stands in for on the tool bar (Jason,
+/// 2026-12-31): looking for one finds DForm.
+const DFORM_DOES: &str = "bend taper twist bulge";
+
+/// What else finds a command: its other names, and what it stands in for.
+fn other_words(entry: &operandi_core::command_registry::Entry) -> String {
+    let mut words = entry.aliases.join(" ");
+    if entry.name == operandi_core::Tool::BendBox.label() {
+        words.push(' ');
+        words.push_str(DFORM_DOES);
+    }
+    words
 }
 
 /// What makes two buttons the same command.
@@ -222,12 +239,12 @@ impl Operandi {
         };
         let tool = tool_info::by_name(&line.to_lowercase());
         let takes = tool.map(|t| t.card().takes);
-        let entry = operandi_core::command_registry::find_line(line).map(|(e, _)| e.name);
+        let entry = operandi_core::command_registry::find_line(line).map(|(e, _)| e);
         let modes = match takes {
             Some(Takes::Points) => Modes::only(Mode::Vertex),
             Some(Takes::Edges) => Modes::only(Mode::Edge),
             Some(Takes::Polygons | Takes::PolygonModeOnly) => Modes::only(Mode::Polygon),
-            _ => [Some(line), entry]
+            _ => [Some(line), entry.map(|e| e.name)]
                 .into_iter()
                 .flatten()
                 .find_map(Modes::of_action)
@@ -240,6 +257,7 @@ impl Operandi {
             } else {
                 self.fill_title(&form.label, "", None)
             },
+            also: entry.map_or_else(String::new, other_words),
             line: line.to_owned(),
             keys: control.shortcut.clone().unwrap_or_else(|| line.to_owned()),
             icon: crate::toolbox_form::control_icon(control, line).or_else(|| {

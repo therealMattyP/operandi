@@ -6,6 +6,9 @@ pub(crate) mod multires_ui;
 #[cfg(test)]
 pub(crate) mod multires_ui_tests;
 pub(crate) mod remesh_dialog;
+pub(crate) mod sculpt_hud;
+#[cfg(test)]
+pub(crate) mod sculpt_hud_tests;
 pub(crate) mod sculpt_ui;
 #[cfg(test)]
 pub(crate) mod sculpt_ui_tests;

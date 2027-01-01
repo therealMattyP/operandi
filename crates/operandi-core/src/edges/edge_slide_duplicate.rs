@@ -8,13 +8,18 @@
 //! Segments adds that many more rows, evenly spaced between the original
 //! and the copy. The copy's edges join the selection.
 //!
+//! Round a corner (ESC-10..12): on the inside the corner point has no copy
+//! and only the copy itself is joined across, not the rows in between. On
+//! the outside the rows run on beside the arm after the corner, and stop at
+//! the last point before it on the other arm.
+//!
 //! At exactly 100 % in Radial mode the copy lands on the neighbouring loop
 //! and merges into it: nothing is added and the neighbour's edges join the
 //! selection. Past 100 % (or a mix) isn't measured and is refused.
-use super::edge_slide::{Rails, SlideExtras, SlideMove};
+use super::edge_insert::{cut_rails, split_between};
+use super::edge_slide::{Corner, Rails, SlideExtras, SlideMove};
 use crate::topology::edge_key;
 use crate::{Mesh, Result};
-use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How close to a rail's ends a copy may land (a share of the rail).
@@ -30,6 +35,7 @@ pub(crate) fn duplicate_slide(
     rails: &Rails,
     moves: &[SlideMove],
     extras: &SlideExtras,
+    positive: bool,
 ) -> Result<(Mesh, Vec<(u32, u32)>)> {
     let full = moves
         .iter()
@@ -45,50 +51,69 @@ pub(crate) fn duplicate_slide(
     {
         return Err("Duplicate slides a copy between 0% and 100% of each edge".into());
     }
-    let mut target: BTreeMap<u32, u32> = moves.iter().map(|m| (m.point, m.target)).collect();
-    let mut faces = strip_faces(mesh, rails, &target)?;
-    let rows = extras.segments + 1;
-    let mut out = mesh.clone();
-    let mut copy = Vec::new();
+    let target: BTreeMap<u32, u32> = moves.iter().map(|m| (m.point, m.target)).collect();
+    if target.iter().any(|(v, t)| target.get(t) == Some(v)) {
+        return Err("Duplicate can't slide two selected points along the same edge".into());
+    }
+    // Linear isn't measured round corners.
+    let corner = |v: u32| match extras.linear {
+        true => Corner::Straight,
+        false => rails.corner(v, positive),
+    };
+    let strips = strip_faces(mesh, rails, &target, &corner)?;
+    let joins = inside_joins(mesh, rails, &target, &corner);
+    // Every new point at once: for each slid point the copy's first, then
+    // the rows' from the original outwards (ESC-10).
+    let rows = extras.segments as usize + 1;
+    let mut cuts = Vec::with_capacity(moves.len() * rows);
+    let mut first_cut: BTreeMap<u32, usize> = BTreeMap::new();
+    for m in moves {
+        first_cut.insert(m.point, cuts.len());
+        for row in std::iter::once(rows).chain(1..rows) {
+            let t = m.fraction * row as f64 / rows as f64;
+            let at = extras.position(mesh, m.point, m.target, t);
+            cuts.push((m.point, m.target, t, Some(at)));
+        }
+    }
+    let (mut out, points) = cut_rails(mesh, &cuts, &[])?;
+    // The new point of `v` in `row` (`rows` = the copy).
+    let point = |v: u32, row: usize| points[first_cut[&v] + row % rows];
+    let mut pieces: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut copy = Vec::with_capacity(strips.len() + joins.len());
     // The copy first, then each row between it and the original, nearest
-    // the copy first: row j sits at j / rows of the slide.
-    for j in (1..=rows).rev() {
-        let mut cut_of: BTreeMap<u32, usize> = BTreeMap::new();
-        let mut cuts: Vec<(u32, u32, f64, Option<DVec3>)> = Vec::with_capacity(moves.len());
-        for m in moves {
-            let share = f64::from(j) / f64::from(rows);
-            let at = extras.position(mesh, m.point, m.target, m.fraction * share);
-            // Along the current rail, which ends at the previous row.
-            let t = if j == rows {
-                m.fraction
-            } else {
-                f64::from(j) / f64::from(j + 1)
-            };
-            cut_of.insert(m.point, cuts.len());
-            cuts.push((m.point, target[&m.point], t, Some(at)));
+    // the copy first.
+    for row in (1..=rows).rev() {
+        let joined = if row == rows { joins.as_slice() } else { &[] };
+        for &((u, w), face) in strips.iter().chain(joined) {
+            let (a, b) = (point(u, row), point(w, row));
+            split_piece(&mut out, pieces.entry(face).or_insert(vec![face]), a, b)?;
+            if row == rows {
+                copy.push(edge_key(a, b));
+            }
         }
-        let splits: Vec<(usize, [usize; 2])> = faces
-            .iter()
-            .map(|&((u, w), face)| (face, [cut_of[&u], cut_of[&w]]))
-            .collect();
-        let (next, points) = super::edge_insert::cut_rails(&out, &cuts, &splits)?;
-        let row: Vec<(u32, u32)> = faces
-            .iter()
-            .map(|&((u, w), _)| edge_key(points[cut_of[&u]], points[cut_of[&w]]))
-            .collect();
-        if j == rows {
-            copy = row;
-        }
-        out = next;
-        for (&v, &i) in &cut_of {
-            target.insert(v, points[i]);
-        }
-        faces = strip_faces(&out, rails, &target)?;
     }
     out.validate()
         .map_err(|e| format!("Duplicate produced an invalid mesh ({e}); reduce the amount"))?;
     let after: BTreeSet<(u32, u32)> = selected.iter().copied().chain(copy).collect();
     Ok((out, after.into_iter().collect()))
+}
+
+/// Split the piece of one polygon that has both `a` and `b` between them.
+/// `pieces` lists what the polygon is cut into so far, and takes the new
+/// one.
+fn split_piece(mesh: &mut Mesh, pieces: &mut Vec<usize>, a: u32, b: u32) -> Result<()> {
+    let has = |&f: &usize| {
+        let points = &mesh.faces[f].vertices;
+        points.contains(&a) && points.contains(&b)
+    };
+    // The rows go on in the newest piece or in the first: look there first.
+    let newest = pieces.last().copied().filter(has);
+    let face = newest
+        .or_else(|| pieces.iter().copied().find(has))
+        .ok_or("Duplicate can't cut a polygon beside the selected edges")?;
+    split_between(mesh, face, a, b)?;
+    pieces.push(mesh.faces.len() - 1);
+    Ok(())
 }
 
 /// Duplicate at 100 %: the original stays selected and the neighbouring
@@ -109,17 +134,26 @@ fn merged_selection(
     after.into_iter().collect()
 }
 
+/// Two chain points whose copies a new edge joins, and the polygon it cuts.
+type Strip = ((u32, u32), usize);
+
 /// Each selected edge with the polygon beside it that holds both of its
-/// points' rails (to `target`), which is the polygon the copy splits.
+/// points' rails (to `target`), which is the polygon the copy splits. An
+/// edge that ends at a corner may have none.
 fn strip_faces(
     mesh: &Mesh,
     rails: &Rails,
     target: &BTreeMap<u32, u32>,
-) -> Result<Vec<((u32, u32), usize)>> {
+    corner: &dyn Fn(u32) -> Corner,
+) -> Result<Vec<Strip>> {
     let mut out = Vec::with_capacity(rails.directed.len());
     let edge_faces = mesh.edge_faces();
     for &(u, w) in &rails.directed {
+        let ends = [corner(u), corner(w)];
         let (Some(&tu), Some(&tw)) = (target.get(&u), target.get(&w)) else {
+            if ends.contains(&Corner::Inside) {
+                continue;
+            }
             return Err("Duplicate needs every selected point to slide".into());
         };
         let face = edge_faces
@@ -127,11 +161,42 @@ fn strip_faces(
             .into_iter()
             .flatten()
             .copied()
-            .find(|&f| has_edge(mesh, f, u, tu) && has_edge(mesh, f, w, tw))
-            .ok_or("Duplicate needs a strip of polygons beside the selected edges")?;
-        out.push(((u, w), face));
+            .find(|&f| has_edge(mesh, f, u, tu) && has_edge(mesh, f, w, tw));
+        match face {
+            Some(face) => out.push(((u, w), face)),
+            None if ends.contains(&Corner::Outside) => {}
+            None => {
+                return Err("Duplicate needs a strip of polygons beside the selected edges".into());
+            }
+        }
     }
     Ok(out)
+}
+
+/// Across each inside corner, the points before and after it, with the
+/// polygon the corner lies in (ESC-11).
+fn inside_joins(
+    mesh: &Mesh,
+    rails: &Rails,
+    target: &BTreeMap<u32, u32>,
+    corner: &dyn Fn(u32) -> Corner,
+) -> Vec<Strip> {
+    let before: BTreeMap<u32, u32> = rails.directed.iter().map(|&(u, w)| (w, u)).collect();
+    let edge_faces = mesh.edge_faces();
+    let join = |&(v, w): &(u32, u32)| -> Option<Strip> {
+        if corner(v) != Corner::Inside {
+            return None;
+        }
+        let u = *before.get(&v)?;
+        let (tu, tw) = (*target.get(&u)?, *target.get(&w)?);
+        let face = edge_faces
+            .get(&edge_key(v, w))?
+            .iter()
+            .copied()
+            .find(|&f| has_edge(mesh, f, u, tu) && has_edge(mesh, f, w, tw))?;
+        Some(((u, w), face))
+    };
+    rails.directed.iter().filter_map(join).collect()
 }
 
 /// Whether polygon `face` has the edge `a`–`b`.

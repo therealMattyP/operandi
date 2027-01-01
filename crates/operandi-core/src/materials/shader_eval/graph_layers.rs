@@ -107,6 +107,7 @@ impl Surface {
         self.match_specular = true;
         self.use_refractive_index = false;
         self.thin_walled = false;
+        self.kit = None;
         self.subsurface_uses_diffuse = true;
         self.cover = Some(Cover::none());
         self.alone = true;

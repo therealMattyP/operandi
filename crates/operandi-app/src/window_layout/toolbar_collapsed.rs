@@ -2,8 +2,9 @@
 //! the modes): only the tab strip, always shown in its own column, the
 //! view starting after it. Hovering or clicking a tab opens a pop-out
 //! in front of that tab (Sylvain, 2026-11-30), kept inside the view below
-//! its header, with its tools one to a row: icon and name by default, or
-//! the layout's button look (the maintainer, 2026-11-30). Moving away
+//! its header, with its tools in the same rows as Open (Jason,
+//! 2026-12-31), or one to a row in the layout's button look (the
+//! maintainer, 2026-11-30). Moving away
 //! closes it while no tool has been picked; picking a tool adds its Tool
 //! Properties beside the icons and keeps the pop-out open until the tool
 //! is dropped, and while it is kept, hovering other tabs doesn't switch
@@ -202,8 +203,7 @@ impl Operandi {
         self.collapsed_flyout(&ctx, area, strip, tab);
     }
 
-    /// The pop-out beside the strip: the tab's tools one to a row, and
-    /// Tool Properties beside them while a tool picked here is active.
+    /// The pop-out beside the strip: the tab's tools, and Tool Properties beside them while a tool picked here is active.
     fn collapsed_flyout(&mut self, ctx: &Context, area: Rect, strip: Rect, tab: toolbox::Category) {
         let inset = toolbox::DOCK_PANEL_INSET;
         let look = self.collapsed_look();
@@ -300,14 +300,16 @@ impl Operandi {
                 }
                 let scrolled = scroll.show(&mut child, |ui| {
                     crate::window_layout::toolbar_scroll_bars::leave_room(ui);
-                    // TMB-11 (the maintainer, 2026-11-30): one tool per
-                    // row under the group headers, with names; icons
-                    // only, it is Compact's column of cells.
+                    // TMB-11: one tool per row with its name, under the
+                    // group headers, or as the layout says Open's rows
+                    // side by side (Jason, 2026-12-31); icons only, it is
+                    // Compact's column of cells.
                     let icons_only = look == crate::toolbar_mode::BarButtons::Icons;
+                    let rows = look == crate::toolbar_mode::BarButtons::Rows;
                     self.toolbar.drawing_popout = true;
-                    self.toolbar.drawing_list = !icons_only;
+                    self.toolbar.drawing_list = !icons_only && !rows;
                     self.toolbar.drawing_compact = icons_only;
-                    self.toolbar.bar_icons = Some(look.icon_mode());
+                    self.toolbar.bar_icons = (!rows).then(|| look.icon_mode());
                     if icons_only {
                         ui.style_mut().interaction.tooltip_delay =
                             crate::toolbar_mode::tooltip_delay();
@@ -342,15 +344,17 @@ impl Operandi {
             });
     }
 
-    /// The Collapsed pop-out's button look in this layout (icon and name
-    /// by default).
+    /// The Collapsed pop-out's button look in this layout (icon and name,
+    /// one tool to a row, by default).
     pub(crate) fn collapsed_look(&self) -> crate::toolbar_mode::BarButtons {
         self.bar_buttons(crate::toolbar_mode::ToolbarMode::Collapsed)
             .unwrap_or(crate::toolbar_mode::BarButtons::IconsText)
     }
 
     /// The pop-out's tool list width, its insets included: one icon cell
-    /// wide with icons only; with names, as wide as the longest name in
+    /// wide with icons only; as wide as Open's tools with Open's rows (Jason,
+    /// 2026-12-31), never narrower than Open starts at, so names keep
+    /// their room; else with names, as wide as the longest name in
     /// the set's tabs needs (Sylvain, 2026-12-02), as Compact fits its
     /// column. The pop-out shows no keys, so they take no room.
     pub(crate) fn collapsed_list_width(&self, ctx: &Context) -> f32 {
@@ -360,6 +364,11 @@ impl Operandi {
         let bar = crate::window_layout::toolbar_scroll_bars::room();
         if look == crate::toolbar_mode::BarButtons::Icons {
             return crate::toolbar_mode::compact_width() + bar;
+        }
+        if look == crate::toolbar_mode::BarButtons::Rows {
+            use crate::toolbar_mode::{INNER_STRIP_WIDTH, OPEN_DEFAULT};
+            let open = self.toolbar.popout_width.unwrap_or(OPEN_DEFAULT);
+            return open.max(OPEN_DEFAULT) - INNER_STRIP_WIDTH + bar;
         }
         let forms: Vec<String> = self
             .set_tabs(self.layouts.tool_set)

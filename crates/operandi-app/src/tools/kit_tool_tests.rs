@@ -238,7 +238,11 @@ fn every_handle_says_what_it_changes() {
     let Some(Tool::Kit(tool)) = rig.a.editor.session.live.as_ref().map(|l| l.tool) else {
         panic!("not live");
     };
+    use crate::handle_tips::HandleTip;
     let tip = |id| viewport::kit_tool_handles::tooltip(tool, KIT_HANDLES + id);
-    assert_eq!(tip(0), "Panel Press: drag to change Depth");
-    assert_eq!(tip(1), "Panel Press: drag around it to change Turn");
+    assert_eq!(tip(0), HandleTip::new("Depth", "Drag: change Depth"));
+    assert_eq!(
+        tip(1),
+        HandleTip::new("Turn", "Drag around it: change Turn")
+    );
 }

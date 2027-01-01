@@ -1247,7 +1247,7 @@ impl Operandi {
 
     /// The tool bar's button looks in this layout (the maintainer,
     /// 2026-11-30; TMB-03, TMB-11): Compact's and Collapsed's, each Icons
-    /// only, Icons + Text or Text only. They belong to the layout, not to
+    /// only, Icons + Text or Text only, and Same as Open for Collapsed. They belong to the layout, not to
     /// a form, so every tab's form shows the same pair; picking one runs
     /// `operandi.toolbox.buttons` (UIC-225: a UI command) like a key or a
     /// script would.
@@ -1266,7 +1266,7 @@ impl Operandi {
                 ComboBox::from_id_salt(("form-editor-bar-buttons", mode.label()))
                     .selected_text(now.label())
                     .show_ui(ui, |ui| {
-                        for look in BarButtons::ALL {
+                        for &look in BarButtons::choices(mode) {
                             if ui.selectable_label(look == now, look.label()).clicked() {
                                 picked = Some(look);
                             }
@@ -1274,8 +1274,13 @@ impl Operandi {
                     })
                     .response
                     .on_hover_text(format!(
-                        "The {} tool bar's buttons in this layout: the icon, the icon and the name, or the name",
-                        mode.label()
+                        "The {} tool bar's buttons in this layout: the icon, the icon and the name, or the name{}",
+                        mode.label(),
+                        if mode == ToolbarMode::Collapsed {
+                            ", one tool to a row, or the same rows as Open"
+                        } else {
+                            ""
+                        }
                     ));
                 if let Some(look) = picked
                     && look != now

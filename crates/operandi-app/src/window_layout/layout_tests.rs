@@ -213,7 +213,7 @@ fn m11_amendment_category_switch_preserves_task_grid_and_focus_at_both_scales() 
         // TMB-06: the tabs float beside the bar on the viewport side,
         // spanning only what they switch.
         let shared = a.toolbox_rects["Mesh Cleanup"];
-        let create = a.toolbox_rects["Category Create"];
+        let create = a.toolbox_rects["Category Main"];
         assert!(create.left() > shared.right());
         assert!(a.toolbox_rects["Category Deform"].top() < create.bottom() + 66.);
         let cube = a.toolbox_rects["Cube"];
@@ -384,7 +384,7 @@ fn par_t15_t16_category_strip_anchor_grid_hit_regions_and_live_state() {
                 draw(&mut a, &ctx, size, vec![]);
             }
             let tabs = [
-                a.toolbox_rects["Category Create"],
+                a.toolbox_rects["Category Main"],
                 a.toolbox_rects["Category Polygon"],
             ];
             let transform = a.toolbox_rects["Transform"];
@@ -393,10 +393,10 @@ fn par_t15_t16_category_strip_anchor_grid_hit_regions_and_live_state() {
             assert!(tabs[0].left() > shared.right());
             assert!(a.toolbox_rects["Cube"].right() <= tabs[0].left());
             // Tabs are separate, with a small gap between them, in the order
-            // The Model set (Jason, 2026-11-23): Create, Select, Deform,
+            // The Model set (Jason, 2026-11-23): Main, Select, Deform,
             // Duplicate, Edit, Vertex, Edge, Polygon, Topology, Curve.
             let order = [
-                "Create",
+                "Main",
                 "Select",
                 "Deform",
                 "Duplicate",
@@ -426,14 +426,14 @@ fn par_t15_t16_category_strip_anchor_grid_hit_regions_and_live_state() {
             );
             // With eleven tabs (TB-01) and a tool open, even the largest
             // window may pack the tabs to their labels; they still fit.
-            let compact = a.toolbox_rects["Category Create surface"].height() < 46.;
-            for label in ["Create", "Polygon"] {
+            let compact = a.toolbox_rects["Category Main surface"].height() < 46.;
+            for label in ["Main", "Polygon"] {
                 let hit = a.toolbox_rects[&format!("Category {label}")];
                 let surface = a.toolbox_rects[&format!("Category {label} surface")];
                 let ink = a.toolbox_rects[&format!("Category {label} ink")];
                 // The active tab reaches the content edge; others are set back.
                 let active = a.category
-                    == if label == "Create" {
+                    == if label == "Main" {
                         toolbox::Category::Create
                     } else {
                         toolbox::Category::Polygon
@@ -453,6 +453,14 @@ fn par_t15_t16_category_strip_anchor_grid_hit_regions_and_live_state() {
                     "{label} clips at {scale}: {ink:?} in {surface:?}"
                 );
                 assert!(ink.center().distance(surface.center()) <= 1. / scale);
+            }
+            // Names get up to 5 points at each end, so a strip shorter
+            // than its drawer is never packed (Jason, 2026-12-31).
+            let last = a.toolbox_rects["Category Curve"].bottom();
+            let strip = a.toolbox_rects["Category Main surface"];
+            let ink = a.toolbox_rects["Category Main ink"];
+            if compact && drawer_bottom - last > 15. {
+                assert!(strip.height() - ink.height() >= 9., "{strip:?} {ink:?}");
             }
             let viewport = a.viewport_rect;
             // Hit the outer two-unit gutter: the practical target exceeds the art.
@@ -474,7 +482,7 @@ fn par_t15_t16_category_strip_anchor_grid_hit_regions_and_live_state() {
             );
             assert_eq!(a.editor.history.undo.len(), editor.history.undo.len());
             assert_eq!(a.viewport_rect, viewport, "scale {scale} size {size:?}");
-            assert_eq!(a.toolbox_rects["Category Create"], tabs[0]);
+            assert_eq!(a.toolbox_rects["Category Main"], tabs[0]);
             let header = a.toolbox_rects["Polygon Tools"].center();
             // The drawer keeps the last size's scroll (the wheel below): a
             // header scrolled up under the Transform row isn't clicked.
@@ -489,7 +497,7 @@ fn par_t15_t16_category_strip_anchor_grid_hit_regions_and_live_state() {
                     ],
                 );
             }
-            assert_eq!(a.toolbox_rects["Category Create"], tabs[0]);
+            assert_eq!(a.toolbox_rects["Category Main"], tabs[0]);
             draw(
                 &mut a,
                 &ctx,
@@ -503,7 +511,7 @@ fn par_t15_t16_category_strip_anchor_grid_hit_regions_and_live_state() {
                     },
                 ],
             );
-            assert_eq!(a.toolbox_rects["Category Create"], tabs[0]);
+            assert_eq!(a.toolbox_rects["Category Main"], tabs[0]);
             let point = tabs[0].center();
             draw(
                 &mut a,
@@ -530,13 +538,13 @@ fn par_t15_t16_category_strip_anchor_grid_hit_regions_and_live_state() {
             );
             draw(&mut a, &ctx, size, vec![]);
             assert!(
-                a.toolbox_rects["Category Create"].left() > a.toolbox_rects["Mesh Cleanup"].right()
+                a.toolbox_rects["Category Main"].left() > a.toolbox_rects["Mesh Cleanup"].right()
             );
             assert_eq!(
                 a.toolbox_rects["Transform"].height(),
                 a.toolbox_rects["Cube"].height()
             );
-            assert!(a.toolbox_rects["Cube"].right() <= a.toolbox_rects["Category Create"].left());
+            assert!(a.toolbox_rects["Cube"].right() <= a.toolbox_rects["Category Main"].left());
             // Restore the default width without modifying document/tool state.
             ctx.data_mut(|d| {
                 d.insert_persisted(
@@ -567,7 +575,7 @@ fn par_t17_rotated_text_native_scale_ink_center_and_physical_origin() {
         ctx.set_pixels_per_point(scale);
         let _ = ctx.run(raw, |ctx| {
             CentralPanel::default().show(ctx, |ui| {
-                for label in ["Create", "Polygon"] {
+                for label in ["Main", "Polygon"] {
                     for color in [theme::lit::toolbox_ink(), theme::chrome::text()] {
                         let rect = Rect::from_min_size(pos2(23.37, 81.23), vec2(18., 52.));
                         let text = toolbox::category_text(ui, label, rect, color);
@@ -645,7 +653,7 @@ fn font_t05_unavailable_face_is_explicit_and_preserves_layout_and_task() {
             // Shared top rows span the panel, wider than the tab-side cells.
             assert_eq!(a.toolbox_rects["Transform"].height(), 34.);
             assert!(a.toolbox_rects["Transform"].width() > 51.);
-            for label in ["Create", "Polygon"] {
+            for label in ["Main", "Polygon"] {
                 let surface = a.toolbox_rects[&format!("Category {label} surface")];
                 let ink = a.toolbox_rects[&format!("Category {label} ink")];
                 assert!(surface.shrink(1.).contains_rect(ink));

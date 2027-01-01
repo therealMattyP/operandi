@@ -3,7 +3,8 @@
 //! polygons, curves and live patches into plain polygons part way up the
 //! stack, so the ops above it work on the frozen shape. It runs the same
 //! Freeze as the direct command (transforms/freeze.rs, FRZ-01..10), at
-//! the mesh item's own subdivision settings.
+//! the mesh item's own subdivision settings. Only where it cuts curves is
+//! the step's own (`curve_tools/curve_walk.rs`, FZC-01..12).
 //!
 //! - Selection input (polygons, MFP-11): only the picked polygons freeze;
 //!   none picked freezes the whole mesh.
@@ -16,8 +17,8 @@
 //! straight; its Text and Curve Fill ops already make polygons); the two
 //! unlabelled reference values `drill` and `axis` are not kept.
 use crate::freeze::{
-    FreezeCurves, FreezeOptions, FreezeScope, MAX_REFINEMENT_DEGREES, MIN_REFINEMENT_DEGREES,
-    NOTHING_TO_FREEZE,
+    CurveCuts, FreezeCurves, FreezeOptions, FreezeScope, MAX_REFINEMENT_DEGREES,
+    MIN_REFINEMENT_DEGREES, NOTHING_TO_FREEZE,
 };
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::subdivision::{BoundaryRule, SubdivisionSettings};
@@ -52,9 +53,10 @@ pub struct FreezeOp {
     pub curve_fill: bool,
     /// Curves freeze as 0 Faces or 1 Polylines.
     pub face: u32,
-    /// Fixed Spans: every span gets the same number of steps.
+    /// Fixed Spans: every span gets the same number of steps, half a turn
+    /// divided by the angle (FZC-01).
     pub fixed: bool,
-    /// Curve Refinement Angle (radians) when Fixed Spans is off.
+    /// Curve Refinement Angle, radians.
     pub cangle: f64,
 }
 impl Default for FreezeOp {
@@ -115,14 +117,12 @@ impl FreezeOp {
 }
 
 impl TypedOp for FreezeOp {
-    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
-        let fixed = values.get("fixed").and_then(|v| v.as_bool()) == Some(true);
+    fn field_unavailable(key: &str, _values: &serde_json::Value) -> Option<String> {
         match key {
             "line" => Some("Polylines are already straight: nothing to freeze".into()),
             "text" | "curveFill" => {
                 Some("Operandi's Text and Curve Fill ops already make polygons".into())
             }
-            "cangle" if fixed => Some("Fixed Spans is on: every span gets the same steps".into()),
             _ => None,
         }
     }
@@ -147,7 +147,11 @@ impl FreezeOp {
         if chosen.is_empty() {
             return Ok(input.clone());
         }
-        match crate::freeze::freeze(input, settings, &options, &FreezeScope::Polygons(chosen)) {
+        let cuts = CurveCuts::Step {
+            angle: options.refinement_degrees.to_radians(),
+        };
+        let scope = FreezeScope::Polygons(chosen);
+        match crate::freeze::freeze_with(input, settings, &options, &scope, cuts) {
             Ok(out) => Ok(out),
             // A stack re-runs: nothing to freeze just passes the mesh on.
             Err(why) if why.starts_with(NOTHING_TO_FREEZE) => Ok(input.clone()),

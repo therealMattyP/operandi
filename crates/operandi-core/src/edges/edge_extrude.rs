@@ -37,6 +37,7 @@
 //! data (corner weights, colours, normals, typed corner records) are
 //! refused.
 use crate::corner_uv::{UvRows, corner_uv, lerp, records_from_uvs};
+use crate::edges::bad_edge_work::BadEdgeWork;
 use crate::topology::edge_key;
 use crate::{Face, Mesh, Result};
 use glam::{DVec2, DVec3};
@@ -112,9 +113,6 @@ fn edge_uses(mesh: &Mesh, selected: &BTreeSet<Edge>) -> Result<Uses> {
             "Edge Extrude cannot yet remap corner weights, colors or normals; nothing changed"
                 .into(),
         );
-    }
-    if !mesh.attributes.extrude_edge_uses.is_empty() {
-        return Err("Edge Extrude needs consistent winding; use Align first".into());
     }
     let mut uses: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
     for (fi, f) in mesh.faces.iter().enumerate() {
@@ -649,11 +647,19 @@ pub fn edge_extrude_with(
     if width == 0. {
         return Ok((mesh.clone(), selected.into_iter().collect()));
     }
-    let uses = edge_uses(mesh, &selected)?;
     let weight = |v: u32| weights.map_or(1., |w| w[v as usize]);
+    let ends: BTreeSet<u32> = selected.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let inset = |v: u32| width * weight(v);
+    if let Some(ready) = BadEdgeWork::start(mesh, &ends, &selected, &inset, "Edge Extrude")? {
+        let edges: Vec<Edge> = selected.iter().copied().collect();
+        let padded = ready.weights(weights);
+        let (mesh, padded) = (&ready.mesh, padded.as_deref());
+        let (out, raised) = edge_extrude_with(mesh, &edges, extrude, width, material, padded)?;
+        return ready.finish_edge_extrude(out, raised, &|v| extrude * weight(v));
+    }
+    let uses = edge_uses(mesh, &selected)?;
     let mut out = mesh.clone();
     let mut sources: BTreeMap<u32, Source> = BTreeMap::new();
-    let ends: BTreeSet<u32> = selected.iter().flat_map(|&(a, b)| [a, b]).collect();
     let Moves {
         slid,
         replace,
@@ -664,7 +670,7 @@ pub fn edge_extrude_with(
         &selected,
         &uses,
         &ends,
-        &|v| width * weight(v),
+        &inset,
         &mut out,
         &mut sources,
     )?;

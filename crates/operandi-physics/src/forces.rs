@@ -274,10 +274,19 @@ pub(crate) struct ForceField {
     body_values: Vec<(BodyId, Vec<f32>)>,
 }
 
-/// The air of smoke domain `.0` around a body whose centre of mass is
-/// at `.1` and which reaches `.2` metres from it, m/s; `None` outside
-/// the domain (smoke_world.rs `air_around`).
-pub(crate) type AirAt<'a> = dyn Fn(SmokeId, Vec3, f32) -> Option<Vec3> + 'a;
+/// What a Flow force moves things with: a smoke domain's air or a
+/// liquid's flow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlowFrom {
+    Smoke(SmokeId),
+    Liquid(crate::flip::FlipId),
+}
+
+/// The air of smoke domain or the flow of liquid `.0` around a body
+/// whose centre of mass is at `.1` and which reaches `.2` metres from
+/// it, m/s; `None` outside the domain or the liquid (smoke_world.rs
+/// `air_around`, liquid_field.rs).
+pub(crate) type AirAt<'a> = dyn Fn(FlowFrom, Vec3, f32) -> Option<Vec3> + 'a;
 
 /// Where a force reads the air of a Flow force.
 #[derive(Clone, Copy)]
@@ -341,10 +350,11 @@ impl ForceField {
         Some(Values { channels })
     }
 
-    /// Each Flow force and the smoke domain it reads.
-    pub fn flows(&self) -> impl Iterator<Item = (ForceId, SmokeId)> + '_ {
+    /// Each Flow force and the smoke domain or liquid it reads.
+    pub(crate) fn flows(&self) -> impl Iterator<Item = (ForceId, FlowFrom)> + '_ {
         self.forces.iter().filter_map(|f| match f.kind {
-            ForceKind::Flow { domain } => Some((f.id, domain)),
+            ForceKind::Flow { domain } => Some((f.id, FlowFrom::Smoke(domain))),
+            ForceKind::LiquidFlow { liquid } => Some((f.id, FlowFrom::Liquid(liquid))),
             _ => None,
         })
     }
@@ -538,7 +548,9 @@ impl ForceField {
                         (ForceKind::Flow { domain }, Air::Points(fields)) => {
                             fields.flow(domain, p.com)
                         }
-                        (ForceKind::Flow { .. }, Air::Bodies) => self.body_air_of(desc.id, p.id),
+                        (ForceKind::Flow { .. } | ForceKind::LiquidFlow { .. }, Air::Bodies) => {
+                            self.body_air_of(desc.id, p.id)
+                        }
                         (ForceKind::LiquidFlow { liquid }, Air::Points(fields)) => {
                             fields.liquid_flow(liquid, p.com)
                         }

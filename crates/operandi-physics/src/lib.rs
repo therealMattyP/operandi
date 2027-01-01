@@ -24,6 +24,9 @@ mod cloth_attach;
 #[cfg(test)]
 mod cloth_attach_tests;
 mod cloth_drive;
+pub mod cloth_extension;
+#[cfg(test)]
+mod cloth_extension_tests;
 #[cfg(feature = "gpu")]
 mod cloth_gpu;
 #[cfg(feature = "gpu")]
@@ -57,6 +60,7 @@ mod flip_density;
 mod flip_gpu;
 mod flip_gpu_pressure;
 mod flip_grid;
+mod flip_interface;
 mod flip_islands;
 mod flip_level;
 mod flip_matter;
@@ -80,6 +84,8 @@ mod hits;
 pub mod hooks;
 pub mod joint_axes;
 pub mod joint_couple;
+#[cfg(test)]
+mod kit_world_tests;
 mod liquid_field;
 mod mpm;
 mod mpm_axes;
@@ -111,6 +117,18 @@ pub mod rule_fields;
 pub mod rules;
 pub mod runner;
 mod setup;
+mod shallow;
+mod shallow_bed;
+mod shallow_bodies;
+mod shallow_grid;
+mod shallow_item;
+mod shallow_mesh;
+#[cfg(test)]
+mod shallow_sim_tests;
+pub mod shallow_solver;
+#[cfg(test)]
+mod shallow_tests;
+mod shallow_world;
 mod shape_cache;
 mod simulation;
 mod smoke;
@@ -129,6 +147,11 @@ mod smoke_multigrid;
 mod smoke_pressure;
 mod smoke_window;
 mod smoke_world;
+mod solid;
+mod solid_extension;
+mod solid_fill;
+mod solid_float;
+mod solid_tets;
 pub mod solver;
 pub(crate) mod solver_registry;
 pub mod solver_world;
@@ -141,6 +164,8 @@ mod strand_guides;
 mod strand_run;
 mod strand_volume;
 pub mod strands;
+#[cfg(any(test, feature = "test-worlds"))]
+pub mod test_worlds;
 mod usd_samples;
 pub mod values;
 pub mod water_float;
@@ -199,12 +224,22 @@ pub use setup::{
     IDENTITY_QUAT, KinematicTrack, MassSpec, Pose, Quat, SimSetup, SolverMethod, SolverSettings,
     Vec3, Velocity,
 };
+pub use shallow::{
+    MAX_SHALLOW_CELLS, ShallowDesc, ShallowFill, ShallowFrame, ShallowId, ShallowSides,
+    ShallowSource, WaterAt,
+};
+pub use shallow_item::ShallowSettings;
+pub use shallow_mesh::WaterMesh;
 pub use simulation::{FrameEnd, FrameView, Simulation};
 pub use smoke::{
     BurnMode, FRAME_TILE, FRAME_TILE_VOXELS, FireSettings, MAX_DOMAIN_VOXELS,
     MAX_EXPANSION as MAX_SMOKE_EXPANSION, MAX_FLAME_LIFE, MAX_FLAME_SPEED,
     MAX_SUBSTEPS as MAX_SMOKE_SUBSTEPS, MAX_VOXELS, SmokeAdvection, SmokeChannel, SmokeDesc,
     SmokeFrame, SmokeFrom, SmokeId, SmokeShape, SmokeSource,
+};
+pub use solid::{
+    DEFAULT_DENSITY as DEFAULT_SOLID_DENSITY, DEFAULT_POISSON,
+    DEFAULT_STIFFNESS as DEFAULT_SOLID_STIFFNESS, MAX_POISSON, SolidDesc,
 };
 pub use stepper::{FrameStep, Stepped};
 pub use strands::{StrandDesc, StrandVolume};
@@ -298,6 +333,8 @@ mod flip_density_value_tests;
 mod flip_force_value_tests;
 #[cfg(all(test, feature = "gpu"))]
 mod flip_gpu_tests;
+#[cfg(test)]
+mod flip_interface_tests;
 #[cfg(test)]
 mod flip_island_tests;
 #[cfg(test)]
@@ -420,6 +457,12 @@ mod smoke_reflection_tests;
 mod smoke_tests;
 #[cfg(test)]
 mod smoke_tile_tests;
+#[cfg(test)]
+mod solid_couple_tests;
+#[cfg(test)]
+mod solid_fill_tests;
+#[cfg(test)]
+mod solid_tests;
 #[cfg(test)]
 mod spacing_tests;
 #[cfg(test)]

@@ -350,10 +350,11 @@ fn a_muscle_stays_on_its_joints_after_import() {
 
 /// Every id the physics settings of `item` name, by key.
 fn physics_links(item: &Item) -> Vec<(String, u64)> {
-    const KEYS: [&str; 17] = [
+    const KEYS: [&str; 18] = [
         "solver",
         "goal",
         "link",
+        "links",
         "target",
         "bodyA",
         "bodyB",
@@ -459,6 +460,11 @@ fn physics_settings_keep_their_links_after_import() {
             source: to(7),
             ..Default::default()
         }),
+        P::World(physics_world::WorldItem {
+            solver: to(1),
+            links: vec![ids[2], ids[6]],
+            ..Default::default()
+        }),
     ];
     for (id, data) in ids.iter().zip(all) {
         source.scene.item_mut(*id).unwrap().common.physics = Some(Box::new(data));
@@ -468,12 +474,12 @@ fn physics_settings_keep_their_links_after_import() {
     let arrived = &e.scene.items[5..];
     let new_id = |old: u64| arrived[ids.iter().position(|i| *i == old).unwrap()].id;
     let mut seen = 0;
-    for (was, now) in source.scene.items.iter().zip(arrived).take(12) {
+    for (was, now) in source.scene.items.iter().zip(arrived).take(13) {
         let want: Vec<_> = (physics_links(was).into_iter())
             .map(|(key, id)| (key, new_id(id)))
             .collect();
         assert_eq!(physics_links(now), want);
         seen += want.len();
     }
-    assert_eq!(seen, 26, "every link was looked at");
+    assert_eq!(seen, 29, "every link was looked at");
 }

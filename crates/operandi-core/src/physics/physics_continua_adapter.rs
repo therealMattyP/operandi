@@ -340,6 +340,8 @@ fn flip_desc(
     d.surface_tension = c.surface_tension as f32;
     d.viscosity = c.liquid_viscosity as f32;
     d.density = c.liquid_density as f32;
+    d.interface_tension = c.interface_tension as f32;
+    d.separation = c.separation as f32;
     d.narrow_band = c.narrow_band;
     d.cfl = c.cfl as f32;
     d.max_substeps = c.max_substeps.max(d.substeps);

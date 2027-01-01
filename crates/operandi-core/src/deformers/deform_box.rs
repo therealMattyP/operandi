@@ -1,4 +1,4 @@
-//! The box a box-driven deform tool works in (Bend++ is the first,
+//! The box a box-driven deform tool works in (DForm is the first,
 //! `bend_box.rs`): it fits itself to what the tool edits, runs along one of
 //! its own sides and can be made longer or shorter from either end. Nothing
 //! here knows about bending, so another deform tool can use the same box.
@@ -252,7 +252,7 @@ impl crate::Editor {
         DeformBox::fitted(target, basis, tilts)
     }
 
-    /// The open Bend++'s values with the bend starting at `p`, a point of
+    /// The open DForm's values with the bend starting at `p`, a point of
     /// the mesh as it shows. With Symmetry on, a point on either side does.
     pub fn bend_box_started_at(&self, p: DVec3) -> Result<crate::BendBoxOptions> {
         let live = self
@@ -260,7 +260,7 @@ impl crate::Editor {
             .live
             .as_ref()
             .filter(|l| l.tool == Tool::BendBox)
-            .ok_or("Activate Bend++ first")?;
+            .ok_or("Activate DForm first")?;
         let item = self.scene.active().ok_or("Select a mesh")?.id;
         let world = self.scene.world_matrix(item)?;
         let mirror = crate::symmetry_sides::WorldMirror::new(self.active_symmetry(), world);
@@ -277,7 +277,7 @@ impl crate::Editor {
             .live
             .as_ref()
             .filter(|l| l.tool == Tool::BendBox)
-            .ok_or("Activate Bend++ first")?;
+            .ok_or("Activate DForm first")?;
         let mut p = live.params.clone();
         p.bend_box.area = self.fit_deform_box(live.tool, &live.base)?;
         self.dispatch(crate::Command::Preview(p))

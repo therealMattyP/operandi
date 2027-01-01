@@ -175,7 +175,7 @@ fn pointer_stroke_paints_one_undo_step_and_answers_after_the_release() {
 }
 
 #[test]
-fn pen_pressure_lightens_a_light_stroke() {
+fn pen_pressure_lightens_a_light_tap() {
     let mut peak = Vec::new();
     for pressure in [0.25, 1.] {
         let (mut a, ctx) = sphere();
@@ -191,7 +191,9 @@ fn pen_pressure_lightens_a_light_stroke() {
             json!({"line": "operandi.paint.paintbrush"}),
         )
         .unwrap();
-        let points = across(&a, 12);
+        // One tap: a drag at low pressure builds up like a low Density
+        // (PBF-01).
+        let points = across(&a, 1);
         call_later(
             &mut a,
             &ctx,

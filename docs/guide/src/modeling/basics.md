@@ -10,7 +10,7 @@ view to look around; [Getting started](../getting-started.md) has the other ways
 
 ## Start with a shape
 
-1. Open the **Create** tab.
+1. Open the **Main** tab.
 2. **Shift**-click **Cube**. A 1 m cube appears in a new mesh.
 
 To draw one at the size you want, see [Cube](cube.md).
@@ -65,7 +65,7 @@ You need two meshes: the one to cut, and one in the shape of the hole.
 
 | Tab | What it's for |
 |---|---|
-| [**Create**](create-tab.md) | New shapes, curves, copy and paste, measuring |
+| [**Main**](create-tab.md) | New shapes, curves, copy and paste, measuring |
 | [**Deform**](../deform/index.md) | Move, bend, twist and smooth what's there |
 | [**Duplicate**](../duplicate/index.md) | Copies, arrays, mirrors and bridges |
 | [**Edit**](../edit/index.md) | Slice, subdivide, cut with other meshes, clean up |

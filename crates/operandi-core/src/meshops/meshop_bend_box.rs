@@ -1,4 +1,4 @@
-//! Bend++ as a Mesh Stack deformer (`deform.bendBox.item`, Operandi's own
+//! DForm as a Mesh Stack deformer (`deform.bendBox.item`, Operandi's own
 //! id; Jason, 2026-12-30): the tool's bend (`deformers/bend_box.rs`) with
 //! its box, rings and handles, in the mesh's own space.
 //!
@@ -165,7 +165,7 @@ impl From<&BendBoxOptions> for BendBoxOp {
 impl BendBoxOp {
     /// The step's settings as the tool has them, in the mesh's own space.
     pub fn options(&self) -> Result<BendBoxOptions> {
-        let pick = "Bend++ has no such choice";
+        let pick = "DForm has no such choice";
         let o = BendBoxOptions {
             area: DeformBox {
                 center: DVec3::new(self.box_center_x, self.box_center_y, self.box_center_z),
@@ -242,7 +242,7 @@ fn show_rings(rings: &BendRings, map: &mut Map<String, Value>) {
     }
 }
 
-/// `changes` to the rows of a Bend++ step's rings, carried out on the rings
+/// `changes` to the rows of a DForm step's rings, carried out on the rings
 /// in `map`; the rows then show them. Any other step is left as it is.
 pub(crate) fn rings_follow(
     type_id: &str,
@@ -266,7 +266,7 @@ pub(crate) fn rings_follow(
         let mut o = BendBoxOptions {
             origin: *ORIGINS
                 .get(origin.unwrap_or(0) as usize)
-                .ok_or("Bend++ has no such choice")?,
+                .ok_or("DForm has no such choice")?,
             rings,
             ..Default::default()
         };
@@ -275,7 +275,7 @@ pub(crate) fn rings_follow(
     }
     if let Some(n) = given(BLEND)? {
         let blend = BLENDS.get(n.max(0.) as usize);
-        rings.blend = *blend.ok_or("Bend++ has no such choice")?;
+        rings.blend = *blend.ok_or("DForm has no such choice")?;
     }
     if let Some(n) = given(CURRENT)? {
         rings.current = (n.max(0.) as usize).min(rings.list.len() - 1);
@@ -289,7 +289,7 @@ pub(crate) fn rings_follow(
     Ok(())
 }
 
-/// Whether value `key` of a Bend++ step shows whichever ring is current.
+/// Whether value `key` of a DForm step shows whichever ring is current.
 pub(crate) fn follows_ring(key: &str) -> bool {
     [COUNT, CURRENT].contains(&key) || RING_NUMBERS.iter().any(|n| n.key == key)
 }
@@ -357,14 +357,14 @@ pub(crate) fn ring_changes(
     )
 }
 
-/// A Bend++ step's settings from its `values`, in the mesh's own space.
+/// A DForm step's settings from its `values`, in the mesh's own space.
 pub fn options_of(values: &Value) -> Result<BendBoxOptions> {
     let own = crate::meshops::meshop_deformer_influence::own_values(values);
     let op: BendBoxOp = serde_json::from_value(own).map_err(|e| e.to_string())?;
     op.options()
 }
 
-/// The values that give a Bend++ step the settings `o`.
+/// The values that give a DForm step the settings `o`.
 pub fn changes_to(o: &BendBoxOptions) -> Map<String, Value> {
     match serde_json::to_value(BendBoxOp::from(o)) {
         Ok(Value::Object(mut map)) => {
@@ -377,7 +377,7 @@ pub fn changes_to(o: &BendBoxOptions) -> Map<String, Value> {
 }
 
 impl Editor {
-    /// The values that put Bend++ step `r`'s box round what the step gets
+    /// The values that put DForm step `r`'s box round what the step gets
     /// from the ones below it.
     pub fn bend_box_step_fitted(&self, r: OpRef) -> Result<Map<String, Value>> {
         let gone = "That mesh operation doesn't exist";
@@ -395,7 +395,7 @@ impl Editor {
         Ok(changes_to(&o))
     }
 
-    /// A Bend++ step just added gets a box round its mesh; any other step,
+    /// A DForm step just added gets a box round its mesh; any other step,
     /// or a mesh without points, stays as it is.
     pub(crate) fn fit_new_bend_box(&mut self, r: OpRef) {
         let Ok(fitted) = self.bend_box_step_fitted(r) else {
@@ -419,7 +419,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
     let most = MOST_RINGS as u32;
     crate::meshops::meshop_deformer_influence::deformers(vec![Arc::new(Typed::<BendBoxOp>::new(
         BEND_BOX_ID,
-        "Bend++",
+        "DForm",
         FOLDER,
         false,
         vec![

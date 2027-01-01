@@ -56,6 +56,7 @@ map commands; unchanged), toolbox config (labels only).
 | FlipIt, FlipItOrigin (Operandi's own) | tool-presets spec v0.2 [OP] | "Flip It [x\|y\|z]", "Flip It Origin [x\|y\|z]"; no axis opens the dialog | axis x/y/z |
 | brush.smooth / brush.hard (new) | same | new; sets the active brush's tip | – |
 | sculpt.borderLock / sculpt.cornerLock (new) | same | new; bare toggles, `on`/`off`/`?` | – |
+| operandi.sculpt.hud (Operandi's own) | the reference names the Sculpt HUD button but no command (BHD-19) | `operandi.sculpt.hud on:true`; bare toggles | – |
 
 ## Commands
 
@@ -122,6 +123,7 @@ and their Rotation counterparts available for binding (UIC-162).
 | operandi.view.hydra (Hydra H4: Display > Storm, the view drawn live by Storm) | no match | **approved** as is (Jason, 2026-11-30); class viewport options | on |
 | operandi.view.cycles (Display > Cycles) | no match in the command map | Operandi viewport option, alongside `operandi.view.hydra` | on |
 | operandi.view.cyclesSettings (Viewport Properties > Cycles Options) | no match in the command map | Maintainer-approved Operandi viewport option (UIC-165) | preset, samples, noiseThreshold, denoise, denoiseStartSample, shadows, reflections, refraction, totalBounces, diffuseBounces, glossyBounces, transmissionBounces, caustics, navigationResolution, subdivisionCap, textureCap, query |
+| operandi.view3d.checkerImage | no match (Operandi own: the UV Checker's picture, 2027-01-01) | kept | name, image |
 | operandi.view3d.matcap | no match (Operandi own: the Matcap style's matcap choice, 2026-11-10) | kept | name, image, bgmesh |
 | view3d.shadingStyle value Reflection | shown as Matcap (VS-N01, Jason 2026-11-10) | Reflection still accepted | value |
 | poly.subdivide (new) | same | **new**, map name | `type` (positional or `type:`; `ccsds`, `flat`, `smooth`, `sds`), `fractal` (fraction), `maxangle` (radians), `linear`, `bound`, `bgCons`, `noEdgeWeight`; bare `poly.subdivide` opens the dialog (SUBT-Q01) |

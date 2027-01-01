@@ -180,11 +180,11 @@ mod binding_impl {
         let operandi_kit_api::interaction::Input::Evaluate { arguments } = request.input else {
             return Err("Invalid item drawing input".into());
         };
-        let draw = Python::attach(|py| -> PyResult<String> {
+        let (draw, bulk) = Python::attach(|py| -> PyResult<(String, Vec<u8>)> {
             let json = PyModule::import(py, "json")?;
             let arguments = json.call_method1("loads", (arguments.to_string(),))?;
             let draw = callback.call1(py, (arguments,))?.into_bound(py);
-            json.call_method1("dumps", (draw,))?.extract()
+            draw_pack(py)?.call1((draw,))?.extract()
         })
         .map_err(|e| e.to_string())?;
         let draw = serde_json::from_str(&draw).map_err(|e| format!("Invalid item drawing: {e}"))?;
@@ -193,8 +193,50 @@ mod binding_impl {
                 basis: request.basis,
                 draw,
             },
-            Vec::new(),
+            bulk,
         ))
+    }
+
+    /// `pack(draw) -> (json, bulk)`: an item drawing as JSON, with each
+    /// ray marched surface's numbers moved into the bulk bytes
+    /// (`params_packet`), so a drag step sends no JSON numbers. A kit may
+    /// give them as any sequence of numbers or as an `array("f")`, which
+    /// is copied as it is.
+    fn draw_pack(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+        const NAME: &str = "_operandi_draw_pack";
+        let module = match PyModule::import(py, NAME) {
+            Ok(module) => module,
+            Err(_) => PyModule::from_code(
+                py,
+                c"
+import array, json, sys
+
+def pack(draw):
+    bulk = bytearray()
+    for entry in draw if isinstance(draw, list) else ():
+        primitive = entry.get('primitive') if isinstance(entry, dict) else None
+        if not isinstance(primitive, dict) or primitive.get('kind') != 'sdf':
+            continue
+        params = primitive.pop('params', None)
+        if params is None:
+            continue
+        if isinstance(params, array.array) and params.typecode == 'f':
+            floats = params
+        else:
+            floats = array.array('f', params)
+        if sys.byteorder != 'little':
+            floats = array.array('f', floats)
+            floats.byteswap()
+        bulk.extend(bytes(-len(bulk) % 8))
+        primitive['params_packet'] = [len(bulk), len(floats)]
+        bulk.extend(floats.tobytes())
+    return json.dumps(draw), bytes(bulk)
+",
+                c"operandi_draw_pack.py",
+                c"_operandi_draw_pack",
+            )?,
+        };
+        module.getattr("pack")
     }
 
     type Evaluations = BTreeMap<(EvaluationKind, String), Py<PyAny>>;

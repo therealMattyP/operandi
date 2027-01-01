@@ -7,20 +7,36 @@
 //! and picks the lists.
 //!
 //! The host asks only when an item's **key** changes: its kit's
-//! generation, its saved kind version, its values and, for kinds with
-//! `draw_time`, the scene time. Moving, rotating or parenting the item
+//! generation, its saved kind version, its values, the items it names as
+//! `draw_inputs` (their values, placement relative to it and mesh
+//! revisions), a redraw the kit asked for (`operandi.kit.itemRedraw`)
+//! and, for kinds with `draw_time`, the scene time. Moving, rotating or parenting the item
 //! never asks (item-space marks follow its world matrix on every paint),
 //! and neither does selecting it (the host recolours). Requests are
 //! queued on the worker without waiting; replies are collected on a later
-//! frame, so painting never waits for a kit. Until the first answer, and
+//! frame, so painting never waits for a kit. While a newer answer is due
+//! the item shows the last one that came, even one the scene has moved on
+//! from: a drag that changes a value every frame is followed a few frames
+//! behind. Until the first answer, and
 //! whenever the kit is off, its worker failed or the answer was refused,
 //! the item keeps its box, so nothing ever disappears.
 //!
 //! Drawings are viewport-only: not in ORS, `operandi.scene.snapshot`,
 //! renders or exports, the same rule as tool guides.
+//!
+//! A drawing may hold ray marched surfaces (`sdf` entries, drawn by
+//! `graphics/kit_raymarch_gpu.rs`). Their numbers come as the reply's bulk
+//! data and count towards the kit's budget, not the item's; a surface may
+//! leave its shader text out under an id this file still holds. After a
+//! graphics driver reset, the kits whose surfaces were showing are kept
+//! from drawing surfaces (`kit-surfaces-off.json`) until the user turns
+//! them on again (`operandi.kit.surfaces`).
+mod inputs;
+mod surfaces;
 pub(crate) mod view;
 
 use eframe::egui;
+use glam::DVec3;
 use operandi_core::Item;
 use operandi_core::fxhash::FxHashMap;
 use operandi_core::kits::kit_draw_check::{self, DrawError, Profile};
@@ -57,6 +73,24 @@ struct DrawKey {
     version: u32,
     values: String,
     time: Option<i64>,
+    /// The `draw_inputs` items and the items above, as the arguments
+    /// give them.
+    inputs: String,
+    /// Counts the kit's redraw requests for the item.
+    redraw: u64,
+}
+
+/// One ray marched surface of a drawing, with its shader and numbers
+/// taken out of the draw list.
+#[derive(Debug)]
+pub(crate) struct Surface {
+    pub(crate) shader_id: String,
+    pub(crate) shader: Arc<str>,
+    /// The pipeline cache's key for `shader`.
+    pub(crate) key: u64,
+    pub(crate) params: Arc<Vec<f32>>,
+    /// `[min, max]` in the item's space.
+    pub(crate) bounds: [DVec3; 2],
 }
 
 /// One item's validated drawing.
@@ -66,6 +100,13 @@ pub(crate) struct Drawing {
     pub(crate) bytes: usize,
     /// App-wide and never reused: GPU stroke lists key on it.
     pub(crate) id: u64,
+    /// Its ray marched surfaces (the list keeps their place, without the
+    /// shader text and numbers).
+    pub(crate) surfaces: Vec<Surface>,
+    /// When it came, and whether it replaced an earlier answer for the
+    /// item (a change, which the view may draw coarser for a moment).
+    pub(crate) came: std::time::Instant,
+    pub(crate) changed: bool,
 }
 
 impl Drawing {
@@ -87,6 +128,10 @@ pub(crate) trait DrawPort {
         arguments: Value,
     ) -> Result<RequestStamp, String>;
     fn reply(&self, stamp: RequestStamp) -> Result<Option<Reply>, String>;
+    /// The answer with its bulk data (a surface's numbers).
+    fn reply_bulk(&self, stamp: RequestStamp) -> Result<Option<(Reply, Vec<u8>)>, String> {
+        Ok(self.reply(stamp)?.map(|reply| (reply, Vec::new())))
+    }
     fn cancel(&self, stamp: RequestStamp);
 }
 
@@ -115,6 +160,10 @@ impl DrawPort for EvaluationPort {
         EvaluationPort::reply(self, stamp)
     }
 
+    fn reply_bulk(&self, stamp: RequestStamp) -> Result<Option<(Reply, Vec<u8>)>, String> {
+        EvaluationPort::reply_bulk(self, stamp)
+    }
+
     fn cancel(&self, stamp: RequestStamp) {
         EvaluationPort::cancel(self, stamp);
     }
@@ -139,16 +188,20 @@ pub(crate) struct Frame<'a> {
 struct Entry {
     kit: String,
     name: String,
-    /// Newest first, at most `KEPT_ANSWERS`.
+    /// Newest or last wanted first, at most `KEPT_ANSWERS`, always with
+    /// the one shown.
     answers: Vec<(DrawKey, Arc<Drawing>)>,
     /// The key the scene wants now.
     wanted: Option<DrawKey>,
-    /// The key whose answer is shown; `None` draws the box.
+    /// The key whose answer is shown: the wanted one's, or the last that
+    /// came while that is due. `None` draws the box.
     shown: Option<DrawKey>,
     refused: Option<(DrawKey, String)>,
     pending: Option<(RequestStamp, DrawKey)>,
     /// The last diagnostic given for this item, so it is given once.
     reported: Option<String>,
+    /// Redraws the kit asked for (part of the key).
+    redraw: u64,
 }
 
 /// Every kit item's drawing (`Operandi::kit_pythons.item_draws`).
@@ -163,6 +216,11 @@ pub(crate) struct ItemDraws {
     reports: Vec<String>,
     pub(crate) strokes: view::StrokeCache,
     pub(crate) meshes: view::MeshCache,
+    /// Kits kept from drawing surfaces after a driver reset; `None` until
+    /// read from its file.
+    surfaces_off: Option<std::collections::BTreeSet<String>>,
+    /// Shader texts the kits may leave out, by id.
+    shaders: surfaces::Shaders,
     /// A test's stand-in worker answers instead of the running ones: keep
     /// its drawings through whole window frames.
     #[cfg(test)]
@@ -219,6 +277,50 @@ impl ItemDraws {
             .filter(|id| self.drawing(*id).is_some_and(|d| d.has_mesh()))
     }
 
+    /// Ask `item`'s kit for its drawing again, for a change Operandi can't
+    /// see (a distance grid the kit finished). False for an item that
+    /// doesn't draw itself.
+    pub(crate) fn redraw(&mut self, item: u64) -> bool {
+        let Some(entry) = self.entries.get_mut(&item) else {
+            return false;
+        };
+        entry.redraw += 1;
+        self.swept = None;
+        true
+    }
+
+    /// The kits with a ray marched surface showing now.
+    pub(crate) fn surfacing_kits(&self) -> std::collections::BTreeSet<String> {
+        self.drawn()
+            .filter(|id| self.drawing(*id).is_some_and(|d| !d.surfaces.is_empty()))
+            .map(|id| self.entries[&id].kit.clone())
+            .collect()
+    }
+
+    /// Whether the kits kept off after a driver reset are known yet.
+    pub(crate) fn surfaces_off_known(&self) -> bool {
+        self.surfaces_off.is_some()
+    }
+
+    /// Set the kits kept from drawing surfaces, and ask again for the items
+    /// a change lets draw.
+    pub(crate) fn set_surfaces_off(&mut self, off: std::collections::BTreeSet<String>) {
+        if self.surfaces_off.as_ref() == Some(&off) {
+            return;
+        }
+        for entry in self.entries.values_mut() {
+            entry.refused = None;
+            entry.reported = None;
+            if off.contains(&entry.kit) {
+                entry
+                    .answers
+                    .retain(|(_, drawing)| drawing.surfaces.is_empty());
+            }
+        }
+        self.surfaces_off = Some(off);
+        self.swept = None;
+    }
+
     /// Diagnostics given since the last call, for the status line.
     pub(crate) fn take_reports(&mut self) -> Vec<String> {
         std::mem::take(&mut self.reports)
@@ -246,9 +348,9 @@ impl ItemDraws {
                 any = true;
                 continue;
             };
-            let answer = match port.reply(stamp) {
+            let answer = match port.reply_bulk(stamp) {
                 Ok(None) => continue,
-                Ok(Some(Reply::Drawn { draw, .. })) => Ok(draw),
+                Ok(Some((Reply::Drawn { draw, .. }, bulk))) => Ok((draw, bulk)),
                 Ok(Some(_)) => Err("the worker gave another kind of reply".to_owned()),
                 Err(error) => Err(error),
             };
@@ -260,21 +362,15 @@ impl ItemDraws {
     }
 
     /// Validate and keep one answer, or refuse it with one diagnostic.
-    fn accept(&mut self, id: u64, key: DrawKey, answer: Result<Vec<DrawPrimitive>, String>) {
+    fn accept(
+        &mut self,
+        id: u64,
+        key: DrawKey,
+        answer: Result<(Vec<DrawPrimitive>, Vec<u8>), String>,
+    ) {
         let kit = self.entries[&id].kit.clone();
-        let checked = answer.and_then(|list| {
-            kit_draw_check::check(&list, &Profile::item(ITEM_BUDGET_BYTES))
-                .map_err(|error| DrawError::reason(error).to_owned())?;
-            let bytes = kit_draw_check::byte_size(&list);
-            if self.kit_bytes(&kit, id) + bytes > KIT_BUDGET_BYTES {
-                return Err("the kit's drawings together are over their size limit".into());
-            }
-            Ok(Arc::new(Drawing {
-                list,
-                bytes,
-                id: crate::gpu_scene::fresh_generation(),
-            }))
-        });
+        let changed = self.entries[&id].shown.is_some();
+        let checked = answer.and_then(|(list, bulk)| self.check(&kit, id, list, &bulk, changed));
         let entry = self.entries.get_mut(&id).expect("pending entry");
         let current = entry.wanted.as_ref() == Some(&key);
         match checked {
@@ -282,8 +378,12 @@ impl ItemDraws {
                 entry.answers.retain(|(answer, _)| *answer != key);
                 entry.answers.insert(0, (key.clone(), drawing));
                 entry.answers.truncate(KEPT_ANSWERS);
-                if current {
+                // A late answer is nearer to the scene than the one shown,
+                // unless that is the wanted one already (after an undo).
+                if current || entry.shown != entry.wanted {
                     entry.shown = Some(key);
+                }
+                if current {
                     entry.refused = None;
                     entry.reported = None;
                 }
@@ -303,6 +403,41 @@ impl ItemDraws {
                 }
             }
         }
+    }
+
+    /// Resolve and check one answer's list, and make it a drawing.
+    fn check(
+        &mut self,
+        kit: &str,
+        id: u64,
+        mut list: Vec<DrawPrimitive>,
+        bulk: &[u8],
+        changed: bool,
+    ) -> Result<Arc<Drawing>, String> {
+        surfaces::resolve(&mut list, bulk, self.shaders.get(kit))?;
+        if self
+            .surfaces_off
+            .as_ref()
+            .is_some_and(|off| off.contains(kit))
+            && surfaces::has_surface(&list)
+        {
+            return Err(surfaces::off_reason(kit));
+        }
+        kit_draw_check::check(&list, &Profile::item(ITEM_BUDGET_BYTES))
+            .map_err(|error| DrawError::reason(error).to_owned())?;
+        let bytes = kit_draw_check::byte_size(&list) + kit_draw_check::surface_bytes(&list);
+        if self.kit_bytes(kit, id) + bytes > KIT_BUDGET_BYTES {
+            return Err("the kit's drawings together are over their size limit".into());
+        }
+        let surfaces = surfaces::take(&mut list, self.shaders.entry(kit.to_owned()).or_default())?;
+        Ok(Arc::new(Drawing {
+            list,
+            bytes,
+            id: crate::gpu_scene::fresh_generation(),
+            surfaces,
+            came: std::time::Instant::now(),
+            changed,
+        }))
     }
 
     /// The bytes `kit`'s shown drawings hold, but `except`'s.
@@ -342,17 +477,21 @@ impl ItemDraws {
                 }
                 continue;
             };
+            let entry = self.entries.entry(item.id).or_default();
             let key = DrawKey {
                 generation: port.generation(),
                 version: data.version,
                 values: kit_items::values_with_defaults(data).to_string(),
                 time: kind.draw_time.then_some(frame.scene.time.current.0),
+                inputs: inputs::key_text(frame.scene, item, &kind),
+                redraw: entry.redraw,
             };
-            let entry = self.entries.entry(item.id).or_default();
             entry.kit.clone_from(&kind.kit);
             entry.name.clone_from(&item.name);
             entry.wanted = Some(key.clone());
-            if entry.answers.iter().any(|(answer, _)| *answer == key) {
+            if let Some(at) = entry.answers.iter().position(|(answer, _)| *answer == key) {
+                // First, so an answer still on its way can't push it out.
+                entry.answers[..=at].rotate_right(1);
                 entry.shown = Some(key);
                 entry.refused = None;
                 continue;
@@ -373,7 +512,7 @@ impl ItemDraws {
                 complete = false;
                 continue;
             }
-            let arguments = arguments(frame.scene, item, &kind, &key);
+            let arguments = arguments(frame.scene, item, &kind, &key, self.shaders.get(&kind.kit));
             let callback = kind.draw.as_deref().expect("drawing kind");
             match port.submit(callback, frame.basis, arguments) {
                 Ok(stamp) => {
@@ -394,6 +533,15 @@ impl ItemDraws {
             }
             keep
         });
+        surfaces::prune(
+            &mut self.shaders,
+            self.entries.values().flat_map(|entry| {
+                entry
+                    .answers
+                    .iter()
+                    .map(|(_, drawing)| (entry.kit.as_str(), &**drawing))
+            }),
+        );
         self.strokes.retain(|id| seen.contains(&id));
         self.meshes.retain(|id| seen.contains(&id));
         complete
@@ -419,8 +567,11 @@ impl ItemDraws {
             version: data.version,
             values: String::new(),
             time: kind.draw_time.then_some(scene.time.current.0),
+            inputs: String::new(),
+            redraw: 0,
         };
-        let arguments = arguments(scene, item, &kind, &key);
+        // No held shaders: the answer must carry its texts to be shown.
+        let arguments = arguments(scene, item, &kind, &key, None);
         let reply = port.run_reply(
             EvaluationKind::ItemDraw,
             callback,
@@ -429,11 +580,13 @@ impl ItemDraws {
             Vec::new(),
         );
         let checked = match reply {
-            Ok((Reply::Drawn { draw, .. }, _)) => {
-                match kit_draw_check::check(&draw, &Profile::item(ITEM_BUDGET_BYTES)) {
-                    Ok(()) => Ok(draw),
-                    Err(error) => Err(error.reason().to_owned()),
-                }
+            Ok((Reply::Drawn { mut draw, .. }, page)) => {
+                let bulk = page.as_ref().map_or(&[][..], |page| page.as_ref());
+                surfaces::resolve(&mut draw, bulk, None).and_then(|()| {
+                    kit_draw_check::check(&draw, &Profile::item(ITEM_BUDGET_BYTES))
+                        .map(|()| draw)
+                        .map_err(|error| error.reason().to_owned())
+                })
             }
             Ok(_) => Err("the worker gave another kind of reply".to_owned()),
             Err(error) => Err(error),
@@ -444,6 +597,7 @@ impl ItemDraws {
                 "kind": kind.id,
                 "valid": true,
                 "bytes": kit_draw_check::byte_size(&draw),
+                "surface_bytes": kit_draw_check::surface_bytes(&draw),
                 "draw": draw,
             }),
             Err(reason) => json!({
@@ -463,6 +617,10 @@ impl crate::Operandi {
         #[cfg(test)]
         if self.kit_pythons.item_draws.stand_in {
             return;
+        }
+        if !self.kit_pythons.item_draws.surfaces_off_known() {
+            let off = surfaces::read_off(&self.environment.paths().kit_surfaces_off());
+            self.kit_pythons.item_draws.set_surfaces_off(off);
         }
         let ports = self
             .kit_pythons
@@ -587,6 +745,67 @@ impl crate::Operandi {
 /// A number that changes whenever an item drawing's key or whether it is
 /// shown may have: any recorded step, undo or redo, a new document, the
 /// time, or the views' Show Locators switches.
+impl crate::Operandi {
+    /// `operandi.kit.itemRedraw item:<id>`: ask the item's kit for its
+    /// drawing again. Not undoable; the scene doesn't change.
+    pub(crate) fn kit_item_redraw(&mut self, rest: &str) -> crate::Result<String> {
+        let tokens = crate::command::tokens(rest)?;
+        let args =
+            operandi_core::command_args::bind("operandi.kit.itemRedraw", &tokens, &["item"])?;
+        let id: u64 = args[0]
+            .ok_or("Name a kit item: item:<id>")?
+            .parse()
+            .map_err(|_| "item: takes an item id")?;
+        if self.kit_pythons.item_draws.redraw(id) {
+            Ok(format!("Asked for item {id}'s drawing again"))
+        } else {
+            Err(format!("Item {id} is not a kit item that draws itself"))
+        }
+    }
+
+    /// `operandi.kit.surfaces id:<kit> on:<bool>`: let a kit draw ray
+    /// marched surfaces again after a driver reset kept them off, or keep
+    /// them off. Saved; not undoable.
+    pub(crate) fn kit_surfaces_command(&mut self, rest: &str) -> crate::Result<String> {
+        let tokens = crate::command::tokens(rest)?;
+        let args =
+            operandi_core::command_args::bind("operandi.kit.surfaces", &tokens, &["id", "on"])?;
+        let kit = args[0].ok_or("Name a kit: id:<kit id>")?.to_owned();
+        let on = match args[1].unwrap_or("true") {
+            "true" | "1" | "on" => true,
+            "false" | "0" | "off" => false,
+            _ => return Err("on: takes true or false".into()),
+        };
+        let path = self.environment.paths().kit_surfaces_off();
+        let mut off = surfaces::read_off(&path);
+        let message = if on {
+            off.remove(&kit);
+            format!("Kit {kit} draws its ray marched surfaces")
+        } else {
+            off.insert(kit.clone());
+            format!("Kit {kit}'s ray marched surfaces are off; its items show their boxes")
+        };
+        surfaces::write_off(&path, &off).map_err(|e| e.to_string())?;
+        self.kit_pythons.item_draws.set_surfaces_off(off);
+        Ok(message)
+    }
+
+    /// Before restarting after a driver reset: keep the kits whose surfaces
+    /// were showing off in the new copy (one may have caused the reset).
+    pub(crate) fn keep_kit_surfaces_off(&self) {
+        let showing = self.kit_pythons.item_draws.surfacing_kits();
+        if showing.is_empty() {
+            return;
+        }
+        let path = self.environment.paths().kit_surfaces_off();
+        let mut off = surfaces::read_off(&path);
+        off.extend(showing);
+        if let Err(e) = surfaces::write_off(&path, &off) {
+            crate::log_ring::log_line!("Couldn't keep kit surfaces off after the reset: {e}");
+        }
+    }
+}
+
 pub(crate) fn draw_revision(editor: &operandi_core::Editor, locators: &[bool]) -> u64 {
     use std::hash::{Hash, Hasher};
     let basis = editor.kit_callback_basis();
@@ -610,6 +829,7 @@ fn arguments(
     item: &Item,
     kind: &KitItemKind,
     key: &DrawKey,
+    shaders: Option<&BTreeMap<String, Arc<str>>>,
 ) -> Value {
     let data = item.kit.as_deref().expect("a kit item");
     let mut arguments = json!({
@@ -623,6 +843,13 @@ fn arguments(
         "active": scene.selection.item == Some(item.id),
         "generation": key.generation.0,
     });
+    if !kind.draw_inputs.is_empty() {
+        arguments["ancestors"] = inputs::ancestors(scene, item);
+        let (list, cut) = inputs::inputs(scene, item, kind);
+        arguments["inputs"] = list;
+        arguments["inputs_cut"] = json!(cut);
+    }
+    arguments["shaders"] = json!(shaders.map_or_else(Vec::new, |held| held.keys().collect()));
     if let Some(ticks) = key.time {
         arguments["time_ticks"] = json!(ticks);
         arguments["seconds"] = json!(scene.time.current.seconds());

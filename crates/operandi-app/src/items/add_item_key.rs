@@ -25,7 +25,7 @@ const LINE: &str = "line:";
 const OPERATION: &str = "op:";
 
 /// Dynamics items, which the Dynamics menu makes: folder, name, line.
-const DYNAMICS: [(&str, &str, &str); 10] = [
+const DYNAMICS: [(&str, &str, &str); 11] = [
     (
         "Forces",
         "Directional Force",
@@ -75,6 +75,11 @@ const DYNAMICS: [(&str, &str, &str); 10] = [
         "Particles",
         "Particles (Sphere Emitter)",
         "operandi.physics.particles.add type:sphere",
+    ),
+    (
+        "Water",
+        "Shallow Water",
+        "operandi.physics.world.add kind:shallow_water links:[]",
     ),
 ];
 

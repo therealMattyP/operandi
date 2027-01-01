@@ -1,7 +1,7 @@
 //! What Element Move grabs with Always Raycast off, where the far side is in
 //! reach: near and far points and edges alike, and everything that lines up
 //! under the pointer (EMV-20..26).
-use super::tweak_view::TweakPick;
+use super::tweak_view::{ElementSearch, TweakPick};
 use super::wireframe_click::SAME_EDGE_DISTANCE;
 use super::*;
 use operandi_core::{TweakElement, TweakMode};
@@ -48,6 +48,37 @@ impl Operandi {
         elements.retain(|&e| e != pick.grab.element);
         pick.more = elements;
         Some(pick)
+    }
+
+    /// Of the points or edges lined up under `p` in a reach-through `pick`,
+    /// the one nearest the eye alone: the Element Action Center takes one
+    /// element (ELP-21, our own rule).
+    pub(super) fn front_of_lined_up(&self, p: Pos2, r: Rect, pick: TweakPick) -> TweakPick {
+        if pick.more.is_empty() {
+            return pick;
+        }
+        let item = pick.grab.item;
+        let search = ElementSearch {
+            mode: TweakMode::AutoCenter,
+            ids: &[item],
+            only: &[],
+            through: true,
+        };
+        let wires = self.element_candidates(p, r, &search);
+        let (_, _, _, forward) = self.camera.basis();
+        let lined_up = pick.elements().filter_map(|element| {
+            let component = match element {
+                TweakElement::Vertex(v) => Component::Vertex(v),
+                TweakElement::Edge(a, b) => Component::Edge(a, b),
+                TweakElement::Polygon(_) => return None,
+            };
+            self.pick_on_wire(p, &wires, (item, component))
+        });
+        let front = lined_up.min_by(|x, y| x.at.dot(forward).total_cmp(&y.at.dot(forward)));
+        front.unwrap_or(TweakPick {
+            more: Vec::new(),
+            ..pick
+        })
     }
 }
 

@@ -1,4 +1,4 @@
-<!-- help-ids: operandi.multires.subdivide, operandi.multires.level, operandi.multires.deleteHigher, operandi.multires.apply, operandi.multires.query ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: operandi.multires.subdivide, operandi.multires.level, operandi.multires.deleteHigher, operandi.multires.apply, operandi.multires.off, operandi.multires.query ; template: concept ; since: 0.1.0 -->
 # Multiresolution
 
 A multiresolution mesh keeps several subdivision levels of the same
@@ -50,6 +50,7 @@ without levels, it is greyed.
 |---|---|
 | **Delete Higher Levels** | Removes the levels above the one you are at. At level 0 the mesh becomes a plain mesh again. |
 | **Apply Multiresolution** | Keeps the mesh as it is at this level, as an ordinary mesh, and drops the base and the other levels. |
+| **MultiRes** in the [Sculpt HUD](sculpt-hud.md) | Turns multiresolution off: the mesh goes back to level 0 and everything sculpted on the other levels is lost. It asks first if there is any. |
 
 ## How it affects tools
 
@@ -66,10 +67,12 @@ without levels, it is greyed.
 Every button is a command, so scripts and the test bridge can drive it:
 `operandi.multires.subdivide`, `operandi.multires.level level:2` (or
 `step:up` / `step:down`), `operandi.multires.deleteHigher`,
-`operandi.multires.apply`, and `operandi.multires.query`, which answers
+`operandi.multires.apply`, `operandi.multires.off`, and
+`operandi.multires.query`, which answers
 with the levels as JSON. Each takes `item:<id>` to act on a mesh other
 than the active one.
 
 ## Related
 
+- [Sculpt HUD](sculpt-hud.md): the levels, in the 3D view
 - [Sculpting basics](basics.md)

@@ -139,3 +139,36 @@ fn select_next_mode_moves_off_the_windows_menu_key() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Ctrl+E went from Bend to DForm (Jason, 2026-12-31): everyone gets the
+/// new place, except where they chose a key themselves.
+#[test]
+fn dform_takes_bends_key_but_not_the_users_own() {
+    let row = |keys: &Keys, action: &str| keys.actions[action].clone();
+    let keys = keymap_file::apply(&old_file(&[]));
+    assert_eq!(row(&keys, "DForm"), "Ctrl+E");
+    assert_eq!(row(&keys, "Bend"), "");
+    // DForm doesn't edit UVs, so there the key is still Bend.
+    let uv = extra(&keys, "Ctrl+E").expect("a key over the UV view");
+    assert_eq!(uv.command, "Bend");
+    assert!(uv.scope.region.is_some());
+    // A key of their own for Bend stays; Ctrl+E on something else too.
+    let keys = keymap_file::apply(&old_file(&[("Bend", "Shift+J")]));
+    assert_eq!(row(&keys, "Bend"), "Shift+J");
+    assert_eq!(row(&keys, "DForm"), "Ctrl+E");
+    let keys = keymap_file::apply(&old_file(&[("Freeze", "Ctrl+E")]));
+    assert_eq!(row(&keys, "Freeze"), "Ctrl+E");
+    assert_eq!(row(&keys, "DForm"), "");
+    assert!(extra(&keys, "Ctrl+E").is_none());
+    // A version 1 map names every key: Bend's old factory one moves.
+    let dir = std::env::temp_dir().join(format!("operandi-dform-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("input-map.json");
+    for (saved, bend) in [("Ctrl+E", ""), ("Shift+J", "Shift+J")] {
+        std::fs::write(&path, format!(r#"{{"Bend":"{saved}"}}"#)).unwrap();
+        let keys = crate::input::load_keys(&path);
+        assert_eq!(row(&keys, "Bend"), bend, "{saved}");
+        assert_eq!(row(&keys, "DForm"), "Ctrl+E", "{saved}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

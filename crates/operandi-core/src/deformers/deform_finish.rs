@@ -397,7 +397,7 @@ pub fn align_runs(mesh: &Mesh, scene_selection: &crate::Selection) -> (Vec<Run>,
 
 /// The plane normal of an ordered run (Newell's method), falling back to the
 /// direction of least spread for a straight run.
-fn run_normal(points: &[DVec3]) -> DVec3 {
+pub(super) fn run_normal(points: &[DVec3]) -> DVec3 {
     let mut n = DVec3::ZERO;
     for i in 0..points.len() {
         let (a, b) = (points[i], points[(i + 1) % points.len()]);
@@ -463,6 +463,9 @@ pub struct RadialAlignOptions {
     pub smoothing_iterations: u32,
     /// Polygon mode: put the inner points on the circle's plane first.
     pub flatten: bool,
+    /// Lay the shape on the mesh's own surface instead of on a flat plane
+    /// (`radial_align_surface.rs`); Flatten then has nothing to do.
+    pub keep_curve: bool,
     /// 0 = round; positive squares the circle off, negative pinches it.
     pub exponent: f64,
 }
@@ -478,6 +481,7 @@ impl Default for RadialAlignOptions {
             weight: 1.,
             smoothing_iterations: 50,
             flatten: true,
+            keep_curve: false,
             exponent: 0.,
         }
     }
@@ -628,7 +632,7 @@ pub fn radial_edge_handle(
 }
 
 /// Where each point of one run lands on the circle, polygon or arc.
-fn radial_targets(points: &[DVec3], closed: bool, o: &RadialAlignOptions) -> Vec<DVec3> {
+pub(super) fn radial_targets(points: &[DVec3], closed: bool, o: &RadialAlignOptions) -> Vec<DVec3> {
     let n = points.len();
     let center = points.iter().sum::<DVec3>() / n as f64;
     let measured = points.iter().map(|p| p.distance(center)).sum::<f64>() / n as f64;
@@ -726,13 +730,13 @@ fn radial_targets(points: &[DVec3], closed: bool, o: &RadialAlignOptions) -> Vec
 }
 
 /// A lead patch whose circle has been moved off its own middle (RAC-07).
-struct MovedLead {
+pub(super) struct MovedLead {
     /// Its run in `runs`.
-    run: usize,
+    pub(super) run: usize,
     /// How far the circle's centre is from the run's own middle.
-    offset: DVec3,
+    pub(super) offset: DVec3,
     /// The inner points that belong to it.
-    inner: BTreeSet<u32>,
+    pub(super) inner: BTreeSet<u32>,
 }
 
 /// The lead patch and how far `center` (world space) moves its circle;
@@ -786,7 +790,7 @@ fn moved_lead(
 /// How Radius works with several circles (RAC-16, RAC-22): the lead patch
 /// gets it, and every other circle changes by the same amount from its own
 /// measured size.
-struct SharedRadius {
+pub(super) struct SharedRadius {
     /// The lead patch's run in `runs`.
     run: usize,
     /// Radius less the lead's measured radius.
@@ -807,7 +811,7 @@ impl SharedRadius {
     }
 
     /// `o` for run `index`, whose points are `points`.
-    fn options(
+    pub(super) fn options(
         &self,
         index: usize,
         points: &[DVec3],
@@ -862,6 +866,12 @@ fn radial_align_moved(
         );
     }
     let k = |v: u32| o.weight * weights.map_or(1., |w| w.get(v as usize).copied().unwrap_or(0.));
+    if o.keep_curve {
+        let circles = (lead, shared);
+        return Ok(super::radial_align_surface::keep_curve(
+            mesh, runs, inner, o, &k, circles,
+        ));
+    }
     let mut out = mesh.clone();
     let mut fixed = vec![false; mesh.vertices.len()];
     let mut plane: Option<(DVec3, DVec3)> = None;

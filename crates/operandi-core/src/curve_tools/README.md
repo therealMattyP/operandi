@@ -19,11 +19,14 @@ the Solid Sketch tool session.
   Mesh Stack).
 - `curve_tool_samples.rs`: where Extrude and Bridge cut a selected curve
   into straight pieces (#1868).
+- `curve_walk.rs`: where the Mesh Stack's Freeze step cuts a curve.
 - `edges_to_curves.rs`: Edges To Curves (edges become Polyline, Spline,
   Bezier or B-Spline curves), shared by the command and its Mesh Stack op.
 - `patch.rs`, `patch_live.rs`: Draw Patch, and live patches that store
   only their corners.
-- `path_tools.rs`: one path generator feeding Sweep or Clone.
+- `path_tools.rs`: one path generator feeding Sweep or Clone. In its folder,
+  for the steps in a Mesh Stack only: `automatic.rs` (Automatic's spacing)
+  and `live_start.rs` (Angle, Pivot, several polygons as one piece).
 - `pen.rs`, `pen_interactive.rs`: the Polygon Pen (numeric and
   interactive).
 - `topology_pen.rs`: Topology Pen's modes and edits; `contour.rs`.

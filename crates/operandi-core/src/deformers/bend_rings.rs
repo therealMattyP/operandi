@@ -1,4 +1,4 @@
-//! Bend++'s rings (Jason, 2026-12-30): size and twist at places along the
+//! DForm's rings (Jason, 2026-12-30): size and twist at places along the
 //! box, blended in between. One ring sits on each end of the box and more
 //! can go anywhere between them, so two rings taper, a third bulges. The
 //! ones between can also turn the way the bend leans from there on.
@@ -113,7 +113,7 @@ impl BendRings {
                 .all(|v| v.is_finite())
         };
         if !self.list.iter().all(finite) {
-            return Err("Bend++ ring values must be finite".into());
+            return Err("DForm ring values must be finite".into());
         }
         if self.list.iter().any(|r| r.size < 0.) {
             return Err("A ring's Size can't be less than 0".into());
@@ -129,10 +129,10 @@ impl BendRings {
             || !matches!(ends, (Some(a), Some(b)) if a.at == 0. && b.at == 1.)
             || self.list.windows(2).any(|w| w[0].at >= w[1].at)
         {
-            return Err("Bend++ needs a ring on each end of the box and the rest in order".into());
+            return Err("DForm needs a ring on each end of the box and the rest in order".into());
         }
         if self.current >= self.list.len() {
-            return Err("Bend++ has no such ring".into());
+            return Err("DForm has no such ring".into());
         }
         Ok(())
     }

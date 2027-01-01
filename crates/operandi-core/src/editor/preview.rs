@@ -124,8 +124,9 @@ impl Editor {
         if let Some(mode) = inferred {
             scene.selection.mode = mode;
         }
-        // Twist Bevel's note about a group across the symmetry plane, or
-        // what a kit's tool says about its result.
+        // Twist Bevel's note about a group across the symmetry plane, Offset
+        // Cut's about a narrow place, or what a kit's tool says about its
+        // result.
         let mut twist_note: Option<String> = None;
         let mut kit_waiting = None;
         match live.tool {
@@ -208,6 +209,7 @@ impl Editor {
             Tool::Bend => self.preview_bend(&mut scene, &p)?,
             Tool::BendBox => self.preview_bend_box(&mut scene, &p)?,
             Tool::EdgeRelax => self.preview_edge_relax(&mut scene, &p)?,
+            Tool::OffsetCut => twist_note = self.preview_offset_cut(&mut scene, &p)?,
             Tool::Chamfer => self.preview_chamfer(&mut scene, &p)?,
             Tool::Inset | Tool::Shift => self.preview_inset_or_shift(&mut scene, live, &p)?,
             Tool::SmartInset => self.preview_smart_inset(&mut scene, &p)?,

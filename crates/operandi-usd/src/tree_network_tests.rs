@@ -24,6 +24,7 @@ fn plain(inputs: Vec<(Input, Expr)>) -> Principled {
         node: None,
         stack: None,
         values: Vec::new(),
+        kit: None,
     }
 }
 

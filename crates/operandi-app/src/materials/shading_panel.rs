@@ -507,6 +507,7 @@ pub(crate) use menus::effect_cell_text;
 
 mod channel_rows;
 mod gang;
+mod kit_shading;
 mod locator_rows;
 mod multi_layer;
 

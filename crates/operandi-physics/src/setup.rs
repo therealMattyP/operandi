@@ -492,13 +492,15 @@ impl SimSetup {
         hash_json(&setup)
     }
 
-    /// The fingerprint of everything but the whitewater and the rules on
-    /// it (when they come after every other rule). When only those change, every frame keeps its bodies, liquid
-    /// and the rest, and only its whitewater is made again. A whitewater
-    /// that reaches out ([`SimSetup::whitewater_reaches_out`]) is part of
-    /// the fingerprint: everything is simulated again.
-    pub fn hash_without_whitewater(&self) -> u64 {
-        let mut setup = self.clone().normalized();
+    /// The fingerprint of everything but the one-way layers: the
+    /// whitewater (and the rules on it, when they come after every other
+    /// rule) and the kit worlds, which read the frame and push nothing
+    /// back. When only those change, every frame keeps its bodies, liquid
+    /// and the rest, and only the layers that changed are made again. A
+    /// whitewater that reaches out ([`SimSetup::whitewater_reaches_out`])
+    /// is part of the fingerprint: everything is simulated again.
+    pub fn hash_without_layers(&self) -> u64 {
+        let mut setup = self.without_kit_worlds().normalized();
         let on_white = |r: &crate::rules::RuleDesc| {
             matches!(r.target, crate::rules::RuleTarget::Whitewater(_))
         };
@@ -508,8 +510,8 @@ impl SimSetup {
         let trailing = (setup.rules.iter())
             .skip_while(|r| !on_white(r))
             .all(on_white);
-        // A registered world may read the whitewater: with one, a change
-        // to it is a change to everything.
+        // A built-in world may read the whitewater and push the bodies:
+        // with one, a change to it is a change to everything.
         if setup.worlds.is_empty() && !setup.whitewater_reaches_out() {
             setup.whitewaters.clear();
             if trailing {
@@ -517,6 +519,21 @@ impl SimSetup {
             }
         }
         hash_json(&setup)
+    }
+
+    /// The setup without its kit worlds (`WorldDesc::kit`): everything
+    /// they read, and all that simulates with the kits missing.
+    pub fn without_kit_worlds(&self) -> SimSetup {
+        let mut setup = self.clone();
+        setup.worlds.retain(|w| !w.is_kit());
+        setup
+    }
+
+    /// The key of world `desc` (`WorldFrame::key`): its description, its
+    /// kit and version, and the rest of the setup it reads. A frame made
+    /// with another key is stale.
+    pub fn world_key(&self, desc: &crate::solver_world::WorldDesc) -> u64 {
+        hash_json(&(desc, self.without_kit_worlds().setup_hash()))
     }
 
     /// Whether anything but the whitewater itself reads it, or it reads
@@ -878,6 +895,7 @@ impl SimSetup {
         for cloth in &self.cloths {
             crate::cloth::validate_cloth(cloth, pose_ok)?;
             crate::cloth::validate_attachments(cloth, bodies)?;
+            crate::cloth_extension::make_all(cloth)?;
         }
         Ok(())
     }

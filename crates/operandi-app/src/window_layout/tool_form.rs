@@ -2161,6 +2161,7 @@ mod tests {
             | Tool::EdgeBevel
             | Tool::EdgeChamfer
             | Tool::EdgeRelax
+            | Tool::OffsetCut
             | Tool::VertexCreate
             | Tool::VertexBevel
             | Tool::VertexExtrude
@@ -2209,7 +2210,7 @@ mod tests {
         }
     }
 
-    const LIVE_TOOLS: [Tool; 66] = [
+    const LIVE_TOOLS: [Tool; 67] = [
         Tool::Inset,
         Tool::Shift,
         Tool::SmartInset,
@@ -2235,6 +2236,7 @@ mod tests {
         Tool::EdgeBevel,
         Tool::EdgeChamfer,
         Tool::EdgeRelax,
+        Tool::OffsetCut,
         Tool::VertexCreate,
         Tool::VertexBevel,
         Tool::VertexExtrude,
@@ -2340,6 +2342,8 @@ mod tests {
                         tool,
                         Tool::Chamfer
                             | Tool::EdgeRelax
+                            // A seam has a polygon on both sides.
+                            | Tool::OffsetCut
                             | Tool::VertexBevel
                             | Tool::VertexExtrude
                             | Tool::VertexTear
