@@ -79,6 +79,10 @@ const DISCLOSURE: f32 = 12.;
 const ICON: f32 = 14.;
 /// Left padding of the tree inside the Name column.
 const PAD: f32 = 3.;
+/// Width of the x at a row's right end (UIC-147), and how strongly it shows
+/// while the pointer is on its row but not on the x (255 = in full).
+const DELETE: f32 = 18.;
+const DELETE_FADE: u8 = 190;
 /// Width of the editor colour bar at the Name column's left edge.
 /// The editor-colour bar at the name's left (UIC-142); N15 widened it
 /// from 3.
@@ -329,6 +333,9 @@ pub(crate) struct TreeRow<K> {
     /// A plain click beside the name while selected takes the row out of
     /// the pick, as Ctrl-click does; one on the name works as ever (CUM-22).
     pub lets_go: bool,
+    /// Under the pointer the row shows an x at its right end that deletes it
+    /// (UIC-147): the x's hover text.
+    pub delete_tip: Option<&'static str>,
     /// The editable name when the displayed label also carries a status.
     pub rename_text: Option<String>,
     /// Operation rows requested in #903 also open UIC-39's editor on double-click.
@@ -366,6 +373,7 @@ impl<K> TreeRow<K> {
             draggable: false,
             renamable: false,
             lets_go: false,
+            delete_tip: None,
             rename_text: None,
             double_click_renames: false,
             tip: None,
@@ -680,6 +688,8 @@ pub(crate) enum TreeEvent<K> {
         /// Alt held at release.
         alt: bool,
     },
+    /// A click on the row's x (UIC-147).
+    Delete(K),
 }
 
 /// Panel-specific drawing the component calls back into.
@@ -753,6 +763,8 @@ pub(crate) struct TreeState<K> {
     pub rects: Vec<(K, Rect)>,
     /// Each cell's rect from the last frame, by row and column.
     pub cells: HashMap<(K, usize), Rect>,
+    /// The shown x's rect from the last frame, by row (tests).
+    pub delete_rects: HashMap<K, Rect>,
     /// The tool row's controls from the last frame, by name (tests).
     pub tool_rects: HashMap<String, Rect>,
     /// Column divider x positions from the last frame (tests).
@@ -792,6 +804,7 @@ impl<K> Default for TreeState<K> {
             resizing: None,
             rects: Vec::new(),
             cells: HashMap::new(),
+            delete_rects: HashMap::new(),
             tool_rects: HashMap::new(),
             dividers: Vec::new(),
             header_y: Rangef::new(0., 0.),
@@ -1428,6 +1441,7 @@ fn body<K: Copy + Eq + Hash + Debug + 'static>(
     let frame = BodyFrame::new(ui, spec, rows, spans);
     state.rects.clear();
     state.cells.clear();
+    state.delete_rects.clear();
     let mut drop = None;
     for (index, row) in rows.iter().enumerate() {
         let rect = Rect::from_min_size(
@@ -1459,6 +1473,9 @@ fn body<K: Copy + Eq + Hash + Debug + 'static>(
         let mut parts = row_head(ui, &frame, events, index, row, rect);
         let renaming = row_name(ui, &frame, state, editors, events, row, rect, &mut parts);
         row_cells(ui, &frame, state, hooks, events, row, rect, &parts.painter);
+        if !renaming {
+            row_delete(ui, spec, state, events, row, &parts);
+        }
         let at = RowAt {
             index,
             row,
@@ -1553,6 +1570,8 @@ struct RowParts {
     text_rect: Rect,
     /// Where the drawn name ends.
     name_end: f32,
+    /// The row's x, while the pointer is over the row (UIC-147).
+    delete: Option<Rect>,
 }
 
 /// Where a drag would drop and how to show it: the place, the row's
@@ -1750,9 +1769,16 @@ fn row_head<K: Copy + Eq + Hash + Debug + 'static>(
         }
         name_left = toggle.right() + 3.;
     }
+    // A name too long for the row ends before the x (UIC-147).
+    // Not while a button is held: a drag over the list shows no x.
+    let delete = (row.delete_tip.is_some()
+        && ui.rect_contains_pointer(rect)
+        && !ui.input(|i| i.pointer.any_down() && i.pointer.is_decidedly_dragging()))
+    .then(|| delete_rect(ui, name_cell));
+    let name_right = delete.map_or(name_cell.right() - 2., |x| x.left());
     let text_rect = Rect::from_min_max(
         pos2(name_left, rect.top()),
-        pos2(name_cell.right() - 2., rect.bottom()),
+        pos2(name_right.max(name_left), rect.bottom()),
     );
     RowParts {
         painter,
@@ -1760,6 +1786,7 @@ fn row_head<K: Copy + Eq + Hash + Debug + 'static>(
         name_cell,
         text_rect,
         name_end: text_rect.right(),
+        delete,
     }
 }
 
@@ -1783,6 +1810,7 @@ fn row_name<K: Copy + Eq + Hash + Debug + 'static>(
         name_cell,
         text_rect,
         name_end,
+        ..
     } = parts;
     let (name_cell, text_rect) = (*name_cell, *text_rect);
     state.cells.insert((row.key, name_col), name_cell);
@@ -1935,6 +1963,47 @@ fn row_cells<K: Copy + Eq + Hash + Debug + 'static>(
             Cell::Custom => hooks.cell(ui, c, row.key, cell),
         }
     }
+}
+
+/// Where a row's x sits: the Name column's right end, or the panel's edge
+/// while the list is scrolled sideways.
+fn delete_rect(ui: &Ui, name_cell: Rect) -> Rect {
+    let right = name_cell.right().min(ui.clip_rect().right());
+    Rect::from_x_y_ranges(right - DELETE..=right, name_cell.y_range())
+}
+
+/// The x at the row's right end (UIC-147). Only a single click counts: the
+/// second click of a double-click would land on the row that moved up.
+fn row_delete<K: Copy + Eq + Hash + Debug>(
+    ui: &Ui,
+    spec: &TreeSpec,
+    state: &mut TreeState<K>,
+    events: &mut Vec<TreeEvent<K>>,
+    row: &TreeRow<K>,
+    parts: &RowParts,
+) {
+    let (Some(tip), Some(rect)) = (row.delete_tip, parts.delete) else {
+        return;
+    };
+    state.delete_rects.insert(row.key, rect);
+    let hit = ui.interact(
+        rect,
+        copy_id(ui.ctx(), (spec.id, "delete", row.key)),
+        Sense::click(),
+    );
+    // Quiet until the pointer is on the x itself.
+    let fade = if hit.hovered() { 255 } else { DELETE_FADE };
+    let icon = Rect::from_center_size(rect.center(), Vec2::splat(ICON));
+    icons::paint_in(
+        ui,
+        icon,
+        icons::Icon::ListDelete,
+        Color32::from_white_alpha(fade),
+    );
+    if hit.clicked() && !hit.double_clicked() && !hit.triple_clicked() {
+        events.push(TreeEvent::Delete(row.key));
+    }
+    hit.on_hover_text(tip);
 }
 
 /// The height a sweep reads for a pointer at `y` over a list showing

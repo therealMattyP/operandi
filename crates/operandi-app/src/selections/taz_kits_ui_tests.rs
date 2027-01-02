@@ -125,3 +125,37 @@ fn smart_inset_starts_from_its_name() {
         a.status
     );
 }
+
+#[test]
+fn grow_pattern_menu_dialog_and_undo() {
+    let mut a = box_app();
+    a.editor.scene.selection.mode = Mode::Polygon;
+    a.editor.scene.selection.faces = vec![0].into();
+    a.execute("Grow with Pattern...");
+    assert!(a.select_dialog.is_some(), "{}", a.status);
+    draw(&mut a, &Context::default(), vec2(1440., 1000.), vec![]);
+    a.select_dialog = None;
+    let before = a.editor.scene.selection.clone();
+    a.execute("operandi.select.growPattern steps:1 offset:-1 pattern:10");
+    assert_eq!(a.editor.scene.selection.faces.len(), 4, "{}", a.status);
+    assert!(!a.editor.scene.selection.faces.contains(&0));
+    a.run(Command::Undo);
+    assert_eq!(a.editor.scene.selection, before);
+    a.run(Command::Redo);
+    assert_eq!(a.editor.scene.selection.faces.len(), 4);
+}
+
+#[test]
+fn grow_pattern_command_replaces_vertex_and_edge_picks() {
+    let mut a = box_app();
+    a.editor.scene.selection.mode = Mode::Vertex;
+    a.editor.scene.selection.vertices = vec![0].into();
+    a.execute("operandi.select.growPattern steps:1 offset:0 pattern:01");
+    assert_eq!(a.editor.scene.selection.vertices.len(), 3, "{}", a.status);
+    let seed = a.editor.scene.active().unwrap().mesh.edges()[0];
+    a.editor.scene.selection.mode = Mode::Edge;
+    a.editor.scene.selection.edges = vec![seed].into();
+    a.execute("operandi.select.growPattern steps:1 offset:0 pattern:01");
+    assert_eq!(a.editor.scene.selection.edges.len(), 4, "{}", a.status);
+    assert!(!a.editor.scene.selection.edges.contains(&seed));
+}

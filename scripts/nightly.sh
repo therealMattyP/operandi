@@ -109,6 +109,8 @@ run tests "$CARGO_BIN" test --locked --workspace --no-fail-fast
 TESTS_RESULT=$result
 # Monkey-user sessions (monkey_tests.rs): 2,000 random sessions, ~10 min.
 run monkey env OPERANDI_MONKEY_SEEDS=2000 "$CARGO_BIN" test --locked -p operandi-app monkey_sessions_long -- --ignored
+# Lessons a change broke (assets/lessons/README.md). A pull request only warns.
+run lessons env OPERANDI_LESSONS_STRICT=1 "$CARGO_BIN" test --locked -p operandi-app every_lesson_plays
 # The Cycles library is built once in the main checkout. After main bumps
 # OC_ABI_VERSION it is stale until scripts/build-cycles.sh runs there, and
 # every Cycles test would fail on the mismatch: say so in one line instead.

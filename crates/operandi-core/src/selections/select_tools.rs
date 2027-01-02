@@ -37,6 +37,12 @@ pub enum SelectRequest {
     },
     /// SL-60..62: each selected edge grown into a loop with stop rules.
     ConditionalLoop(ConditionalLoopOptions),
+    /// Keep rings of the current component selection according to a repeating mask.
+    GrowPattern {
+        steps: u32,
+        offset: i32,
+        pattern: String,
+    },
     /// Select polygons without shared edges or vertices.
     NonAdjacent {
         options: crate::non_adjacent_selection::NonAdjacentOptions,
@@ -64,6 +70,7 @@ impl SelectRequest {
             Self::CoplanarPolygons { .. } => "Coplanar Polygons",
             Self::ConditionalLoop(_) => "Conditional Loop",
             Self::NonAdjacent { .. } => "Select Non-Adjacent Polygons",
+            Self::GrowPattern { .. } => "Grow with Pattern",
             Self::NonAdjacentVertices { .. } => "Select Non-Adjacent Vertices",
             Self::Conditional(c) => c.label(),
             Self::SmoothingGroup(_) => "Select by Smoothing Group",
@@ -685,6 +692,51 @@ impl crate::Editor {
     }
 }
 
+fn pattern_picks(
+    mesh: &Mesh,
+    scene: &Scene,
+    steps: u32,
+    offset: i32,
+    pattern: &str,
+) -> Result<Picked> {
+    let s = &scene.selection;
+    use crate::selections::grow_pattern::{Part, grow_pattern};
+    let edges = mesh.edges();
+    let seed_mask = |len, ids: &[u32]| {
+        let mut seeds = vec![false; len];
+        for &id in ids {
+            if let Some(seed) = seeds.get_mut(id as usize) {
+                *seed = true;
+            }
+        }
+        seeds
+    };
+    let (element, seeds) = match s.mode {
+        Mode::Vertex => (Part::Vertex, seed_mask(mesh.vertices.len(), &s.vertices)),
+        Mode::Edge => {
+            let selected: std::collections::HashSet<_> = s.edges.iter().copied().collect();
+            (
+                Part::Edge,
+                edges.iter().map(|e| selected.contains(e)).collect(),
+            )
+        }
+        Mode::Polygon => (Part::Polygon, seed_mask(mesh.faces.len(), &s.faces)),
+        _ => return Err("Grow with Pattern needs vertex, edge or polygon mode".into()),
+    };
+    if !seeds.contains(&true) {
+        return Err("Select vertices, edges or polygons to grow from".into());
+    }
+    let mask = grow_pattern(mesh, element, &edges, &seeds, steps, offset, pattern);
+    let indices = (0..mask.len() as u32).filter(|&i| mask[i as usize]);
+    let mut out = Picked::default();
+    match element {
+        Part::Vertex => out.vertices = Some(indices.collect()),
+        Part::Edge => out.edges = Some(indices.map(|i| edges[i as usize]).collect()),
+        Part::Polygon => out.faces = Some(indices.collect()),
+    }
+    Ok(out)
+}
+
 /// What `request` selects in `scene`.
 pub fn picked_for(scene: &Scene, request: &SelectRequest) -> Result<Picked> {
     let item = scene
@@ -705,6 +757,11 @@ pub fn picked_for(scene: &Scene, request: &SelectRequest) -> Result<Picked> {
         ));
     }
     Ok(match request {
+        SelectRequest::GrowPattern {
+            steps,
+            offset,
+            pattern,
+        } => pattern_picks(mesh, scene, *steps, *offset, pattern)?,
         SelectRequest::NonAdjacentVertices { options, deselect } => {
             let mut vertices = crate::non_adjacent_vertices::select(mesh, *options)?;
             if *deselect {

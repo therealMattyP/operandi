@@ -115,6 +115,7 @@ impl crate::Operandi {
             || self.meshop_handle_hit(pos, r).is_some()
             || self.tangent_hit(pos, r).is_some()
             || self.bend_box_hit(pos, r).is_some()
+            || self.spiral_hit(pos, r).is_some()
         {
             return false;
         }

@@ -76,10 +76,18 @@ Bottom**. Buttons that don't fit are under **»** at its end.
 ## Get help on anything
 
 1. Press **F1**. The pointer becomes a question mark.
-2. Click a button, a menu entry, a panel or the view. Its guide page opens in your
-   browser.
+2. Click a button, a menu entry, a panel or the view. A small card says what it
+   is and, if it can't run now, why.
 
-Press **Esc** to stop.
+The card's buttons go further:
+
+- **Start Lesson** teaches it in a practice scene, if there is a
+  [lesson](tips.md#lessons) on it.
+- **Show Me Where** points at its button, after you picked it in a menu.
+- **Open Guide Page** opens its page in your browser.
+
+A click elsewhere or any key closes the card. Press **Esc** to stop before you
+have clicked anything.
 
 ## Keys
 

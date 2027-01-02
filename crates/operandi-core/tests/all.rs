@@ -314,6 +314,8 @@ mod curve_generator;
 mod curve_in_mesh_tools_1868;
 #[path = "curve_point_delete.rs"]
 mod curve_point_delete;
+#[path = "curve_render.rs"]
+mod curve_render;
 #[path = "cycles_outputs.rs"]
 mod cycles_outputs;
 #[path = "cylinder_quad_grid.rs"]
@@ -410,6 +412,8 @@ mod edge_bevel_pushed_corner_uv;
 mod edge_bevel_roundness;
 #[path = "edge_bevel_smooth_corner.rs"]
 mod edge_bevel_smooth_corner;
+#[path = "edge_bevel_split_corner.rs"]
+mod edge_bevel_split_corner;
 #[path = "edge_bevel_square_kept_corner.rs"]
 mod edge_bevel_square_kept_corner;
 #[path = "edge_bevel_strip_material.rs"]
@@ -1563,6 +1567,8 @@ mod sculpt_clay_build;
 #[cfg(operandi_specs)]
 #[path = "sculpt_feel_cases.rs"]
 mod sculpt_feel_cases;
+#[path = "sculpt_pen_pressure.rs"]
+mod sculpt_pen_pressure;
 #[path = "sculpt_selection.rs"]
 mod sculpt_selection;
 #[path = "sculpt_smooth_limit.rs"]
@@ -1673,6 +1679,8 @@ mod spike_numeric;
 #[cfg(operandi_specs)]
 #[path = "spikey_clean_spec.rs"]
 mod spikey_clean_spec;
+#[path = "spiral_step.rs"]
+mod spiral_step;
 #[path = "splat_deformers.rs"]
 mod splat_deformers;
 #[path = "splat_items.rs"]

@@ -86,6 +86,11 @@ pub(crate) enum Wait {
         /// returns no picture (`include_image: false`).
         image: Option<u32>,
     },
+    /// A `help_point`: answered once its button is ringed, or has been
+    /// said to have none.
+    Point {
+        deadline: Instant,
+    },
     /// Answered once a `pointer_stroke`'s last frame has been handled.
     Stroke,
     /// A `python_run`, or an `app_command` that runs a script, while another
@@ -356,6 +361,7 @@ impl Operandi {
                     "progress": self.render_progress(),
                     "note": "Still rendering: the wait ended, not the render. The file at path isn't this picture until render_status says rendering is false (an older file there is still the old one). Don't start it again; call render_status, or give render a longer timeout next time",
                 }))),
+                Wait::Point { deadline } => self.mcp_point_answer(*deadline),
                 Wait::Stroke if !self.mcp_stroke_running() => Some(Ok(self.mcp_stroke_answer())),
                 Wait::Simulate { .. }
                     if self.physics_ask.waiting.is_none() && !self.physics_ask.running =>
@@ -582,6 +588,14 @@ impl Operandi {
                 Ok(()) => McpAnswer::Later(message, Wait::Stroke),
                 Err(e) => Now(Some(protocol::refusal(&message, &e))),
             },
+            "help_point" => match self.mcp_help_point(args) {
+                Ok(deadline) => McpAnswer::Later(message, Wait::Point { deadline }),
+                Err(e) => Now(Some(protocol::refusal(&message, &e))),
+            },
+            "lesson" => {
+                let result = self.mcp_lesson(args);
+                Now(Some(protocol::answer(&message, result)))
+            }
             "panel_show" => {
                 let result = self.mcp_panel_show(args);
                 Now(Some(protocol::answer(&message, result)))
@@ -786,6 +800,9 @@ impl Operandi {
     /// keyboard wins: an open dialog or a tool they are using is theirs.
     /// `args` are the call's arguments (`scene_new`'s `discard`).
     pub(crate) fn mcp_refusal(&self, tool: &str, args: &Value) -> Option<String> {
+        if Self::mcp_only_reads(tool, args) {
+            return None;
+        }
         if let Some(dialog) = self.open_dialog() {
             return Some(format!(
                 "Operandi has a dialog open ({dialog}); close it in the app first"
@@ -796,7 +813,11 @@ impl Operandi {
         }
         // app_command and pointer_stroke act as the person does: they turn
         // tools on and drag them, so an active tool doesn't stop them.
-        let acts_as_person = matches!(tool, "app_command" | "pointer_stroke");
+        // Pointing and a lesson's own scene leave the tool alone.
+        let acts_as_person = matches!(
+            tool,
+            "app_command" | "help_point" | "lesson" | "pointer_stroke"
+        );
         if !acts_as_person
             && ((self.editor.session.has_active_task()
                 // Channel Haul holds no scene work (no drag between
@@ -1374,7 +1395,11 @@ fn panel_kind(name: &str) -> std::result::Result<panel_registry::PanelKind, Stri
 /// The screenshot request's tag, carried in egui's `UserData`.
 struct McpShot(u64);
 
-fn check_keys(tool: &str, args: &Value, known: &[&str]) -> std::result::Result<(), String> {
+pub(super) fn check_keys(
+    tool: &str,
+    args: &Value,
+    known: &[&str],
+) -> std::result::Result<(), String> {
     match args {
         Value::Null => Ok(()),
         Value::Object(m) => operandi_mcp::commands::check_keys(tool, m, known),

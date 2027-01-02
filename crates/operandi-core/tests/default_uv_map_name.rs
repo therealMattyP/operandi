@@ -208,3 +208,30 @@ fn a_new_step_uses_the_default_map_the_mesh_has() {
         });
     }
 }
+
+/// #3189: UV Rectangle with no map name straightens the default map, not
+/// a "Texture" map the mesh doesn't have.
+#[test]
+fn uv_rectangle_uses_the_default_texture_map() {
+    named(MINE, || {
+        let mut mesh = sheet(&[MINE]);
+        let rows = mesh
+            .faces
+            .iter()
+            .map(|f| {
+                let uv = |v: u32| mesh.vertices[v as usize];
+                f.vertices
+                    .iter()
+                    .map(|&v| Some(DVec2::new(uv(v).x * 0.3, uv(v).z * 0.2 + 0.01 * v as f64)))
+                    .collect()
+            })
+            .collect();
+        mesh.uv_maps.insert(MINE.into(), rows);
+        let mut e = editor(mesh, Mode::Polygon);
+        let before = e.scene.active().unwrap().mesh.uv_maps[MINE].clone();
+        command_exec::run(&mut e, "operandi.uv.rectangle", &Default::default()).unwrap();
+        let m = &e.scene.active().unwrap().mesh;
+        assert_eq!(maps(m), [MINE]);
+        assert_ne!(m.uv_maps[MINE], before);
+    });
+}

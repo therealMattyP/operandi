@@ -2,6 +2,7 @@
 //! carried by the corners drew, and changing them builds nothing again.
 use super::*;
 use crate::graphics::drawing_equivalence_tests::wavy;
+use crate::graphics::gpu_scene::looked_up_weights::tests::same;
 use crate::*;
 use operandi_core::{LinearFalloff, subdivision::Toggle};
 
@@ -81,7 +82,12 @@ fn looked_up_weights_make_the_same_pictures() {
             println!("no graphics device");
             return;
         };
-        assert!(looked_up == carried, "{name}: the pictures differ");
+        // A rounding step apart is the same (`same`): how the card rounds
+        // depends on the colours, and the warm one is Selection's.
+        assert!(
+            same(&looked_up, &carried, name),
+            "{name}: the pictures differ"
+        );
     }
 }
 

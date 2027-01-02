@@ -22,8 +22,8 @@
 //! An effector item's settings are its channels too (`effector.angle`,
 //! meshop_effector_settings.rs, EFX-03); a mesh's old op channel for a
 //! setting that moved onto its effector reads and writes the effector's.
-use crate::meshops::meshop_bend_box as bend_box;
 use crate::meshops::meshop_effector_settings as settings;
+use crate::meshops::step_rings;
 use crate::meshops::step_switch::SWITCH;
 use crate::{Result, Scene};
 use serde_json::{Map, Value, json};
@@ -123,15 +123,13 @@ pub fn read(scene: &Scene, item: u64, name: &str) -> Option<Option<f64>> {
         .and_then(|s| s.ops.iter().find(|o| o.id == id));
     Some(op.and_then(|o| {
         let values = o.kind.values();
-        if o.kind.type_id() == bend_box::BEND_BOX_ID {
-            // Its rows show whichever ring is current; each ring's own
-            // values are channels instead.
-            if bend_box::follows_ring(value) {
-                return None;
-            }
-            if let Some(v) = bend_box::ring_value(&values, value) {
-                return part.is_none().then_some(v);
-            }
+        // Rows that show whichever ring is current aren't channels; each
+        // ring's own values are instead.
+        if step_rings::follows_ring(o.kind.type_id(), value) {
+            return None;
+        }
+        if let Some(v) = step_rings::ring_value(o.kind.type_id(), &values, value) {
+            return part.is_none().then_some(v);
         }
         match slot(&values, value) {
             Some(v) => number(v, part),
@@ -168,9 +166,7 @@ fn write_value(
         .and_then(|s| s.ops.iter_mut().find(|o| o.id == id))
         .ok_or_else(|| format!("Item {item} has no mesh operation {id}"))?;
     let mut values = op.kind.values();
-    if op.kind.type_id() == bend_box::BEND_BOX_ID
-        && let Some(changes) = bend_box::ring_changes(&values, key, value)
-    {
+    if let Some(changes) = step_rings::ring_changes(op.kind.type_id(), &values, key, value) {
         op.kind = op.kind.with_values(&changes)?;
         return Ok(());
     }
@@ -213,7 +209,7 @@ pub fn names(scene: &Scene, item: u64) -> Vec<String> {
     let mut out = Vec::new();
     for op in &stack.ops {
         let values = op.kind.values();
-        let bends = op.kind.type_id() == bend_box::BEND_BOX_ID;
+        let type_id = op.kind.type_id();
         let py: Vec<(String, Value)> = values
             .get(PY_CHANNELS)
             .and_then(Value::as_array)
@@ -230,7 +226,7 @@ pub fn names(scene: &Scene, item: u64) -> Vec<String> {
             .into_iter()
             .flatten()
             .filter(|(k, _)| k.as_str() != PY_CHANNELS)
-            .filter(|(k, _)| !(bends && bend_box::follows_ring(k)))
+            .filter(|(k, _)| !step_rings::follows_ring(type_id, k))
             .map(|(k, v)| (k.clone(), v.clone()));
         for (name, v) in py.into_iter().chain(own) {
             let base = format!("{PREFIX}{}.{name}", op.id);
@@ -240,10 +236,8 @@ pub fn names(scene: &Scene, item: u64) -> Vec<String> {
                 out.extend(["X", "Y", "Z"].map(|a| format!("{base}.{a}")));
             }
         }
-        if bends {
-            let rings = bend_box::ring_channels(&values);
-            out.extend((rings.iter()).map(|name| format!("{PREFIX}{}.{name}", op.id)));
-        }
+        let rings = step_rings::ring_channels(type_id, &values);
+        out.extend((rings.iter()).map(|name| format!("{PREFIX}{}.{name}", op.id)));
         if slot(&values, SWITCH).is_none() {
             out.push(format!("{PREFIX}{}.{SWITCH}", op.id));
         }
@@ -301,10 +295,7 @@ pub fn unit(scene: &Scene, item: u64, name: &str) -> Option<OpUnit> {
         .ops
         .iter()
         .find(|o| o.id == id)?;
-    let value = match op.kind.type_id() {
-        bend_box::BEND_BOX_ID => bend_box::ring_field(value).unwrap_or(value),
-        _ => value,
-    };
+    let value = step_rings::ring_field(op.kind.type_id(), value).unwrap_or(value);
     let values = op.kind.values();
     if value == SWITCH && slot(&values, value).is_none() {
         return Some(OpUnit::Switch);

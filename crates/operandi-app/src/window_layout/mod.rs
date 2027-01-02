@@ -42,6 +42,7 @@ pub(crate) mod form_editor_tests;
 pub(crate) mod form_icons;
 #[cfg(test)]
 pub(crate) mod form_icons_tests;
+pub(crate) mod ghost_pointer;
 pub(crate) mod haul_panels;
 pub(crate) mod kit_panel_tab;
 #[cfg(test)]
@@ -61,6 +62,9 @@ pub(crate) mod layouts_edit;
 pub(crate) mod layouts_edit_tests;
 #[cfg(test)]
 pub(crate) mod layouts_tests;
+pub(crate) mod lesson_mark;
+#[cfg(test)]
+mod lesson_mark_tests;
 pub(crate) mod mode_bar_kits;
 #[cfg(test)]
 pub(crate) mod mode_bar_on_text_tests;
@@ -117,6 +121,9 @@ pub(crate) mod search_field;
 pub(crate) mod selection_toggles;
 #[cfg(test)]
 pub(crate) mod selection_toggles_tests;
+pub(crate) mod show_where;
+#[cfg(test)]
+mod show_where_tests;
 pub(crate) mod side_copies;
 pub(crate) mod side_tabs;
 pub(crate) mod symmetry_popover;

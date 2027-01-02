@@ -164,7 +164,8 @@ codex mcp add operandi -- ~/.operandi/bin/operandi-mcp
   reports it as `dialog` (null when none). No bridge call opens a dialog
   (an `app_command` line that does is an error, and the dialog waits for
   the person). `app_command` and `pointer_stroke` act as the person does,
-  so an active tool doesn't refuse them; a dialog or a drag still does.
+  and `help_point` and `lesson` leave the scene alone, so an active tool
+  doesn't refuse them; a dialog or a drag still does.
   `scene_new` / `scene_load` are refused while the
   document has unsaved changes (`discard: true` throws
   them away instead, and says so in `discarded_unsaved_changes` and the
@@ -317,6 +318,49 @@ App command lines that would open a dialog (a bare `operandi.image.new`,
 File > Save Image on an unnamed image) are errors: give their values
 (`resolution:512 name:Skin`, `filename:/x/skin.png`) instead. Clicking a
 lit tool's command again turns the tool off (UIC-24), as its button does.
+
+### Showing the person
+
+`help_point` answers "where is the bevel tool?" on the screen: it opens the
+tool bar tab, scrolls to the button and rings it, or puts the menu path in
+words on the 3D view. It runs nothing. It answers once it points (`ringed`,
+`tool_bar_tab`, `said`), and the ring stays until the person's next click or
+key, at most 90 seconds.
+
+With `mark` it rings one exact spot in the 3D view instead: a `polygon`, `edge`
+(its two points), `point`, `item` (by name) or `handle` (by the name its tooltip
+shows). `marked` says whether the spot was in view; if not, the whole view is
+ringed. A spot that isn't there is refused, and for a handle the answer lists the
+ones that are. A lesson's step takes the same `mark` beside `"at": "3D View"`.
+
+`lesson` plays an interactive lesson in the Tips window or panel, in a practice
+scene of its own. `play` takes `about` (a command with a built-in lesson) or
+`lesson` (one you wrote, as
+[the lesson README](../crates/operandi-app/assets/lessons/README.md) says).
+`status` says how far the person got, so "I'm stuck" is enough for you to help:
+`step` is the one to do now (`number`, `text` and `why` as they read them, and
+`at` and `mark`, which `help_point` takes), then `steps_done`, `not_so_yet` (what the step
+still lacks) and `hint`. Once it is over, it says how the `last` one went.
+`stop` closes the practice scene.
+
+A lesson you hand over is checked before any of it runs:
+
+- At most 64 KB, 30 steps and 200 command lines.
+- `scene` and `show` take only commands that change the scene as an undo step.
+  Files, settings, scripts, macros and a kit's own Python are refused. A step
+  may still point at a kit's command.
+- Then it is rehearsed: each step's `show` must make its `done` true.
+
+A refusal names the step and the reason. The person sees that AI wrote the
+lesson, and it isn't kept. Nothing takes away a lesson they are in the middle
+of.
+
+```json
+{"tool": "help_point", "arguments": {"command": "Bevel"}}
+{"tool": "help_point", "arguments": {"mark": {"handle": "Inset"}}}
+{"tool": "lesson", "arguments": {"action": "play", "about": "Bevel"}}
+{"tool": "lesson", "arguments": {"action": "status"}}
+```
 
 ### Units
 

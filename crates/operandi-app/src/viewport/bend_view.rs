@@ -140,6 +140,19 @@ impl Operandi {
         })
     }
 
+    /// Where Bend's handles can be grabbed.
+    pub(super) fn bend_places(&self, r: Rect) -> Vec<Pos2> {
+        let Some(params) = self.bend_params() else {
+            return Vec::new();
+        };
+        let on_ring = |at: &Pos2| self.bend_hit(*at, r) == Some(BendPart::Ring);
+        let ring = self.bend_ring(&params, r).into_iter().find(on_ring);
+        self.bend_spine_end(&params, r)
+            .into_iter()
+            .chain(ring)
+            .collect()
+    }
+
     /// Where a press at `pos` puts the centre (BN-30/30a/31): the shared
     /// click point (click_start_view.rs), else at the current centre's
     /// depth.

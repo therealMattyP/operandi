@@ -28,7 +28,7 @@ it, to pick one.
 | **Sphere** | [**Ellipsoid**](ellipsoid.md) |
 | **Tube** | [**Solid Sketch**](solid-sketch.md) |
 | **Pen** | [**Patch**](patch.md) |
-| **Curve** | [**Bezier**](bezier.md), [**B-Spline**](b-spline.md), [**Sketch**](sketch.md) |
+| **Curve** | [**Bezier**](bezier.md), [**B-Spline**](b-spline.md), [**Spiral**](spiral.md), [**Sketch**](sketch.md) |
 | **Paste** | [**Paste Tool**](cut-copy-paste.md) |
 
 Click **Measure** to pick [**Ruler**](ruler.md), [**Protractor**](protractor.md)

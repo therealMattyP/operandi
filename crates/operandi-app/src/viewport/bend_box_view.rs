@@ -129,7 +129,7 @@ fn current_first(rings: &BendRings) -> impl Iterator<Item = usize> + '_ {
 }
 
 impl Operandi {
-    fn on_screen(&self, at: DVec3, r: Rect) -> Option<Pos2> {
+    pub(super) fn on_screen(&self, at: DVec3, r: Rect) -> Option<Pos2> {
         self.camera.project(at, r).map(|(p, _)| p)
     }
 
@@ -262,6 +262,30 @@ impl Operandi {
             return Some(BoxPart::Turn(i));
         }
         self.bend_curve_hit(&b, pos, r).map(BoxPart::Curve)
+    }
+
+    /// Where DForm's handles can be grabbed.
+    pub(super) fn bend_box_places(&self, r: Rect) -> Vec<Pos2> {
+        let Some(b) = self.shown_bend() else {
+            return Vec::new();
+        };
+        let mut places: Vec<Pos2> = self
+            .bend_box_ball(&b, r)
+            .and_then(|at| self.on_screen(at, r))
+            .into_iter()
+            .collect();
+        for i in 0..b.options.rings.list.len() {
+            let size = self.bend_size_square(&b, i, r);
+            let points = size.into_iter().chain([b.ring_middle(i)]);
+            places.extend(points.filter_map(|at| self.on_screen(at, r)));
+            let on_line = |at: &Pos2| self.bend_box_hit(*at, r) == Some(BoxPart::Turn(i));
+            places.extend(self.bend_box_ring(&b, i, r).into_iter().find(on_line));
+        }
+        let curve = self.bend_curve(&b, r).into_iter().map(|(_, at)| at);
+        let mut free =
+            curve.filter(|at| matches!(self.bend_box_hit(*at, r), Some(BoxPart::Curve(_))));
+        places.extend(free.next());
+        places
     }
 
     /// UIC-05: what dragging the handle under the pointer does.
@@ -705,7 +729,7 @@ impl Operandi {
 }
 
 /// Whether `pos` is inside the closed screen line `ring` or near it.
-fn near_ring(ring: &[Pos2], pos: Pos2) -> bool {
+pub(super) fn near_ring(ring: &[Pos2], pos: Pos2) -> bool {
     let mut inside = false;
     for s in ring.windows(2) {
         let (a, b) = (s[0], s[1]);

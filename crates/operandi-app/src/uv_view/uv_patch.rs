@@ -103,15 +103,16 @@ impl UvGeometry {
         let mut uses = Vec::new();
         for group in faces.chunk_by(|a, b| a == b) {
             let (_, points, uv) = self.polygons.get(group[0] as usize)?;
+            let shown = !self.is_hidden(group[0]);
             *remaining = remaining.checked_sub(points.len())?;
             for i in 0..points.len() {
                 let j = (i + 1) % points.len();
                 let (a, b) = (points[i], points[j]);
                 if edge_key(a, b) == edge {
                     uses.push(if a < b {
-                        (uv[i], uv[j])
+                        (uv[i], uv[j], shown)
                     } else {
-                        (uv[j], uv[i])
+                        (uv[j], uv[i], shown)
                     });
                 }
             }
@@ -120,12 +121,18 @@ impl UvGeometry {
         let seam = uses
             .iter()
             .any(|u| !uv_positions_match(u.0, first.0) || !uv_positions_match(u.1, first.1));
+        let border = uses.len() == 1;
+        // What only hidden polygons have isn't in the lists.
+        let uses: Vec<_> = uses.iter().filter(|u| u.2).map(|u| (u.0, u.1)).collect();
+        let Some(&first) = uses.first() else {
+            return Some(());
+        };
         let seam_index = self.seam_starts.binary_search_by_key(&edge, |s| s.0).ok();
         if seam != seam_index.is_some() {
             return None;
         }
         let border_index = self.border_starts.binary_search_by_key(&edge, |s| s.0).ok();
-        if (uses.len() == 1) != border_index.is_some() {
+        if border != border_index.is_some() {
             return None;
         }
         if let Some(i) = border_index {

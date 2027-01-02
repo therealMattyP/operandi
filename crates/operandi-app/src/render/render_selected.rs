@@ -11,23 +11,28 @@ use operandi_core::command_runtime::CommandState;
 use operandi_core::evaluate::Purpose;
 use operandi_core::scene::Scene;
 use operandi_core::{Editor, Result};
-use operandi_cycles::RenderMesh;
+use operandi_cycles::{Picture, RenderMesh};
 use std::collections::BTreeSet;
 
 /// The meshes a final render of the evaluated `scene` shows: the visible
-/// ones, or those of the items in `only`.
-pub(crate) fn meshes_of(scene: &Scene, only: Option<&BTreeSet<u64>>) -> Result<Vec<RenderMesh>> {
-    match only {
-        Some(ids) => operandi_cycles::scene_meshes_only(scene, ids),
-        None => operandi_cycles::scene_meshes(scene),
-    }
+/// ones, or those of the items in `only`, made for `picture`.
+pub(crate) fn meshes_of(
+    scene: &Scene,
+    only: Option<&BTreeSet<u64>>,
+    picture: Picture,
+) -> Result<Vec<RenderMesh>> {
+    operandi_cycles::scene_meshes_for(scene, true, only, picture)
 }
 
 /// [`meshes_of`] the scene at its current time.
-pub(crate) fn meshes_now(editor: &Editor, only: Option<&BTreeSet<u64>>) -> Result<Vec<RenderMesh>> {
+pub(crate) fn meshes_now(
+    editor: &Editor,
+    only: Option<&BTreeSet<u64>>,
+    picture: Picture,
+) -> Result<Vec<RenderMesh>> {
     match only {
-        Some(ids) => meshes_of(&editor.evaluated_only(ids, None), only),
-        None => meshes_of(&editor.evaluated(Purpose::Final), None),
+        Some(ids) => meshes_of(&editor.evaluated_only(ids, None), only, picture),
+        None => meshes_of(&editor.evaluated(Purpose::Final), None, picture),
     }
 }
 

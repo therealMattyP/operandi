@@ -1,0 +1,5 @@
+{
+  "title": "Round a patch without flattening it",
+  "text": "Radial Align on a cylinder or ball leaves a flat spot. Tick Keep Curve in its options and the circle follows the surface instead.",
+  "added": "2027-01-01"
+}

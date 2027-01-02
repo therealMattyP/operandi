@@ -152,6 +152,9 @@ pub(crate) struct HaulDrag {
     /// Metres per screen pixel at the press, for distance values: the same
     /// view scale as the drag anywhere (`update_off_handle`).
     metres_per_pixel: f64,
+    /// Makes a Spiral's whole drag one undo step: each of its changes is a
+    /// command of its own.
+    gesture: u64,
     /// The axis has locked and the drag has begun changing a value: the
     /// release does no click.
     started: bool,
@@ -199,6 +202,9 @@ pub(crate) fn trackpad_button(mods: Modifiers) -> Option<Button> {
     })
 }
 
+/// By a press's number: 0 left, 1 right, 2 middle.
+pub(crate) const BUTTONS: [Button; 3] = [Button::Left, Button::Right, Button::Middle];
+
 pub(crate) fn button_of(button: PointerButton) -> Option<Button> {
     match button {
         PointerButton::Primary => Some(Button::Left),
@@ -243,6 +249,7 @@ pub(crate) fn panel(owner: Owner) -> Panel {
         Owner::Tool(tool) => tool,
         Owner::Session(haul::Session::Cone) => return Panel::Cone,
         Owner::Session(haul::Session::Ellipsoid) => return Panel::Ellipsoid,
+        Owner::Session(haul::Session::Spiral) => return Panel::Draw,
         Owner::Session(_) => return Panel::Shape,
         // Served by `op_field` / `op_set` before the panels.
         Owner::Op { .. } => return Panel::Live,
@@ -336,6 +343,7 @@ impl Operandi {
             T::Spike => own(Panel::Spike),
             T::Reduction => own(Panel::Reduction),
             T::EdgeInsert => own(Panel::EdgeInsert),
+            T::Draw if self.spiral_tool_on() => Some(Owner::Session(haul::Session::Spiral)),
             T::Draw => own(Panel::Draw),
             T::Pen => own(Panel::Pen),
             T::SolidSketch => own(Panel::SolidSketch),
@@ -353,6 +361,9 @@ impl Operandi {
         use haul::Session;
         if self.editor.session.live.is_some() {
             return None;
+        }
+        if self.spiral_tool_on() {
+            return self.shown_spiral().map(|_| Session::Spiral);
         }
         let session = if self.editor.session.cone.is_some() {
             Session::Cone
@@ -433,6 +444,9 @@ impl Operandi {
         r: Rect,
         mods: Modifiers,
     ) -> Option<input::GestureKind> {
+        if self.spiral_takes_press(button, pos, r) {
+            return None;
+        }
         self.haul_user_owner(button)?;
         let click = self.user_haul_click(button, mods);
         self.begin_haul(button, pos, r, click)
@@ -498,6 +512,7 @@ impl Operandi {
             click,
             locked: None,
             metres_per_pixel: self.haul_metres_per_pixel(owner, r),
+            gesture: crate::colour_field::next_gesture(),
             started: false,
             speed,
             percent_step: crate::controls::percent_snap::step(
@@ -537,7 +552,8 @@ impl Operandi {
     pub(crate) fn haul_on_tool_control(&self, pos: Pos2, r: Rect) -> bool {
         match self.editor.session.live.as_ref() {
             Some(l) if l.tool == Tool::LoopSlice => self.loop_slice_bar_hit(&l.params, pos, r),
-            _ => false,
+            Some(_) => false,
+            None => self.spiral_takes_press(Button::Left, pos, r),
         }
     }
 
@@ -574,7 +590,12 @@ impl Operandi {
     /// still takes the drag and keeps the value for when Segments goes up.
     /// Square and Sharp still refuse: they ignore Depth at every Segments.
     /// The row stays greyed (UIC-117): it still does nothing to the shape.
+    /// Turns and Spacing on a Spiral's last point drive the stretch that
+    /// leads to it, as on its step (`op_haul_field`).
     fn haul_past_greying(&self, owner: Owner, key: &str) -> bool {
+        if owner == Owner::Session(haul::Session::Spiral) {
+            return Self::winds_spiral(key);
+        }
         let Some(live) = self.editor.session.live.as_ref() else {
             return false;
         };
@@ -655,11 +676,16 @@ impl Operandi {
         let Some(locked) = drag.locked.as_mut() else {
             return;
         };
+        let outer = self.editor.history.undo_fold;
+        if owner == Owner::Session(haul::Session::Spiral) {
+            self.editor.history.undo_fold = Some(drag.gesture);
+        }
         match locked.as_mut_slice() {
             [] => {}
             [one] => self.haul_one(owner, one, travel),
             many => self.haul_many(owner, many, travel),
         }
+        self.editor.history.undo_fold = outer;
     }
 
     /// One value: written alone, so a value past the field's limit can

@@ -230,7 +230,7 @@ fn move_grabs_only_the_selection() {
         .unwrap()
         .unwrap();
     s.dab(dab(0.));
-    s.grab_to(DVec3::new(0., 0., 0.2));
+    s.grab_to(DVec3::new(0., 0., 0.2), 1.);
     s.flush(&mut scene);
     assert!((z(&scene, id, mid) - 0.2).abs() < 1e-9);
     assert_eq!(z(&scene, id, at(11, 10)), 0.);

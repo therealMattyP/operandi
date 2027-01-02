@@ -29,6 +29,7 @@ pub(crate) enum SelectDialogKind {
     PolygonsByArea,
     RandomSelection,
     NonAdjacent,
+    GrowPattern,
     NonAdjacentVertices,
     EdgesByPolygonAngle,
     ColinearByAngle,
@@ -62,6 +63,20 @@ fn compare_rows(unit: form::Unit, value: f64, min: f64, max: f64, what: &str) ->
             .tip("Range: to"),
     ]
 }
+fn grow_pattern_rows() -> Vec<form::Row> {
+    use form::{Row, Unit};
+    vec![
+        Row::number("steps", "Steps", Unit::Count, 2.)
+            .range(0., 1000.)
+            .tip("How many rings to reach from the current selection"),
+        Row::number("offset", "Offset", Unit::Count, 0.)
+            .range(-1000., 1000.)
+            .tip("Shift the starting position in the pattern. Negative values wrap backwards"),
+        Row::text("pattern", "Pattern", "10")
+            .tip("Repeat from the starting selection. 1 or T keeps a ring, 0 or F skips it"),
+    ]
+}
+
 impl SelectDialogKind {
     fn title(self) -> &'static str {
         match self {
@@ -77,6 +92,7 @@ impl SelectDialogKind {
             Self::PolygonsByArea => "Select Polygons by Area",
             Self::RandomSelection => "Random Selection",
             Self::NonAdjacent => "Select Non-Adjacent Polygons",
+            Self::GrowPattern => "Grow with Pattern",
             Self::NonAdjacentVertices => "Select Non-Adjacent Vertices",
             Self::EdgesByPolygonAngle => "Select Edges by Polygon Angle",
             Self::ColinearByAngle => "Select Colinear Points by Angle",
@@ -113,6 +129,7 @@ impl SelectDialogKind {
                 rows.push(deselect());
                 rows
             }
+            Self::GrowPattern => grow_pattern_rows(),
             Self::NonAdjacentVertices => vec![
                 Row::number("seed", "Seed", Unit::Count, 0.).range(0., u32::MAX as f64),
                 Row::number("number", "Number", Unit::Count, 0.).range(0., u32::MAX as f64)
@@ -265,6 +282,11 @@ impl SelectDialog {
                 keep_sets: v.bool("keep_sets"),
                 ..Default::default()
             }),
+            SelectDialogKind::GrowPattern => SelectRequest::GrowPattern {
+                steps: v.number("steps").round() as u32,
+                offset: v.number("offset").round() as i32,
+                pattern: v.text("pattern").to_owned(),
+            },
             SelectDialogKind::NonAdjacentVertices => SelectRequest::NonAdjacentVertices {
                 options: operandi_core::non_adjacent_vertices::NonAdjacentVertexOptions {
                     number: v.number("number").round().clamp(0., u32::MAX as f64) as u32,

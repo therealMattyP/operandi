@@ -20,6 +20,8 @@ fn main() {
     embed_shipped_layouts();
     embed_rendered_icons();
     embed_tips();
+    embed_lessons();
+    embed_guide_words();
     set_windows_main_stack();
     embed_windows_icon();
     find_linux_libpython();
@@ -280,4 +282,126 @@ fn embed_tips() {
     out.push(']');
     let target = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("tips.rs");
     std::fs::write(target, out).expect("write the list of tips");
+}
+
+/// The lessons in the Tips window (tips_window/lesson.rs): every `*.json` in
+/// `assets/lessons`, with the picture of the same name if it has one, in file
+/// name order.
+fn embed_lessons() {
+    let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let dir = std::path::Path::new(&root).join("assets/lessons");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let entries = std::fs::read_dir(&dir).expect("assets/lessons");
+    let mut files: Vec<std::path::PathBuf> = entries
+        .map(|e| e.expect("assets/lessons").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    let mut out = String::from("&[\n");
+    for file in &files {
+        println!("cargo:rerun-if-changed={}", file.display());
+        let id = file.file_stem().unwrap().to_string_lossy();
+        let path = file.display().to_string();
+        let picture = file.with_extension("png");
+        let picture = if picture.exists() {
+            println!("cargo:rerun-if-changed={}", picture.display());
+            format!("Some(include_bytes!({:?}))", picture.display().to_string())
+        } else {
+            "None".into()
+        };
+        out.push_str(&format!(
+            "    ({id:?}, include_str!({path:?}), {picture}),\n"
+        ));
+    }
+    out.push(']');
+    let target = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("lessons.rs");
+    std::fs::write(target, out).expect("write the list of lessons");
+}
+
+/// What the F1 card says (tools/help_card.rs): of every User Guide page with
+/// help ids, its title, its first paragraph as plain words, and the ids.
+fn embed_guide_words() {
+    let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let guide = std::path::Path::new(&root).join("../../docs/guide/src");
+    println!("cargo:rerun-if-changed={}", guide.display());
+    let mut out = String::from("&[\n");
+    for page in guide_pages(&guide) {
+        let text = std::fs::read_to_string(&page).expect("a guide page");
+        if let Some((title, words, ids)) = guide_words(&text) {
+            out.push_str(&format!("    ({title:?}, {words:?}, &{ids:?}),\n"));
+        }
+    }
+    out.push(']');
+    let target = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("guide_words.rs");
+    // A page's later parts don't change this, and then nothing recompiles.
+    if std::fs::read_to_string(&target).ok().as_ref() != Some(&out) {
+        std::fs::write(target, out).expect("write the guide's words");
+    }
+}
+
+fn guide_pages(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    let pages = paths.into_iter().flat_map(|path| {
+        if path.is_dir() {
+            guide_pages(&path)
+        } else if path.extension().is_some_and(|x| x == "md") {
+            vec![path]
+        } else {
+            Vec::new()
+        }
+    });
+    pages.collect()
+}
+
+fn guide_words(page: &str) -> Option<(String, String, Vec<String>)> {
+    let (_, ids) = page.lines().next()?.split_once("help-ids:")?;
+    let ids = ids
+        .split([';', '>'])
+        .next()?
+        .trim_end_matches('-')
+        .split(',');
+    let ids: Vec<String> = ids
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty())
+        .collect();
+    let (title, body) = page.split_once("\n# ")?.1.split_once('\n')?;
+    // The first paragraph: not a list, table, picture, note or heading.
+    let starts = |c: char| c.is_alphanumeric() || "*[\"`".contains(c);
+    let words = body.split("\n\n").map(str::trim).find(|part| {
+        let list =
+            part.starts_with("* ") || part.split_once(". ").is_some_and(|(n, _)| is_number(n));
+        part.starts_with(starts) && !list && !part.starts_with("```")
+    })?;
+    if ids.is_empty() {
+        return None;
+    }
+    Some((plain(title), plain(words), ids))
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Markdown without its marks, on one line.
+fn plain(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '*' | '`' | '[' => {}
+            ']' => {
+                if let Some(link) = rest.strip_prefix('(') {
+                    rest = link.split_once(')').map_or("", |(_, after)| after);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out.trim().to_owned()
 }

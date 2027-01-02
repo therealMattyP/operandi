@@ -115,7 +115,7 @@ pub struct BakeMeshes {
 /// The meshes a bake of `setup` reads from `scene`. What the scene hides
 /// from renders is left out, targets and sources too.
 pub fn bake_meshes(scene: &Scene, setup: &BakeSetup) -> Result<BakeMeshes> {
-    let all = crate::scene_meshes_of(scene, true, true, None, Some(setup))?;
+    let all = crate::scene_meshes_of(scene, true, true, None, Some(setup), None)?;
     let Some(sources) = &setup.sources else {
         return Ok(BakeMeshes {
             rendered: all,

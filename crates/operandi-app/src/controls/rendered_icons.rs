@@ -360,6 +360,7 @@ mod tests {
             Icon::BezierCurve,
             Icon::BSpline,
             Icon::Curve,
+            Icon::CurveSpiral,
             Icon::DrawPatch,
             Icon::Pen,
             Icon::Arc,

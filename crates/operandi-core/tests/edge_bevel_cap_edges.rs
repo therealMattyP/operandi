@@ -1,8 +1,8 @@
 //! Edge Bevel at an end point where more polygons meet than the strip's
 //! two sides and one end polygon (tester's report, 2026-11-24: the tip and
 //! inner corners of a pointed shape whose top was split into triangles
-//! were left as spikes). The end's rounded profile crosses the extra edges;
-//! each must end on it, and the old point must go.
+//! were left as spikes). The old point must go; each extra edge ends the Inset
+//! along itself and one polygon closes the corner (CSP-01..03).
 use glam::DVec3;
 use operandi_core::*;
 
@@ -121,9 +121,12 @@ fn check(name: &str, before: &Mesh, edges: &[(u32, u32)], out: &EdgeBevelResult)
             .iter()
             .all(|&v| (before.vertices[v as usize].y - 0.5).abs() < 1e-9)
     });
+    // Extra edges end the Inset along themselves, and one more flat polygon
+    // closes the top between them and the strip (CSP-02/03, issue #3212).
+    let closing = usize::from(name != "plain");
     assert_eq!(
         m.faces.iter().filter(|f| top(f)).count(),
-        tops_before.count(),
+        tops_before.count() + closing,
         "{name}: each top polygon keeps its place, flat"
     );
     // Every new point of a top polygon lies within the original top square.
@@ -139,14 +142,14 @@ fn check(name: &str, before: &Mesh, edges: &[(u32, u32)], out: &EdgeBevelResult)
 }
 
 #[test]
-fn extra_edges_into_the_corner_end_on_the_profile() {
+fn extra_edges_into_the_corner_end_the_inset_along_themselves() {
     for (name, m) in [("diagonal", diagonal_top()), ("fan", fan_top())] {
         for rows in [1, 2, 4, 7] {
             let what = format!("{name}, {rows} rows");
             let out = bevel(&m, &[(3, 7)], 0.2, rows, 0.);
             check(&what, &m, &[(3, 7)], &out);
-            // Each extra edge from 7 now ends on the profile: a point on
-            // the line from 7 toward 5 (and 8), 0.2 m or less from 7.
+            // Each extra edge from 7 now ends at the Inset along it: a point
+            // on the line from 7 toward 5 (and 8), 0.2 m from 7 (CSP-02).
             let ends: Vec<u32> = if name == "diagonal" {
                 vec![5]
             } else {
@@ -157,12 +160,9 @@ fn extra_edges_into_the_corner_end_on_the_profile() {
                 let dir = (b - a).normalize();
                 let on = out.mesh.vertices.iter().any(|&p| {
                     let t = (p - a).dot(dir);
-                    t > 1e-6 && t < 0.2 + 1e-6 && (a + dir * t).distance(p) < 1e-9
+                    (t - 0.2).abs() < 1e-6 && (a + dir * t).distance(p) < 1e-9
                 });
-                assert!(
-                    on,
-                    "{what}: no point where the edge 7–{s} meets the profile"
-                );
+                assert!(on, "{what}: no point the Inset along the edge 7–{s}");
             }
         }
     }

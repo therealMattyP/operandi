@@ -122,6 +122,10 @@ pub(crate) mod volume_deform_cache;
 pub(crate) mod volume_draw_tests;
 pub(crate) mod volume_gpu;
 pub(crate) mod volume_light;
+pub(crate) mod volume_scene_grid;
+pub(crate) mod volume_scene_lights;
+#[cfg(test)]
+mod volume_scene_lights_tests;
 pub(crate) mod wire_crowd;
 #[cfg(test)]
 pub(crate) mod wire_fade_tests;

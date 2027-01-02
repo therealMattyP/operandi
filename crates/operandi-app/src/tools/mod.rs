@@ -45,6 +45,9 @@ pub(crate) mod haul_session_tests;
 pub(crate) mod haul_tests;
 #[cfg(test)]
 pub(crate) mod haul_user_tests;
+mod help_card;
+#[cfg(test)]
+mod help_card_tests;
 pub(crate) mod help_mode;
 #[cfg(test)]
 pub(crate) mod help_mode_tests;

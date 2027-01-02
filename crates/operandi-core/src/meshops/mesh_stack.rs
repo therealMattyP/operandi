@@ -475,7 +475,7 @@ impl OpKind {
             map.insert(k.clone(), v.clone());
         }
         crate::mesh_stack_tools::direction_follows_axis(kind.type_id(), changes, map);
-        crate::meshops::meshop_bend_box::rings_follow(kind.type_id(), changes, map)?;
+        crate::meshops::step_rings::rings_follow(kind.type_id(), changes, map)?;
         match Self::from_raw(kind.type_id(), kind.version(), values) {
             Self::Placeholder { reason, .. } => Err(reason),
             next => Ok(next),

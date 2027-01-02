@@ -8,6 +8,8 @@ pub mod bake_items;
 pub mod camera_light;
 pub mod camera_light_defaults;
 pub mod camera_props;
+pub mod curve_render;
+pub(crate) mod curve_render_channels;
 pub mod cycles_extras;
 pub mod displaced_mesh;
 pub mod environment;

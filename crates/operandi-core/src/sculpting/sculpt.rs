@@ -1057,8 +1057,10 @@ pub struct Stroke {
     acting: SculptBrush,
     /// SC-50 Mouse Down: the first dab's normal.
     mouse_down: Option<DVec3>,
-    /// Move: the pointer's world offset so far.
-    grab_delta: DVec3,
+    /// Move: the pointer's world offset so far, scaled by the pen.
+    grab_travel: PressureTravel<DVec3>,
+    /// Emboss: the same for its distance.
+    emboss_travel: PressureTravel<f64>,
     grab_started: bool,
     scratch: Vec<u32>,
     /// The last dab's centre: each dab's motion (Smudge, Scar, Tangent
@@ -1076,6 +1078,38 @@ pub struct Stroke {
     dabs: u32,
     /// SPN-02 Spin: the seconds the pointer move being applied counts for.
     move_seconds: f64,
+}
+
+/// PPR-11, PPR-13: how far a grab has come, each step of the pointer scaled
+/// by the pressure it arrived with. While the pressure holds this is simply
+/// travel × pressure, so a mouse stroke (pressure 1) adds no rounding.
+#[derive(Clone, Copy, Debug, Default)]
+struct PressureTravel<T> {
+    /// The pointer's travel since the press, unscaled.
+    last: T,
+    /// The pressure of the newest step.
+    pressure: f64,
+    /// What the steps at earlier pressures add to `last` × `pressure`.
+    carry: T,
+}
+
+impl<T> PressureTravel<T>
+where
+    T: Copy
+        + std::ops::Add<Output = T>
+        + std::ops::Sub<Output = T>
+        + std::ops::Mul<f64, Output = T>,
+{
+    /// The pointer is now `travel` from the press, at `pressure`; returns
+    /// the scaled travel.
+    fn to(&mut self, travel: T, pressure: f64) -> T {
+        if pressure != self.pressure {
+            self.carry = self.carry + self.last * self.pressure - self.last * pressure;
+            self.pressure = pressure;
+        }
+        self.last = travel;
+        travel * pressure + self.carry
+    }
 }
 
 /// One candidate point of a dab.
@@ -1954,7 +1988,8 @@ impl Stroke {
             targets,
             acting,
             mouse_down: None,
-            grab_delta: DVec3::ZERO,
+            grab_travel: Default::default(),
+            emboss_travel: Default::default(),
             grab_started: false,
             scratch: Vec::new(),
             last_center: None,
@@ -2073,8 +2108,10 @@ impl Stroke {
             self.dab(dab);
             if self.acting == SculptBrush::Emboss && self.grab_started {
                 let ctrl = if self.setup.ctrl { -1. } else { 1. };
-                self.emboss_press = self.full_offset(&dab) * EMBOSS_PRESS_PEAK * ctrl;
-                self.emboss_to(0.);
+                // PPR-17: the raise follows the pressure at the press.
+                let pressure = dab.pressure.clamp(0., 1.);
+                self.emboss_press = self.full_offset(&dab) * EMBOSS_PRESS_PEAK * ctrl * pressure;
+                self.emboss_to(0., pressure);
             }
             return;
         }
@@ -2766,7 +2803,8 @@ impl Stroke {
     }
 
     /// SC-81: Move and Emboss capture the points under the brush (and under
-    /// its mirror) with their weights at the press.
+    /// its mirror) with their weights at the press. Pressure isn't in them
+    /// (PPR-11): `grab_to` and `emboss_to` scale each step by it.
     fn capture(&mut self, dab: &Dab) {
         self.grab_started = true;
         let tip = self.dab_tip(self.setup.settings.tip);
@@ -2779,10 +2817,15 @@ impl Stroke {
         } else {
             Reach::FacingAcrossView
         };
+        let weigh = Dab {
+            pressure: 1.,
+            ..*dab
+        };
         for i in 0..self.targets.len() {
             let mut scratch = std::mem::take(&mut self.scratch);
             let weight = |t: f64| tip.weight(t);
-            let touches = self.targets[i].touches(dab, &weight, reach, &mut scratch);
+            let touches = self.targets[i].touches(&weigh, &weight, reach, &mut scratch);
+            // The inks still read the pen's own pressure.
             let touches = self.painted(i, dab, touches, false);
             let t = &mut self.targets[i];
             let mut weights: FxHashMap<u32, (f64, f64)> = FxHashMap::default();
@@ -2794,7 +2837,7 @@ impl Stroke {
                     center: t.mirror_point(symmetry, dab.center),
                     view: t.mirror_dir(symmetry, dab.view),
                     normal: t.mirror_dir(symmetry, dab.normal),
-                    ..*dab
+                    ..weigh
                 };
                 for touch in t.touches(&mirrored, &weight, reach, &mut scratch) {
                     weights.entry(touch.v).or_default().1 = touch.weight;
@@ -2812,12 +2855,13 @@ impl Stroke {
     /// the grab's depth) since the press. Captured points follow it scaled
     /// by their weight and Offset Amount; Ctrl reverses it (SC-123). Move
     /// Mode Slide keeps each point's move in its tangent plane at the press
-    /// (provisional, SCT-Q14).
-    pub fn grab_to(&mut self, delta: DVec3) {
+    /// (provisional, SCT-Q14). `pressure` (1 for a mouse) scales the step
+    /// since the last call, never the way already made (PPR-11, PPR-12).
+    pub fn grab_to(&mut self, delta: DVec3, pressure: f64) {
         if self.acting != SculptBrush::Move || !self.grab_started || !delta.is_finite() {
             return;
         }
-        self.grab_delta = delta;
+        let delta = self.grab_travel.to(delta, pressure.clamp(0., 1.));
         let factor = self.setup.settings.offset_amount * if self.setup.ctrl { -1. } else { 1. };
         let slide = self.setup.settings.move_mode == MoveMode::Slide;
         let symmetry = self.setup.symmetry;
@@ -2845,11 +2889,13 @@ impl Stroke {
     /// Emboss (SCT-39): the pointer has moved `distance` metres to the
     /// right of the press (negative: left). The captured patch moves along
     /// each point's own normal by distance × Offset Amount × weight; Ctrl
-    /// reverses it (SCT-40, SCT-42 provisional scale).
-    pub fn emboss_to(&mut self, distance: f64) {
+    /// reverses it (SCT-40, SCT-42 provisional scale). `pressure` scales
+    /// the step since the last call, as in `grab_to` (PPR-13).
+    pub fn emboss_to(&mut self, distance: f64, pressure: f64) {
         if self.acting != SculptBrush::Emboss || !self.grab_started || !distance.is_finite() {
             return;
         }
+        let distance = self.emboss_travel.to(distance, pressure.clamp(0., 1.));
         let amount = self.emboss_press
             + distance * self.setup.settings.offset_amount * if self.setup.ctrl { -1. } else { 1. };
         for t in &mut self.targets {
@@ -3370,8 +3416,8 @@ mod tests {
             .unwrap();
         s.dab(dab_at(0., 0.));
         assert!(s.grabbed());
-        s.grab_to(DVec3::new(0., 0., 0.1));
-        s.grab_to(DVec3::new(0., 0., 0.2));
+        s.grab_to(DVec3::new(0., 0., 0.1), 1.);
+        s.grab_to(DVec3::new(0., 0., 0.2), 1.);
         s.flush(&mut scene);
         let mid = 10 * 21 + 10;
         assert!((z_at(&scene, id, mid) - 0.2).abs() < 1e-9);
@@ -3395,7 +3441,7 @@ mod tests {
             view: -DVec3::Z,
             ..dab_at(0., 0.)
         });
-        s.grab_to(DVec3::new(0.1, 0., 0.));
+        s.grab_to(DVec3::new(0.1, 0., 0.), 1.);
         s.flush(&mut scene);
         let x = scene.item(id).unwrap().mesh.vertices[mid].x;
         assert!((x - 0.1).abs() < 1e-9, "{x}");
@@ -3417,7 +3463,7 @@ mod tests {
                 center: DVec3::new(0., 0., depth),
                 ..dab_at(0., 0.)
             });
-            s.grab_to(DVec3::new(0.1, 0., depth));
+            s.grab_to(DVec3::new(0.1, 0., depth), 1.);
             s.flush(&mut scene);
             scene.item(id).unwrap().mesh.vertices[mid].x
         };
@@ -3437,7 +3483,7 @@ mod tests {
         assert!((hit.point.z).abs() < 1e-9 && (hit.depth - 5.).abs() < 1e-9);
         assert!(hit.normal.dot(DVec3::Z) > 0.99);
         s.dab(dab_at(0., 0.));
-        s.grab_to(DVec3::new(0., 0., 0.5));
+        s.grab_to(DVec3::new(0., 0., 0.5), 1.);
         s.flush(&mut scene);
         let hit = s.pick(DVec3::new(0.0, 0.0, 5.), -DVec3::Z).unwrap();
         assert!((hit.point.z - 0.5).abs() < 0.05, "{:?}", hit.point);
@@ -3683,8 +3729,8 @@ mod tests {
                         }
                         if s.grabbed() {
                             for k in 1..10 {
-                                s.grab_to(linear * DVec3::new(0.01, 0.005, 0.02) * k as f64);
-                                s.emboss_to(0.01 * k as f64);
+                                s.grab_to(linear * DVec3::new(0.01, 0.005, 0.02) * k as f64, 1.);
+                                s.emboss_to(0.01 * k as f64, 1.);
                                 s.flush(&mut scene);
                             }
                         }

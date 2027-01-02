@@ -179,7 +179,8 @@ fn f1_and_a_click_open_zone_help_without_toggling_the_zone() {
         assert!(a.help_mode.on);
         let at = a.window_pie.toggles[&zone].center();
         click_at(&mut a, &ctx, at);
-        assert_eq!(a.opened_url.take(), Some(crate::help_mode::help_url(ZONE)));
+        let card = a.help_mode.card.take();
+        assert_eq!(card.map(|card| card.id).as_deref(), Some(ZONE));
         assert_eq!(open(&a, zone), was, "{zone:?}");
         assert!(!a.help_mode.on);
     }

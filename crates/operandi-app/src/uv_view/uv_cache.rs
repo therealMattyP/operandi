@@ -11,7 +11,9 @@
 //! time a frame asks for them. The memo is per thread, like core's
 //! topology memo, so tests running side by side never share it.
 use super::*;
+use operandi_core::shared::WeakShared;
 use operandi_core::subdivision::SubdivisionSettings;
+use operandi_core::{Mesh, Shared};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -22,6 +24,8 @@ pub(super) struct UvKey {
     pub stamp: u64,
     pub map: String,
     subdivision: Option<SubdivisionSettings>,
+    /// What is hidden on the mesh (#3210).
+    hidden: operandi_core::element_state::ElementMask,
 }
 
 /// One mesh version's UV map, ready to draw and pick.
@@ -38,6 +42,8 @@ pub(super) struct UvData {
     flipped: OnceCell<Vec<bool>>,
     coverage: OnceCell<f64>,
     point_copies: OnceCell<Vec<(u32, DVec2)>>,
+    /// Points on a seam whose other UV positions are all hidden, sorted.
+    split: OnceCell<Vec<u32>>,
     smooth_wire: OnceCell<Vec<(DVec2, DVec2)>>,
     /// The GPU layers made from this version (uv_layers.rs).
     pub gpu: super::uv_layers::GpuLayers,
@@ -45,7 +51,16 @@ pub(super) struct UvData {
 
 impl UvData {
     fn new(key: UvKey, mesh: &operandi_core::MeshSlot) -> Self {
-        let geometry = uv_geometry(mesh, &key.map);
+        let state = operandi_core::element_state::ElementState {
+            hidden: key.hidden.clone(),
+            ..Default::default()
+        };
+        let protection = operandi_core::Protection::of(mesh, &state);
+        let geometry = uv_geometry(
+            mesh,
+            &key.map,
+            protection.map_or_else(Vec::new, |p| p.face_hidden),
+        );
         let bounds: Vec<(DVec2, DVec2)> = geometry
             .polygons
             .iter()
@@ -63,6 +78,7 @@ impl UvData {
             flipped: OnceCell::new(),
             coverage: OnceCell::new(),
             point_copies: OnceCell::new(),
+            split: OnceCell::new(),
             smooth_wire: OnceCell::new(),
             gpu: Default::default(),
         }
@@ -92,6 +108,7 @@ impl UvData {
         if self.key.item != key.item
             || self.key.map != key.map
             || self.key.subdivision != key.subdivision
+            || self.key.hidden != key.hidden
             || !self.faces.is(&mesh.faces)
         {
             return false;
@@ -112,6 +129,7 @@ impl UvData {
         self.flipped.take();
         self.coverage.take();
         self.point_copies.take();
+        self.split.take();
         self.smooth_wire.take();
         true
     }
@@ -133,9 +151,9 @@ impl UvData {
             }
             // Share the evaluated surface with the 3D view, including
             // its UV boundary rules, seams and display levels.
-            cache
-                .get(item)
-                .map_or_else(Vec::new, |surface| traced_uv_wire(&surface, &self.key.map))
+            cache.get(item).map_or_else(Vec::new, |surface| {
+                traced_uv_wire(&surface, &self.key.map, |f| self.geometry.is_hidden(f))
+            })
         });
     }
 
@@ -145,13 +163,27 @@ impl UvData {
 
     pub fn point_copies(&self) -> &[(u32, DVec2)] {
         self.point_copies
-            .get_or_init(|| super::uv_partners::point_copies(&self.geometry))
+            .get_or_init(|| super::uv_partners::point_copies(self.geometry.shown()))
+    }
+
+    /// Whether hidden polygons hold another UV position of `point`: it is
+    /// on a seam, though only one of its dots shows (UVH-05).
+    pub fn is_split(&self, point: u32) -> bool {
+        let split = self.split.get_or_init(|| {
+            if self.geometry.hidden.is_empty() {
+                return Vec::new();
+            }
+            let all = super::uv_partners::point_copies(self.geometry.polygons.iter());
+            let copies = all.chunk_by(|a, b| a.0 == b.0);
+            copies.filter(|c| c.len() > 1).map(|c| c[0].0).collect()
+        });
+        split.binary_search(&point).is_ok()
     }
 
     /// UVV-02: per polygon, whether its UVs overlap another polygon's.
     pub fn overlap(&self) -> &[bool] {
         self.overlap
-            .get_or_init(|| overlapping(&self.geometry.polygons))
+            .get_or_init(|| overlapping(&self.geometry.polygons, |f| self.geometry.is_hidden(f)))
     }
 
     /// Per polygon, its island's number (uv_islands.rs).
@@ -191,25 +223,31 @@ impl UvData {
     }
 
     /// The polygons (indices into `geometry.polygons`) whose UV bounds
-    /// meet the UV box `lo..hi`: what a view showing that box can see.
+    /// meet the UV box `lo..hi`, without the hidden ones: what a view showing that box can see.
     pub fn visible(&self, lo: DVec2, hi: DVec2) -> impl Iterator<Item = usize> + '_ {
         self.bounds
             .iter()
             .enumerate()
+            .filter(|(k, _)| !self.geometry.is_hidden(self.geometry.polygons[*k].0))
             .filter(move |(_, (a, b))| a.x <= hi.x && b.x >= lo.x && a.y <= hi.y && b.y >= lo.y)
             .map(|(k, _)| k)
     }
 }
 
 /// Only the refined sides of cage edges, with both UV copies of a seam.
-fn traced_uv_wire(surface: &crate::subdivision_view::Evaluated, map: &str) -> Vec<(DVec2, DVec2)> {
+fn traced_uv_wire(
+    surface: &crate::subdivision_view::Evaluated,
+    map: &str,
+    hidden: impl Fn(u32) -> bool,
+) -> Vec<(DVec2, DVec2)> {
     let Some(rows) = surface.mesh.uv_maps.get(map) else {
         return Vec::new();
     };
     let mut wire = Vec::new();
     let mut seen = operandi_core::fxhash::FxHashSet::default();
     for (f, row) in rows.iter().enumerate() {
-        if surface.blocks[surface.sources[f]].len() <= 1 {
+        let source = surface.sources[f];
+        if surface.blocks[source].len() <= 1 || hidden(source as u32) {
             continue;
         }
         let vertices = &surface.mesh.faces[f].vertices;
@@ -239,14 +277,38 @@ thread_local! {
     static LAST: RefCell<Option<Rc<UvData>>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// The Mesh Stack level shown last and the content stamp it got, so
+    /// each frame finds the same `UvData` (a new slot has a new stamp).
+    static LEVEL: RefCell<Option<(WeakShared<Mesh>, u64)>> = const { RefCell::new(None) };
+}
+
+/// The content stamp for `mesh`, a Mesh Stack's level put in `slot`.
+pub(super) fn level_stamp(mesh: &Shared<Mesh>, slot: &operandi_core::MeshSlot) -> u64 {
+    LEVEL.with(|level| {
+        let mut level = level.borrow_mut();
+        if let Some((_, stamp)) = level.as_ref().filter(|(last, _)| last.is(mesh)) {
+            return *stamp;
+        }
+        *level = Some((mesh.downgrade(), slot.stamp()));
+        slot.stamp()
+    })
+}
+
 /// The UV data of `item`'s mesh in `map`, from the memo when the mesh hasn't
 /// changed since it was made.
 pub(super) fn uv_data(item: &operandi_core::Item, map: &str) -> Rc<UvData> {
+    uv_data_stamped(item, item.mesh.stamp(), map)
+}
+
+/// [`uv_data`] of a mesh known by `stamp` (see [`level_stamp`]).
+pub(super) fn uv_data_stamped(item: &operandi_core::Item, stamp: u64, map: &str) -> Rc<UvData> {
     let key = UvKey {
         item: item.id,
-        stamp: item.mesh.stamp(),
+        stamp,
         map: map.to_owned(),
         subdivision: item.subdivision.clone(),
+        hidden: item.elements.hidden.clone(),
     };
     LAST.with(|last| {
         let mut last = last.borrow_mut();

@@ -21,6 +21,10 @@ impl Operandi {
                 open.marked = 0;
                 return false;
             }
+            Pick::Command(i) | Pick::Convert(i, _) if framed => {
+                let command = &open.commands[i];
+                self.show_where(&command.line, &command.name);
+            }
             Pick::Command(i) => {
                 let command = &open.commands[i];
                 // "Recent scene 2" is another file the next time.

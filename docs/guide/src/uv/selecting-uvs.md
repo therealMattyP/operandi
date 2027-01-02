@@ -26,6 +26,17 @@ To carry the grid across the whole view, wherever you pan, turn on
 **Fill Grid** at the top of the UV view. In a narrow view, the buttons that
 don't fit there are under the **»** at the end.
 
+## With a Mesh Stack
+
+The UV view shows the same step of a **Mesh Stack** as the 3D view: the
+finished result, or the step or **Base Mesh** you picked in the list. It
+follows every change to the stack, and what you click in one view is
+selected in the other. It never draws the ghosted mesh.
+
+To change UVs, turn on **Edit Base Mesh** first: edits on a stack's result
+are refused, and the status line says so. The lasso there works in the
+**Freeform** and **Rectangle** styles, not yet in **Circle** or **Ellipse**.
+
 ## Points along a UV seam
 
 A point on a UV seam shows up as more than one dot in the UV view, one on

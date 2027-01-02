@@ -1013,7 +1013,12 @@ pub fn live_for_renderer(
     height: u32,
     renderer_displacement: bool,
 ) -> operandi_core::Result<(Snapshot, Option<Unbaked>)> {
-    let meshes = super::scene_meshes_at(scene, false)?;
+    let picture = super::Picture {
+        view,
+        width,
+        height,
+    };
+    let meshes = super::scene_meshes_for(scene, false, None, picture)?;
     let settings = super::final_settings(scene, width, height, view, &[]);
     let mut prepared = prepare_for_renderer(
         scene,

@@ -197,6 +197,9 @@ impl Operandi {
             let start = g.start;
             self.draw_release(d, start, pos, r);
         }
+        if let input::GestureKind::Spiral(d) = &mut g.kind {
+            self.spiral_drag(d, (g.start, pos), r, g.modifiers.ctrl);
+        }
         if matches!(g.kind, input::GestureKind::Select) {
             self.run(Command::EndSelection { cancel: false });
             if self.last_component_press.is_some() && self.select_press_hit {

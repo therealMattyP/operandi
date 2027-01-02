@@ -13,6 +13,9 @@ use std::sync::Arc;
 pub(crate) struct Light {
     pub rows: [[f32; 4]; 6],
     pub casts: bool,
+    /// A scene light item's, not the built-in headlight: VDB Volumes
+    /// light with these only (volume_scene_lights.rs).
+    pub scene: bool,
     /// A photometric light's IES profile; the offset is filled in when the
     /// light table is written.
     pub profile: Option<Arc<super::viewport_ies::IesTable>>,
@@ -62,6 +65,7 @@ fn headlight(toward: Vec3, casts: bool) -> Light {
             [1., 1., 0., 0.],
         ],
         casts,
+        scene: false,
         profile: None,
     }
 }
@@ -150,6 +154,7 @@ fn scene_light(light: &LightSettings, world: DMat4) -> Option<Light> {
             ],
         ],
         casts: light.shadow != ShadowType::None,
+        scene: true,
         profile,
     })
 }

@@ -22,8 +22,13 @@ const FULL_HEIGHT: f32 = LIST_HEIGHT + 110.;
 enum Pressed {
     Close,
     Step(isize),
-    Tab { back: bool },
-    Take { framed: bool },
+    Tab {
+        back: bool,
+    },
+    /// Enter; with Shift, `framed`: a command is pointed at, not run.
+    Take {
+        framed: bool,
+    },
 }
 
 /// 12345 as "12,345".
@@ -179,7 +184,8 @@ impl Operandi {
                         let marked = at == Some(open.marked);
                         let picture = row.picture.as_deref();
                         let picture = picture.and_then(|p| self.workbench_icon(ui.ctx(), p));
-                        let done = find_row(ui, row, picture, marked, &words);
+                        let extra = extra_button(open, row.pick);
+                        let done = find_row(ui, row, picture, marked, &words, extra);
                         if let Some(at) = at {
                             index += 1;
                             // Moving the pointer marks; one lying still
@@ -267,8 +273,9 @@ fn step(open: &mut Open, by: isize) {
 fn footer(open: &Open) -> String {
     let does = match open.results.pickable().nth(open.marked).map(|r| r.pick) {
         None => "Esc closes",
-        Some(Pick::Command(_)) => "Enter runs it",
-        Some(Pick::Convert(..)) => "Enter converts and runs it",
+        Some(Pick::Command(i)) if open.commands[i].window => "Enter runs it",
+        Some(Pick::Command(_)) => "Enter runs it, Shift+Enter shows where it is",
+        Some(Pick::Convert(..)) => "Enter converts and runs it, Shift+Enter shows where it is",
         Some(Pick::Item(_)) => "Enter selects it, Shift+Enter also frames it",
         Some(Pick::Shader(_) | Pick::Named(_)) => "Enter selects it",
         Some(Pick::More(_)) => "Enter shows them",
@@ -278,6 +285,22 @@ fn footer(open: &Open) -> String {
             format!("{does} · {} of {} items", grouped(found), grouped(all))
         }
         None => does.into(),
+    }
+}
+
+/// A row's second button: its name, its tip and its width.
+type Extra = Option<(&'static str, &'static str, f32)>;
+
+fn extra_button(open: &Open, pick: Pick) -> Extra {
+    match pick {
+        Pick::Item(_) => Some(("Frame", "Select it and frame it in the view", 48.)),
+        // A panel, layout or file is opened, and has no button to find.
+        Pick::Command(i) | Pick::Convert(i, _) => (!open.commands[i].window).then_some((
+            "Show Me Where",
+            "Point at its button, without running it",
+            104.,
+        )),
+        _ => None,
     }
 }
 
@@ -306,7 +329,7 @@ fn section_header(ui: &mut Ui, section: &Section) {
 struct Done {
     rect: Rect,
     hovered: bool,
-    /// Picked, and whether by its Frame button or with Shift.
+    /// Picked, and whether by its second button or with Shift.
     picked: Option<bool>,
 }
 
@@ -316,6 +339,7 @@ fn find_row(
     picture: Option<TextureId>,
     marked: bool,
     words: &[String],
+    extra: Extra,
 ) -> Done {
     let live = row.why.is_none();
     let sense = if live { Sense::click() } else { Sense::hover() };
@@ -362,13 +386,15 @@ fn find_row(
 
     let mut framed = false;
     let mut right = rect.right() - 6.;
-    if marked && matches!(row.pick, Pick::Item(_)) {
-        let size = vec2(48., ROW - 4.);
+    // A greyed row can't be marked, but where its button is still helps.
+    let pointed = !live && response.contains_pointer();
+    if let Some((name, tip, width)) = extra.filter(|_| marked || pointed) {
+        let size = vec2(width, ROW - 4.);
         let button = Rect::from_min_size(pos2(right - size.x, rect.top() + 2.), size);
         let frame = ui
-            .place(button, Button::new("Frame").small())
-            .on_hover_text("Select it and frame it in the view");
-        record("Frame", button);
+            .place(button, Button::new(name).small())
+            .on_hover_text(tip);
+        record(name, button);
         framed = frame.clicked();
         right = button.left() - 6.;
     }

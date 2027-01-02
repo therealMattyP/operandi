@@ -296,7 +296,12 @@ impl PreviewState {
         let renderer = self.renderer;
         let work = request.clone();
         self.start_cycles_job(request, None, move |control, publish_coarse| {
-            let mut meshes = operandi_cycles::scene_meshes_at(&scene, work.render_subdivision)?;
+            let mut meshes = operandi_cycles::scene_meshes_for(
+                &scene,
+                work.render_subdivision,
+                None,
+                work.picture(),
+            )?;
             operandi_cycles::separate_overlaps(&mut meshes);
             let coarse = renderer(&meshes, &work.coarse(&scene), None, control)?;
             if !publish_coarse(coarse) {

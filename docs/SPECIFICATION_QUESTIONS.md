@@ -9026,7 +9026,8 @@ Provisional readings (the spec's own PNT-Q20..Q27 numbers clash with stage
 - **Blur / Sharpen** (spec PNT-Q20): Gaussian of radius 2 texels × Density
   (at least 0.5), mixed by tip weight × Opacity; Sharpen moves away from the
   same average (unsharp mask).
-- **Clone** (spec PNT-Q21, 22): the offset is kept until a new source is
+- **Clone** (spec PNT-Q21, 22; the kept offset was replaced 2027-01-01 by
+  CLN-01..06, docs/questions/clone-brush.md): the offset is kept until a new source is
   set; only the screen-matched copy is built (Use View Projection shown
   greyed). The source is sampled from the image as it was at the stroke's
   start. Ctrl+click (Cmd on macOS keeps its menu otherwise; with Clone Cmd

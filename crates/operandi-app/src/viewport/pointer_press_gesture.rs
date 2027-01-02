@@ -38,6 +38,9 @@ impl Operandi {
         } else if let Some(kind) = self.bend_step_press(&press) {
             // The picked DForm step's handles.
             kind
+        } else if let Some(kind) = self.spiral_step_press(&press) {
+            // The picked Spiral step's handles.
+            kind
         } else if modifiers.is_none()
             && let Some(axis) = self.center_grip_press(pos, r)
         {

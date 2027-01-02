@@ -144,6 +144,11 @@ pub struct PathCurve {
     /// Weight, 0 = 0 %: one per B-Spline point, which pulls the path with
     /// strength 1 + Weight (ESR-09). A point without one has 0.
     pub weights: Vec<f64>,
+    /// Which way is outward at each point, on a path copied from a Spiral:
+    /// what follows it keeps to that and doesn't roll over (`outward.rs`).
+    /// Empty on every other path.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outward: Vec<DVec3>,
     /// Degrees of roll spread from the first section (0) to the last.
     pub twist: f64,
     /// Start, End and Slide: the stretch of the path used (EC-21).
@@ -649,6 +654,8 @@ fn turns(tool: &PathTool, sections: &[Section], start: DVec3) -> Vec<DQuat> {
     // previous section's tangent to this one's; the polygon isn't first
     // turned to face along the path.
     let mut dir = sections.first().map_or(start, |s| s.tangent);
+    // Along a Spiral, the outward side it has now stays the outward side.
+    let mut out = (sections.first()).and_then(|s| tool.curve.outward_at(s));
     sections
         .iter()
         .enumerate()
@@ -658,8 +665,16 @@ fn turns(tool: &PathTool, sections: &[Section], start: DVec3) -> Vec<DQuat> {
                 return DQuat::from_axis_angle(start, roll_deg.to_radians());
             }
             if k > 0 {
-                carried = DQuat::from_rotation_arc(dir, s.tangent) * carried;
+                let arc = DQuat::from_rotation_arc(dir, s.tangent);
+                carried = arc * carried;
                 dir = s.tangent;
+                if let Some(was) = out {
+                    let now = tool.curve.outward_at(s).unwrap_or(arc * was);
+                    let was = arc * was;
+                    let roll = was.cross(now).dot(dir).atan2(was.dot(now));
+                    carried = DQuat::from_axis_angle(dir, roll) * carried;
+                    out = Some(now);
+                }
             }
             DQuat::from_axis_angle(dir, roll_deg.to_radians()) * carried
         })
@@ -1353,9 +1368,15 @@ pub(crate) fn local_tool(
     mirror: Option<crate::Symmetry>,
 ) -> PathTool {
     let mut t = tool.clone();
+    let moved = |p: DVec3| {
+        let q = local.transform_point3(p);
+        mirror.map_or(q, |s| s.mirror(q))
+    };
     for p in &mut t.curve.points {
-        let q = local.transform_point3(*p);
-        *p = mirror.map_or(q, |s| s.mirror(q));
+        *p = moved(*p);
+    }
+    for way in &mut t.curve.outward {
+        *way = unit_or(moved(*way) - moved(DVec3::ZERO), *way);
     }
     if mirror.is_some() {
         t.curve.reverse_rolls();

@@ -55,7 +55,7 @@ impl Raster {
 /// count. The scene's volumes, splats and points are uploaded once, then travel
 /// with the active raster when a different viewport is drawn.
 pub(super) struct KindRenderers {
-    volume: crate::volume_gpu::Renderer,
+    pub(super) volume: crate::volume_gpu::Renderer,
     splat: crate::splat_gpu::Renderer,
     points: crate::particle_gpu::Renderer,
     onion: crate::onion_gpu::Renderer,

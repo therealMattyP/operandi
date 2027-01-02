@@ -184,3 +184,65 @@ fn they_round_trip_and_are_in_the_menu() {
         );
     }
 }
+
+fn patterned(steps: u32, offset: i32, pattern: &str) -> SelOp {
+    SelOp::new(SelKind::GrowPattern {
+        steps,
+        offset,
+        pattern: pattern.into(),
+    })
+}
+
+#[test]
+fn grow_pattern_skips_rings_without_stopping_growth() {
+    let m = grid();
+    let p = SelElement::Polygon;
+    let row = patterned(2, 0, "T, f");
+    let saved = serde_json::to_string(&row).unwrap();
+    let restored: SelOp = serde_json::from_str(&saved).unwrap();
+    let expected: Vec<_> = (0..25)
+        .filter(|&i| i == 12 || !block().contains(&i))
+        .collect();
+    assert_eq!(picked(&[index("12"), restored], &m, p), expected);
+    let inner: Vec<_> = block().into_iter().filter(|&i| i != 12).collect();
+    for offset in [-2, 1, 4] {
+        assert_eq!(
+            picked(&[index("12"), patterned(2, offset, "001")], &m, p),
+            inner
+        );
+    }
+}
+
+#[test]
+fn grow_pattern_uses_nearest_seed_and_shared_endpoints() {
+    let m = grid();
+    let pt = SelElement::Point;
+    assert_eq!(
+        picked(&[index("0,2"), patterned(2, 0, "01")], &m, pt),
+        [1, 3, 6, 8]
+    );
+    let e = edge(&m, 0, 1);
+    let mut expected = [edge(&m, 0, 6), edge(&m, 1, 2), edge(&m, 1, 7)];
+    expected.sort_unstable();
+    assert_eq!(
+        picked(
+            &[index(&e.to_string()), patterned(1, 0, "01")],
+            &m,
+            SelElement::Edge
+        ),
+        expected
+    );
+}
+
+#[test]
+fn grow_pattern_zero_steps_empty_input_and_mesh_limits() {
+    let m = grid();
+    let p = SelElement::Polygon;
+    assert!(picked(&[patterned(2, 0, "10")], &m, p).is_empty());
+    assert!(picked(&[index("12"), patterned(0, 0, "01")], &m, p).is_empty());
+    assert_eq!(picked(&[index("12"), patterned(0, 1, "01")], &m, p), [12]);
+    assert_eq!(
+        picked(&[index("12"), patterned(u32::MAX, i32::MIN, "---")], &m, p).len(),
+        25
+    );
+}

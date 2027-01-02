@@ -543,7 +543,7 @@ impl Operandi {
                 key: ShaderKey::Environment(id),
                 ..
             } => self.run(Command::Visibility(id)),
-            TreeEvent::Toggle { .. } => {}
+            TreeEvent::Toggle { .. } | TreeEvent::Delete(_) => {}
             TreeEvent::Sweep { keys, on, .. } => {
                 let ids: Vec<NodeId> = keys
                     .into_iter()

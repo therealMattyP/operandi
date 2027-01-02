@@ -34,3 +34,10 @@ and `fixtures/volumes/sphere.vdb`.
     added. Ctrl+Z undoes each step; save and reopen keep them.
 11. Make Proxy, add a Transform (or a skin) on the proxy: the volume
     follows. Clear Proxy: it stops. Shift+A frames the deformed box.
+12. Use Scene Lights (Light section): Advanced view, Lighting Scene, add a
+    red Directional light above the smoke. Turn it on: the smoke turns red
+    on top and darker below. Add a Point light beside it and move the light:
+    the bright side follows, without stutter. Put a large flat cube between
+    the light and the smoke with Shadows on: the smoke under it goes dark.
+    Lighting "Environment" or Default view: the item's own light again.
+    Save, reopen: still on. Ctrl+Z undoes the switch in one step.

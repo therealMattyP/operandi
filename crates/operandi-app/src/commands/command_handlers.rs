@@ -522,7 +522,7 @@ fn create_answers(r: &mut Commands) {
     fn draw(a: &Operandi, kind: draw_tools::DrawKind) -> CommandState {
         CommandState::lit(a.draw.as_ref().is_some_and(|d| d.kind == kind))
     }
-    let lit: [(&str, StateHandler); 16] = [
+    let lit: [(&str, StateHandler); 17] = [
         ("Ellipsoid", |a, _| {
             CommandState::lit(a.editor.session.ellipsoid.is_some())
         }),
@@ -541,6 +541,7 @@ fn create_answers(r: &mut Commands) {
         ("Curve", |a, _| draw(a, draw_tools::DrawKind::Curve)),
         ("Bezier Curve", |a, _| draw(a, draw_tools::DrawKind::Bezier)),
         ("B-Spline", |a, _| draw(a, draw_tools::DrawKind::BSpline)),
+        ("Spiral", |a, _| draw(a, draw_tools::DrawKind::Spiral)),
         ("Sketch", |a, _| draw(a, draw_tools::DrawKind::Sketch)),
         ("Draw Patch", |a, _| draw(a, draw_tools::DrawKind::Patch)),
         ("Snaps and Precision", |a, _| {
@@ -1930,6 +1931,9 @@ fn clipboard_and_curve_phrases(r: &mut Commands) {
     on(r, &["bezier curve", "bezier"], |a, _| {
         a.activate_draw(draw_tools::DrawKind::Bezier)
     });
+    on(r, &["spiral"], |a, _| {
+        a.activate_draw(draw_tools::DrawKind::Spiral)
+    });
     on(r, &["sketch"], |a, _| {
         a.activate_draw(draw_tools::DrawKind::Sketch)
     });
@@ -2408,6 +2412,9 @@ fn retopo_and_polygon_phrases(r: &mut Commands) {
         });
         on_words(r, &["operandi.select.polygonArea"], |a, c| {
             a.select_tool_line(K::PolygonsByArea, c.rest)
+        });
+        on_words(r, &["operandi.select.growPattern"], |a, c| {
+            a.select_tool_line(K::GrowPattern, c.rest)
         });
         on_words(r, &["operandi.select.nonAdjacentVertices"], |a, c| {
             a.select_tool_line(K::NonAdjacentVertices, c.rest)

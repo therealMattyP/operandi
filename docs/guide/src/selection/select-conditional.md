@@ -1,7 +1,7 @@
-<!-- help-ids: Edges by Length..., Edges by Normal..., Edges by Direction..., Polygons by Area..., Random Selection..., Select Non-Adjacent Polygons..., Select Non-Adjacent Vertices..., Edges by Polygon Angle..., Colinear by Angle..., operandi.select.edgeLength, operandi.select.edgeNormal, operandi.select.edgeDirection, operandi.select.polygonArea, operandi.select.random, operandi.select.nonAdjacent, operandi.select.nonAdjacentVertices, operandi.select.edgePolygonAngle, operandi.select.vertexColinearAngle ; template: concept ; since: 0.1.0 -->
+<!-- help-ids: Grow with Pattern..., operandi.select.growPattern, Edges by Length..., Edges by Normal..., Edges by Direction..., Polygons by Area..., Random Selection..., Select Non-Adjacent Polygons..., Select Non-Adjacent Vertices..., Edges by Polygon Angle..., Colinear by Angle..., operandi.select.edgeLength, operandi.select.edgeNormal, operandi.select.edgeDirection, operandi.select.polygonArea, operandi.select.random, operandi.select.nonAdjacent, operandi.select.nonAdjacentVertices, operandi.select.edgePolygonAngle, operandi.select.vertexColinearAngle ; template: concept ; since: 0.1.0 -->
 # Conditional selection
 
-These commands select the elements that meet a measured condition: a length, a direction, an area, a chance, or an angle. They are in the Select > Conditional menu. Each opens a dialog with its settings first, and adds what it finds to the selection; **Deselect** removes it instead.
+These commands select the elements that meet a measured condition: a length, a direction, an area, a chance, or an angle. They are in the Select > Conditional menu. Each opens a dialog with its settings first.
 
 ## Commands
 
@@ -15,7 +15,7 @@ These commands select the elements that meet a measured condition: a length, a d
 | **Colinear by Angle...** | Points where their two edges bend by at most **Angle**; curve points count too. | **Angle** 1° |
 | **Random Selection...** | About **Percentage** of the current mode's elements, drawn from **Seed**. | **Seed** 0, **Percentage** 50% |
 
-Every dialog also has **Deselect**, which takes the matching elements out of the selection instead of adding them. Edges by Normal and Edges by Direction compare with the last edge you selected, so select one edge first.
+The dialogs in the table also have **Deselect**, which takes the matching elements out of the selection instead of adding them. Edges by Normal and Edges by Direction compare with the last edge you selected, so select one edge first.
 
 Lengths, areas and directions are measured in world space, so a scaled mesh is measured as you see it.
 
@@ -35,3 +35,11 @@ Selected vertices never share an edge. Increasing the count or percentage keeps 
 
 - [Select by shape](select-by-shape.md)
 - [Select tab](select-tab.md)
+
+## Grow with Pattern
+
+Select one or more vertices, edges or polygons, then choose **Select > Conditional > Grow with Pattern...**. The command replaces the selection. **Steps** limits growth from the nearest starting element. Vertices follow edges, edges meet at endpoints and polygons meet at shared vertices.
+
+The starting selection is ring 0. **Pattern** repeats from there. Use `1` or `T` to keep a ring and `0` or `F` to skip it. The defaults of 2 steps, offset 0 and pattern `10` keep the starting selection and ring 2. Set **Offset** to 1 to keep only ring 1. Negative offsets wrap backwards.
+
+To keep rings 0, 2 and 4 from the command line, run `operandi.select.growPattern steps:4 offset:0 pattern:10`.

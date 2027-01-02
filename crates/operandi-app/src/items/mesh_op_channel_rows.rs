@@ -10,7 +10,7 @@
 use crate::anim::anim_ui::RowLight;
 use crate::*;
 use operandi_core::animation::ChannelKey;
-use operandi_core::meshop_bend_box::ring_channel;
+use operandi_core::step_rings::ring_channel;
 
 /// The channel name of value `name` of op `op` (`op<id>.<name>`).
 pub(crate) fn op_channel(op: u64, name: &str) -> String {
@@ -25,7 +25,7 @@ impl Operandi {
         let scene = &self.editor.scene;
         let ops = scene.item(item).and_then(|i| i.mesh_stack.as_ref());
         let kind = ops.and_then(|s| s.ops.iter().find(|o| o.id == op));
-        // A DForm ring's rows light up for the ring they show.
+        // A ring's rows light up for the ring they show.
         let name = kind.map_or_else(
             || name.to_owned(),
             |o| ring_channel(o.kind.type_id(), &o.kind.values(), name),

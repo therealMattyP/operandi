@@ -1016,10 +1016,8 @@ impl crate::Operandi {
         };
         let selection = &scene.selection;
         let selected = selection.item == Some(item) || selection.also.contains(&item);
-        // #1905 PS-04: a pivot being moved snaps to selected and unselected
-        // meshes alike, whatever Layers says.
+        // Layers counts in every mode, a pivot being moved included (CS-08).
         let by_layer = match self.snapping.layers {
-            _ if selection.mode == operandi_core::Mode::Pivot => false,
             Layers::Both => false,
             Layers::Active => !selected,
             Layers::Background => selected,

@@ -101,13 +101,14 @@ fn every_assignment_changes_its_numbers_and_only_those() {
     let own_test = operandi_core::meshop_bend_box::BEND_BOX_ID;
     for row in (haul::meshop_table().iter()).filter(|row| row.tool != own_test) {
         for slot in haul::overrides::SLOTS {
-            let keys = row.pair(slot.button).get(slot.axis);
-            if keys.is_empty() {
+            if row.pair(slot.button).get(slot.axis).is_empty() {
                 continue;
             }
             let mut a = app(&ctx, &row.tool);
             let what = format!("{} {slot:?}", row.tool);
             let op = a.picked_mesh_op().expect(&what);
+            // Less the ones another row stands in for (Spiral's Spacing).
+            let keys = a.op_haul_targets(op, slot);
             let (button, by) = (
                 match slot.button {
                     haul::Button::Left => PointerButton::Primary,

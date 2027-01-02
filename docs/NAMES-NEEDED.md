@@ -30,6 +30,8 @@ Help menu (Jason 2026-11-16): nothing in the name map, so placeholders:
 |---|---|
 | `operandi.help.reportBug` | Help > Report Bug: a pre-filled GitHub issue in the browser |
 | `operandi.help.documentation` | Help > Documentation: the docs in the browser (greyed "Coming soon" until `help_menu::DOCS_URL` is set) |
+| `operandi.help.lessons` | The Tips window's lessons (2027-01-01) |
+| `operandi.help.showWhere` | Show Me Where, in Find and in lessons (2027-01-01) |
 | `operandi.help.starOnGitHub` | Help > Star Us on GitHub: the project's page in the browser (2026-12-26) |
 | `operandi.help.tips` | Help > Tips: the Tips window (2026-12-25) |
 | `operandi.update.check` | Help > Check for Updates: the newest build on the update channel, offered if newer (2026-11-23) |

@@ -267,8 +267,9 @@ impl NavigationOptions {
     }
     /// Apply the tooltip delay to egui's style (at launch and on change).
     pub fn apply_style(&self, ctx: &egui::Context) {
-        if ctx.style().interaction.tooltip_delay != self.tooltip_delay {
-            ctx.style_mut(|s| s.interaction.tooltip_delay = self.tooltip_delay);
+        let delay = crate::toolbar_mode::or_hushed(self.tooltip_delay);
+        if ctx.style().interaction.tooltip_delay != delay {
+            ctx.style_mut(|s| s.interaction.tooltip_delay = delay);
         }
     }
 }

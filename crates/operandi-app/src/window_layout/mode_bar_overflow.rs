@@ -326,6 +326,7 @@ impl Operandi {
                     ButtonId::Items,
                 ] {
                     let response = self.component_button(ui, button);
+                    self.place_of(ui, button.base().shortcut_action(), response.rect);
                     self.variant_click(ui, button, &response);
                 }
             }
@@ -334,7 +335,12 @@ impl Operandi {
                 self.center_pivot_button(ui);
             }
             ModeBarPart::ActionCenter => self.action_center_button(ui),
-            ModeBarPart::Falloff => self.falloff_button(ui),
+            ModeBarPart::Falloff => {
+                let from = ui.cursor().min;
+                self.falloff_button(ui);
+                let to = ui.min_rect().max;
+                self.place_of_part(ui, part, Rect::from_min_max(from, to));
+            }
             ModeBarPart::Symmetry => self.symmetry_menu(ui),
             ModeBarPart::MeshConstraint => self.mesh_constraint_button(ui),
             ModeBarPart::Snapping => self.snapping_button(ui),

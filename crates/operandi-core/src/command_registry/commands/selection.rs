@@ -126,6 +126,10 @@ pub(super) const COMMANDS: &[Entry] = &[
         .aliases(&["Polygons by Area..."])
         .args(&[opt("compare", ArgType::Choice(&["less", "range", "greater"]), N, Some("range")), opt("value", FLOAT, N, Some("0.01")), opt("min", FLOAT, N, Some("0")), opt("max", FLOAT, N, Some("1")), opt("deselect", BOOL, N, Some("false"))])
         .operandi().undo(),
+    script("operandi.select.growPattern", Selection, "Replaces the current selection with rings kept by a repeating pattern. With no arguments, opens the dialog.")
+        .aliases(&["Grow with Pattern..."])
+        .args(&[opt("steps", INT, N, Some("2")), opt("offset", INT, N, Some("0")), opt("pattern", TEXT, N, Some("10"))])
+        .operandi().undo(),
     script("operandi.select.nonAdjacentVertices", Selection, "Selects random vertices that share no edge; bare, opens the dialog.")
         .aliases(&["Select Non-Adjacent Vertices..."])
         .args(&[opt("seed", INT, N, Some("0")), opt("number", INT, N, Some("0")), opt("percentage", FLOAT, N, Some("10")), opt("deselect", BOOL, N, Some("false"))])

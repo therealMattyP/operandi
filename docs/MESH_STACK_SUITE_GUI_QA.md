@@ -353,3 +353,9 @@ Undo, redo and reopen the saved scene to check the same shape.
    frozen polygons. Change the mesh's subdivision level in Properties:
    the frozen shape follows. Turn **Subdivs** off: the cube is smooth
    again. Polyline, Text and Curve Fill rows are greyed with a reason.
+
+## Grow with Pattern
+
+1. On a 5 × 5 quad grid, select the centre polygon and choose Select > Conditional > Grow with Pattern. Cancel and check the original pick remains.
+2. Apply Steps 2, Offset 0 and Pattern `10`. Check the centre and 16 outer polygons are selected. Undo and redo the change.
+3. In a Mesh Stack selection, put Grow with Pattern above a centre polygon pick. The same settings should give the same 17 polygons. Change Offset to 1 and check only the eight neighbours remain after saving and reopening.

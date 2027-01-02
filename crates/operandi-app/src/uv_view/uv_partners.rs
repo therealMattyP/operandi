@@ -15,10 +15,10 @@ pub(super) enum UvMark {
 }
 
 /// Sorted by mesh point. Shared by the point layer and selection lookups.
-pub(super) fn point_copies(geometry: &UvGeometry) -> Vec<(u32, DVec2)> {
-    let mut points: Vec<_> = geometry
-        .polygons
-        .iter()
+pub(super) fn point_copies<'a>(
+    polygons: impl Iterator<Item = &'a (u32, Vec<u32>, Vec<DVec2>)>,
+) -> Vec<(u32, DVec2)> {
+    let mut points: Vec<_> = polygons
         .flat_map(|(_, v, q)| v.iter().copied().zip(q.iter().copied()))
         .collect();
     points.sort_unstable_by(|(a, p), (b, q)| {

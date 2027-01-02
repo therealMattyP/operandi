@@ -102,12 +102,11 @@ pub(crate) struct Fills {
 }
 
 impl Fills {
-    /// A polygon as a fan of triangles (as the shapes did: polygons may be
-    /// concave, the fan matches what egui drew).
+    /// A polygon, which may be concave.
     pub fn polygon(&mut self, uv: &[glam::DVec2], colour: Color32) {
         let c = colour_bytes(colour);
-        for i in 1..uv.len().saturating_sub(1) {
-            for p in [uv[0], uv[i], uv[i + 1]] {
+        for triangle in operandi_core::uv_triangles::uv_triangles(uv) {
+            for p in triangle.map(|i| uv[i]) {
                 self.bytes.extend_from_slice(&(p.x as f32).to_ne_bytes());
                 self.bytes.extend_from_slice(&(p.y as f32).to_ne_bytes());
                 self.bytes.extend_from_slice(&c);
@@ -525,6 +524,27 @@ mod tests {
     use eframe::egui::{self, Context, Pos2, Shape, vec2};
     use glam::DVec2;
 
+    /// #3209: a letter's tint covered the gaps in its shape.
+    #[test]
+    fn a_concave_polygon_fills_only_its_own_shape() {
+        let mut l = [(0., 0.), (2., 0.), (2., 1.), (1., 1.), (1., 2.), (0., 2.)].map(DVec2::from);
+        for _ in 0..l.len() {
+            l.rotate_left(1);
+            let mut fills = Fills::default();
+            fills.polygon(&l, Color32::RED);
+            let number = |b: &[u8]| f32::from_ne_bytes(b.try_into().unwrap());
+            let corners: Vec<_> = fills.bytes.chunks(12).collect();
+            let corners: Vec<Pos2> = corners
+                .iter()
+                .map(|c| Pos2::new(number(&c[..4]), number(&c[4..8])))
+                .collect();
+            let areas = corners
+                .chunks(3)
+                .map(|t| ((t[1] - t[0]).rot90().dot(t[2] - t[0]) / 2.).abs());
+            assert_eq!(areas.sum::<f32>(), 3.);
+        }
+    }
+
     #[test]
     fn uv_selection_fill_keeps_box_pivot_visible() {
         let mut app = Operandi::empty();
@@ -563,7 +583,13 @@ mod tests {
             );
             let out = ctx.run(egui::RawInput::default(), |ctx| {
                 let painter = ctx.layer_painter(egui::LayerId::background());
-                app.paint_uv_polygons(&painter, rect, &uv, &item.mesh, &data);
+                app.paint_uv_polygons(
+                    &painter,
+                    rect,
+                    &uv,
+                    (&item.mesh, &app.editor.scene.selection),
+                    &data,
+                );
                 app.paint_uv_box(&painter, rect, &uv);
             });
             let mesh = out

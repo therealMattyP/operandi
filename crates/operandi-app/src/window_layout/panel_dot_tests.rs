@@ -180,6 +180,30 @@ fn dot_fill(out: &egui::FullOutput, center: Pos2) -> Option<Color32> {
     })
 }
 
+/// Where in the drawing order a view's dot is.
+fn dot_index(out: &egui::FullOutput, center: Pos2) -> Option<usize> {
+    out.shapes.iter().position(|s| {
+        matches!(&s.shape, egui::Shape::Circle(c)
+            if c.center == center && c.radius == crate::panel_dot::DOT / 2.)
+    })
+}
+
+/// Where in the drawing order the last background over `area` is.
+fn last_cover(out: &egui::FullOutput, area: Rect) -> Option<usize> {
+    // Pop-ups are a little see-through (`theme::popup_fill`); shadows and
+    // tints are far more so.
+    const BACKGROUND_ALPHA: u8 = 200;
+    // A pop-up's background comes grouped with its shadow.
+    fn covers(shape: &egui::Shape, area: Rect) -> bool {
+        match shape {
+            egui::Shape::Rect(r) => r.fill.a() >= BACKGROUND_ALPHA && r.rect.contains_rect(area),
+            egui::Shape::Vec(shapes) => shapes.iter().any(|s| covers(s, area)),
+            _ => false,
+        }
+    }
+    out.shapes.iter().rposition(|s| covers(&s.shape, area))
+}
+
 #[test]
 fn view_dots_are_visible_at_rest_and_open_the_view_menu() {
     for pane in [Pane::Viewport(1), Pane::Uv(1), Pane::Missing(1)] {
@@ -201,6 +225,12 @@ fn view_dots_are_visible_at_rest_and_open_the_view_menu() {
             Some(theme::panel_dot()),
             "{pane:?}"
         );
+        // Nothing of the view's own paints over it.
+        assert!(
+            dot_index(&out, hit.center())
+                > last_cover(&out, Rect::from_center_size(hit.center(), hit.size())),
+            "{pane:?}"
+        );
 
         let edge = view.center_top() + vec2(0., 2.);
         let out = right_click_panel(&mut a, &ctx, edge);
@@ -210,6 +240,40 @@ fn view_dots_are_visible_at_rest_and_open_the_view_menu() {
         for label in ["Duplicate", "Detach", "Maximize", "Split Horizontal"] {
             assert!(menu_label(&out, label).is_some(), "{pane:?}: {label}");
         }
+    }
+}
+
+/// #3204: the Dynamic Toolbox (Space held) opened over a view's corner
+/// covers the view's dot. The dot still draws over the view's content.
+#[test]
+fn a_popover_covers_the_view_dot() {
+    for pane in [Pane::Viewport(1), Pane::Uv(1), Pane::Missing(1)] {
+        let (mut a, ctx) = two_views();
+        if pane != Pane::Viewport(1) {
+            a.views.replace(Pane::Viewport(1), pane).unwrap();
+        }
+        if matches!(pane, Pane::Missing(_)) {
+            a.views.missing.insert(1, operandi_layout::EMPTY.into());
+        }
+        idle(&mut a, &ctx);
+        let dot = a.dots.rects[&Dot::View(1)].center();
+        frame(
+            &mut a,
+            &ctx,
+            vec![Event::PointerMoved(dot + vec2(60., 60.))],
+            Modifiers::NONE,
+        );
+        a.execute(crate::form_editor::dynamic::OPEN_LINE);
+        idle(&mut a, &ctx);
+        a.panel_popovers.active.as_mut().expect("open").at = Some(dot - vec2(40., 40.));
+        idle(&mut a, &ctx);
+        let out = frame(&mut a, &ctx, vec![], Modifiers::NONE);
+        let popover = a.panel_popovers.active.as_ref().unwrap().rect.unwrap();
+        assert!(popover.contains(dot), "{pane:?}: {popover:?} {dot:?}");
+
+        let dot_at = dot_index(&out, dot).expect("the dot still draws");
+        let cover = last_cover(&out, popover.shrink(2.)).expect("the popover's background");
+        assert!(dot_at < cover, "{pane:?}: the dot draws over the popover");
     }
 }
 

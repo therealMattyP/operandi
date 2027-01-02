@@ -19,6 +19,18 @@ use crate::unavailable::Gate;
 use eframe::egui::{self, Id, Pos2, Rect, Sense, Ui, vec2};
 use std::collections::BTreeSet;
 
+/// The size it opens at until it is resized, and the smallest (AB-10).
+const WINDOW: egui::Vec2 = vec2(450., 600.);
+pub(crate) const MIN_WINDOW: egui::Vec2 = vec2(250., 150.);
+/// The window heights from which the navigation bar, then also the bottom
+/// bar, fits with the search row and [`LISTS_MIN`].
+const NAVIGATION_BAR_FROM: f32 = 175.;
+const BOTTOM_BAR_FROM: f32 = 200.;
+/// The lists never get shorter: their header and a couple of rows.
+const LISTS_MIN: f32 = 60.;
+/// Room right of the bottom bar's buttons for the corner that resizes.
+const CORNER_ROOM: f32 = 10.;
+
 /// Add Operator's top folders (AB-01).
 pub(crate) const MESH_OPERATIONS: &str = "Mesh Operations";
 pub(crate) const DEFORMERS: &str = "Deformers";
@@ -156,7 +168,10 @@ pub(crate) struct State {
     pub divider: f32,
     pub dirs: bool,
     pub selected: Option<String>,
+    /// Its size (AB-10); each entry point has its own.
     pub window: egui::Vec2,
+    /// The corner is being dragged: the size it had before.
+    resizing: Option<egui::Vec2>,
     /// Where the user dragged it (top-left); `None` = beside its button.
     pub place: Option<Pos2>,
     /// It was drawn open last frame, so a frame drawn open without it is
@@ -189,7 +204,8 @@ impl Default for State {
             divider: 0.36,
             dirs: true,
             selected: None,
-            window: vec2(450., 600.),
+            window: WINDOW,
+            resizing: None,
             place: None,
             shown: false,
             focus_search: false,
@@ -199,6 +215,10 @@ impl Default for State {
 }
 
 impl State {
+    /// It is on screen already, not about to open.
+    pub(crate) fn is_shown(&self) -> bool {
+        self.shown
+    }
     /// The selected folder, defaulting to the first root (AB-24).
     pub(crate) fn current(&self, c: &Catalog) -> Vec<String> {
         if self.folder.is_empty() {
@@ -256,6 +276,7 @@ impl State {
     pub(crate) fn close(&mut self) {
         self.open = false;
         self.shown = false;
+        self.resizing = None;
         self.focus_search = false;
         // #280 QA: closed, it reopens unpinned beside its button, as a
         // panel popover does; otherwise it could never be unpinned.
@@ -300,6 +321,8 @@ fn record(_: &str, _: Rect) {}
 pub(crate) struct Outcome {
     /// An entry was added (double-click or Enter, AB-22).
     pub added: Option<String>,
+    /// The window was resized: `State::window` is to be kept (AB-10).
+    pub resized: bool,
 }
 
 fn path_text(f: &[String]) -> String {
@@ -332,7 +355,7 @@ pub(crate) fn show(
     }
     // AB-10: to the side of the button, kept on screen.
     let screen = ctx.content_rect();
-    let size = state.window.max(vec2(250., 150.)).min(screen.size());
+    let size = state.window.max(MIN_WINDOW).min(screen.size());
     let mut pos = Pos2::new(anchor.right() + 4., anchor.top());
     if pos.x + size.x > screen.right() {
         pos.x = (anchor.left() - size.x - 4.).max(screen.left());
@@ -348,7 +371,8 @@ pub(crate) fn show(
             let frame = egui::Frame::popup(ui.style()).fill(crate::theme::popup_fill());
             let margin = frame.total_margin().sum();
             frame.show(ui, |ui| {
-                // A fixed 450×600 (AB-10), whatever the content asks for.
+                // The window's own size (AB-10), whatever the content
+                // asks for.
                 let inner = size - margin;
                 ui.set_min_size(inner);
                 ui.set_max_size(inner);
@@ -360,6 +384,7 @@ pub(crate) fn show(
                 title_action = crate::popup_title::title_bar(ui, title, state.pinned);
                 body(ui, catalog, state, &mut out);
             });
+            resize_corner(ui, id, state, &mut out);
         });
     let rect = area.response.rect;
     record("window", rect);
@@ -403,15 +428,64 @@ pub(crate) fn show(
     out
 }
 
+/// AB-10: the bottom-right corner resizes the browser. Its top-left stays
+/// put, also where the browser opened to the left of its button. Esc during
+/// the drag puts the old size back (UIC-182).
+fn resize_corner(ui: &Ui, id: &str, state: &mut State, out: &mut Outcome) {
+    let outer = ui.min_rect();
+    let grip = crate::window_layout::popover_size::corner_grip(
+        ui,
+        outer,
+        Id::new(("add-browser-corner", id)),
+    );
+    record("corner", grip.rect);
+    if grip.drag_started() {
+        state.resizing = Some(outer.size());
+        state.place = Some(outer.min);
+    }
+    let Some(from) = state.resizing else {
+        return;
+    };
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        state.resizing = None;
+        state.window = from;
+        return;
+    }
+    if let Some(delta) = grip.total_drag_delta() {
+        let room = ui.ctx().content_rect().max - outer.min;
+        state.window = (from + delta).min(room).max(MIN_WINDOW);
+        ui.ctx().request_repaint();
+    }
+    if grip.drag_stopped() {
+        state.resizing = None;
+        out.resized = true;
+    }
+}
+
+/// The height the bottom bar takes, its separator included.
+fn bottom_bar_height(ui: &Ui) -> f32 {
+    ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 3. + 6.
+}
+
 fn body(ui: &mut Ui, c: &Catalog, s: &mut State, out: &mut Outcome) {
-    if !c.plain {
+    // In a short window the search and the lists come first.
+    let bottom = s.window.y >= BOTTOM_BAR_FROM;
+    if !c.plain && s.window.y >= NAVIGATION_BAR_FROM {
         navigation_bar(ui, c, s);
     }
     search_row(ui, c, s);
     ui.separator();
-    browser_panes(ui, c, s, out);
-    ui.separator();
-    bottom_bar(ui, c, s);
+    let below = if bottom {
+        bottom_bar_height(ui)
+    } else {
+        CORNER_ROOM
+    };
+    browser_panes(ui, c, s, below, out);
+    if bottom {
+        ui.separator();
+        let bar = ui.scope(|ui| bottom_bar(ui, c, s)).response.rect;
+        record("bottom bar", bar);
+    }
     enter_adds(ui, s, out);
 }
 
@@ -532,11 +606,14 @@ fn search_field(ui: &mut Ui, s: &mut State) {
     }
 }
 
-fn browser_panes(ui: &mut Ui, c: &Catalog, s: &mut State, out: &mut Outcome) {
+/// The Directories and Name lists, leaving `below` points under them.
+fn browser_panes(ui: &mut Ui, c: &Catalog, s: &mut State, below: f32, out: &mut Outcome) {
     // AB-11.3 body.
-    // The bottom bar and its separator.
-    let bottom = ui.spacing().interact_size.y + ui.spacing().item_spacing.y * 3. + 6.;
-    let body_h = (ui.available_height() - bottom).max(60.);
+    let body_h = (ui.available_height() - below).max(LISTS_MIN);
+    record(
+        "lists",
+        Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), body_h)),
+    );
     let width = ui.available_width();
     let folder = s.current(c);
     ui.horizontal_top(|ui| {
@@ -557,6 +634,7 @@ fn browser_panes(ui: &mut Ui, c: &Catalog, s: &mut State, out: &mut Outcome) {
                     pane(ui, "Directories", |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("dirs")
+                            .min_scrolled_height(0.)
                             .auto_shrink([false, false])
                             .show(ui, |ui| directories(ui, c, s));
                     });
@@ -591,6 +669,7 @@ fn browser_panes(ui: &mut Ui, c: &Catalog, s: &mut State, out: &mut Outcome) {
                 pane(ui, "Name", |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("names")
+                        .min_scrolled_height(0.)
                         .auto_shrink([false, false])
                         .scroll_bar_visibility(
                             egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
@@ -615,6 +694,7 @@ fn bottom_bar(ui: &mut Ui, c: &Catalog, s: &mut State) {
         ui.add(egui::Slider::new(&mut s.size, 0.0..=100.0).show_value(false))
             .on_hover_text("Icon and row size");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(CORNER_ROOM);
             for (mode, glyph, tip) in ViewMode::ALL.iter().rev() {
                 if crate::theme::lit::label(ui, s.view == *mode, *glyph)
                     .on_hover_text(*tip)

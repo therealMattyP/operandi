@@ -257,6 +257,9 @@ pub fn remove_stale_temps(dir: &Path, now: SystemTime) -> usize {
 /// Auto-save timing for this run of the app (not saved).
 #[derive(Default)]
 pub struct Autosave {
+    /// A lesson's practice scene (tips_window/lesson_play.rs): until it is
+    /// saved as a file it has nothing to save, back up or recover.
+    pub practice: bool,
     /// When the next countdown starts.
     next_due: Option<Instant>,
     /// When the running countdown ends.

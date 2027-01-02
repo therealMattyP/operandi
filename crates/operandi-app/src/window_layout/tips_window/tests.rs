@@ -181,8 +181,11 @@ fn an_older_file_keeps_what_was_seen() {
     let mut seen = seen_all(last);
     let new = seen.seen_news.as_mut().unwrap().pop().unwrap();
     seen.last_tip = ids()[0].into();
-    let t = Test::launched(&seen);
-    assert_eq!(t.showing(), Some(new.as_str()));
+    // Its only other unseen tips are the plain ones, which it never listed.
+    let unseen = ids().into_iter().skip(1).rev();
+    let unseen = unseen.filter(|id| !tip(id).news || *id == new);
+    let newest = unseen.max_by_key(|id| tip(id).added.as_str());
+    assert_eq!(Test::launched(&seen).showing(), newest);
 }
 
 #[test]
@@ -324,8 +327,10 @@ fn news_shows_once_even_when_turned_off() {
     t.a.execute("operandi.help.tips");
     assert_eq!(t.a.tips.open.as_ref().unwrap().pages.len(), ids().len());
     assert_eq!(Test::launched(&t.seen()).showing(), None, "only once");
-    // With the tips on, the window opens on the news.
+    // With the tips on and the others seen, the window opens on the news.
     seen.hide = false;
+    let others = ids().into_iter().filter(|id| *id != fresh);
+    seen.seen = Some(others.map(String::from).collect());
     let t = Test::launched(&seen);
     assert_eq!(t.showing(), Some(fresh.as_str()));
     assert!(!t.a.tips.open.as_ref().unwrap().news_only);
@@ -479,11 +484,8 @@ fn a_tip_about_a_key_you_have_not_set_is_left_out() {
     );
 }
 
-/// The check on every tip that ships.
-#[test]
-fn every_tip_is_fit_to_ship() {
-    assert_eq!(Tip::all().len(), Tip::files(), "a tip file doesn't read");
-    // The names scripts/guide-name-check.sh keeps out of the guide.
+/// The names scripts/guide-name-check.sh keeps out of the guide.
+pub(super) fn guide_names() -> Vec<String> {
     let script = include_str!("../../../../../scripts/guide-name-check.sh");
     let line = script.lines().find_map(|l| l.strip_prefix("NAMES='"));
     let names: Vec<String> = line
@@ -493,6 +495,19 @@ fn every_tip_is_fit_to_ship() {
         .map(|n| n.split([' ', '(', '?']).next().unwrap().to_owned())
         .collect();
     assert!(names.iter().any(|n| n == "blender"), "{names:?}");
+    names
+}
+
+/// The Tips window is open.
+pub(super) fn in_tips(a: &Operandi) -> bool {
+    a.tips.open.is_some()
+}
+
+/// The check on every tip that ships.
+#[test]
+fn every_tip_is_fit_to_ship() {
+    assert_eq!(Tip::all().len(), Tip::files(), "a tip file doesn't read");
+    let names = guide_names();
     let mut t = Test::launched(&seen_all(""));
     for (i, tip) in Tip::all().iter().enumerate() {
         let png = eframe::icon_data::from_png_bytes(tip.picture).unwrap();

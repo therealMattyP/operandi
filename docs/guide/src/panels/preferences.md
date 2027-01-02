@@ -247,15 +247,17 @@ swaps in a whole set at once: **Steel** (the default), **Slate Blue**,
 **Fog**, **Classic Grey**, **Gradient Sky**, **Charcoal**, **Midnight** and
 **None More Black** recolor the whole interface. **Hazy Gray** gives every
 3D view (Perspective, Top/Front/Side and UV alike) a dark neutral grey
-background with a black grid, plus its own wire, selection, handle,
+background with a black grid, plus its own wire, handle,
 rollover and topology colors, and pairs it with a classic interface:
 mid-grey panels and light blue-grey lists with black names. **Pewter**
 gives the views a lighter neutral grey background with the same classic
 interface. **Save to Scheme…**,
 **Export…** and **Import…** keep and share your own sets.
 
-In **Steel**, **Selection** and **Selection Fill** follow **Accent**, so
-selected parts are blue until you pick a color of your own for them.
+Selected vertices, edges and polygons are the same orange in every scheme.
+To use another color, change **Selection**; **Selection Fill** follows it
+until you give it a color of its own. **Accent**, the color of buttons that
+are on, is separate and differs from scheme to scheme.
 
 Two sections color the weights you see on a mesh:
 

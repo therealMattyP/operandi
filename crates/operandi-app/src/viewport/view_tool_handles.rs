@@ -170,7 +170,7 @@ impl Operandi {
 
     /// What a handle's tooltip says: its tool and role, and what Ctrl does
     /// on it (MN-09.1, PH-10).
-    fn handle_tooltip(&self, axis: usize, label: &str) -> HandleTip {
+    pub(super) fn handle_tooltip(&self, axis: usize, label: &str) -> HandleTip {
         let tool = self.editor.session.live.as_ref().map(|l| l.tool);
         // PH-10: a plane circle says what it does (UIC-05).
         if let Some(t) = tool.filter(|_| is_plane_handle(axis)) {

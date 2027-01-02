@@ -78,8 +78,10 @@ pub fn commands() -> Vec<&'static str> {
 /// renderer); the headless sidecar refuses them with [`APP_ONLY`].
 /// Kept in sorted order (case-insensitive), so parallel branches add
 /// lines in different places (AGENTS.md, "Code"); a test checks it.
-pub const APP_TOOLS: [&str; 8] = [
+pub const APP_TOOLS: [&str; 10] = [
     "app_command",
+    "help_point",
+    "lesson",
     "online_library",
     "panel_show",
     "pointer_stroke",
@@ -184,6 +186,81 @@ pub(crate) fn scene_info_of(e: &Editor) -> Value {
         "undo_dropped": e.history.memory_dropped,
         "references": crate::references::references_json(&e.scene),
     })
+}
+
+/// The `lesson` a person is taught with (`assets/lessons/README.md` in
+/// operandi-app says how to write one).
+fn lesson_schema() -> Value {
+    let done = json!({"type": "object", "description": "What is true afterwards; everything given must hold, and none of it may hold before the step. Say enough that a later step's done isn't met early.", "properties": {
+        "mode": {"enum": ["Vertices", "Edges", "Polygons", "Items"]},
+        "tool": {"type": "string", "description": "The open tool's command, or none."},
+        "selected": {"type": "integer", "description": "How many points, edges or polygons are selected."},
+        "selectedOver": {"type": "integer"},
+        "facing": {"enum": ["up", "down", "side"], "description": "Every selected polygon faces this way."},
+        "heightOver": {"type": "number", "description": "The middle of the selected polygons is higher than this, in metres."},
+        "heightUnder": {"type": "number"},
+        "areaUnder": {"type": "number", "description": "The selected polygons cover less than this, in square metres."},
+        "polygonsOver": {"type": "integer", "description": "The mesh has more polygons than this."},
+        "falloff": {"type": "string", "description": "The falloff that is on, as its button says it (Linear, Radial), or none."},
+        "meshStack": {"type": "array", "items": {"type": "string"}, "description": "Steps the mesh's Mesh Stack has, by name, such as Polygon Bevel. Others may be there too."}
+    }, "additionalProperties": false});
+    json!({"type": "object", "description": "play: the lesson. Short plain sentences; never name another app. {key:Action} in any text becomes the person's key for that command. scene and show take only commands that change the scene as an undo step: no files, settings, scripts or kit Python.", "properties": {
+        "title": {"type": "string"},
+        "about": {"type": "string", "description": "The command it teaches."},
+        "scene": {"type": "array", "items": {"type": "string"}, "description": "Command lines that make the practice scene, in an empty mesh, e.g. [\"Cube Unit\"]."},
+        "level": {"enum": ["beginner", "intermediate", "advanced"], "description": "Who it is for (default beginner). Beginner starts with every step and its reason, the others with the short lines."},
+        "goal": {"type": "string", "description": "What they will have made, in one sentence."},
+        "finished": {"type": "string", "description": "What it says at the end."},
+        "steps": {"type": "array", "minItems": 1, "maxItems": 30, "items": {"type": "object", "properties": {
+            "text": {"type": "string", "description": "What to do."},
+            "why": {"type": "string", "description": "Why, or what they will see."},
+            "short": {"type": "string", "description": "The short version of this step and the ones before it back to the last short; the last step needs one."},
+            "at": {"type": "string", "description": "What to point at: a command, or 3D View."},
+            "mark": mark_schema(),
+            "mouse": {"type": "object", "description": "What the hand does in the 3D view, which Show Me plays with a drawn pointer. Only for a drag, or a click with a key held; it starts at mark, else in the middle of the view. Give show about ten small steps, spread over the drag.", "properties": {
+                "drag": {"type": "string", "description": "up, down, left, right, or two of them: \"up right\"."},
+                "hold": {"type": "array", "items": {"enum": ["Shift", "Ctrl", "Alt"]}},
+                "button": {"enum": ["left", "right", "middle"]}
+            }, "additionalProperties": false},
+            "show": {"type": "array", "items": {"type": "string"}, "description": "Command lines that carry the step out."},
+            "done": done,
+            "hints": {"type": "array", "description": "What to say when something is off; the first whose if holds shows.", "items": {"type": "object", "properties": {"if": done, "say": {"type": "string"}}, "required": ["if", "say"], "additionalProperties": false}}
+        }, "required": ["text", "at", "show", "done"], "additionalProperties": false}}
+    }, "required": ["title", "about", "scene", "goal", "finished", "steps"], "additionalProperties": false})
+}
+
+/// A spot in the 3D view, for a lesson's step and `help_point`.
+fn mark_schema() -> Value {
+    json!({"type": "object", "description": "One exact spot in the 3D view to ring instead of the whole view; only with 3D View. Give one of these. It follows the view and the mesh.", "minProperties": 1, "maxProperties": 1, "properties": {
+        "polygon": {"type": "integer", "minimum": 0, "description": "A polygon of the active mesh, counted from 0."},
+        "edge": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2, "description": "An edge of the active mesh, by its two points."},
+        "point": {"type": "integer", "minimum": 0},
+        "item": {"type": "string", "description": "An item, by name."},
+        "handle": {"type": "string", "description": "A handle that shows now, by the name its tooltip shows, e.g. Inset. Of several with one name it is the top one; \"Size 2\" is the one below it. A name that isn't there gets the names that are."}
+    }, "additionalProperties": false})
+}
+
+fn help_point_definition() -> Value {
+    def(
+        "help_point",
+        "Running app only: show the person where a command is, for questions like \"where is the bevel tool?\". Opens its tool bar tab, scrolls to the button and rings it; a command with no button on show gets its menu path or key in words on the 3D view. With mark it rings one polygon, edge, point, item or handle in the 3D view instead. Runs nothing. The ring stays until the person's next click or key, at most 90 seconds. Answers once it points: ringed, marked (whether the mark was in view), tool_bar_tab, and said (the words, when there is no button to ring).",
+        json!({"type": "object", "properties": {
+                    "command": {"type": "string", "description": "A command as command_help or app_command names it, e.g. \"Bevel\", \"Falloff Linear\", a kit's own command, or \"3D View\" for the view."},
+                    "mark": mark_schema()
+                }, "description": "command, mark or both.", "additionalProperties": false}),
+    )
+}
+
+fn lesson_definition() -> Value {
+    def(
+        "lesson",
+        "Running app only: play the person an interactive lesson in the Tips window or panel, and read how far they got. It runs in a practice scene of its own, so their scene stays as it is. play takes about (a command that has a built-in lesson) or lesson (one you wrote). Yours is checked and rehearsed first: every step's show lines must make its done true. If not, the answer names the step and why, so you can mend it and hand it over again. The person sees that AI wrote it; it isn't kept. Refused while the person is in the middle of a lesson. status (when the person says they are stuck, start here): step (number, text, why, at: what help_point can show them), steps_done, not_so_yet (what the step still lacks), hint, and after the end how the last one went.",
+        json!({"type": "object", "properties": {
+                    "action": {"enum": ["play", "status", "stop"], "description": "stop closes the practice scene: only when the person asks."},
+                    "about": {"type": "string", "description": "play: the command whose built-in lesson to play, e.g. \"Bevel\"."},
+                    "lesson": lesson_schema()
+                }, "required": ["action"], "additionalProperties": false}),
+    )
 }
 
 impl Bridge {
@@ -432,6 +509,8 @@ impl Bridge {
                     "panel": {"enum": PANEL_NAMES, "description": "items (Items list), shader_tree (Shader Tree), groups, properties, mesh_stack (Mesh Stack), images (Images), preset_browser (Preset Browser), uv_maps (UV Maps), vertex_maps (Vertex Maps), command_history (Command History), vertex_normal_tools (Vertex Normal Tools), smoothing_groups (Smoothing Group Manager), statistics (Statistics), tips (Tips), tool_presets (Tool Presets), import_structure (Import Structure), render_passes (Render Passes), bake_items (Bake Items), shots (Shots), tool_properties (Tool Properties), schematic (Schematic, also the material Node View), preview (Preview), render (Render)."}
                 }, "required": ["panel"], "additionalProperties": false}),
             ),
+            help_point_definition(),
+            lesson_definition(),
             def(
                 "app_command",
                 "Running app only: run one of the app's own command lines, as typed on its command line: the paint tools (operandi.paint.airbrush, operandi.paint.set size:30 fg:1,1,1), image commands (operandi.paint.addTexture kind:color resolution:1024 color:0,0,0, operandi.image.new resolution:512 name:Skin, operandi.image.saveAs filename:/x/skin.png, operandi.image.save) and every other app command that command_run can't reach (Duplicate Item, Duplicate Hierarchy, Instance and Instance Without Children copy the selected items; without the app, python_run's operandi.put_items makes copies with instance_of or mesh_from). Recorded in the History tab as a bridge line. A line that would open a dialog (a bare operandi.image.new) is an error and the dialog waits in the app for the person: give the command its values. Runs while a tool is on (it may be what turns the tool on). Answers the scene echo, the line and the status line.",

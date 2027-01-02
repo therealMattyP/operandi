@@ -1694,6 +1694,7 @@ impl Operandi {
             return;
         };
         if live.stroke.is_grab() {
+            let pressure = self.grab_pressure(&live, PointerSample::take(p).pressure);
             // In the plane facing the camera through the grab point.
             let (_, _, _, forward) = self.camera.basis();
             let (origin, dir) = self.camera.ray(p, r);
@@ -1703,9 +1704,10 @@ impl Operandi {
                 if live.stroke.acting() == SculptBrush::Emboss {
                     // SCT-39: only the horizontal travel counts.
                     let (_, right, _, _) = self.camera.basis();
-                    live.stroke.emboss_to((target - live.anchor).dot(right));
+                    let distance = (target - live.anchor).dot(right);
+                    live.stroke.emboss_to(distance, pressure);
                 } else {
-                    live.stroke.grab_to(target - live.anchor);
+                    live.stroke.grab_to(target - live.anchor, pressure);
                 }
             }
         } else {
@@ -1720,6 +1722,24 @@ impl Operandi {
             return;
         }
         self.sculpt.stroke = Some(live);
+    }
+
+    /// The pressure that scales a step of Move or Emboss whose pointer event
+    /// came with `pen` (PPR-11, PPR-16). With the Nozzle on it goes through
+    /// the Nozzle once, as the press did (PPR-14). Only the starting
+    /// Sensitivity and Strength are measured; with others the pressure at
+    /// the press holds for the stroke, as before (PPR-Q4).
+    fn grab_pressure(&self, live: &LiveStroke, pen: f64) -> f64 {
+        use operandi_core::paint_tips::Nozzle;
+        let tips = &self.painting.brush.tips;
+        if !tips.nozzle_on {
+            return pen;
+        }
+        let (nozzle, start) = (tips.nozzle, Nozzle::default());
+        let follows = nozzle.sensitivity == start.sensitivity && nozzle.strength == start.strength;
+        // `live.pressure` stays at the press's for a grab.
+        let pen = if follows { pen } else { live.pressure };
+        nozzle.dab(live.nozzle.0, 0, pen, 0., 0.).strength
     }
 
     fn lay_dabs(&mut self, live: &mut LiveStroke, p: Pos2, r: Rect) {

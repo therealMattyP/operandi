@@ -57,6 +57,7 @@ Meshes in front of the volume hide it, and a mesh inside the smoke shows through
 | **Self Shadow** | How strongly the smoke shadows itself; 0 turns the shadows off and is fastest. | 1 |
 | **Shadow Steps** | How finely shadows are sampled: more catches thinner wisps, fewer is faster. | 6 |
 | **Shadow Reach** | How far a shadow reaches through the smoke, in voxels. Shorter gives lighter, softer smoke. | 256 vox |
+| **Use Scene Lights** | Lights the smoke with the scene's own lights in the Advanced view, as renders do: their colour, intensity, falloff and spot cones, each with the smoke's own shadow, and the shadows of meshes in their way. The four brightest lights at the volume count. In a view without scene lights, **Light Direction** and **Light Color** light it. | Off |
 | **Light Direction** | Where the light comes from, in the item's own space. | 0.4, 0.8, 0.3 |
 | **Light Color** | The light's colour. | Warm white |
 | **Ambient** | Light every part of the smoke gets, shadowed or not. | 25 % |
@@ -94,6 +95,7 @@ The proxy moves first, then the item's own deformers. The volume shows unmoved u
 - Final renders in Cycles (**F9**, **Render Range**) include VDB Volumes, read from the same frame of the file the viewport shows. **Density**, **Opacity**, **Smoke Color**, **Emission**, **Temp Min**, **Temp Max**, **Blackbody**, **Flame Core**, **Core Color** and **Exposure** carry over; the scene's own lights light the smoke, so the viewport's light, ambient, shadow, step and gamma rows don't. Renders read the voxels smoothly (cubic, not linear), so a thin flame or a coarse grid doesn't show the voxels as stripes. Deformers and the proxy don't bend the volume in renders yet, and the Preview, the Cycles viewport and renderer kits leave VDB Volumes out for now.
 - A volume that looks empty is often in a different unit: try **Unit Scale** 0.01, then press **Shift+A**.
 - Scenes with a VDB Volume save in a format older versions of the app can't open, and scenes with deformers on one in a still newer format.
+- **Use Scene Lights** needs the Advanced view with **Detail** above Simple and a lighting choice that includes the scene's lights. Mesh shadows on the smoke need **Shadows** on, and the light's shadow turned on. The smoke doesn't yet cast shadows onto meshes. A scene with it on opens only in this version or newer.
 - A deformation is followed closely but smoothly: folds much smaller than the volume (about a 30th of its longest side) are rounded off.
 - A long cache plays smoothly once its frames are read; lower **Ray Steps** and **Max Memory** while you scrub.
 

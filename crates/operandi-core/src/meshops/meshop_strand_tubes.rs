@@ -19,11 +19,12 @@
 //! simulation (physics_cloth.rs, Show As Tubes).
 //!
 //! Our own design. Names and defaults are provisional (PHYS-Q15).
-use crate::curves::sample;
+use crate::curves::{CurveKind, sample};
 use crate::mesh_stack_builtin::{check, count, distance};
 use crate::meshop_curve_common::drop_faces;
 use crate::meshop_types::{Field, FieldKind, OpContext, OpDef, Typed, TypedOp};
 use crate::meshops::meshop_strand_grow::WIDTHS_MAP;
+use crate::outward::{between, square_to};
 use crate::{Mesh, PolygonRepresentation, Result};
 use glam::{DQuat, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -125,6 +126,9 @@ pub struct DrawnStrand {
     pub points: Vec<DVec3>,
     pub radii: Vec<f64>,
     pub closed: bool,
+    /// Which way is outward at each point of a coil (`outward.rs`); empty
+    /// for any other strand.
+    pub outward: Vec<DVec3>,
 }
 
 /// Polyline `face` of `mesh` as it draws, `width` giving each point's
@@ -142,7 +146,9 @@ pub fn drawn_strand(mesh: &Mesh, face: usize, width: impl Fn(u32) -> f64) -> Opt
     }
     let mut points: Vec<DVec3> = ids.iter().map(|&v| mesh.vertices[v as usize]).collect();
     let mut radii: Vec<f64> = ids.iter().map(|&v| 0.5 * width(v).max(0.0)).collect();
+    let mut outward = crate::outward::read(mesh, face);
     if !curve.is_line() {
+        outward = sampled_ways(&outward, curve, points.len());
         points = sample(&points, curve, closed, SPAN_POINTS);
         let along: Vec<DVec3> = radii.iter().map(|r| DVec3::X * *r).collect();
         // A smooth curve through the radii may swing below nothing.
@@ -154,14 +160,35 @@ pub fn drawn_strand(mesh: &Mesh, face: usize, width: impl Fn(u32) -> f64) -> Opt
         points,
         radii,
         closed,
+        outward,
     })
+}
+
+/// `ways` at every place [`sample`] gives of a `curve` of `count` points.
+/// Only the plain smooth curve that a coil is: any other has none.
+fn sampled_ways(ways: &[DVec3], curve: CurveKind, count: usize) -> Vec<DVec3> {
+    let plain = CurveKind::Curve {
+        start_control: false,
+        end_control: false,
+    };
+    if ways.len() != count || curve != plain {
+        return Vec::new();
+    }
+    let span = |pair: &[DVec3]| {
+        let (a, b) = (pair[0], pair[1]);
+        (0..SPAN_POINTS).map(move |k| between(a, b, k as f64 / SPAN_POINTS as f64))
+    };
+    ways.windows(2)
+        .flat_map(span)
+        .chain(ways.last().copied())
+        .collect()
 }
 
 /// Each point's ring direction (square to the strand), carried along it
 /// without turning. Round a closed strand the carried direction comes back
 /// turned; that turn is spread over the points, so the last ring meets the
-/// first.
-fn frames(points: &[DVec3], closed: bool) -> Vec<(DVec3, DVec3)> {
+/// first. Round a coil the direction is outward instead, all the way.
+fn frames(points: &[DVec3], outward: &[DVec3], closed: bool) -> Vec<(DVec3, DVec3)> {
     let n = points.len();
     let tangent = |i: usize| {
         let (a, b) = if closed {
@@ -183,11 +210,13 @@ fn frames(points: &[DVec3], closed: bool) -> Vec<(DVec3, DVec3)> {
     if t.length_squared() < TINY {
         t = DVec3::Y;
     }
-    let start = (t, t.any_orthonormal_vector());
+    let out = |i: usize, t: DVec3| outward.get(i).and_then(|&way| square_to(way, t));
+    let start = (t, out(0, t).unwrap_or(t.any_orthonormal_vector()));
     let mut at = start;
     let mut carried = Vec::with_capacity(n);
     for i in 0..n {
         at = carry(at, tangent(i));
+        at.1 = out(i, at.0).unwrap_or(at.1);
         carried.push(at);
     }
     let turn = if closed {
@@ -215,7 +244,7 @@ fn add_tube(
     let rings = line.points.len() as u32;
     // Two points can't go round: such a line goes there and back.
     let closed = line.closed && rings > 2;
-    let frames = frames(&line.points, closed);
+    let frames = frames(&line.points, &line.outward, closed);
     for ((p, radius), (side, other)) in line.points.iter().zip(&line.radii).zip(&frames) {
         for k in 0..sides {
             let angle = std::f64::consts::TAU * f64::from(k) / f64::from(sides);
@@ -274,7 +303,7 @@ mod tests {
                 DVec3::new(a.cos(), f64::from(i) * 0.1, a.sin())
             })
             .collect();
-        for (i, (side, other)) in frames(&points, false).iter().enumerate() {
+        for (i, (side, other)) in frames(&points, &[], false).iter().enumerate() {
             assert!((side.length() - 1.0).abs() < 1e-9 && (other.length() - 1.0).abs() < 1e-9);
             assert!(side.dot(*other).abs() < 1e-9, "point {i}");
         }
@@ -294,7 +323,7 @@ mod tests {
                 )
             })
             .collect();
-        let frames = frames(&points, true);
+        let frames = frames(&points, &[], true);
         for (i, (side, _)) in frames.iter().enumerate() {
             let next = frames[(i + 1) % frames.len()].0;
             let turned = side.angle_between(next).to_degrees();

@@ -364,7 +364,7 @@ pub(crate) fn live_footer<P>(app: &Operandi, f: &mut ToolForm<P>) {
         _ => "Discard the current tool's changes",
     };
     f.buttons(vec![
-        tf::Button::command(format!("Drop Tool{drop}"), Command::Drop)
+        tf::Button::command(format!("{}{drop}", tf::DROP_TOOL), Command::Drop)
             .tip(format!("Commit current task · Drop{drop}")),
         tf::Button::command("Cancel", Command::Cancel).tip(cancel),
     ])

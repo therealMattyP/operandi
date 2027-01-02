@@ -2,8 +2,10 @@
 //! on a B-Spline, Weight (ESR-09). They are kept in lists beside the points
 //! that may be shorter than them (a missing value is 0), so the points can
 //! be added to without touching these.
-use super::{PathCurve, PathKind};
+use super::{PathCurve, PathKind, Section};
 use crate::Result;
+use crate::outward::{between, square_to};
+use glam::DVec3;
 
 impl PathCurve {
     /// Stored points for each path point: a Bezier's anchors carry two
@@ -59,12 +61,16 @@ impl PathCurve {
                 list.remove(i);
             }
         }
+        if i < self.outward.len() {
+            self.outward.remove(i);
+        }
     }
     /// Removes every point, with the values they carried.
     pub fn clear_points(&mut self) {
         self.points.clear();
         self.banks.clear();
         self.weights.clear();
+        self.outward.clear();
     }
     /// Whether path point `i`'s Bank Angle turns anything. A B-Spline's
     /// spans take the angles of its first points in order, one a span, so an
@@ -86,16 +92,43 @@ impl PathCurve {
         if n == 0 || self.banks.is_empty() || self.kind == PathKind::Bezier {
             return self.bank;
         }
+        let (from, to) = self.points_about(along);
+        let (a, b) = (self.point_bank(from), self.point_bank(to));
+        self.bank + a + (b - a) * along.fract()
+    }
+    /// Point `i` is new: the values of the later points move on with them.
+    pub fn make_room_for_point(&mut self, i: usize) {
+        for values in [&mut self.banks, &mut self.weights] {
+            if i < values.len() {
+                values.insert(i, 0.);
+            }
+        }
+        if i > 0 && i < self.outward.len() {
+            let way = between(self.outward[i - 1], self.outward[i], 0.5);
+            self.outward.insert(i, way);
+        }
+    }
+    /// Which way is outward at `s`, square to the path; `None` on a path
+    /// that doesn't say, or where the path runs outward itself.
+    pub(super) fn outward_at(&self, s: &Section) -> Option<DVec3> {
+        let last = self.outward.len().checked_sub(1)?;
+        if !matches!(self.kind, PathKind::Curve | PathKind::Pen) {
+            return None;
+        }
+        let (from, to) = self.points_about(s.along);
+        let (a, b) = (self.outward[from.min(last)], self.outward[to.min(last)]);
+        square_to(between(a, b, s.along.fract()), s.tangent)
+    }
+    /// The points before and after `along` (in spans from the start).
+    fn points_about(&self, along: f64) -> (usize, usize) {
         // Start Control: the path starts on the second point.
         let first = usize::from(self.kind == PathKind::Curve && self.start_control && !self.closed);
         let from = first + along.floor().max(0.) as usize;
-        let to = if self.closed {
-            (from + 1) % n
+        if self.closed {
+            (from, (from + 1) % self.points.len().max(1))
         } else {
-            from + 1
-        };
-        let (a, b) = (self.point_bank(from), self.point_bank(to));
-        self.bank + a + (b - a) * along.fract()
+            (from, from + 1)
+        }
     }
     /// Turns every roll the other way: a mirrored path turns left where the
     /// path turns right, so both sides stay each other's mirror image.

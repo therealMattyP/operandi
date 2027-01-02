@@ -107,11 +107,13 @@ impl Operandi {
         });
     }
 
-    /// CP-27, CP-28: a mesh item's folded Render section.
+    /// A mesh item's folded Render section: Render Curves
+    /// (curve_render_ui.rs), then CP-27 and CP-28.
     pub(crate) fn mesh_render_rows(&mut self, ui: &mut Ui, item: &operandi_core::Item) {
         let motion = item.common.motion.as_deref().cloned().unwrap_or_default();
         let defaults = ItemMotion::default();
         crate::form::rows::section(ui, "Render", true, |ui| {
+            self.curve_render_rows(ui, item);
             let mut steps = motion.steps;
             crate::form::rows::status(steps != defaults.steps);
             let r = ui

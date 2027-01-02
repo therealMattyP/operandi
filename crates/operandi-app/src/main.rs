@@ -100,7 +100,7 @@ use create_tools::{
 use create_tools::{
     cone_panel, contour_ui, curve_hands_on, curve_tab, draw_tools, ellipsoid_panel, guides_ui,
     patch_curves, pen_interactive_ui, primitive_input, primitive_panel, shape_panel,
-    solid_sketch_ui,
+    solid_sketch_ui, spiral_drag, spiral_step_panel, spiral_tool,
 };
 mod items;
 #[allow(unused_imports)]
@@ -877,6 +877,8 @@ operandi_state! {
     show_diagnostics: bool,
     /// The Tips window (tips_window/).
     tips: window_layout::tips_window::TipsWindow,
+    /// The button Show Me Where points at (show_where.rs).
+    show_where: window_layout::show_where::ShowWhere,
     /// Help > About Operandi (about.rs).
     show_about: bool,
     /// Text a command wants on the clipboard; the next frame copies it
@@ -2602,7 +2604,7 @@ impl Operandi {
         self.dirty_by(|a, b| a == b)
     }
     fn dirty_by(&self, same: fn(&Scene, &Scene) -> bool) -> bool {
-        needs_saving(&self.editor, &self.saved, same)
+        !self.in_practice_scene() && needs_saving(&self.editor, &self.saved, same)
     }
     fn request_file(&mut self, a: FileAction) {
         if self.pending.is_some() || self.file_dialog.is_some() {
@@ -3978,8 +3980,7 @@ impl Operandi {
         // A macro that takes longer than a moment (macro_run.rs).
         self.macro_frame(ctx);
         self.kit_worker_frame(ctx);
-        // Alt+Tab / Alt+Shift+Tab presses the raw-input hook kept.
-        self.tool_set_cycle_keys(ctx);
+        self.tool_bar_frame_begin(ctx);
         self.toolbar(ctx);
         self.actors_panel(ctx);
         self.timeline_panel(ctx);

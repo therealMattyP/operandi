@@ -1,0 +1,100 @@
+{
+  "title": "Bevel: a rim and a recess",
+  "about": "Bevel",
+  "scene": [
+    "Cube Unit"
+  ],
+  "goal": "Turn the cube into a block with a rim and a recess.",
+  "finished": "Done. The same two drags make keys, trays and frames.",
+  "steps": [
+    {
+      "text": "Switch to Polygons ({key:Polygons}).",
+      "why": "Bevel works on whole polygons here.",
+      "at": "Polygons",
+      "show": [
+        "Polygons"
+      ],
+      "done": {
+        "mode": "Polygons"
+      }
+    },
+    {
+      "text": "Click the top polygon of the cube.",
+      "why": "Only selected polygons change. With nothing selected, Bevel takes them all.",
+      "short": "Press {key:Polygons} and click the top of the cube.",
+      "at": "3D View",
+      "show": [
+        "operandi.select.elements layer:1 type:polygon mode:set numbers:5"
+      ],
+      "done": {
+        "mode": "Polygons",
+        "selected": 1,
+        "facing": "up"
+      },
+      "hints": [
+        {
+          "if": {
+            "mode": "Polygons",
+            "facing": "side"
+          },
+          "say": "That's a side polygon. Click the top one."
+        }
+      ]
+    },
+    {
+      "text": "Start Bevel ({key:Bevel}).",
+      "why": "The cube doesn't change yet. Your drag builds the new polygons.",
+      "at": "Bevel",
+      "show": [
+        "Bevel"
+      ],
+      "done": {
+        "tool": "Bevel",
+        "selected": 1,
+        "facing": "up"
+      }
+    },
+    {
+      "text": "In the 3D view, drag right.",
+      "why": "The polygon shrinks and leaves a rim around it.",
+      "short": "Start Bevel ({key:Bevel}) and drag right.",
+      "at": "3D View",
+      "show": [
+        "tool.attr poly.bevel inset 0.07",
+        "tool.attr poly.bevel inset 0.14"
+      ],
+      "done": {
+        "facing": "up",
+        "areaUnder": 0.9,
+        "heightOver": 0.45,
+        "heightUnder": 0.55
+      }
+    },
+    {
+      "text": "Hold Shift and drag down.",
+      "why": "Shift starts a new bevel, so the first one stays as your rim.",
+      "short": "Hold Shift and drag down.",
+      "at": "3D View",
+      "show": [
+        "tool.apply",
+        "tool.attr poly.bevel shift -0.15",
+        "tool.attr poly.bevel shift -0.3"
+      ],
+      "done": {
+        "facing": "up",
+        "areaUnder": 0.9,
+        "heightUnder": 0.4,
+        "polygonsOver": 13
+      },
+      "hints": [
+        {
+          "if": {
+            "facing": "up",
+            "heightUnder": 0.45
+          },
+          "say": "That was still the same bevel, so the sides slope. Drag it back up, then hold Shift and drag down."
+        }
+      ]
+    }
+  ]
+}

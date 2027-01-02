@@ -376,6 +376,37 @@ pub fn fold_steps(e: &mut Editor, mark: u64, label: &str) {
     e.history.undo.push(Arc::new(first));
 }
 
+/// Joins the undo steps made in `gestures` (`History::undo_fold`) into one
+/// step named `label`, when a tool whose every click was a step of its own
+/// is put down. Steps of anything else stay as they are, and so split what
+/// is joined round them.
+pub fn join_gestures(e: &mut Editor, gestures: &[u64], label: &str) {
+    use crate::Checkpoint;
+    use std::sync::Arc;
+    let ours = |step: &Checkpoint| step.fold.is_some_and(|f| gestures.contains(&f));
+    let newest = e.history.undo.last().filter(|s| ours(s)).map(|s| s.mark);
+    if let Some(mark) = newest {
+        keep_last_selection(e, mark.saturating_sub(1));
+    }
+    let mut joined: Vec<Arc<Checkpoint>> = Vec::with_capacity(e.history.undo.len());
+    let mut joining = false;
+    for mut step in std::mem::take(&mut e.history.undo) {
+        if !ours(&step) {
+            joining = false;
+            joined.push(step);
+            continue;
+        }
+        if joining && let Some(first) = joined.last_mut() {
+            Arc::make_mut(first).join(Arc::unwrap_or_clone(step), usize::MAX);
+            continue;
+        }
+        Arc::make_mut(&mut step).label = label.into();
+        joining = true;
+        joined.push(step);
+    }
+    e.history.undo = joined;
+}
+
 /// Selecting items is no undo step, so a command that selects after its
 /// last edit left that out of its step, and Redo brought back the selection
 /// the edit had. Gives the newest step, when it came since `mark`, the
@@ -871,7 +902,8 @@ fn built_in_polygons_and_uvs(
         "operandi.uv.rectangle" => {
             let d = crate::generator_ops::RectangleOptions::default();
             Command::UvRectangle(crate::generator_ops::RectangleOptions {
-                map: opt_str(a, "name")?.map_or(d.map, str::to_owned),
+                // No name: the mesh's default map, picked when it runs (#3189).
+                map: opt_str(a, "name")?.unwrap_or_default().to_owned(),
                 pack: opt_bool(a, "pack")?.unwrap_or(d.pack),
                 gaps: a.get("gaps").map(num).transpose()?.unwrap_or(d.gaps),
                 uniform_x: opt_bool(a, "uniformX")?.unwrap_or(d.uniform_x),

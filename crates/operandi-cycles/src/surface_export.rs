@@ -30,6 +30,8 @@ pub(crate) struct SurfaceExport<'a> {
     pub bake: Option<&'a crate::bake::BakeSetup>,
     /// The scene has Section Cuts, which some materials may opt out of.
     pub section_cuts: bool,
+    /// What curves of so many pixels are measured in (curve_export.rs).
+    pub picture: Option<crate::curve_export::Picture>,
 }
 
 /// One item's polygons as the export reads them.
@@ -49,6 +51,8 @@ struct ItemCage<'a> {
     /// The offsets of the morph map a bake uses as its cage, made on first
     /// use: xyz per surface polygon corner, in world space.
     reaches: std::cell::OnceCell<Option<CornerValues>>,
+    /// The item's curves as tubes, which no texture bake goes into.
+    tubes: bool,
 }
 
 impl ItemCage<'_> {
@@ -143,8 +147,42 @@ impl SurfaceExport<'_> {
         world: DMat4,
         shade_id: u64,
     ) -> Vec<SurfaceGroup> {
+        let surface = render_surface(item, &self.scene.smoothing, self.render_level);
+        let mut groups = self.surface_groups(item, surface, world, shade_id, false);
+        groups.extend(self.curve_surfaces(item, world, shade_id));
+        groups
+    }
+
+    /// [`Self::item_surfaces`] of an item that holds another's curves as
+    /// tubes, with their `normals` for each polygon's corners. They shade
+    /// smooth whatever the scene or the material says (CRV-25).
+    pub(crate) fn tube_surfaces(
+        &self,
+        tubes: &operandi_core::Item,
+        normals: Vec<Vec<DVec3>>,
+        world: DMat4,
+        shade_id: u64,
+    ) -> Vec<SurfaceGroup> {
+        let surface = RenderSurface {
+            normals,
+            subdivided: vec![false; tubes.mesh.faces.len()],
+            mesh: std::borrow::Cow::Borrowed(&tubes.mesh),
+            sources: None,
+            settings: None,
+        };
+        self.surface_groups(tubes, surface, world, shade_id, true)
+    }
+
+    /// The polygons of `surface`, which is `item`'s, and its strands.
+    fn surface_groups(
+        &self,
+        item: &operandi_core::Item,
+        surface: RenderSurface,
+        world: DMat4,
+        shade_id: u64,
+        tubes: bool,
+    ) -> Vec<SurfaceGroup> {
         let scene = self.scene;
-        let surface = render_surface(item, &scene.smoothing, self.render_level);
         // Faces grouped by surface, in first-use order: each polygon context
         // (material and part tag) is evaluated through the shader tree, and
         // contexts that come out the same share one mesh. Polygons the tree
@@ -177,6 +215,7 @@ impl SurfaceExport<'_> {
             surface,
             carried: Default::default(),
             reaches: Default::default(),
+            tubes,
         };
         // Selection sets per cage polygon (G-01); a subdivided piece takes
         // its cage polygon's sets.
@@ -230,7 +269,10 @@ impl SurfaceExport<'_> {
             self.push_face(&cage, index, &tris, r, &mut splits[g]);
         }
         // Strands come from the cage: a subdivided surface has no lines.
-        for (index, face) in item.mesh.faces.iter().enumerate() {
+        // With Render Curves on they are tubes instead (curve_export.rs).
+        let strands = !scene.curve_rows(item).is_some_and(|c| c.enable);
+        let cage_faces = item.mesh.faces.iter().enumerate();
+        for (index, face) in cage_faces.filter(|_| strands) {
             let Some(keys) = crate::strand_export::strand_keys(&item.mesh, index) else {
                 continue;
             };
@@ -352,8 +394,9 @@ impl SurfaceExport<'_> {
                 .and_then(|n| mesh.uv_maps.get(n)),
         }
         .and_then(|faces| faces.get(index));
-        let face_smooth = smooth && stored.is_none_or(|m| m.smoothing);
-        if let Some(bake) = self.bake.filter(|b| b.targets.contains(&cage.item.id)) {
+        let face_smooth = cage.tubes || (smooth && stored.is_none_or(|m| m.smoothing));
+        let baked = |b: &&crate::bake::BakeSetup| !cage.tubes && b.targets.contains(&cage.item.id);
+        if let Some(bake) = self.bake.filter(baked) {
             let reach = |corner| cage.reach(bake.cage(), index, corner);
             let places = bake.triangles(mesh, index, tris, reach);
             r.bake.targets.extend(places);

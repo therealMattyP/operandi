@@ -26,3 +26,4 @@ pub mod uv_seams;
 pub mod uv_straighten;
 pub mod uv_symmetry;
 pub mod uv_tools;
+pub mod uv_triangles;

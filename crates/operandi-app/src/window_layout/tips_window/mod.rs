@@ -16,15 +16,32 @@
 //!   panel shows, no window opens: the launch's tip comes up in it, and an
 //!   open window hands its tip over.
 //!
+//! - Lessons share the window and the panel with the tips (Jason,
+//!   2027-01-01): a list of them, and the one being played.
+//!
+//! `lesson.rs` holds the lessons (`assets/lessons`), `lesson_play.rs` plays
+//! them, `lesson_steps.rs` goes back and forth in one, `lesson_end.rs` is
+//! what comes after the last step and `lesson_ui.rs` draws them.
+//!
 //! `tip.rs` holds the tips (`assets/tips`: one text file and one picture
 //! each) and `ui.rs` draws the window. What was seen is in `tips.json`
 //! (`report_bug_dialog::Tips`).
+mod lesson;
+mod lesson_camera;
+mod lesson_end;
+mod lesson_mouse;
+mod lesson_outside;
+mod lesson_play;
+mod lesson_steps;
+#[cfg(test)]
+mod lesson_tests;
+mod lesson_ui;
 #[cfg(test)]
 mod tests;
 mod tip;
 mod ui;
 
-use crate::command_handlers::{Commands, on};
+use crate::command_handlers::{Commands, on, on_words};
 use crate::prefs_file::PrefsFile;
 use crate::report_bug_dialog::Tips;
 use crate::snapping::PopoverState;
@@ -32,6 +49,7 @@ use crate::update_install::Installer;
 use crate::window_layout::option_popovers::OptionPopover;
 use crate::window_layout::panel_registry::PanelKind;
 use crate::*;
+use lesson_play::Lessons;
 use std::collections::BTreeMap;
 use tip::{Tip, TryIt};
 
@@ -50,6 +68,20 @@ pub(crate) struct TipsWindow {
     launch_done: bool,
     /// When the launch started to wait for the update check.
     waiting_since: Option<f64>,
+    /// What the window or the panel shows.
+    view: View,
+    lessons: Lessons,
+}
+
+/// What the window or the panel shows; never both at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum View {
+    #[default]
+    Tip,
+    /// The list of lessons.
+    Lessons,
+    /// The lesson that is on.
+    Lesson,
 }
 
 /// What the open window, or the panel, goes through.
@@ -81,6 +113,8 @@ enum Did {
     Try(TryIt),
     /// Star Us on GitHub.
     Star,
+    View(View),
+    Lesson(lesson_play::Did),
 }
 
 /// What decides whether the launch's tip can show yet.
@@ -250,6 +284,27 @@ impl Operandi {
         self.tips.open = self.every_tip();
     }
 
+    /// `operandi.help.lessons`: the list, or the lesson on a command.
+    fn show_lessons(&mut self, about: Option<&str>) -> std::result::Result<(), String> {
+        let lesson = match about {
+            Some(name) => Some(
+                self.lesson_about(name)
+                    .ok_or_else(|| format!("There is no lesson on {name}"))?,
+            ),
+            None => None,
+        };
+        self.tips.view = if self.tips.lessons.on.is_some() {
+            View::Lesson
+        } else {
+            View::Lessons
+        };
+        self.show_tips();
+        if let Some(lesson) = lesson {
+            self.tips.lessons.asked = Some(lesson_play::Did::Start(lesson));
+        }
+        Ok(())
+    }
+
     fn every_tip(&self) -> Option<Open> {
         let seen = Tips::load(&self.environment.paths().tips());
         Open::every(Tip::all(), &seen, &|tip| self.tip_usable(tip))
@@ -266,12 +321,21 @@ impl Operandi {
         if self.native_panels && !self.tips.launch_done {
             self.tips_at_launch(ctx);
         }
+        self.tips_window_frame(ctx);
+        self.lesson_frame(ctx);
+    }
+
+    fn tips_window_frame(&mut self, ctx: &Context) {
         let Some(mut open) = self.tips.open.take() else {
             return;
         };
         self.note_tip(&mut open);
         let (did, place) = self.draw_tips(ctx, &mut open);
         if did == Some(Did::Close) {
+            // A lesson without its window would leave its scene behind.
+            if self.tips.lessons.on.is_some() {
+                self.tips.lessons.asked = Some(lesson_play::Did::Stop);
+            }
             return;
         }
         self.do_tip(ctx, &mut open, did, place);
@@ -317,7 +381,9 @@ impl Operandi {
             Some(Did::Try(what)) => self.try_tip(ctx, what, place),
             // The command Help > Star Us on GitHub runs.
             Some(Did::Star) => self.execute("operandi.help.starOnGitHub"),
-            // The window's alone (`tips_frame`).
+            Some(Did::View(view)) => self.tips.view = view,
+            Some(Did::Lesson(did)) => self.tips.lessons.asked = Some(did),
+            // The window's alone (`tips_window_frame`).
             Some(Did::Close) | None => {}
         }
     }
@@ -423,7 +489,7 @@ impl Operandi {
         let main = ctx.input(|i| i.viewport().inner_rect);
         if let Some(main) = main.filter(|_| moved + tips.width() <= screen.right()) {
             ctx.send_viewport_cmd_to(
-                ui::window_id(),
+                ui::window_id(self.tips.view),
                 egui::ViewportCommand::OuterPosition(main.min + vec2(moved, tips.top())),
             );
         }
@@ -445,5 +511,33 @@ impl Operandi {
 }
 
 pub(crate) fn register(r: &mut Commands) {
-    on(r, &["operandi.help.tips"], |a, _| a.show_tips());
+    on(r, &["operandi.help.tips"], |a, _| {
+        if a.tips.lessons.on.is_none() {
+            a.tips.view = View::Tip;
+        }
+        a.show_tips();
+    });
+    on_words(r, &["operandi.help.showWhere"], |a, c| {
+        let words = crate::command::tokens(c.rest).map_err(str::to_owned);
+        let args = words.and_then(|words| {
+            let keys = ["command"];
+            let args = operandi_core::command_args::bind("operandi.help.showWhere", &words, &keys)?;
+            args[0].map(str::to_owned).ok_or("Name a command".into())
+        });
+        match args {
+            Ok(line) => a.show_where(&line, &line),
+            Err(error) => a.refuse(&error),
+        }
+    });
+    on_words(r, &["operandi.help.lessons"], |a, c| {
+        let words = crate::command::tokens(c.rest).map_err(str::to_owned);
+        let shown = words.and_then(|words| {
+            let args =
+                operandi_core::command_args::bind("operandi.help.lessons", &words, &["about"])?;
+            a.show_lessons(args[0])
+        });
+        if let Err(error) = shown {
+            a.refuse(&error);
+        }
+    });
 }

@@ -180,6 +180,11 @@ pub struct ItemCommon {
     /// as it is. Scene feature `command_regions`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command_regions: Vec<crate::scene_items::command_regions::CommandRegion>,
+    /// A mesh's Render Curves rows (curve_render.rs); `None` is every
+    /// default: its curves stay out of renders. Kept here so every item
+    /// kind's constructor stays as it is. Scene feature `render_curves`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curves: Option<Box<crate::render::curve_render::CurveRender>>,
 }
 
 fn is_default_extras(x: &crate::item_extras::ItemExtras) -> bool {
@@ -224,6 +229,8 @@ pub enum ItemCommonEdit {
     Motion(crate::motion_blur::ItemMotionEdit),
     /// Keep Copies in Place, on a mesh with Mesh Instances (center_pivot.rs).
     KeepCopies(bool),
+    /// A mesh's Render Curves rows (curve_render.rs).
+    Curves(crate::render::curve_render::CurveRenderEdit),
 }
 
 impl ItemCommonEdit {
@@ -247,6 +254,7 @@ impl ItemCommonEdit {
             ItemCommonEdit::StaticMesh(false) => "Change Type to Mesh",
             ItemCommonEdit::Motion(e) => e.label(),
             ItemCommonEdit::KeepCopies(_) => "Keep Copies in Place",
+            ItemCommonEdit::Curves(e) => e.label(),
         }
     }
 
@@ -314,6 +322,7 @@ impl ItemCommon {
             ItemCommonEdit::Extra(e) => self.apply_extra(e)?,
             ItemCommonEdit::Motion(e) => self.motion = e.applied(self.motion.as_deref())?,
             ItemCommonEdit::KeepCopies(on) => self.keep_copies_in_place = *on,
+            ItemCommonEdit::Curves(e) => self.curves = e.applied(self.curves.as_deref())?,
         }
         Ok(())
     }
@@ -331,6 +340,9 @@ impl ItemCommon {
         }
         if let Some(m) = &self.motion {
             m.validate()?;
+        }
+        if let Some(c) = &self.curves {
+            c.validate()?;
         }
         self.extras.validate()
     }
@@ -556,8 +568,14 @@ impl Scene {
             {
                 return Err("Select a Locator or Group Locator".into());
             }
-            if matches!(edit, ItemCommonEdit::Motion(_)) && !self.items[index].is_mesh() {
+            if matches!(edit, ItemCommonEdit::Motion(_) | ItemCommonEdit::Curves(_))
+                && !self.items[index].is_mesh()
+            {
                 return Err("Select a mesh item".into());
+            }
+            if matches!(edit, ItemCommonEdit::Curves(_)) && self.items[index].instance_of.is_some()
+            {
+                return Err(crate::render::curve_render::ON_SOURCE.into());
             }
             if matches!(edit, ItemCommonEdit::KeepCopies(_))
                 && !self.items[index].is_instance_source()

@@ -112,6 +112,16 @@ pub(crate) fn paint_handle(painter: &egui::Painter, center: Pos2, fill: Color32,
     );
 }
 
+/// The outline that shows which panel a dot belongs to.
+fn paint_outline(painter: &egui::Painter, panel: Rect) {
+    painter.rect_stroke(
+        panel.shrink(0.5),
+        0.,
+        Stroke::new(1_f32, theme::orange()),
+        StrokeKind::Inside,
+    );
+}
+
 fn grip_painter(ui: &Ui) -> egui::Painter {
     ui.ctx().layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
@@ -619,7 +629,15 @@ impl Operandi {
     }
 
     /// UIC-71: the view's always-visible dot is also its frame menu handle.
+    /// Call it after the view's content, which the dot draws over.
     pub(crate) fn view_dot(&mut self, ui: &Ui, view: u32, content: Rect, panel: Rect) {
+        self.view_dot_input(ui, view, content, panel);
+        self.paint_view_dot(ui, view, panel);
+    }
+
+    /// The dot's press, drag and menu, for a view that must take them
+    /// before it draws; [`Self::paint_view_dot`] follows its content.
+    pub(crate) fn view_dot_input(&mut self, ui: &Ui, view: u32, content: Rect, panel: Rect) {
         let center = content.min
             + vec2(
                 4. + VIEW_DOT_SLOT / 2. - 1.,
@@ -641,6 +659,29 @@ impl Operandi {
         response
             .on_hover_text(tip)
             .context_menu(|ui| self.dot_menu(ui, dot));
+    }
+
+    /// The view's dot, and the view's outline while the pointer is on it.
+    /// Drawn in the view's own layer, so pop-ups, windows and menus cover
+    /// it (#3204); the shared overlay is on top of all of them.
+    pub(crate) fn paint_view_dot(&self, ui: &Ui, view: u32, panel: Rect) {
+        let dot = Dot::View(view);
+        let Some(&rect) = self.dots.rects.get(&dot) else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(panel.intersect(ui.clip_rect()));
+        paint_handle(&painter, rect.center(), self.dot_fill(dot), 1.);
+        if ui.rect_contains_pointer(rect) {
+            paint_outline(&painter, panel);
+        }
+    }
+
+    fn dot_fill(&self, dot: Dot) -> Color32 {
+        if self.dot_is_active(dot) {
+            theme::panel_dot_active()
+        } else {
+            theme::panel_dot()
+        }
     }
 
     fn panel_handle(&mut self, ui: &Ui, dot: Dot, panel: Rect, rect: Rect, header: Option<Rect>) {
@@ -687,21 +728,11 @@ impl Operandi {
         }
         self.dot_drag(ui, dot, id, origin, panel, rect);
         let dragging = self.dots.drag.as_ref().is_some_and(|d| d.dot == dot);
-        let fill = if self.dot_is_active(dot) {
-            theme::panel_dot_active()
-        } else {
-            theme::panel_dot()
-        };
-        let hovered = if matches!(dot, Dot::View(_)) {
-            let painter = grip_painter(ui).with_clip_rect(panel.intersect(ui.clip_rect()));
-            paint_handle(&painter, rect.center(), fill, 1.);
-            ui.rect_contains_pointer(rect)
-        } else if self.panel_drags_locked() {
-            // No grip to show outside UI build mode: it couldn't move.
-            false
-        } else {
-            grip_overlay(ui, id, panel, dot.grip_center(rect), fill)
-        };
+        // A view draws its own dot (`paint_view_dot`). Outside UI build mode
+        // a panel has no grip to show: it couldn't move.
+        let hovered = !matches!(dot, Dot::View(_))
+            && !self.panel_drags_locked()
+            && grip_overlay(ui, id, panel, dot.grip_center(rect), self.dot_fill(dot));
         self.paint_dot(ui, dot, panel, origin, hovered || dragging);
     }
 
@@ -990,18 +1021,13 @@ impl Operandi {
         }
     }
 
-    /// The dot, its panel's hover outline, and (when a drag is over this
-    /// panel) its drop zones, on top of everything in this window.
+    /// The panel's hover outline and (when a drag is over this panel) its
+    /// drop zones, on top of everything in this window.
     fn paint_dot(&self, ui: &Ui, dot: Dot, panel: Rect, origin: Vec2, outlined: bool) {
         let overlay = grip_painter(ui);
         let accent = theme::orange();
         if outlined {
-            overlay.rect_stroke(
-                panel.shrink(0.5),
-                0.,
-                Stroke::new(1_f32, accent),
-                StrokeKind::Inside,
-            );
+            paint_outline(&overlay, panel);
         }
         let Some(drag) = &self.dots.drag else {
             return;

@@ -171,14 +171,21 @@ pub(crate) struct SceneState {
 
 impl SceneState {
     pub(crate) fn dirty(&self) -> bool {
-        crate::needs_saving(&self.editor, &self.saved, crate::same_document)
+        !self.practice() && crate::needs_saving(&self.editor, &self.saved, crate::same_document)
+    }
+    fn practice(&self) -> bool {
+        self.autosave.practice && self.path.is_none()
     }
 }
+
+/// The name of a lesson's practice scene; its "Untitled" number.
+const PRACTICE: (&str, u32) = ("Practice", 0);
 
 /// A file name, or "Untitled (N)".
 fn label(path: Option<&Path>, untitled: u32) -> String {
     match path.and_then(|p| p.file_name()) {
         Some(name) => name.to_string_lossy().into_owned(),
+        None if untitled == PRACTICE.1 => PRACTICE.0.into(),
         None if untitled <= 1 => "Untitled".into(),
         None => format!("Untitled ({untitled})"),
     }
@@ -317,6 +324,7 @@ impl Operandi {
     /// instead of adding a tab.
     fn untouched(&self) -> bool {
         self.path.is_none()
+            && !self.in_practice_scene()
             && !self.dirty()
             && self.editor.history.undo.is_empty()
             && self.editor.history.redo.is_empty()
@@ -370,6 +378,74 @@ impl Operandi {
         self.views_to_home();
     }
 
+    /// The scene being edited is a lesson's practice scene, not saved as a
+    /// file of the user's.
+    pub(crate) fn in_practice_scene(&self) -> bool {
+        self.autosave.practice && self.path.is_none()
+    }
+
+    /// The same of the open scene at `index`.
+    pub(crate) fn is_practice(&self, index: usize) -> bool {
+        match &self.scenes.tabs[index].parked {
+            Some(scene) => scene.practice(),
+            None => self.in_practice_scene(),
+        }
+    }
+
+    /// The place of the open scene with this id.
+    pub(crate) fn scene_place(&self, id: u64) -> Option<usize> {
+        self.scenes.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// Opens an empty practice scene beside the current one. It starts with
+    /// every tool setting as shipped, whatever the user's are: returns those,
+    /// for `close_practice_scene` to give back.
+    pub(crate) fn open_practice_scene(&mut self) -> Editor {
+        let mut theirs = self.editor.clone();
+        let at = self.scenes.active + 1;
+        self.scenes.add(at, PRACTICE.1);
+        self.editor.leave_falloff_with_scene();
+        self.switch_scene_now(at);
+        // Keeps the settings, without a copy of the scene they came with.
+        theirs.swap_document_state(&mut Editor::default());
+        let mut fresh = Editor::default();
+        let scene = &mut fresh.scene;
+        scene.new_mesh().expect("room for the first mesh");
+        scene
+            .add_default_camera_and_light()
+            .expect("room for a camera and light");
+        scene.selection.mode = Mode::Item;
+        fresh.revision = self.editor.revision.wrapping_add(1);
+        self.editor = fresh;
+        self.saved = self.editor.scene.clone();
+        self.autosave.practice = true;
+        self.clear_fields();
+        self.views_to_home();
+        theirs
+    }
+
+    /// Closes practice scene `id`, gives the user's tool settings back and
+    /// returns to the scene `back`, or the one being edited now.
+    pub(crate) fn close_practice_scene(&mut self, id: u64, theirs: Editor, back: u64) {
+        let here = self.scenes.active_tab().id;
+        let back = if here == id { back } else { here };
+        let Some(at) = self.scene_place(id) else {
+            return;
+        };
+        if here != id {
+            self.switch_scene_now(at);
+        }
+        let revision = self.editor.revision;
+        self.editor = theirs;
+        self.editor.revision = revision;
+        self.close_active_scene();
+        if let Some(at) = self.scene_place(back)
+            && at != self.scenes.active
+        {
+            self.switch_scene_now(at);
+        }
+    }
+
     /// Switch to the open scene at `index`. Its tool, if any, stays live in
     /// the scene being left. Not mid-gesture.
     pub(crate) fn switch_scene(&mut self, index: usize) -> bool {
@@ -388,6 +464,7 @@ impl Operandi {
     pub(crate) fn switch_scene_now(&mut self, index: usize) {
         self.flush_scene();
         self.cameras.insert(self.active_view, self.camera.clone());
+        let practised = self.in_practice_scene();
         let mut incoming = self.scenes.tabs[index]
             .parked
             .take()
@@ -396,6 +473,10 @@ impl Operandi {
         let old = self.scenes.active;
         self.scenes.tabs[old].parked = Some(incoming);
         self.scenes.active = index;
+        if practised {
+            // A lesson's tool settings stay in the lesson.
+            self.keep_tool_memory();
+        }
         self.after_scene_change();
     }
 

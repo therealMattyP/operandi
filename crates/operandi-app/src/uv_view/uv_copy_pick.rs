@@ -44,37 +44,37 @@ fn corners_at(
 
 /// The UV copy whose dot is nearest `p`, within `POINT_PICK_PX`.
 pub(super) fn copy_at(
-    polygons: &[(u32, Vec<u32>, Vec<DVec2>)],
+    geometry: &UvGeometry,
     p: Pos2,
     screen: impl Fn(DVec2) -> Pos2,
 ) -> Option<CopyHit> {
-    let (point, dot) = polygons
-        .iter()
+    let (point, dot) = geometry
+        .shown()
         .flat_map(|(_, v, q)| v.iter().zip(q))
         .map(|(&v, &q)| (v, screen(q)))
         .map(|(v, s)| (v, s, (s - p).length()))
         .filter(|(_, _, d)| *d <= POINT_PICK_PX)
         .min_by(|a, b| a.2.total_cmp(&b.2))
         .map(|(v, s, _)| (v, s))?;
-    let corners = corners_at(polygons, point, dot, &screen);
+    let corners = corners_at(&geometry.polygons, point, dot, &screen);
     Some(CopyHit { point, corners })
 }
 
 /// Every UV copy whose dot `inside` accepts, one hit per drawn dot.
 pub(super) fn copies_inside(
-    polygons: &[(u32, Vec<u32>, Vec<DVec2>)],
+    geometry: &UvGeometry,
     screen: impl Fn(DVec2) -> Pos2,
     inside: impl Fn(Pos2) -> bool,
 ) -> Vec<CopyHit> {
     let mut taken = std::collections::BTreeSet::new();
     let mut hits = Vec::new();
-    for (f, v, q) in polygons {
+    for (f, v, q) in geometry.shown() {
         for (k, (&p, &w)) in v.iter().zip(q).enumerate() {
             let dot = screen(w);
             if taken.contains(&(*f, k as u32)) || !inside(dot) {
                 continue;
             }
-            let corners = corners_at(polygons, p, dot, &screen);
+            let corners = corners_at(&geometry.polygons, p, dot, &screen);
             taken.extend(corners.iter().copied());
             hits.push(CopyHit { point: p, corners });
         }
@@ -111,9 +111,10 @@ mod tests {
 
     /// Two quads; point 1 has a copy at (0.5, 0) on the left and (1, 0) on
     /// the right; screen = UV * 100.
-    fn polygons() -> Vec<(u32, Vec<u32>, Vec<DVec2>)> {
+    fn two_quads() -> UvGeometry {
         let q = DVec2::new;
-        vec![
+        let mut geometry = uv_geometry(&operandi_core::Mesh::default(), "Texture", vec![]);
+        geometry.polygons = vec![
             (
                 0,
                 vec![0, 1, 4, 3],
@@ -124,7 +125,8 @@ mod tests {
                 vec![1, 2, 5, 4],
                 vec![q(1., 0.), q(1.5, 0.), q(1.5, 0.5), q(1., 0.5)],
             ),
-        ]
+        ];
+        geometry
     }
 
     fn screen(q: DVec2) -> Pos2 {
@@ -133,7 +135,7 @@ mod tests {
 
     #[test]
     fn a_click_takes_the_copy_under_the_pointer_only() {
-        let hit = copy_at(&polygons(), Pos2::new(98., 2.), screen).unwrap();
+        let hit = copy_at(&two_quads(), Pos2::new(98., 2.), screen).unwrap();
         assert_eq!(
             hit,
             CopyHit {
@@ -141,7 +143,7 @@ mod tests {
                 corners: vec![(1, 0)]
             }
         );
-        let hit = copy_at(&polygons(), Pos2::new(50., 49.), screen).unwrap();
+        let hit = copy_at(&two_quads(), Pos2::new(50., 49.), screen).unwrap();
         assert_eq!(
             hit,
             CopyHit {
@@ -153,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_lasso_takes_each_dot_inside_once() {
-        let hits = copies_inside(&polygons(), screen, |p| p.x > 90. && p.y < 10.);
+        let hits = copies_inside(&two_quads(), screen, |p| p.x > 90. && p.y < 10.);
         let points: Vec<u32> = hits.iter().map(|h| h.point).collect();
         assert_eq!(points, [1, 2]);
     }

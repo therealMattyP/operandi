@@ -975,7 +975,10 @@ impl Operandi {
                     _ => Some(key),
                 };
             }
-            TreeEvent::DoubleClick(_) | TreeEvent::Attributes(_) | TreeEvent::Drop { .. } => {}
+            TreeEvent::DoubleClick(_)
+            | TreeEvent::Attributes(_)
+            | TreeEvent::Drop { .. }
+            | TreeEvent::Delete(_) => {}
             TreeEvent::Disclosure { key, subtree } => {
                 if let Some(id) = entry(self, key).and_then(|e| e.open_id()) {
                     let open = !self.stats_open(&id);

@@ -358,6 +358,15 @@ pub struct Request {
 }
 
 impl Request {
+    /// The picture the meshes are made for.
+    pub fn picture(&self) -> operandi_cycles::Picture {
+        operandi_cycles::Picture {
+            view: self.view,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
     /// Cycles settings for the full-size pass.
     pub fn settings(&self, scene: &operandi_core::Scene) -> operandi_cycles::Settings {
         self.settings_lit(scene, &operandi_cycles::SceneLighting::of(scene))
@@ -477,6 +486,7 @@ pub fn renders_differently(a: &operandi_core::Scene, b: &operandi_core::Scene) -
             || x.parent != y.parent
             || x.transform != y.transform
             || x.subdivision != y.subdivision
+            || x.common.curves != y.common.curves
             || x.camera != y.camera
             || x.light != y.light
             // A kit's renderer gets these with the light.
@@ -716,6 +726,19 @@ mod tests {
             light.linking.as_mut().unwrap().control = false;
         }
         assert!(!renders_differently(&a, &b));
+    }
+
+    #[test]
+    fn render_curves_refreshes_the_picture() {
+        use operandi_core::curve_render::CurveRenderEdit;
+        let mut e = operandi_core::Editor::default();
+        e.scene.new_mesh().unwrap();
+        let id = e.scene.selection.item.unwrap();
+        for edit in [CurveRenderEdit::Enable(true), CurveRenderEdit::End(0.5)] {
+            let before = e.scene.clone();
+            e.dispatch(edit.command(id)).unwrap();
+            assert!(renders_differently(&before, &e.scene), "{edit:?}");
+        }
     }
 
     #[test]

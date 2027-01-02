@@ -15,6 +15,8 @@ pub(super) struct Job {
     pub id: u64,
     pub request: ViewRequest,
     pub scene: Arc<Scene>,
+    /// What the meshes are made for, when they depend on it.
+    pub picture: Option<operandi_cycles::Picture>,
     /// The request is a fixed navigation size: Cycles renders it as asked
     /// instead of starting at its own coarse resolution.
     pub fixed_resolution: bool,
@@ -191,6 +193,7 @@ fn update(
         scene_serial: request.preview.scene_serial,
         render_subdivision: request.preview.render_subdivision,
         subdivision_cap: request.quality.subdivision_cap,
+        picture: job.picture,
     };
     let mut export_time = Duration::ZERO;
     if exported.as_ref().is_none_or(|old| old.key != key) {
@@ -198,7 +201,15 @@ fn update(
         // Release the old export before allocating the new one.
         *exported = None;
         let simplified = capped_scene(&job.scene, key.subdivision_cap);
-        let mut meshes = operandi_cycles::scene_meshes_at(&simplified, key.render_subdivision)?;
+        let mut meshes = match key.picture {
+            Some(picture) => operandi_cycles::scene_meshes_for(
+                &simplified,
+                key.render_subdivision,
+                None,
+                picture,
+            ),
+            None => operandi_cycles::scene_meshes_at(&simplified, key.render_subdivision),
+        }?;
         if request.plain {
             super::plain::only_lights_light(&simplified, &mut meshes);
         }

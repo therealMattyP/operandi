@@ -8,6 +8,7 @@ pub(crate) mod camera_light_handles;
 pub(crate) mod camera_light_ui;
 pub(crate) mod camera_motion_ui;
 pub(crate) mod camera_props_ui;
+pub(crate) mod curve_render_ui;
 pub(crate) mod cycles_view;
 pub(crate) mod cycles_view_settings;
 pub(crate) mod environment_preset_ui;

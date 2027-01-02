@@ -18,7 +18,7 @@ use operandi_core::item_list::AddItemKind;
 /// The command and its Input Map action.
 pub(crate) const ACTION: &str = "Add Item";
 /// The browser's own state, apart from the Items list button's.
-const KEY: &str = "add-item-key";
+pub(crate) const KEY: &str = "add-item-key";
 /// What an entry's id starts with: a command line to run, or a mesh
 /// operation's type. The rest are item kinds.
 const LINE: &str = "line:";

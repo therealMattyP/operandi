@@ -287,6 +287,9 @@ impl Operandi {
                 let start = g.start;
                 self.draw_drag(d, start, pos, r);
             }
+            if let input::GestureKind::Spiral(d) = &mut g.kind {
+                self.spiral_drag(d, (g.start, pos), r, g.modifiers.ctrl);
+            }
             if let input::GestureKind::SolidSketch(d) = &mut g.kind {
                 let start = g.start;
                 self.solid_sketch_drag(d, start, pos, r);
@@ -398,6 +401,7 @@ fn wraps(kind: &input::GestureKind) -> bool {
         | G::SculptStrength { .. }
         | G::Bend(_)
         | G::DeformBox(_)
+        | G::Spiral(_)
         | G::Duplicate(_) => true,
         G::PaintSize { .. } => true,
         _ => false,

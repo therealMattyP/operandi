@@ -219,7 +219,7 @@ Notes:
   (Invert Connected).
 - `tool.set` takes Modo's ids for tools Operandi starts by phrase
   (`tool.set util.ruler on` runs Ruler; on and off only for now):
-  prim.text, prim.curve, prim.bspline, prim.bezier, prim.sketch, patch.draw,
+  prim.text, prim.curve, prim.bspline, prim.bezier, prim.sketch, operandi.spiral, patch.draw,
   paste.tool, QuickAlign, GroundAlign, util.ruler, util.protractor,
   util.bounds, xfrm.magnet, xfrm.shear, xfrm.twist, Swirl, xfrm.taper,
   xfrm.pole.

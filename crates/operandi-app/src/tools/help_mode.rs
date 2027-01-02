@@ -1,7 +1,8 @@
 //! Help mode (UIC-06; Jason 2026-11-24): F1 or Help > What's This? turns
-//! it on. The pointer becomes a question mark and the next click opens the
-//! User Guide page for whatever it lands on instead of using it. Esc or a
-//! right-click leaves without opening anything.
+//! it on. The pointer becomes a question mark and the next click says what
+//! it lands on is, on a card (help_card.rs), instead of using it. The card
+//! opens the User Guide page; what there are no words for opens it at once.
+//! Esc or a right-click leaves without opening anything.
 //!
 //! What a click names (its help id, UIC-301 / guide RULES.md section 5):
 //! - a toolbox or form button: the command-registry name of the command it
@@ -41,7 +42,7 @@ pub(crate) const TOOL_PROPERTIES: &str = "Tool Properties";
 
 /// The message line while help mode is on.
 pub(crate) const HINT: &str =
-    "What's This?: click anything to open its page in the User Guide · Esc or right-click: cancel";
+    "What's This?: click anything to see what it is · Esc or right-click: cancel";
 
 #[derive(Default)]
 pub(crate) struct HelpMode {
@@ -57,12 +58,23 @@ pub(crate) struct HelpMode {
     escape_held: bool,
     /// Panels drawn this frame and their help ids, while help mode is on.
     regions: Vec<(Rect, String)>,
+    /// What was picked last, until a click elsewhere or a key.
+    pub(crate) card: Option<super::help_card::Card>,
 }
 
 impl HelpMode {
     /// Takes help mode's clicks and Esc out of one frame's raw events.
     pub(crate) fn take(&mut self, events: &mut Vec<Event>) {
         events.retain(|event| match *event {
+            Event::Key {
+                key: Key::Escape,
+                pressed: true,
+                ..
+            } if self.card.is_some() && !self.on => {
+                self.card = None;
+                self.escape_held = true;
+                false
+            }
             Event::PointerButton {
                 pos,
                 button,
@@ -197,12 +209,13 @@ impl Operandi {
         } else {
             self.help_mode.on = true;
             self.help_mode.pick = None;
+            self.help_mode.card = None;
             self.help_mode.cancel = false;
             self.status = HINT.into();
         }
     }
 
-    fn leave_help_mode(&mut self, status: &str) {
+    pub(super) fn leave_help_mode(&mut self, status: &str) {
         let held = self.help_mode.held;
         let escape_held = self.help_mode.escape_held;
         self.help_mode = HelpMode {
@@ -214,7 +227,7 @@ impl Operandi {
     }
 
     /// Opens help id `id`'s page and leaves help mode.
-    fn open_help(&mut self, id: &str) {
+    pub(super) fn open_help(&mut self, id: &str) {
         let url = help_url(id);
         let status = match self.open_in_browser(&url) {
             Ok(()) => format!("Opened the User Guide page for {id}"),
@@ -243,6 +256,15 @@ impl Operandi {
     /// After the panels drew: cancel, or open the picked control's page,
     /// or keep the question-mark pointer.
     pub(crate) fn help_mode_after_compose(&mut self, ctx: &Context) {
+        self.help_card_frame(ctx);
+        let card = self.help_mode.card.is_some();
+        if crate::toolbar_mode::hush_tooltips(card) {
+            self.input_preferences.options.apply_style(ctx);
+            // Right after one tooltip the next skips the wait.
+            let usual = egui::style::Interaction::default().tooltip_grace_time;
+            let grace = if card { 0. } else { usual };
+            ctx.style_mut(|s| s.interaction.tooltip_grace_time = grace);
+        }
         let regions = std::mem::take(&mut self.help_mode.regions);
         if !self.help_mode.on {
             return;
@@ -255,25 +277,29 @@ impl Operandi {
             ctx.set_cursor_icon(egui::CursorIcon::Help);
             return;
         };
-        let id = self.help_id_at(at, regions);
-        self.open_help(&id);
+        let (id, control) = self.help_id_at(at, regions);
+        self.show_help_card(&id, Some(at), control);
+        ctx.request_repaint();
     }
 
-    /// What a click at `at` names, from what drew this frame.
-    fn help_id_at(&self, at: Pos2, mut regions: Vec<(Rect, String)>) -> String {
-        let controls = self
+    /// What a click at `at` names, from what drew this frame, and whether
+    /// that is the control itself.
+    fn help_id_at(&self, at: Pos2, mut regions: Vec<(Rect, String)>) -> (String, bool) {
+        let controls: Vec<_> = self
             .form_rects
             .iter()
             .chain(&self.toolbox_rects)
-            .filter_map(|(key, rect)| control_id(key).map(|id| (*rect, id)));
+            .filter_map(|(key, rect)| control_id(key).map(|id| (*rect, id)))
+            .collect();
+        let control = controls.iter().any(|(rect, _)| rect.contains(at));
         regions.extend(self.view_rects.values().map(|r| (*r, VIEW.to_owned())));
         if !self.viewport_rect.any_nan() && self.viewport_rect.is_positive() {
             regions.push((self.viewport_rect, VIEW.into()));
         }
-        pick(at, controls, &regions)
+        (pick(at, controls, &regions), control)
     }
 
-    /// A menu entry chosen while help mode is on opens its command's page
+    /// A menu entry chosen while help mode is on shows its command's card
     /// instead of running it (true: the menu should do nothing else).
     pub(crate) fn help_mode_takes_menu(&mut self, action: &crate::app_menu::Action) -> bool {
         if !self.help_mode.on {
@@ -292,7 +318,7 @@ impl Operandi {
         if id == COMMAND {
             return false;
         }
-        self.open_help(&id);
+        self.show_help_card(&id, None, false);
         true
     }
 }

@@ -330,6 +330,13 @@ pub enum SelKind {
     /// many rings (MSS-113..116).
     #[serde(rename = "operandi.growShrink.selop")]
     GrowShrink { steps: i32 },
+    /// Repeat the pattern from the nearest seed, including ring zero.
+    #[serde(rename = "operandi.growPattern.selop")]
+    GrowPattern {
+        steps: u32,
+        offset: i32,
+        pattern: String,
+    },
     /// The outline of the polygon selection below (MSS-112).
     #[serde(rename = "operandi.boundaryEdges.selop")]
     BoundaryEdges {},
@@ -382,6 +389,7 @@ impl SelKind {
             Self::Symmetric { .. }
             | Self::ConditionalLoop(_)
             | Self::GrowShrink { .. }
+            | Self::GrowPattern { .. }
             | Self::BoundaryEdges {}
             | Self::Loop {}
             | Self::Ring {} => Blend::Override,
@@ -615,6 +623,14 @@ impl SelKind {
                 SelKind::ConditionalLoop(Default::default()),
             ),
             ("Grow / Shrink", SelKind::GrowShrink { steps: 0 }),
+            (
+                "Grow with Pattern",
+                SelKind::GrowPattern {
+                    steps: 2,
+                    offset: 0,
+                    pattern: "10".into(),
+                },
+            ),
             ("Boundary Edges", SelKind::BoundaryEdges {}),
             ("Select Loop", SelKind::Loop {}),
             ("Select Ring", SelKind::Ring {}),
@@ -655,6 +671,7 @@ impl SelKind {
             Self::Falloff { .. } => "Select by Falloff",
             Self::ConditionalLoop(_) => "Select Conditional Loop",
             Self::GrowShrink { .. } => "Grow / Shrink",
+            Self::GrowPattern { .. } => "Grow with Pattern",
             Self::BoundaryEdges {} => "Boundary Edges",
             Self::Loop {} => "Select Loop",
             Self::Ring {} => "Select Ring",
@@ -1090,6 +1107,17 @@ impl SelOp {
             // MSS-112..116: they reshape the selection below.
             SelKind::GrowShrink { steps } => Ok(crate::meshops::meshop_grow_shrink::grow_shrink(
                 el.mesh, el.element, &el.edges, below, *steps,
+            )),
+            SelKind::GrowPattern {
+                steps,
+                offset,
+                pattern,
+            } => Ok(crate::meshops::meshop_grow_shrink::grow_by_pattern(
+                el.mesh,
+                el.element,
+                &el.edges,
+                below,
+                (*steps, *offset, pattern),
             )),
             SelKind::BoundaryEdges {} => Ok(crate::meshops::meshop_grow_shrink::boundary_edges(
                 el.mesh,
@@ -1976,4 +2004,12 @@ fn coplanar_edge_walk(el: &Elements, below: &[bool], limit: f64) -> Vec<bool> {
         }
     }
     faces
+}
+
+pub(crate) fn has_grow_pattern(scene: &crate::Scene) -> bool {
+    scene
+        .selection_items
+        .items
+        .iter()
+        .any(|row| matches!(row.kind, SelKind::GrowPattern { .. }))
 }

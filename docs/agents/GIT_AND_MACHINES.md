@@ -58,8 +58,8 @@ language.
 ## Helper skills
 
 `.claude/skills/` holds shared skills (`bug-check`, `diagnosing-bugs`,
-`grill-me`, `handoff`, `measure-reference-app`, `merge-train`, `test-build`,
-`wait-what`, `write-a-prd`). It is the one source; `.agents/skills` is a symlink to it so
+`grill-me`, `handoff`, `measure-reference-app`, `merge-train`,
+`operandi-lessons`, `test-build`, `wait-what`, `write-a-prd`). It is the one source; `.agents/skills` is a symlink to it so
 Codex finds the same files (Claude: `/handoff`; Codex: `$handoff`). Edit
 only `.claude/skills`. They don't override anything above. On Windows, turn
 on `git config core.symlinks true` (developer mode) or the link shows up as
@@ -70,6 +70,8 @@ a plain text file.
   commands. They give no permission to merge or publish.
 - **`measure-reference-app`**: how research measures a reference app. Build
   agents use it only to write good questions, never to open the app.
+- **`operandi-lessons`**: write, mend and hand over the interactive lessons
+  the Tips panel plays, and help someone who is stuck in one.
 - **`grill-me`** (Claude: `/grill-me`; Codex: `$grill-me`): use it before
   scoping a new feature or when the idea is still half-formed. It
   interviews the maintainer in rounds, with a recommended answer for each

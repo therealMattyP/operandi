@@ -144,6 +144,18 @@ impl Operandi {
     }
 
     /// UIC-05: what dragging the handle under the pointer does.
+    pub(crate) fn primitive_slice_places(&self, r: Rect) -> Vec<Pos2> {
+        let on = self.slice_tool() == Some(Tool::PrimitiveSlice);
+        let Some(p) = self.slice_params().filter(|_| on) else {
+            return Vec::new();
+        };
+        let marks = self.primitive_slice_marks(&p.slice.primitive_slice, r);
+        let place = |(_, mark)| match mark {
+            Mark::Square(at) | Mark::Arrow(_, at) | Mark::Bracket([_, at, _]) => at,
+        };
+        marks.into_iter().map(place).collect()
+    }
+
     pub(crate) fn primitive_slice_tooltip(&self, pos: Pos2, r: Rect) -> Option<HandleTip> {
         if self.slice_tool() != Some(Tool::PrimitiveSlice) {
             return None;

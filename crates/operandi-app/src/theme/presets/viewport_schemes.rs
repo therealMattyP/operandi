@@ -139,9 +139,8 @@ macro_rules! shared_rows {
             // Geometry: "Background Item" is the inactive meshes' wire.
             (InactiveWireframe, [0.0, 0.0, 0.0]),
             (Solid, [0.8, 0.8, 0.8]),
-            // Selection.
-            (Selection, [1.0, 0.83, 0.44]),
-            (SelectionFill, [1.0, 0.83, 0.44]),
+            // Selection: the screenshots' own colour is left out, since
+            // selected geometry is one orange in every scheme (UIC-337).
             (Lasso, [0.67, 1.0, 1.0]),
             // Handles.
             (Handle, [0.67, 1.0, 1.0]),

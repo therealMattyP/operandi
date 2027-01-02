@@ -59,10 +59,13 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   there is no room. It covers no view. Messages stay in the message line.
   (The maintainer, 2026-12-31.) [OP]
 - **UIC-06** Context help: F1, or a Help menu entry, enters help mode. The
-  cursor becomes a question mark and the next click on any control opens
-  the help page for that control instead of using it. Esc or right-click
-  leaves help mode without opening anything [OP]. The Help menu also opens
-  the help index. [ref]
+  cursor becomes a question mark and the next click on any control shows a
+  small card about it instead of using it: what it is, its key, why it can't run
+  now if it can't, and buttons for its lesson, its place on screen and its guide
+  page. A click elsewhere or any key closes the card. Something with no words
+  opens its guide page at once. Esc or right-click leaves help mode without
+  opening anything [OP]. The Help menu also opens the help index. [ref]
+  (The card: Jason, 2027-01-01.)
 - **UIC-07** Right-click never shows an empty menu. If nothing applies to
   what's under the pointer, right-click does nothing. [ref]
 
@@ -531,6 +534,13 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   exports. A kit may give each primitive its own colour; without one it
   uses the theme role's colour. A selected item always draws in the
   selection colour. [OP] (Jason 2026-12-22.)
+- **UIC-337** Selected geometry is one orange, #F59E20, in every built-in
+  colour scheme: selected vertices, edges and polygons, in the 3D and UV
+  views, and everything else that draws in the theme's Selection colour.
+  It is part of the brand. It doesn't follow the accent: accent means "on"
+  or "active" in the interface (UIC-01), orange means the thing being
+  shaped. The user can still change Selection and Selection Fill. A new
+  built-in scheme never sets its own. [OP] (Jason 2027-01-01.)
 - **UIC-332** Value strip: a drag in a view shows the values it changes in
   a row at that view's bottom centre, for every tool with number fields
   and for a Mesh Stack step's handles and its falloff's: at most three, by name, with any
@@ -1085,6 +1095,13 @@ type icons and names; the selected rows darker with names in accent.
 - **UIC-145** Empty list: header and column lines still show, and the
   body is blank, with no "nothing here" message [ref].
 
+- **UIC-147** **Delete x:** a list may opt in to a small x at the right
+  end of the row under the pointer, selected or not. [ref] One click
+  deletes that row alone and keeps the rest of the selection; where the
+  row menu's Delete would ask first, so does the x. The second click of a
+  double-click does nothing, so it can't take the row that moved up. First
+  used by Items (#3203). [OP]
+
 ### Per-panel differences (everything else is shared)
 - **UIC-150 Items:** tool row = Add Item ▾ · Select · Filter · icon
   toggles · funnel (item-list-header spec). State columns = visibility,
@@ -1273,6 +1290,11 @@ Added 2026-11-14, the maintainer's OK.
   polygons and ends in Polygons mode. A row that can't run is greyed with
   the reason. A pick is shown in its list: closed groups open and the panel
   comes to the front; a closed Shader Tree panel opens. (the maintainer, 2026-12-25.)
+  A command's row also has **Show Me Where** (Shift+Enter), as an item's has
+  Frame: it opens the button's tab and section, scrolls to it and rings it, with
+  the rest of the window darker and its key beside it, and runs nothing. A command with no button gets
+  its menu path in words. The next press or key ends it and still does its own
+  work. (the maintainer, 2027-01-01.)
 - **UIC-334** **Tips** is a floating window of its own kind: one picture,
   a title and one or two sentences, with the arrows and "1 of 4" at the
   bottom center, **Don't show this again** at the bottom right, and **Try
@@ -1295,6 +1317,31 @@ Added 2026-11-14, the maintainer's OK.
   buttons. While it is open, Help > Tips brings it forward, and while it shows
   the launch's tip comes up in it and no window opens. The arrow keys and Esc
   stay the scene's there.
+  **Lessons** share the window and the panel (the maintainer, 2027-01-01):
+  **Tips** and **Lessons** buttons along the top, a list, and one lesson at a time
+  as a goal and steps, Detailed (each step with its reason) or Short. The list is
+  sorted by the lessons' levels (Beginner, Intermediate, Advanced), with a small
+  picture of the result; a Beginner lesson starts Detailed, the others Short. A
+  lesson runs in a practice scene tab of its own with every tool setting as
+  shipped, and **Stop Lesson** or closing the window closes that tab and gives the
+  user's scene, settings and tool bar tab back. Any way of doing a step counts. In
+  the window, a lesson has a smaller window of its own at the 3D view's top left,
+  clear of the scene. **Show Me Where** rings the step's button, with its key,
+  until the next press or key. A step in the 3D view rings its exact polygon,
+  edge, point, item or handle. When that is hidden, tiny or out of view the camera
+  goes there, and back after the step unless the user moved it. **Show Me** rings
+  it too, does the step (a drag, a click with a key held or the way through the
+  menus is played once by a drawn pointer), leaves the result up until the next
+  press, key or **My Turn**, and undoes it (**Next Step** and **Show the Rest**
+  keep it going). **Skip Step** does it and goes on, and **Previous Step** or a
+  click on any step in the list goes there, with the practice scene as it was when
+  that step began. At the end a tick with one short burst, the next lesson not
+  done yet as **Next Lesson**, **Try It Without Steps** (the same again with the
+  goal alone), and **Back to My Scene** in place of Stop Lesson; lessons done have
+  a tick in the list. A step says what is off when it knows. A lesson handed over
+  through the MCP Bridge says that AI wrote it and never joins the list. Esc drops
+  the tool, as anywhere, and doesn't end a lesson, also in the window. A lesson
+  that no longer fits the version leaves the list.
 - **UIC-182** **Changes in a popover apply live**, as you make them. No OK,
   Cancel or Apply. Each change is one undo step (a whole drag counts as one).
   Closing it, any way, keeps the changes. Esc during a drag cancels only that
@@ -1326,6 +1373,11 @@ Added 2026-11-14, the maintainer's OK.
   (the maintainer, 2026-12-24). Exception: dragging the Dynamic Toolbox
   while Space is held (UIC-66) moves it without pinning it
   (the maintainer, 2026-12-25).
+  The Add windows (Add Item, Add Mesh Operation and the like) resize by the
+  same corner, 250 × 150 at the smallest, and each opens at its own last
+  size, also after a restart. A short one hides its bottom bar, then its
+  navigation bar, so the search and lists still fit
+  (the maintainer, 2027-01-01).
 - **UIC-187** **Popovers never tear off.** No grip, no dragging out into a
   floating window, no leaving the main window (this overrides UIC-71 for
   popovers). Only floating panels tear off or move outside the main window.
@@ -1829,3 +1881,4 @@ UIC-333 · 13 Popovers · Find: one search for commands, items and Shader Tree r
 UIC-334 · 13 Popovers · Tips: a tip at launch, from Help > Tips and as a panel.
 UIC-335 · 9 Property panels · Search field in Properties and Preferences.
 UIC-336 · 7 Viewports · Sculpt HUD: MultiRes, levels, Offset and Step in the 3D view.
+UIC-337 · 7 Viewports · Selected geometry is one orange in every colour scheme.

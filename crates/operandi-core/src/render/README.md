@@ -22,6 +22,8 @@ and the app's [`render/`](../../../operandi-app/src/render/README.md).
   `render_channels.rs`: its settings as channels (keys, copy, passes).
 - `render_outputs.rs`, `post_effects.rs`, `light_path_expressions.rs`,
   `per_light_outputs.rs`: outputs and image processing.
+- `curve_render.rs`: a mesh item's Render Curves rows (the tubes are
+  `curve_tools/curve_tubes.rs`), `curve_render_channels.rs` the rows as channels.
 - `render_passes.rs`: named variants of one scene (colourways, lighting
   setups).
 - `bake_items/`: bake items, the bakes of render outputs into textures a

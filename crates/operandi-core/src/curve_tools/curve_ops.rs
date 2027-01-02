@@ -186,7 +186,7 @@ pub fn shape_mesh(shape: Shape, kind: ShapeType, centre: DVec2, half: DVec2, axi
 }
 
 /// The new geometry appended to the op's input, tagged "Curve" (CC-75).
-fn appended(ctx: &OpContext, g: Mesh) -> Result<Mesh> {
+pub(crate) fn appended(ctx: &OpContext, g: Mesh) -> Result<Mesh> {
     let mut out = ctx.input.clone();
     let first = out.faces.len() as u32;
     crate::append_mesh(&mut out, g)?;
@@ -929,14 +929,16 @@ fn path_fields(sweep: bool, pen: bool) -> Vec<Field> {
     ]
 }
 
-const CURVE_GROUP: &[(&str, &str)] = &[("curve", "Curve")];
+pub(crate) const CURVE_GROUP: &[(&str, &str)] = &[("curve", "Curve")];
 const SWEEP_GROUPS: &[(&str, &str)] =
     &[("caps", "Caps"), ("capEnd", "Cap End"), ("sides", "Sides")];
 const CLONE_GROUP: &[(&str, &str)] = &[("clone", "Cloned Polygons")];
 
 /// The curve ops, for the MeshOp type table.
+/// The Add Operator folder of the curve steps.
+pub(crate) const CURVES: &str = "Create/Curves";
+
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
-    const CURVES: &str = "Create/Curves";
     let size = |_: f64| {
         vec![
             field("size.X", "Size X", FieldKind::Distance),

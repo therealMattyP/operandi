@@ -391,6 +391,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .modo("tool.set prim.bspline on").aliases(&["BSpline"]).tool(),
     action("Bezier Curve", Tools, "Starts the Bezier draw tool.")
         .modo("tool.set prim.bezier on").aliases(&["Bezier"]).tool(),
+    action("Spiral", Tools, "Starts the Spiral draw tool: a coil round a smooth line between the points you click, kept as a Spiral step in the Mesh Stack.")
+        .modo("tool.set operandi.spiral on").aliases(&["Helix", "Spring"]).operandi().tool(),
     action("Sketch", Tools, "Starts the Sketch draw tool.")
         .modo("tool.set prim.sketch on").tool(),
     action("Draw Patch", Tools, "Starts the Draw Patch tool.")

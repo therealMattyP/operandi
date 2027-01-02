@@ -205,3 +205,119 @@ fn a_pinned_one_resizes() {
     frames(&mut a, &ctx, 2);
     close(pinned(&a).size(), before.size() + vec2(40., -60.));
 }
+
+/// The Add browsers (AB-10, #3187).
+mod add_browsers {
+    use super::*;
+    use crate::add_browser::{MIN_WINDOW, RECTS, State};
+    use crate::items::add_item_key::{ACTION, KEY};
+
+    fn drawn(what: &str) -> Rect {
+        RECTS.with(|r| {
+            let rects = r.borrow();
+            let found = rects.iter().rev().find(|(text, _)| text == what);
+            found.expect("drawn").1
+        })
+    }
+
+    /// An app with the Add Item browser opened at `at`.
+    fn open(root: &Path, at: Pos2) -> (Operandi, Context) {
+        let ctx = Context::default();
+        let mut a = launch(root, &ctx);
+        frames(&mut a, &ctx, 2);
+        draw(&mut a, &ctx, SIZE, vec![Event::PointerMoved(at)]);
+        a.execute(ACTION);
+        frames(&mut a, &ctx, 3);
+        (a, ctx)
+    }
+
+    fn state(a: &Operandi) -> &State {
+        &a.add_browsers[KEY].0
+    }
+
+    fn hold(a: &mut Operandi, ctx: &Context, by: Vec2) -> Pos2 {
+        let from = drawn("corner").center();
+        draw(a, ctx, SIZE, vec![Event::PointerMoved(from)]);
+        draw(a, ctx, SIZE, vec![pointer(from, true, Modifiers::NONE)]);
+        for step in 1..=4 {
+            let at = from + by * (step as f32 / 4.);
+            draw(a, ctx, SIZE, vec![Event::PointerMoved(at)]);
+        }
+        from + by
+    }
+
+    fn drag(a: &mut Operandi, ctx: &Context, by: Vec2) {
+        let to = hold(a, ctx, by);
+        draw(a, ctx, SIZE, vec![pointer(to, false, Modifiers::NONE)]);
+        frames(a, ctx, 2);
+    }
+
+    /// Its top-left stays put, also where it opened to the left of its
+    /// button for want of room, and it opens at that size after a restart.
+    #[test]
+    fn the_corner_resizes_it_and_the_size_is_kept() {
+        for x in [300., SIZE.x - 30.] {
+            let root = data_root();
+            let (mut a, ctx) = open(&root, pos2(x, 60.));
+            let before = drawn("window");
+            close(before.size(), vec2(450., 600.));
+            drag(&mut a, &ctx, vec2(-120., -200.));
+            let after = drawn("window");
+            close(after.size(), vec2(330., 400.));
+            assert_eq!(after.min, before.min, "opened at {x}");
+            assert!(state(&a).open && !state(&a).pinned);
+            let (_a, _ctx) = open(&root, pos2(x, 60.));
+            close(drawn("window").size(), vec2(330., 400.));
+        }
+    }
+
+    /// Every part stays inside the window however short it is; the bars
+    /// give way to the lists.
+    #[test]
+    fn a_short_one_keeps_its_search_and_lists() {
+        let root = data_root();
+        let (mut a, ctx) = open(&root, pos2(300., 60.));
+        drag(&mut a, &ctx, vec2(-1000., -1000.));
+        let smallest = drawn("window");
+        close(smallest.size(), MIN_WINDOW);
+        for height in (150..=230).step_by(10) {
+            let height = height as f32;
+            let now = drawn("window").height();
+            drag(&mut a, &ctx, vec2(0., height - now));
+            RECTS.with(|r| r.borrow_mut().clear());
+            draw(&mut a, &ctx, SIZE, vec![]);
+            let window = drawn("window");
+            let size = window.size();
+            assert!(
+                (size - vec2(MIN_WINDOW.x, height)).length() < 1.,
+                "{size:?} at {height}"
+            );
+            let parts = RECTS.with(|r| r.borrow().clone());
+            for (part, rect) in &parts {
+                if ["search", "lists", "bottom bar"].contains(&part.as_str()) {
+                    assert!(window.contains_rect(*rect), "{part} {rect:?}, {window:?}");
+                }
+            }
+            assert!(drawn("lists").height() >= 60.);
+            let bar = parts.iter().any(|(part, _)| part == "bottom bar");
+            assert!(bar || height < 200., "no bottom bar at {height}");
+        }
+        drag(&mut a, &ctx, vec2(3000., 3000.));
+        let now = drawn("window");
+        assert_eq!(now.min, smallest.min);
+        assert!(now.right() <= SIZE.x + 1. && now.bottom() <= SIZE.y + 1.);
+    }
+
+    /// Esc during the drag puts the size back and leaves it open.
+    #[test]
+    fn escape_cancels_the_resize() {
+        let root = data_root();
+        let (mut a, ctx) = open(&root, pos2(300., 60.));
+        let before = drawn("window");
+        hold(&mut a, &ctx, vec2(-100., -100.));
+        draw(&mut a, &ctx, SIZE, vec![crate::tests::key(Key::Escape)]);
+        frames(&mut a, &ctx, 2);
+        assert!(state(&a).open);
+        assert_eq!(drawn("window"), before);
+    }
+}

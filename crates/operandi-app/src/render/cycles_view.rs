@@ -252,11 +252,13 @@ fn capped_scene(scene: &Scene, cap: u8) -> Cow<'_, Scene> {
     Cow::Owned(scene)
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct MeshKey {
     scene_serial: u64,
     render_subdivision: bool,
     subdivision_cap: u8,
+    /// Set only when the meshes depend on it: curves so many pixels thick.
+    picture: Option<operandi_cycles::Picture>,
 }
 
 pub(crate) fn register(registry: &mut Commands) {
@@ -614,6 +616,9 @@ impl CyclesView {
         }
         let scene = Arc::clone(&self.evaluated.as_ref().expect("evaluated above").1);
         let wanted = self.wanted.as_ref().expect("a request").0.clone();
+        // Of the whole view: the blocks of a coarse moving picture are no
+        // pixels of it.
+        let picture = wanted.preview.picture().matters_to(&scene);
         let id = self.next_job;
         self.next_job += 1;
         let worker = self.worker.get_or_insert_with(|| {
@@ -624,6 +629,7 @@ impl CyclesView {
             id,
             request: request.for_device(self.gpu),
             scene,
+            picture,
             fixed_resolution: fixed,
         });
         self.sent.push(SentJob {

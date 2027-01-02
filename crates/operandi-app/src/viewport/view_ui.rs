@@ -266,6 +266,10 @@ impl Operandi {
             .storm_camera(r, crate::storm_view::live_view_pixels(ctx, r))
             .map(|shown| std::mem::replace(&mut self.camera, shown));
         self.paint_view_layers(ui, ctx, response, view_started, picture);
+        // Smoke drawn quickly while its light moved: once more, in full.
+        if (self.viewport_gpu.as_mut()).is_some_and(|gpu| gpu.take_unfinished()) {
+            ctx.request_repaint();
+        }
         self.camera.depth_reach = f64::INFINITY;
         if let Some(camera) = own_camera {
             self.camera = camera;

@@ -347,6 +347,7 @@ impl Operandi {
             } else {
                 Selected::No
             };
+            row.delete_tip = Some("Delete this item");
             // Lit, not selected: a drag of other rows leaves the group alone.
             row.ancestor_highlight = item.is_group_locator()
                 && self.collapsed_items.contains(&id)
@@ -606,8 +607,31 @@ impl Operandi {
             }
             TreeEvent::Sweep { .. } => {}
             TreeEvent::Drop { keys, at, alt } => return self.item_drop(&keys, at, alt),
+            TreeEvent::Delete(ItemKey::Item(s, id)) if s == here => self.delete_item_row(id),
+            TreeEvent::Delete(_) => {}
         }
         None
+    }
+
+    /// A click on a row's x (UIC-147): deletes that item alone and keeps
+    /// what else is selected. When Delete Item would ask something first
+    /// (children, the last mesh), the item is selected and it asks.
+    fn delete_item_row(&mut self, id: u64) {
+        if !self.confirm_fields() {
+            return;
+        }
+        self.rig_row = None;
+        let scene = &self.editor.scene;
+        let children = operandi_core::item_delete::ChildrenOnDelete::default();
+        if scene.any_has_children(&[id]) || scene.removes_last_mesh(&[id], children) {
+            self.run(Command::SelectItem(Some(id)));
+            self.request_delete();
+        } else {
+            self.run(Command::DeleteGivenItems {
+                items: vec![id],
+                children,
+            });
+        }
     }
 
     /// A click on a row of the Items list; scene-level requests come
@@ -1853,6 +1877,10 @@ mod item_list_meshop_tests;
 #[cfg(test)]
 #[path = "item_menu_many_tests.rs"]
 mod item_menu_many_tests;
+
+#[cfg(test)]
+#[path = "item_row_delete_tests.rs"]
+mod item_row_delete_tests;
 
 #[cfg(test)]
 #[path = "items_tool_on_tests.rs"]

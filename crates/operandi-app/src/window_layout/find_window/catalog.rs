@@ -5,6 +5,7 @@ use crate::form::command_form::{Control, Form, FormRef};
 use crate::icons::Icon;
 use crate::input_devices::input;
 use crate::tool_info;
+use crate::window_layout::show_where::identity;
 use crate::*;
 use operandi_core::tool_card::Takes;
 
@@ -152,14 +153,6 @@ fn other_words(entry: &operandi_core::command_registry::Entry) -> String {
     words
 }
 
-/// What makes two buttons the same command.
-fn identity(line: &str) -> String {
-    match operandi_core::command_registry::find_line(line) {
-        Some((entry, rest)) => format!("{} {}", entry.name, rest.trim()).to_lowercase(),
-        None => line.trim().to_lowercase(),
-    }
-}
-
 /// The list as it is being gathered.
 #[derive(Default)]
 pub(super) struct Gather {
@@ -206,6 +199,13 @@ impl Operandi {
         self.gather_kits(&mut out);
         self.gather_lists(&mut out);
         out.rows
+    }
+
+    /// The name and line of every command listed.
+    #[cfg(test)]
+    pub(crate) fn find_lines(&self) -> Vec<(String, String)> {
+        let rows = self.find_commands().into_iter().filter(|r| !r.window);
+        rows.map(|r| (r.name, r.line)).collect()
     }
 
     /// The commands of `form` and the forms written inside it. Forms it

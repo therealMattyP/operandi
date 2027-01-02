@@ -29,7 +29,7 @@ use crate::mesh_stack_editor::OpRow;
 use crate::meshop_types::SelElement;
 use crate::selections::multi_active::ComponentSelection;
 use crate::selections::shared_list::SharedList;
-use crate::{Command, Editor, Mesh, Mode, Result, Scene, Shared};
+use crate::{Command, Editor, Mesh, Mode, Result, Scene, Selection, Shared};
 use std::borrow::Cow;
 
 /// Which geometry of a stack a selection numbers (MSS-31).
@@ -80,17 +80,21 @@ impl StackView {
             // Lock and hide sets number the Base Mesh (SAFE-06).
             i.elements = Default::default();
         }
-        let sel = &mut out.selection;
-        let (vertices, edges, faces) = self
-            .shown
-            .map(|s| (s.vertices, s.edges, s.faces))
-            .unwrap_or_default();
-        sel.vertices = vertices;
-        sel.edges = edges;
-        sel.faces = faces;
-        sel.others.remove(&self.item);
+        show_picks(&mut out.selection, self.item, self.shown);
         Cow::Owned(out)
     }
+}
+
+/// Puts the picks made on `item`'s stack into `sel`, in place of its Base
+/// Mesh ones.
+fn show_picks(sel: &mut Selection, item: u64, picks: Option<StackSelection>) {
+    let (vertices, edges, faces) = picks
+        .map(|s| (s.vertices, s.edges, s.faces))
+        .unwrap_or_default();
+    sel.vertices = vertices;
+    sel.edges = edges;
+    sel.faces = faces;
+    sel.others.remove(&item);
 }
 
 /// MSS-32's note.
@@ -358,6 +362,22 @@ impl Editor {
         Some(StackView { item, mesh, shown })
     }
 
+    /// The active mesh as the 3D view shows it when that is a level of its
+    /// Mesh Stack, with the selection made there: what the UV view draws
+    /// and picks on (MSU-01, MSU-20, MSU-21). `None` when the view shows
+    /// the mesh's own geometry. Empty before the first background result.
+    pub fn active_on_stack(&self) -> Option<(Shared<Mesh>, Selection)> {
+        let item = self.scene.selection.item?;
+        self.stack_level(item)?;
+        let (mesh, picks) = self
+            .stack_view_on(&self.stack_scene(), None)
+            .map(|v| (v.mesh, v.shown))
+            .unwrap_or_default();
+        let mut selection = self.scene.selection.clone();
+        show_picks(&mut selection, item, picks);
+        Some((mesh, selection))
+    }
+
     /// MSS-30: a selection command aimed at the active mesh while it
     /// selects on its stack runs on a scratch copy of the editor whose
     /// mesh is the current level's; only the selection comes back, into
@@ -370,12 +390,17 @@ impl Editor {
             | Command::SelectionFill { item: i, .. }
             | Command::SelectEdgeLoop { item: i, .. }
             | Command::SelectConnectedPolygons { item: i, .. } => *i == item,
+            // The UV view picks on the same level (MSU-20).
+            Command::SelectUvCopy(click) => click.item == item,
             Command::Selection(_)
             | Command::ClearSelection
             | Command::SelectSymmetrical
             | Command::UseSelectionSet { .. }
             | Command::SelectPolygonSet(_)
-            | Command::SelectPolygonIslands { uv_map: None, .. }
+            | Command::SelectPolygonIslands { .. }
+            | Command::SelectUvEdgeLoop { .. }
+            | Command::SelectUvIslands(_)
+            | Command::RememberUvEdgePicks { .. }
             | Command::SelectTool(_) => true,
             _ => false,
         };

@@ -122,18 +122,23 @@ pub fn viewport_lod(scene: &Scene, eye: DVec3) -> Option<(Scene, BTreeSet<u64>)>
     for (n, style, proxy) in changes {
         let proxy = (style == LodStyle::Proxy)
             .then(|| {
-                scene
-                    .item(proxy)
-                    .map(|p| (p.mesh.clone(), p.subdivision.clone()))
+                scene.item(proxy).map(|p| {
+                    (
+                        p.mesh.clone(),
+                        p.subdivision.clone(),
+                        scene.curve_rows(p).cloned().map(Box::new),
+                    )
+                })
             })
             .flatten();
         let item = &mut out.items[n];
         match style {
             LodStyle::Full => {}
             LodStyle::Proxy => {
-                if let Some((mesh, subdivision)) = proxy {
+                if let Some((mesh, subdivision, curves)) = proxy {
                     item.mesh = mesh;
                     item.subdivision = subdivision;
+                    item.common.curves = curves;
                     item.instance_of = None;
                 }
             }
@@ -141,12 +146,14 @@ pub fn viewport_lod(scene: &Scene, eye: DVec3) -> Option<(Scene, BTreeSet<u64>)>
                 item.mesh = super::replicator::box_lines(item.mesh.shared());
                 item.subdivision = None;
                 item.instance_of = None;
+                item.common.curves = None;
                 boxes.insert(item.id);
             }
             LodStyle::Point => {
                 item.mesh = point_lines(item.mesh.shared());
                 item.subdivision = None;
                 item.instance_of = None;
+                item.common.curves = None;
                 boxes.insert(item.id);
             }
         }

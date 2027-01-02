@@ -267,9 +267,9 @@ fn run(case: &Value) -> (Vec<DVec3>, Vec<DVec3>) {
         stroke.press(dab(x0, z0));
         for &(x, z) in &xz[1..] {
             if brush == SculptBrush::Emboss {
-                stroke.emboss_to(x - x0);
+                stroke.emboss_to(x - x0, 1.);
             } else {
-                stroke.grab_to(DVec3::new(x - x0, 0., z - z0));
+                stroke.grab_to(DVec3::new(x - x0, 0., z - z0), 1.);
             }
         }
     } else if !moving {

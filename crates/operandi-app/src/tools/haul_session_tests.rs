@@ -28,6 +28,12 @@ fn right_drag(a: &mut Operandi, ctx: &Context, from: Pos2, to: Pos2) {
     draw(a, ctx, SIZE, vec![press(to, false)]);
 }
 
+/// The sessions a command turns on with all their numbers. Spiral needs its
+/// two points first: `spiral_tool_tests.rs` has its drags.
+fn armed() -> impl Iterator<Item = Session> {
+    Session::ALL.into_iter().filter(|s| *s != Session::Spiral)
+}
+
 fn arm(a: &mut Operandi, session: Session) {
     a.run(match session {
         Session::Cone => Command::ArmCone,
@@ -36,6 +42,7 @@ fn arm(a: &mut Operandi, session: Session) {
         Session::Capsule => Command::ArmShape(ShapeKind::Capsule),
         Session::Arc => Command::ArmShape(ShapeKind::Arc),
         Session::Tube => Command::ArmShape(ShapeKind::Tube),
+        Session::Spiral => unreachable!("left out of `armed`"),
     });
 }
 
@@ -53,7 +60,7 @@ fn app(ctx: &Context, session: Session) -> Operandi {
 #[test]
 fn every_session_row_names_a_number_field_on_its_panel() {
     let ctx = Context::default();
-    for session in Session::ALL {
+    for session in armed() {
         let row = haul::session_row(session).expect("every session has a row");
         let a = app(&ctx, session);
         for axis in [haul::Axis::Sideways, haul::Axis::Up] {
@@ -71,7 +78,7 @@ fn every_session_row_names_a_number_field_on_its_panel() {
 fn right_drag_changes_sides_and_segments_in_whole_steps() {
     let ctx = Context::default();
     let px = feel::WHOLE_STEP_PX;
-    for session in Session::ALL {
+    for session in armed() {
         let mut a = app(&ctx, session);
         let row = haul::session_row(session).unwrap();
         let from = a.viewport_rect.center() + vec2(150., 120.);

@@ -220,7 +220,23 @@ pub(crate) fn set_timing(timing: Timing) {
 
 /// How soon a Compact tool shows its name (TMB-15).
 pub(crate) fn tooltip_delay() -> f32 {
-    TIMING.with(|t| t.get().tooltip)
+    or_hushed(TIMING.with(|t| t.get().tooltip))
+}
+
+thread_local! {
+    static HUSHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// No tooltips: what F1 was clicked on has its card up, right there.
+/// Whether that is a change.
+pub(crate) fn hush_tooltips(hushed: bool) -> bool {
+    HUSHED.replace(hushed) != hushed
+}
+
+/// `delay`, or a wait nobody sits out.
+pub(crate) fn or_hushed(delay: f32) -> f32 {
+    const NEVER: f32 = 3600.;
+    if HUSHED.get() { NEVER } else { delay }
 }
 
 /// How long a stacked button is held before its list opens (TMB-14, 32).

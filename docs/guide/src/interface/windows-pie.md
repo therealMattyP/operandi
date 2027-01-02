@@ -17,7 +17,7 @@ You can also use the three small buttons at the right end of the top bar, one ea
 
 Each button has a shortcut on the number pad: **Cmd+4** for the Left Viewport, **Cmd+2** for the Lower Viewport and **Cmd+6** for the Right Viewport (**Ctrl** on Windows and Linux). Only the number pad keys work; the number keys above the letters keep their own jobs. On Windows and Linux, Num Lock must be on.
 
-Hover over a zone button to see its name and its shortcuts, including any you mapped to it yourself. To change the keys, look for the zone lines (operandi.layout.zone) in System > Input Map. Press **F1**, then click a zone button to open this guide page.
+Hover over a zone button to see its name and its shortcuts, including any you mapped to it yourself. To change the keys, look for the zone lines (operandi.layout.zone) in System > Input Map. Press **F1**, then click a zone button to see what it does.
 
 | Zone | Where | Shows at first |
 | --- | --- | --- |

@@ -294,41 +294,6 @@ fn every_paint_tool_has_a_live_button_and_command() {
 }
 
 #[test]
-fn clone_needs_a_source_then_copies_with_a_kept_offset() {
-    let mut a = app();
-    a.execute("operandi.paint.clone");
-    let r = rect();
-    let c = r.center();
-    assert!(matches!(
-        a.paint_press(c, r, Modifiers::NONE),
-        input::GestureKind::Blocked
-    ));
-    assert_eq!(a.status, "Ctrl+click to set the clone source");
-    let ctrl = Modifiers {
-        ctrl: true,
-        command: true,
-        ..Modifiers::NONE
-    };
-    a.paint_press(c - vec2(40., 0.), r, ctrl);
-    assert!(a.painting.brush.clone_source.is_some());
-    assert!(matches!(
-        a.paint_press(c + vec2(20., 0.), r, Modifiers::NONE),
-        input::GestureKind::Paint
-    ));
-    a.finish_paint_stroke();
-    let offset = a
-        .painting
-        .brush
-        .clone_offset
-        .expect("the first dab fixes the offset");
-    assert!((offset.x + 60.).abs() < 1e-3);
-    // The next stroke keeps it.
-    a.paint_press(c + vec2(30., 10.), r, Modifiers::NONE);
-    a.finish_paint_stroke();
-    assert_eq!(a.painting.brush.clone_offset, Some(offset));
-}
-
-#[test]
 fn line_previews_while_dragging_and_paints_on_release() {
     let mut a = app();
     a.execute("operandi.paint.line");

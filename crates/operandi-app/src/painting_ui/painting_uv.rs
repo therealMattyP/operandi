@@ -44,21 +44,12 @@ impl Operandi {
         // Ctrl+click sets Clone's source here too (PNT-95).
         if pressed && let Some(p) = origin.filter(|p| r.contains(*p)) {
             if self.painting.brush.tool == Some(operandi_core::paint_stroke::PaintTool::Clone)
-                && (mods.ctrl || mods.command && !mods.mac_cmd)
+                && crate::painting_ui::painting_clone::sets_source(mods)
             {
-                let b = &mut self.painting.brush;
-                b.clone_source = Some(p);
-                b.clone_offset = None;
-                self.status = "Clone source set: paint where the copy should go".into();
+                self.set_uv_clone_source(uv.to_uv(r, p));
                 return true;
             }
-            let view = operandi_core::paint_stroke::UvScreen {
-                screen_center: glam::DVec2::new(f64::from(r.center().x), f64::from(r.center().y)),
-                uv_center: uv.center,
-                zoom: uv.zoom,
-                size: glam::DVec2::new(f64::from(r.width()), f64::from(r.height())),
-            };
-            self.uv_paint_press(p, view);
+            self.uv_paint_press(p, crate::painting_ui::painting_clone::uv_screen(r, uv));
             ui.ctx().request_repaint();
             return true;
         }

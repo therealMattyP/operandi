@@ -124,6 +124,14 @@ tool = "Tube"
 # (default-hauls-2026-12-19, Tube rows).
 right = { sideways = "tub_segments", up = "tub_sides" }
 
+[[session]]
+tool = "Spiral"
+# As on its Mesh Stack step below, but a left click or drag places points, so
+# Radius goes up and down on the middle button. A middle click on a point
+# still deletes it.
+middle = { sideways = "spiral_current", up = "spiral_radius" }
+right = { sideways = ["spiral_turns", "spiral_spacing"], up = "spiral_bias" }
+
 # Mesh Stack operations (GitHub #26, #2914): with the op picked and no
 # tool on, a drag in the view changes the op's own values (`tool` is the op
 # type, the values are its value names, a deformer's its effector's). They
@@ -204,6 +212,13 @@ right = { sideways = "sides" }
 [[meshop]]
 tool = "curve.rectangle.item"
 left = { sideways = ["size.X", "size.Y"] }
+
+[[meshop]]
+tool = "curve.spiral.item"
+left = { sideways = "ringRadius" }
+middle = { sideways = "ringCurrent", up = "startAngle" }
+# Of Turns and Spacing, the one that Wind By shows.
+right = { sideways = ["ringTurns", "ringSpacing"], up = "ringBias" }
 
 [[meshop]]
 tool = "curve.star.item"

@@ -5,6 +5,7 @@
 pub mod borrowed_selection;
 pub mod click_select;
 pub mod element_state;
+pub(crate) mod grow_pattern;
 pub mod instance_select;
 pub mod mesh_picks;
 pub(crate) mod mode_button;

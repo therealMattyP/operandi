@@ -5,6 +5,9 @@ the 0-1 tile as the texture's home. The owner file `../uv_view.rs` draws
 the active mesh's UV map and handles selection there; this folder's
 `tools.rs` runs Element Move, Smooth and Slide in a UV view.
 
+- `uv_shown.rs` says which mesh and selection the view uses: with a Mesh
+  Stack the step the 3D view shows, not the Base Mesh. Ask it, never
+  `editor.scene` directly.
 - `uv_cache.rs` keeps the map's polygons, seams, wire and overlays per
   mesh version, so frames that change nothing don't work them out again.
   For small edits on a fully mapped mesh, `uv_patch.rs` updates the moved

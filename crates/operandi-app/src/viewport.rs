@@ -23,6 +23,7 @@ mod falloff_drag;
 mod frozen_view;
 mod gesture;
 mod handle_drag;
+mod handle_places;
 mod handle_tip_place;
 #[cfg(test)]
 mod handle_tip_place_tests;
@@ -152,6 +153,7 @@ mod select_through_tests;
 mod selection_highlight_tests;
 #[cfg(test)]
 mod sketch_extrude_stroke_tests;
+pub(crate) mod spiral_view;
 pub(crate) mod spline_nodes_view;
 #[cfg(test)]
 pub(crate) mod transform_switch_handles_tests;

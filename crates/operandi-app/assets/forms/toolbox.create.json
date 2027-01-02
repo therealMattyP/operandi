@@ -257,6 +257,12 @@
                   "tooltip": "B-Spline · click points in the viewport{andBinding}"
                 },
                 {
+                  "command": "Spiral",
+                  "label": "Spiral",
+                  "icon": "curve-spiral",
+                  "tooltip": "Spiral · click where the coil starts and ends{andBinding}"
+                },
+                {
                   "command": "Sketch",
                   "label": "Sketch",
                   "icon": "sketch",

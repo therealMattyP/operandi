@@ -21,6 +21,8 @@ pub enum DrawKind {
     Bezier,
     Sketch,
     Patch,
+    /// Its points are a Mesh Stack step's (spiral_tool.rs).
+    Spiral,
 }
 impl DrawKind {
     pub fn label(self) -> &'static str {
@@ -30,9 +32,11 @@ impl DrawKind {
             DrawKind::Bezier => "Bezier Curve",
             DrawKind::Sketch => "Sketch",
             DrawKind::Patch => "Draw Patch",
+            DrawKind::Spiral => "Spiral",
         }
     }
-    /// Curve, B-Spline and Bezier edit points; Sketch and Draw Patch don't.
+    /// Curve, B-Spline and Bezier edit a curve polygon's points; the others
+    /// don't.
     pub fn edits_points(self) -> bool {
         matches!(self, DrawKind::Curve | DrawKind::BSpline | DrawKind::Bezier)
     }
@@ -68,6 +72,7 @@ pub struct PointModes {
     pub curve: DrawMode,
     pub bspline: DrawMode,
     pub bezier: DrawMode,
+    pub spiral: DrawMode,
     pub pen: DrawMode,
     pub tube: DrawMode,
     pub tube_current: Option<usize>,
@@ -83,6 +88,7 @@ impl Default for PointModes {
             curve: DrawMode::Add,
             bspline: DrawMode::Add,
             bezier: DrawMode::Add,
+            spiral: DrawMode::Add,
             pen: DrawMode::Add,
             tube: DrawMode::Add,
             tube_current: None,
@@ -96,6 +102,7 @@ impl PointModes {
         match kind {
             DrawKind::BSpline => self.bspline,
             DrawKind::Bezier => self.bezier,
+            DrawKind::Spiral => self.spiral,
             _ => self.curve,
         }
     }
@@ -104,12 +111,13 @@ impl PointModes {
             DrawKind::Curve => self.curve = mode,
             DrawKind::BSpline => self.bspline = mode,
             DrawKind::Bezier => self.bezier = mode,
+            DrawKind::Spiral => self.spiral = mode,
             DrawKind::Sketch | DrawKind::Patch => {}
         }
     }
 }
 
-/// The Mode choices for a tool (DPM-01): Insert only on Bezier.
+/// The Mode choices for a tool (DPM-01): Insert only on Bezier and Spiral.
 pub(crate) fn mode_options(bezier: bool) -> Vec<(DrawMode, &'static str)> {
     let mut v = vec![(DrawMode::Add, "Add")];
     if bezier {
@@ -236,6 +244,7 @@ pub struct DrawTool {
     pub patch: PatchOptions,
     /// Draw Patch: the last patch, rebuilt in place when an option changes.
     pub last_patch: Option<LastPatch>,
+    pub(crate) spiral: crate::spiral_tool::SpiralDraw,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -356,6 +365,7 @@ impl DrawTool {
             picks: Vec::new(),
             patch: Default::default(),
             last_patch: None,
+            spiral: Default::default(),
         }
     }
     pub fn curve_kind(&self) -> CurveKind {
@@ -366,7 +376,7 @@ impl DrawTool {
             },
             DrawKind::BSpline => CurveKind::BSpline,
             DrawKind::Bezier => CurveKind::Bezier,
-            DrawKind::Sketch | DrawKind::Patch => CurveKind::Line,
+            DrawKind::Sketch | DrawKind::Patch | DrawKind::Spiral => CurveKind::Line,
         }
     }
     /// Filled and Make UVs as the next edit applies them. Filled needs
@@ -393,6 +403,9 @@ impl Operandi {
             return;
         }
         self.drop_draw();
+        let picked_spiral = (kind == DrawKind::Spiral)
+            .then(|| self.picked_spiral())
+            .flatten();
         self.utility = None;
         if self.editor.session.has_active_task() {
             self.run(Command::Drop);
@@ -438,11 +451,17 @@ impl Operandi {
             }
             tool.current = Some(0);
         }
+        if picked_spiral.is_some() {
+            tool.mode = DrawMode::Edit;
+            tool.reopened = true;
+            tool.spiral.op = picked_spiral;
+        }
         self.draw = Some(tool);
         self.tool_properties_open = true;
         self.status = match kind {
             DrawKind::Sketch => "Sketch · drag in the viewport to draw a stroke".into(),
             DrawKind::Patch => crate::patch_curves::START_HINT.into(),
+            DrawKind::Spiral => self.spiral_start_hint(picked_spiral.is_some()),
             _ => format!(
                 "{} · click to add points, drag to move · right-click the first point closes · middle-click deletes · Shift-click starts a new curve",
                 kind.label()
@@ -496,6 +515,7 @@ impl Operandi {
 
     /// End the Draw tool; a curve with too few points goes (DRW-Q08).
     pub(crate) fn drop_draw(&mut self) {
+        self.finish_spiral_undo();
         let Some(tool) = self.draw.take() else {
             return;
         };
@@ -539,6 +559,7 @@ impl Operandi {
     pub(crate) fn keep_draw_valid(&mut self) {
         if self.draw.is_some() && (self.editor.session.has_active_task() || self.utility.is_some())
         {
+            self.finish_spiral_undo();
             self.draw = None;
             return;
         }
@@ -840,6 +861,7 @@ impl Operandi {
         match tool.kind {
             DrawKind::Sketch => return self.sketch_press(pos, r, button),
             DrawKind::Patch => return self.patch_press(pos, r, button),
+            DrawKind::Spiral => return self.spiral_press(pos, r, modifiers, button),
             _ => {}
         }
         let per = if tool.kind == DrawKind::Bezier { 3 } else { 1 };
@@ -952,9 +974,26 @@ impl Operandi {
             );
             return Some(input::GestureKind::Blocked);
         }
-        // A new point follows the current one; in a view without
-        // perspective it keeps that point's depth (placement_center).
         let from = tool.current.and_then(|c| e.get(c * per + per / 2).copied());
+        let Some(p) = self.place_draw_point(pos, r, from, &[], &e) else {
+            return Some(input::GestureKind::Blocked);
+        };
+        Some(self.begin_draw_point(&tool, e, p, per))
+    }
+
+    /// Where a click at `pos` puts a new point that follows the one at
+    /// `from`; in a view without perspective it keeps that point's depth
+    /// (placement_center). Snapping leaves out the points in `skip`, and the
+    /// joining of points while it is off those in `own`. `None`, with the
+    /// reason in the status line, when the view looks along the plane.
+    pub(crate) fn place_draw_point(
+        &mut self,
+        pos: Pos2,
+        r: Rect,
+        from: Option<DVec3>,
+        skip: &[DVec3],
+        own: &[DVec3],
+    ) -> Option<DVec3> {
         let center = match self.facing_normal() {
             Some(_) => self.workplane_center(),
             None => self.placement_center(from),
@@ -965,18 +1004,17 @@ impl Operandi {
         let placed = if self.snap_targets().any() {
             self.snap_session = Default::default();
             self.plane_hit(pos, r, center)
-                .map(|p| self.snap_draw_point(p, &[], &[], None, r).unwrap_or(p))
+                .map(|p| self.snap_draw_point(p, skip, &[], None, r).unwrap_or(p))
         } else {
             None
         };
-        let Some(p) = placed
-            .or_else(|| self.draw_snap(pos, r, &e))
-            .or_else(|| self.plane_hit(pos, r, center))
-        else {
+        let at = placed
+            .or_else(|| self.draw_snap(pos, r, own))
+            .or_else(|| self.plane_hit(pos, r, center));
+        if at.is_none() {
             self.status = "View is parallel to the construction plane".into();
-            return Some(input::GestureKind::Blocked);
-        };
-        Some(self.begin_draw_point(&tool, e, p, per))
+        }
+        at
     }
 
     fn begin_draw_point(
@@ -1021,10 +1059,23 @@ impl Operandi {
     }
 
     fn dragged(&mut self, d: &mut DrawDrag, start: Pos2, pos: Pos2, r: Rect) -> Vec<DVec3> {
-        let tool = match &self.draw {
-            Some(t) => t.clone(),
+        let (kind, tangent) = match &self.draw {
+            Some(t) => (t.kind, t.tangent),
             None => return d.base.clone(),
         };
+        self.dragged_beside(d, (start, pos), r, (kind, tangent), &[])
+    }
+
+    /// The points of `d` once the pointer went from `start` to `pos`. They
+    /// don't snap to the points in `own`.
+    pub(crate) fn dragged_beside(
+        &mut self,
+        d: &mut DrawDrag,
+        (start, pos): (Pos2, Pos2),
+        r: Rect,
+        (kind, tangent): (DrawKind, TangentMode),
+        own: &[DVec3],
+    ) -> Vec<DVec3> {
         let here = self.plane_hit(pos, r, d.origin).unwrap_or(d.press);
         let mut delta = here - d.press;
         if d.constrained {
@@ -1038,12 +1089,12 @@ impl Operandi {
             }
             delta = d.axis.map_or(DVec3::ZERO, |a| a * delta.dot(a));
         }
-        let per = if tool.kind == DrawKind::Bezier { 3 } else { 1 };
+        let per = if kind == DrawKind::Bezier { 3 } else { 1 };
         // DSN-08: the grabbed point (or handle end) runs the active snap
         // targets on every move, so the draft shows where it will land.
         // Everything moving with it is left out (DSN-10); Ctrl keeps the
         // snap on the constrained line (DSN-12).
-        let (grabbed, moving): (Option<DVec3>, Vec<DVec3>) = match d.grab {
+        let (grabbed, mut moving): (Option<DVec3>, Vec<DVec3>) = match d.grab {
             DrawGrab::Stroke => (None, Vec::new()),
             DrawGrab::Point(i) => {
                 let end = if d.chain { d.base.len() / per } else { i + 1 };
@@ -1056,6 +1107,7 @@ impl Operandi {
             DrawGrab::Handle(i, s) => (Some(d.base[i * 3 + s]), d.base[i * 3..i * 3 + 3].to_vec()),
             DrawGrab::NewHandles(i) => (Some(d.base[i * 3 + 1]), d.base[i * 3..i * 3 + 3].to_vec()),
         };
+        moving.extend_from_slice(own);
         let mut pulled = here - d.press;
         self.note_snap_drag();
         if let Some(from) = grabbed {
@@ -1093,7 +1145,7 @@ impl Operandi {
                 }
             } else if !d.constrained
                 && matches!(d.grab, DrawGrab::Point(_))
-                && let Some(snapped) = self.draw_snap(pos, r, &d.base)
+                && let Some(snapped) = self.draw_snap(pos, r, &[&d.base, own].concat())
             {
                 // Snapping off: points still join other meshes' points
                 // under the pointer, so curves can share ends (Draw Patch).
@@ -1125,7 +1177,7 @@ impl Operandi {
                 let mode = if d.shift {
                     TangentMode::KeepTangent
                 } else {
-                    tool.tangent
+                    tangent
                 };
                 let dir = (a - moved).normalize_or_zero();
                 match mode {
@@ -1487,6 +1539,10 @@ impl Operandi {
     fn draw_sketch_and_patch(&self, tool: &DrawTool, painter: &egui::Painter, r: Rect) {
         let accent = theme::viewport::handle_active();
         let project = |p: DVec3| self.camera.project(p, r).map(|(q, _)| q);
+        if tool.kind == DrawKind::Spiral {
+            // viewport/spiral_view.rs draws it, with or without the tool.
+            return;
+        }
         if tool.kind == DrawKind::Sketch {
             let line: Vec<Pos2> = tool.stroke.iter().filter_map(|p| project(*p)).collect();
             if line.len() > 1 {
@@ -1505,8 +1561,10 @@ pub(crate) struct DrawFields;
 /// What the draw panel edits: the tool's options and its editable points.
 #[derive(Clone, PartialEq)]
 pub(crate) struct DrawP {
-    tool: DrawTool,
+    pub(crate) tool: DrawTool,
     pub(crate) points: Vec<DVec3>,
+    /// The Spiral tool's spiral, once it has two points.
+    pub(crate) spiral: Option<operandi_core::spiral::SpiralOptions>,
 }
 
 impl ToolFields for DrawFields {
@@ -1514,12 +1572,19 @@ impl ToolFields for DrawFields {
     type P = DrawP;
     fn params(app: &Operandi) -> Option<DrawP> {
         let tool = app.draw.clone()?;
-        let points = if tool.kind.edits_points() {
-            app.panel_points(&app.editable(&tool))
+        let (spiral, points) = if tool.kind.edits_points() {
+            (None, app.panel_points(&app.editable(&tool)))
+        } else if tool.kind == DrawKind::Spiral {
+            app.spiral_panel()
+                .map_or((None, Vec::new()), |(o, points)| (Some(o), points))
         } else {
-            Vec::new()
+            (None, Vec::new())
         };
-        Some(DrawP { tool, points })
+        Some(DrawP {
+            tool,
+            points,
+            spiral,
+        })
     }
     fn form(_: &Operandi, d: &DrawP) -> ToolForm<DrawP> {
         let mut f = ToolForm::new();
@@ -1527,6 +1592,7 @@ impl ToolFields for DrawFields {
         f.title(tool.kind.label());
         match tool.kind {
             DrawKind::Sketch => sketch_form(tool, &mut f),
+            DrawKind::Spiral => crate::spiral_tool::spiral_form(d, &mut f),
             k if !k.edits_points() => patch_form(tool, &mut f),
             _ => curve_form(d, &mut f),
         }
@@ -1538,6 +1604,9 @@ impl ToolFields for DrawFields {
     }
     fn publish(app: &mut Operandi, d: DrawP) -> Result<()> {
         let tool = app.draw.clone().ok_or("The tool isn't active")?;
+        if tool.kind == DrawKind::Spiral {
+            return app.publish_spiral(d);
+        }
         if !tool.kind.edits_points() {
             let rebuild = d.tool.sketch != tool.sketch;
             let rebuild_patch = d.tool.patch != tool.patch;

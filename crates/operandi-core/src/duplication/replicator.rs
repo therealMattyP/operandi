@@ -1553,6 +1553,9 @@ pub(crate) fn virtual_copy(scene: &Scene, item: &Item, id: u64) -> crate::Item {
     c.mesh_stack = None;
     if item.is_mesh() {
         c.instance_of = Some(scene.instance_source(item.id).unwrap_or(item.id));
+        if item.instance_of.is_some() {
+            c.common.curves = scene.curve_rows(item).cloned().map(Box::new);
+        }
     }
     c
 }
@@ -1660,6 +1663,8 @@ pub fn boxed(scene: &Scene, shaded: impl Fn(u64) -> bool) -> Option<Scene> {
             .clone();
         item.subdivision = None;
         item.instance_of = None;
+        // The box's lines aren't curves of the mesh.
+        item.common.curves = None;
     }
     if let Ok(mut memo) = BOXED_MEMO.lock() {
         *memo = Some((stamp, boxed, out.items.clone()));

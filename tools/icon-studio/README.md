@@ -162,6 +162,8 @@ and keeps its command to apply the last settings.
 The `item-list-*` scenes use the satin rig without outlines. Leaf marks
 effectors, Violet marks procedural items, Coral marks muscles and Warm
 marks light details. Blue and Grey / Mid support the folder and falloff.
+`item-list-delete` is the x that deletes a row's item (UIC-147): an ivory
+cross on an ink disc, so it shows on light and dark rows.
 The render script also installs native 14 and 28 px renders for compact
 rows (UIC-139). To regenerate this set alone, run
 `scripts/render-icons.sh --install --samples 512 tools/icon-studio/icons/item-list-*.opscene`.
@@ -480,6 +482,19 @@ point scenes are simplified, so the shape stays clear.
 Rendered like Offset Cut: the archived model studio `ink-satin-silver` at
 1024 samples with `--small-aa --charcoal-outline` and `diagram normal`.
 For 14 and 28 px, render the stack's 14 point scene in list mode.
+
+## Spiral
+
+`curve-spiral` is an ice blue coil that widens as it rises, with an ivory
+point at each end (maintainer's pick, 2027-01-01; UIC-22, UIC-23). The
+toolbox uses the blue scenes under `icons/`, the Mesh Stack the violet ones
+under `icons/mesh-stack/`. Rendered like Offset Cut: the archived model
+studio `ink-satin-silver` at 1024 samples with `--small-aa --charcoal-outline`,
+and `fine none`.
+The 14, 16, 20 and 24 point scenes leave out the bottom turn. They are only
+for the PNGs of 24 pixels or fewer. The `16@2x`, 28, 40 and 48 px files come
+from the full scene, so all large sizes show the same drawing. A plain
+install would take them from the small scenes; put the full ones back after it.
 
 ## Preset browser
 

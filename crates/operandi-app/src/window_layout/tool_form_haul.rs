@@ -26,7 +26,7 @@ use crate::haul_view::Owner;
 use crate::tool_form::{Bind, Field, ToolFields, ToolForm};
 use crate::unavailable::Gate;
 use crate::*;
-use operandi_core::haul::{Axis, Button, Slot};
+use operandi_core::haul::{Axis, Button, Session, Slot};
 
 /// The haul icon's column at the left of a haulable panel, points: the
 /// Channels panel's Haul mark fits in it (`channel_haul_ui::MARK_WIDTH`).
@@ -251,7 +251,7 @@ impl Operandi {
     fn left_hauls(&self, owner: Owner) -> bool {
         match owner {
             Owner::Panel(p) if p.is_section() => self.editor.session.live.is_some(),
-            Owner::Panel(_) => false,
+            Owner::Panel(_) | Owner::Session(Session::Spiral) => false,
             _ => true,
         }
     }

@@ -92,7 +92,7 @@ mod tests {
     fn polygons_join_only_across_edges_with_matching_uvs() {
         // Two quads sharing edge 1-2 with the same UVs, and a third sharing
         // edge 4-5 with the second but torn off elsewhere in UV.
-        let mut g = super::super::uv_geometry(&operandi_core::Mesh::default(), "Texture");
+        let mut g = super::super::uv_geometry(&operandi_core::Mesh::default(), "Texture", vec![]);
         g.polygons = vec![
             quad([0, 1, 2, 3], DVec2::ZERO),
             (

@@ -412,6 +412,17 @@ pub(super) const COMMANDS: &[Entry] = &[
     script("operandi.help.documentation", Help, "Opens the User Guide for this version of Operandi in the browser (the test guide for a test build).")
         .operandi()
         .ui(),
+    // The Tips window's lessons (the maintainer, 2027-01-01; tips_window/).
+    script("operandi.help.lessons", Help, "Shows the lessons in the Tips window or panel; with about:, a command's name, starts the lesson on it in a practice scene.")
+        .operandi()
+        .args(&[opt("about", TEXT, N, None)])
+        .example("operandi.help.lessons about:{Bevel}")
+        .ui(),
+    script("operandi.help.showWhere", Help, "Points at the button that runs a command: opens its tool bar tab and rings the button, or says its menu path.")
+        .operandi()
+        .args(&[arg("command", TEXT, N)])
+        .example("operandi.help.showWhere command:{Bevel}")
+        .ui(),
     // Help > Star Us on GitHub (the maintainer, 2026-12-26; help_menu.rs).
     script("operandi.help.starOnGitHub", Help, "Opens Operandi's page on GitHub in the browser, where you can give it a star.")
         .operandi()

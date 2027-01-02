@@ -335,7 +335,10 @@ impl Operandi {
                 _ => self.run(Command::SelectItem(Some(m))),
             },
             TreeEvent::Click { .. } => {}
-            TreeEvent::DoubleClick(_) | TreeEvent::Attributes(_) | TreeEvent::Drop { .. } => {}
+            TreeEvent::DoubleClick(_)
+            | TreeEvent::Attributes(_)
+            | TreeEvent::Drop { .. }
+            | TreeEvent::Delete(_) => {}
             TreeEvent::Disclosure {
                 key: GroupKey::Group(g),
                 ..

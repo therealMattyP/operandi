@@ -47,6 +47,10 @@ impl Operandi {
         if let Some(bend) = self.shown_bend() {
             return project(bend.on_curve(0.5, DVec3::ZERO)).unwrap_or(r.center());
         }
+        if let Some(spiral) = self.shown_spiral() {
+            let middle = spiral.point(spiral.options.current);
+            return project(middle).unwrap_or(r.center());
+        }
         let handles = self.handles(r);
         if handles.is_empty() {
             return r.center();

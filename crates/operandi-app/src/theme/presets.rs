@@ -49,11 +49,9 @@ impl Preset {
 
     fn color(self, id: ColorId) -> Option<Color32> {
         match self {
-            Self::ClassicGrey => (!id.follows_another_by_default()
-                || matches!(id, ColorId::Selection | ColorId::SelectionFill))
-            .then_some(id.entry().classic_default),
-            // Steel is the factory look, where the selection follows Accent.
-            Self::Steel if matches!(id, ColorId::Selection | ColorId::SelectionFill) => None,
+            Self::ClassicGrey => {
+                (!id.follows_another_by_default()).then_some(id.entry().classic_default)
+            }
             Self::Steel => steel_color(id),
             Self::SlateBlue => SLATE_BLUE.color(id),
             Self::Fog => FOG.color(id),
@@ -161,7 +159,7 @@ impl Palette {
             viewport_bottom,
             grid,
             wire,
-            selection,
+            handle_active,
         ] = self.0;
         Some(match id {
             Panel | Window | ToolboxBackground | ItemsTab => rgb(panel),
@@ -185,7 +183,9 @@ impl Palette {
             ViewportBackground | OrthoBackground => rgb(viewport_bottom),
             Grid | OrthoGrid => rgb(grid),
             Wireframe | OrthoWireframe => rgb(wire),
-            Selection | SelectionFill | HandleActive => rgb(selection),
+            HandleActive => rgb(handle_active),
+            // Selection and its fill are left out: selected geometry is the
+            // same orange in every scheme (UIC-337).
             _ => return None,
         })
     }

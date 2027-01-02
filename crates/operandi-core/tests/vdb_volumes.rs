@@ -416,6 +416,45 @@ fn sequence_and_gamma_channels_save_at_version_79() {
     );
 }
 
+#[test]
+fn use_scene_lights_is_a_channel_that_saves_as_its_version() {
+    let feature = scene_features::version_of("volume_scene_lights").expect("a feature");
+    let mut e = Editor::default();
+    let id = new_volume(&mut e);
+    let t = Target::Item(id);
+    assert_eq!(
+        channels::get(&e.scene, t, "vdbSceneLights").unwrap(),
+        "false"
+    );
+    let plain = persistence::encode(&e.scene).unwrap();
+    assert!(
+        version(&plain) < u64::from(feature),
+        "off isn't a new kind of data"
+    );
+    assert!(!String::from_utf8_lossy(&plain).contains("scene_lights"));
+    let steps = e.history.undo.len();
+    channels::set(&mut e, t, "vdbSceneLights", "true").unwrap();
+    assert_eq!(e.history.undo.len(), steps + 1);
+    let bytes = persistence::encode(&e.scene).unwrap();
+    assert_eq!(version(&bytes), u64::from(feature));
+    let back = persistence::decode(&bytes).unwrap();
+    assert!(back.item(id).unwrap().volume.as_ref().unwrap().scene_lights);
+    let mut doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    doc["version"] = (feature - 1).into();
+    let refused = persistence::decode(&serde_json::to_vec(&doc).unwrap()).unwrap_err();
+    assert!(refused.contains(&feature.to_string()), "{refused}");
+    e.dispatch(Command::Undo).unwrap();
+    assert!(
+        !e.scene
+            .item(id)
+            .unwrap()
+            .volume
+            .as_ref()
+            .unwrap()
+            .scene_lights
+    );
+}
+
 /// Two bricks along x, 16 x 8 x 8 voxels: smoke in the first when
 /// `smoke`, a flame in the second.
 fn flame_beside_smoke(name: &str, smoke: bool, fire_grid: &str) -> (PathBuf, PathBuf) {

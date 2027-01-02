@@ -381,7 +381,7 @@ fn emboss_moves_the_pressed_patch_along_its_normals() {
         assert!(s.is_grab());
         s.dab(dab(0., 0., 0.));
         s.dab(dab(0.3, 0., 0.)); // later dabs don't capture more
-        s.emboss_to(dist);
+        s.emboss_to(dist, 1.);
         s.flush(&mut scene);
         let p = points(&scene, id);
         // Offset Amount 25 % × 0.1 m × the centre's weight 1.
@@ -417,7 +417,7 @@ fn move_slide_keeps_points_on_the_surface() {
     st.settings.move_mode = MoveMode::Slide;
     let mut s = Stroke::begin(&scene, &[id], st).unwrap().unwrap();
     s.dab(dab(0., 0., 0.));
-    s.grab_to(DVec3::new(0.05, 0., 0.1));
+    s.grab_to(DVec3::new(0.05, 0., 0.1), 1.);
     s.flush(&mut scene);
     let p = points(&scene, id);
     assert!((p[at(20, 20)].x - 0.05).abs() < 1e-9);

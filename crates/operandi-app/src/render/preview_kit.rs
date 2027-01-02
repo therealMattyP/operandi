@@ -159,6 +159,9 @@ pub(crate) struct KitPreview {
     /// The scene serial and filters last sent, so only a scene change
     /// builds a new snapshot.
     sent_scene: Option<(u64, bool, bool)>,
+    /// The picture that scene was made for, while it depends on one (curves
+    /// so many pixels thick): another view then sends it again.
+    sent_picture: Option<operandi_cycles::Picture>,
 }
 
 impl KitPreview {
@@ -201,6 +204,7 @@ impl KitPreview {
             shown: None,
             stopped: None,
             sent_scene: None,
+            sent_picture: None,
         })
     }
 
@@ -234,16 +238,20 @@ impl KitPreview {
             self.send_paused = Some(false);
         }
         self.send_view = Some(live_view(&request.view, request.width, request.height));
-        if self.sent_scene != Some(key) {
+        let moved = self.sent_picture.is_some_and(|p| p != request.picture());
+        if self.sent_scene != Some(key) || moved {
+            let scene = scene();
+            let picture = request.picture().matters_to(&scene);
             let job = SceneJob {
                 renderer_displacement: self.renderer.renderer_displacement,
-                scene: scene(),
+                scene,
                 view: request.view,
                 size: [request.width, request.height],
             };
             lock(&self.built).queued += 1;
             if self.jobs.send(job).is_ok() {
                 self.sent_scene = Some(key);
+                self.sent_picture = picture;
                 self.converged = false;
             } else {
                 self.stopped = Some(format!("{}: the snapshot builder stopped", self.label()));

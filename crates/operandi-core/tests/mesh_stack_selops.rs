@@ -617,3 +617,41 @@ fn geometric_space_inside_a_group_uses_the_parent_transform_before_conversion() 
     e.scene.item_mut(parent).unwrap().transform.translation = DVec3::splat(10.);
     assert_eq!(faces(&e, host), 6);
 }
+
+#[test]
+fn grow_pattern_commands_and_scene_round_trip() {
+    let (mut e, id) = editor();
+    let cube = add(&mut e, id, "prim.cube.item", json!({}));
+    let tri = add(&mut e, id, TRI, json!({}));
+    selop(&mut e, tri, previous(cube, "capA")).unwrap();
+    let run = |e: &mut Editor, name: &str, args: Value| {
+        operandi_core::command_exec::run(e, name, args.as_object().unwrap()).unwrap();
+    };
+    run(
+        &mut e,
+        "selop.create",
+        json!({"type":"operandi.growPattern.selop", "item":tri.text()}),
+    );
+    // The default keeps the starting cap and the opposite cap.
+    assert_eq!(faces(&e, id), 8);
+    run(
+        &mut e,
+        "selop.edit",
+        json!({"item":tri.text(), "index":1,
+        "values":{"steps":1, "offset":-1, "pattern":"100"}}),
+    );
+    // Only the four sides now triangulate.
+    assert_eq!(faces(&e, id), 10);
+    let bytes = persistence::encode(&e.scene).unwrap();
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        doc["version"],
+        operandi_core::scene_features::version_of("grow_pattern").unwrap()
+    );
+    let back = persistence::decode(&bytes).unwrap();
+    assert_eq!(back, e.scene);
+    let reopened = Runtime::default()
+        .current(&back, back.item(id).unwrap())
+        .unwrap();
+    assert_eq!(*reopened.mesh, *result(&e, id).mesh);
+}

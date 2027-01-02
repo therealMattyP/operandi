@@ -333,6 +333,15 @@ impl Operandi {
         Ok(())
     }
 
+    /// Whether `line` names a command of a kit whose Python part runs.
+    pub(crate) fn names_kit_python(&self, line: &str) -> bool {
+        let head = line.split_whitespace().next().unwrap_or_default();
+        head.split_once('.').is_some_and(|(kit, name)| {
+            let running = self.kit_pythons.running.get(kit);
+            running.is_some_and(|kit| kit.commands.iter().any(|c| c.name == name))
+        })
+    }
+
     /// Reads a line naming a running kit's Python command; `None` when it
     /// names no such kit.
     fn read_kit_python_line(&self, text: &str) -> Option<Result<KitPythonLine>> {

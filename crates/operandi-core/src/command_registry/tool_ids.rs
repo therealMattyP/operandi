@@ -160,6 +160,7 @@ pub const TOOL_PHRASES: &[(&str, &str)] = &[
     ("InstanceRadialArray", "Instance Radial Array"),
     ("InstanceScatter", "Instance Scatter"),
     ("mesh.topology", "Topology Pen"),
+    ("operandi.spiral", "Spiral"),
     ("paste.tool", "Paste Tool"),
     ("patch.draw", "Draw Patch"),
     ("PenClone", "Pen Clone"),

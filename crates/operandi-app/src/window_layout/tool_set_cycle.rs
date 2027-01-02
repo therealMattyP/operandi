@@ -79,8 +79,15 @@ impl Operandi {
         }
     }
 
+    /// What changes the tool bar's tabs, before it draws: Alt+Tab and
+    /// Alt+Shift+Tab presses the raw-input hook kept, and Show Me Where.
+    pub(crate) fn tool_bar_frame_begin(&mut self, ctx: &Context) {
+        self.tool_set_cycle_keys(ctx);
+        self.show_where_frame(ctx);
+    }
+
     /// Run the steps the raw-input hook kept, once per frame.
-    pub(crate) fn tool_set_cycle_keys(&mut self, ctx: &Context) {
+    fn tool_set_cycle_keys(&mut self, ctx: &Context) {
         let steps = ctx.data_mut(|d| d.remove_temp::<i32>(steps_id()).unwrap_or(0));
         if steps == 0 {
             return;

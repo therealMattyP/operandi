@@ -15,7 +15,7 @@ A mesh that has Mesh Instances can have its center edited too. The mesh stays wh
 
 The exception is a center you turn while its pivot is somewhere else: the mesh slides over without turning. With **Rotate** or **Transform**, the children stay and the pivot moves. With **Setup > Set > Rotation…**, **Match** or **Set to Work Plane**, the pivot stays, and the center and the children move along with the mesh. To keep everything still, put the pivot back on the center first.
 
-With snapping on, a pivot snaps to the item's own points, edges and polygons as well as to other items, whatever **Layers** is set to. A center snaps only to other items, since the item's own points move against it. Both use the **Global** and **Items** snap types.
+With snapping on, a pivot snaps to the item's own points, edges and polygons as well as to other items. Set **Layers** to **Active** to snap only to the selected items, or to **Background** to snap only to the others. A center snaps only to other items, since the item's own points move against it, so with **Active** it finds no points, edges or polygons to snap to. Both use the **Global** and **Items** snap types.
 
 ## See centers and pivots while you model
 

@@ -214,6 +214,9 @@ impl Scene {
             let new = *first.entry(source).or_insert(id);
             if let Some(item) = self.item_mut(id) {
                 item.instance_of = (new != id).then_some(new);
+                if let Some(was) = before.item(id).filter(|_| new == id) {
+                    item.common.curves = before.curve_rows(was).cloned().map(Box::new);
+                }
                 if new == id
                     && let Some(shown) = before.instance_stack_source(id)
                 {

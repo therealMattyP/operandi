@@ -39,8 +39,15 @@ pub(super) type Comb = Vec<(u32, f64)>;
 /// How a new point was made, for its UVs.
 #[derive(Clone)]
 pub(super) enum Def {
-    /// `t` of the way from `v` to `s` along an edge.
-    Edge { v: u32, s: u32, t: f64 },
+    /// `t` of the way from `v` to `s` along an edge. `flat` is how polygons
+    /// at `v` in the same plane but not on that edge see it, each with its
+    /// other edge's far point, where they became corners of it too.
+    Edge {
+        v: u32,
+        s: u32,
+        t: f64,
+        flat: Vec<(Seen, u32)>,
+    },
     /// Inside `face`: `v` + `ta`·(`a` − `v`) + `tb`·(`b` − `v`). A point
     /// pushed off the unselected edge `v`–`b` is a corner of the polygon
     /// across that edge too: `across` is how that one sees it.
@@ -175,7 +182,12 @@ fn value_in<T: CornerValue>(
 ) -> Option<T> {
     match defs.get(&id) {
         None => get(face, id),
-        Some(&Def::Edge { v, s, t }) => mix(get(face, v), get(face, s), t),
+        Some(&Def::Edge { v, s, t, ref flat }) => {
+            mix(get(face, v), get(face, s), t).or_else(|| {
+                let &(seen, b) = flat.iter().find(|(seen, _)| seen.face == face)?;
+                in_corner(get, v, b, seen)
+            })
+        }
         Some(&Def::Inside {
             face: f,
             v,
@@ -1485,7 +1497,9 @@ impl SidePoints {
             .map(|(&(v, s), id)| {
                 let along = facts.p(s) - facts.p(v);
                 let t = match self.build.defs.get(id) {
-                    Some(&Def::Edge { v: from, s: to, t }) if (from, to) == (v, s) => t,
+                    Some(&Def::Edge {
+                        v: from, s: to, t, ..
+                    }) if (from, to) == (v, s) => t,
                     // Off the edge: the share of it the point has passed.
                     _ => (self.at(*id) - facts.p(v)).dot(along) / along.length_squared(),
                 };
@@ -1901,6 +1915,15 @@ impl<'a> Strips<'a> {
                 .into_iter()
                 .any(|s| !is_sel(v, s) && partner(v, s).is_none() && !slide_ok(v, s))
         })
+    }
+    /// The polygon corners at a strip's single end `v` that don't lie along
+    /// the strip: the cap.
+    fn cap_corners(&self, v: u32) -> Vec<Corner> {
+        self.corners[&v]
+            .iter()
+            .filter(|c| !self.is_sel(v, c.prev) && !self.is_sel(v, c.next))
+            .copied()
+            .collect()
     }
     /// Edge Bevel: where unselected (v, s) runs between two
     /// selected edges, the point where the strips' two sides meet, each side
@@ -2470,10 +2493,10 @@ fn slide_edge_point(facts: &Strips, build: &mut Build, v: u32, s: u32) -> Result
             })
             .fold(f64::INFINITY, f64::min),
         Some(o) => width * weight(v) * factor_of(v, o),
-        // An Edge Bevel strip's single end whose extra edges lie
-        // across its end profile (the cap side): decided once
-        // the profile exists.
-        None if !chamfer && keep_end(v) && strips_at(v) == 1 => {
+        // A strip's single end whose extra edges lie across its
+        // end profile (the cap side): decided once the profile
+        // exists.
+        None if !fan_ends && keep_end(v) && strips_at(v) == 1 => {
             across.entry(v).or_default().push(s);
             return Ok(());
         }
@@ -2509,6 +2532,7 @@ fn slide_edge_point(facts: &Strips, build: &mut Build, v: u32, s: u32) -> Result
             v,
             s,
             t: distance / len,
+            flat: Vec::new(),
         },
     );
     on_edge.insert((v, s), id);
@@ -3200,16 +3224,18 @@ fn strip_ends(facts: &Strips, build: &mut Build) -> Result<()> {
     Ok(())
 }
 
-/// Extra edges into a strip's end (tester's report, 2026-11-24: the tip
-/// of a shape whose top was split into triangles). At an end where more
-/// polygons meet than the strip's two sides and one end polygon, the
-/// edges between them used to keep the old point (N08's kept point), so
-/// those polygons still reached it: spikes. The end's profile runs
-/// across them instead, so each such edge ends where it crosses the
-/// profile, the polygons between share the profile, and the point goes.
-/// If any of the point's extra edges misses the profile (too short, or
-/// leaving the surface), the point is kept as before, unless keeping it
-/// would fold the end under a cap (`slide_under_cap`).
+/// Extra edges into a strip's end (tester's reports, 2026-11-24 and issue
+/// #3212: a flat side split by an edge into the corner). They used to keep
+/// the old point (N08's kept point), which then stuck out past the round: a
+/// spike. Where keeping it would fold the end over and the polygons there
+/// make up one surface ([`slides_off_point`]), each extra edge ends at a new
+/// point slid along it and the old point goes (CSP-01..03); Edge Chamfer on
+/// a flat top ends them on the strip instead (CSP-20).
+///
+/// Elsewhere the end's profile runs across them: each such edge ends where
+/// it crosses the profile, the polygons between share the profile, and the
+/// point goes. If any of them misses the profile (too short, or leaving the
+/// surface), the point is kept.
 fn extra_edge_crossings(facts: &Strips, build: &mut Build) -> Result<()> {
     let p = |v: u32| facts.p(v);
     let push = push_point;
@@ -3233,9 +3259,26 @@ fn extra_edge_crossings(facts: &Strips, build: &mut Build) -> Result<()> {
             .iter()
             .map(|&s| crossing(p(v), p(s), &line).map(|(seg, u, t)| (s, seg, u, t)))
             .collect();
+        let folds = folds_under(facts, out, on_edge, v, &run);
+        if facts.shape.chamfer {
+            if folds && hits.is_some() {
+                let (end, _) = ends_in_cap_order(facts, on_edge, v, &run);
+                on_edge.extend(edges.iter().map(|&s| ((v, s), end)));
+                seen_across_flat(facts, defs, out.vertices[end as usize], v, end);
+            } else if folds && slides_off_point(facts, v) && slide_fits(facts, v, edges) {
+                slide_extra_edges(facts, out, defs, on_edge, v, edges)?;
+            } else {
+                kept.insert(v);
+            }
+            continue;
+        }
+        if folds && slides_off_point(facts, v) && slide_fits(facts, v, edges) {
+            slide_extra_edges(facts, out, defs, on_edge, v, edges)?;
+            continue;
+        }
         let Some(mut hits) = hits else {
-            if slides_under_cap(facts) && folds_under(facts, out, on_edge, v, &run) {
-                slide_under_cap(facts, out, defs, on_edge, v, edges)?;
+            if folds && slides_under_cap(facts) {
+                slide_extra_edges(facts, out, defs, on_edge, v, edges)?;
             } else if let Some(through) = row_through_point(out, &run, p(v)) {
                 // EBS-10: Square and Sharp rows run through the original
                 // edge, so the end's middle point is the old point itself.
@@ -3258,7 +3301,8 @@ fn extra_edge_crossings(facts: &Strips, build: &mut Build) -> Result<()> {
                     run[seg + 1]
                 } else {
                     let id = push(out, p(v) + (p(s) - p(v)) * t)?;
-                    defs.insert(id, Def::Edge { v, s, t });
+                    let flat = Vec::new();
+                    defs.insert(id, Def::Edge { v, s, t, flat });
                     ext.push(id);
                     id
                 };
@@ -3287,31 +3331,105 @@ fn folds_under(
     v: u32,
     run: &[u32],
 ) -> bool {
-    let Some(&(x, y)) = facts.selected.iter().find(|&&(a, b)| a == v || b == v) else {
-        return false;
-    };
-    let sides = [facts.face_of[&(x, y)], facts.face_of[&(y, x)]];
-    let caps = || {
-        facts.corners[&v]
-            .iter()
-            .filter(|c| !sides.contains(&c.face))
-    };
-    let cap: DVec3 = caps().map(|c| newell(facts.mesh, c.face)).sum();
-    // run[0] lies on side edge (v, s); a cap polygon running s → v runs
-    // run[0] → v once rebuilt, so the fill runs v → run[0].
-    let s0 = on_edge
+    let cap: DVec3 = facts
+        .cap_corners(v)
         .iter()
-        .find(|&(&(a, _), &id)| a == v && id == run[0])
-        .map(|(&(_, s), _)| s);
+        .map(|c| newell(facts.mesh, c.face))
+        .sum();
     // Only the end's two side points set which way the gap faces (a row
     // through the original edge, as Square's, lies on the point itself).
-    let (mut a, mut b) = (run[0], run[run.len() - 1]);
-    if !caps().any(|c| Some(c.prev) == s0) {
-        std::mem::swap(&mut a, &mut b);
-    }
+    let (a, b) = ends_in_cap_order(facts, on_edge, v, run);
     let q = |id: u32| out.vertices[id as usize];
     let fill = (q(a) - facts.p(v)).cross(q(b) - facts.p(v));
     fill.dot(cap) < 0.
+}
+
+/// The two side points of a strip's end, in the order the cap polygons
+/// around `v` meet them: a cap polygon runs into the corner along the first
+/// one's side edge, so the fill runs v → first → second.
+fn ends_in_cap_order(
+    facts: &Strips,
+    on_edge: &BTreeMap<(u32, u32), u32>,
+    v: u32,
+    run: &[u32],
+) -> (u32, u32) {
+    let (a, b) = (run[0], run[run.len() - 1]);
+    let side = on_edge
+        .iter()
+        .find(|&(&(from, _), &id)| from == v && id == a)
+        .map(|(&(_, s), _)| s);
+    if facts.cap_corners(v).iter().any(|c| Some(c.prev) == side) {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+/// The flat top's other polygons take the strip's side point `end` (at `q`) as
+/// a corner too: notes how they see it, for their UVs and other corner values.
+fn seen_across_flat(facts: &Strips, defs: &mut BTreeMap<u32, Def>, q: DVec3, v: u32, end: u32) {
+    let Some(Def::Edge { s, flat, .. }) = defs.get_mut(&end) else {
+        return;
+    };
+    let from = |to: DVec3| to - facts.p(v);
+    for c in facts.cap_corners(v) {
+        if c.prev == *s || c.next == *s {
+            continue;
+        }
+        if let Some((ta, tb)) = in_frame(from(facts.p(c.prev)), from(facts.p(c.next)), from(q)) {
+            let seen = Seen {
+                face: c.face,
+                a: c.prev,
+                ta,
+                tb,
+            };
+            flat.push((seen, c.next));
+        }
+    }
+}
+
+/// Whether the extra edges at a strip's end slide off the old point.
+/// Measured: Round at one segment in Inset mode always (EBS-01..06,
+/// CSP-01..03) and at every segment count on a flat top. On a top bent at
+/// the extra edges the reference keeps the point, which leaves a spike;
+/// Operandi is cleaner there on purpose (Jason, 2027-01-01, issue #3212), and
+/// so is Edge Chamfer. A steep cap keeps its measured end (EBS-07..10), so
+/// the polygons must make up one surface: [`ONE_SURFACE_DEGREES`].
+fn slides_off_point(facts: &Strips, v: u32) -> bool {
+    if facts.shape.square {
+        return false;
+    }
+    if !facts.shape.chamfer && slides_under_cap(facts) {
+        return true;
+    }
+    let limit = ONE_SURFACE_DEGREES.to_radians().cos();
+    let cap = facts.cap_corners(v);
+    cap.iter().all(|c| {
+        cap.iter()
+            .filter(|d| d.prev == c.next)
+            .all(|d| newell(facts.mesh, c.face).dot(newell(facts.mesh, d.face)) > limit)
+    })
+}
+
+/// Polygons that bend less than this at their shared edge count as one
+/// surface, as in [`Strips::slide_ok`]. The measured steep caps (EBS-08) bend
+/// 60° there; where between the two a cap should start to keep its corner is
+/// our own choice (CSP-Q01).
+const ONE_SURFACE_DEGREES: f64 = 45.;
+
+/// Whether each extra edge has room for its point: short of its far end, or
+/// of its middle where something slides along it from that end too.
+fn slide_fits(facts: &Strips, v: u32, edges: &[u32]) -> bool {
+    let distance = facts.width * facts.weight(v) * facts.mean_factor(v);
+    edges.iter().all(|&s| {
+        let len = facts.p(s).distance(facts.p(v));
+        let room = if facts.touched.contains(&s) {
+            len / 2.
+        } else {
+            len
+        };
+        distance < room - 1e-9
+    })
 }
 
 /// The point of an end profile's inner rows that sits on `at` (the old
@@ -3341,12 +3459,12 @@ fn slides_under_cap(facts: &Strips) -> bool {
         && settings.options.mode == EdgeBevelMode::Inset
 }
 
-/// EBS-02: under a cap, each extra edge into the strip's end gets a point
+/// EBS-02, CSP-02: each extra edge into the strip's end gets a point
 /// slid the strip's width along it (as an end point slides along its side
 /// edges), and the old point goes. The opening between the strip's end
 /// and those points is filled as usual (EBS-03: one triangle at one
 /// segment); the cap polygons take the new points (EBS-04).
-fn slide_under_cap(
+fn slide_extra_edges(
     facts: &Strips,
     out: &mut Mesh,
     defs: &mut BTreeMap<u32, Def>,
@@ -3372,7 +3490,8 @@ fn slide_under_cap(
         };
         let t = distance / len;
         let id = push_point(out, facts.p(v) + (facts.p(s) - facts.p(v)) * t)?;
-        defs.insert(id, Def::Edge { v, s, t });
+        let flat = Vec::new();
+        defs.insert(id, Def::Edge { v, s, t, flat });
         on_edge.insert((v, s), id);
     }
     Ok(())

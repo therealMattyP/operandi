@@ -1,7 +1,8 @@
 //! The Tips window's picture, text and bottom row, and the same in the
 //! Tips panel, fitted to its width.
+use super::lesson_ui::TOP_ROW;
 use super::tip::{PICTURE, PictureKey, Tip, key_words, with_keys};
-use super::{Did, Open};
+use super::{Did, Open, View};
 use crate::floating::OsWindow;
 use crate::*;
 
@@ -9,7 +10,12 @@ use crate::*;
 pub(super) const TEXT_HEIGHT: f32 = 104.;
 /// The bottom row.
 const ROW_HEIGHT: f32 = 48.;
-const SIZE: Vec2 = vec2(PICTURE.x, PICTURE.y + TEXT_HEIGHT + ROW_HEIGHT);
+const SIZE: Vec2 = vec2(PICTURE.x, TOP_ROW + PICTURE.y + TEXT_HEIGHT + ROW_HEIGHT);
+/// The window while a lesson is on, and the smallest it can be made.
+pub(super) const LESSON_SIZE: Vec2 = vec2(340., 470.);
+const LESSON_MIN: Vec2 = vec2(260., 300.);
+/// From the 3D view's top left corner to it: under the view's own controls.
+pub(super) const LESSON_AT: Vec2 = vec2(12., 44.);
 const MARGIN: f32 = 24.;
 /// The panel's own, smaller margin.
 const PANEL_MARGIN: f32 = 12.;
@@ -36,8 +42,14 @@ const STAR_SIZE: f32 = 12.;
 const HIDE_TIP: &str =
     "Big news still shows once after an update. Help > Tips opens this any time.";
 
-pub(super) fn window_id() -> egui::ViewportId {
-    egui::ViewportId::from_hash_of("operandi-tips-window")
+/// The window `view` shows in. A lesson has a smaller one of its own, clear
+/// of the scene it is about.
+pub(super) fn window_id(view: View) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(if view == View::Lesson {
+        "operandi-lesson-window"
+    } else {
+        "operandi-tips-window"
+    })
 }
 
 #[cfg(test)]
@@ -47,11 +59,11 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 #[cfg(test)]
-fn record(name: &'static str, rect: Rect) {
+pub(super) fn record(name: &'static str, rect: Rect) {
     RECTS.with(|r| r.borrow_mut().push((name, rect)));
 }
 #[cfg(not(test))]
-fn record(_: &'static str, _: Rect) {}
+pub(super) fn record(_: &'static str, _: Rect) {}
 
 impl Operandi {
     /// Draws the window. Returns what was done in it, and its place in the
@@ -65,29 +77,38 @@ impl Operandi {
         RECTS.with(|r| r.borrow_mut().clear());
         let main = ctx.input(|i| i.viewport().inner_rect);
         // Middle of the main window (UIC-334).
-        let position = main.map(|r| (r.center() - SIZE / 2.).into());
+        let id = window_id(self.tips.view);
+        let (size, min_size, position) = if self.tips.view == View::Lesson {
+            let view = self.viewport_rect.min.to_vec2() + LESSON_AT;
+            (LESSON_SIZE, LESSON_MIN, main.map(|r| r.min + view))
+        } else {
+            (SIZE, SIZE, main.map(|r| r.center() - SIZE / 2.))
+        };
         let spec = OsWindow {
-            id: window_id(),
+            id,
             title: if open.news_only {
                 "New in This Update"
             } else {
                 "Tips"
             }
             .into(),
-            size: SIZE.into(),
-            position,
-            min_size: SIZE.into(),
+            size: size.into(),
+            position: position.map(Into::into),
+            min_size: min_size.into(),
         };
         if std::mem::take(&mut open.raise) {
-            ctx.send_viewport_cmd_to(window_id(), egui::ViewportCommand::Focus);
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
         }
         let mut did = None;
         let shown = self.os_window(ctx, spec, |app, ctx| {
             // Before the app's own shortcuts see them.
-            did = keys(ctx);
+            // In a lesson they are the practice scene's: Esc drops its tool.
+            if app.tips.view != View::Lesson {
+                did = keys(ctx, app.tips.view == View::Tip);
+            }
             let clicked = CentralPanel::default()
                 .frame(Frame::new().fill(theme::panel()))
-                .show(ctx, |ui| app.tip_page(ui, open));
+                .show(ctx, |ui| app.tips_page(ui, open));
             did = did.or(clicked.inner);
         });
         if !shown.open {
@@ -96,7 +117,7 @@ impl Operandi {
         let place = shown
             .position
             .zip(main)
-            .map(|(at, main)| Rect::from_min_size(Pos2::from(at) - main.min.to_vec2(), SIZE));
+            .map(|(at, main)| Rect::from_min_size(Pos2::from(at) - main.min.to_vec2(), size));
         (did, place)
     }
 
@@ -117,6 +138,18 @@ impl Operandi {
             .id_salt("tips-panel")
             .auto_shrink([false, false]);
         let shown = scroll.show(ui, |ui| {
+            let mut chosen = None;
+            if self.has_lessons() {
+                let (top, _) = ui.allocate_exact_size(vec2(width, TOP_ROW), Sense::hover());
+                chosen = self.tips_or_lessons(ui, top.shrink2(vec2(PANEL_MARGIN, 0.)));
+            }
+            if self.tips.view != View::Tip {
+                let inner = width - 2. * PANEL_MARGIN;
+                let margin = Margin::symmetric(PANEL_MARGIN as i8, 0);
+                let frame = Frame::new().inner_margin(margin);
+                let page = frame.show(ui, |ui| self.lessons_page(ui, inner));
+                return chosen.or(page.inner);
+            }
             let height = PICTURE.y * (width / PICTURE.x).min(1.);
             let (band, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             self.tip_picture(ui, band, open, tip);
@@ -128,14 +161,38 @@ impl Operandi {
                 let star = star(ui);
                 star.or(panel_rows(ui, inner, open, tip))
             });
-            text.inner
+            chosen.or(text.inner)
         });
         shown.inner
     }
 
-    fn tip_page(&self, ui: &mut Ui, open: &mut Open) -> Option<Did> {
-        let tip = &Tip::all()[open.page()];
+    /// The window's page: a tip, the lessons or the one that is on.
+    fn tips_page(&mut self, ui: &mut Ui, open: &mut Open) -> Option<Did> {
         let area = ui.max_rect();
+        let (top, page) = area.split_top_bottom_at_y(area.top() + TOP_ROW);
+        let chosen = if self.has_lessons() && !open.news_only {
+            self.tips_or_lessons(ui, top.shrink2(vec2(16., 0.)))
+        } else {
+            None
+        };
+        if self.tips.view == View::Tip {
+            return chosen.or(self.tip_page(ui, page, open));
+        }
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(page));
+        let scroll = ScrollArea::vertical()
+            .id_salt("lessons-page")
+            .auto_shrink([false, false]);
+        let inner = scroll.show(&mut ui, |ui| {
+            let margin = Margin::symmetric(16, 0);
+            let frame = Frame::new().inner_margin(margin);
+            let width = page.width() - 32.;
+            frame.show(ui, |ui| self.lessons_page(ui, width)).inner
+        });
+        chosen.or(inner.inner)
+    }
+
+    fn tip_page(&self, ui: &mut Ui, area: Rect, open: &mut Open) -> Option<Did> {
+        let tip = &Tip::all()[open.page()];
         let row = Rect::from_min_max(pos2(area.left(), area.bottom() - ROW_HEIGHT), area.max);
         let text = Rect::from_min_max(pos2(area.left(), row.top() - TEXT_HEIGHT), row.right_top());
         let picture = Rect::from_min_max(area.min, text.right_top());
@@ -208,15 +265,15 @@ impl Operandi {
     }
 }
 
-/// Takes the window's own keys: the arrows and Esc.
-fn keys(ctx: &Context) -> Option<Did> {
+/// Takes the window's own keys: Esc, and the arrows where a tip shows.
+fn keys(ctx: &Context, tip: bool) -> Option<Did> {
     ctx.input_mut(|i| {
         let mut pressed = |key| i.consume_key(Modifiers::NONE, key);
         if pressed(Key::Escape) {
             Some(Did::Close)
-        } else if pressed(Key::ArrowLeft) {
+        } else if tip && pressed(Key::ArrowLeft) {
             Some(Did::Step { back: true })
-        } else if pressed(Key::ArrowRight) {
+        } else if tip && pressed(Key::ArrowRight) {
             Some(Did::Step { back: false })
         } else {
             None

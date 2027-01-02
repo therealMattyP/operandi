@@ -166,6 +166,23 @@ impl Operandi {
         self.falloff_handles_in(Some(field), space, &self.editor.falloff_path, r)
     }
 
+    /// The falloffs' handles, by what their tooltips call them.
+    pub(super) fn falloff_places(&self, r: Rect) -> Vec<(String, DVec3)> {
+        use crate::handle_tips::{TipKind, falloff_kind, tip};
+        if !self.editor.open_tool_takes_falloff() || !self.handle_preferences.unselected_shown() {
+            return Vec::new();
+        }
+        let mut places = Vec::new();
+        for (_, field) in self.falloff_layers() {
+            let Some(kind) = falloff_kind(&field) else {
+                continue;
+            };
+            let handles = self.falloff_layer_handles(field, r).into_iter();
+            places.extend(handles.map(|(at, h)| (tip(TipKind::Falloff(kind, h)).name, at)));
+        }
+        places
+    }
+
     /// The layer that handle `handle` of `falloff_handles` belongs to, its
     /// falloff, and which of its handles that is.
     pub(crate) fn falloff_handle_layer(

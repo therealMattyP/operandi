@@ -114,9 +114,12 @@ impl Scene {
                     }
                 }
                 // The source is gone: an ordinary mesh from now on, with
-                // the stack it showed.
+                // the stack it showed and its curves as they rendered.
                 None => {
                     item.instance_of = None;
+                    if let Some((b, was)) = before.and_then(|b| Some((b, b.item(item.id)?))) {
+                        item.common.curves = b.curve_rows(was).cloned().map(Box::new);
+                    }
                     if let Some(shown) = before.and_then(|b| b.instance_stack_source(item.id)) {
                         item.mesh_stack = shown.mesh_stack.clone();
                     }

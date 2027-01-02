@@ -82,7 +82,7 @@ impl Operandi {
 
     fn uv_menu_entries(&self, form: &str) -> Vec<Entry> {
         let mut entries = self.context_menu_entries(form);
-        let selection = &self.editor.scene.selection;
+        let selection = self.uv_selection();
         if selection.mode == Mode::Polygon && selection.faces.is_empty() {
             for entry in entries.iter_mut().filter(|entry| requires_polygons(entry)) {
                 if let Entry::Item(item) = entry {

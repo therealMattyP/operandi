@@ -26,5 +26,6 @@ Each tube takes its line's material and part, and is smooth shaded. The ring rou
 
 ## Related
 
+- [Curves in renders](../rendering/render-curves.md): tubes in renders only, without changing the mesh.
 - [Grow Strands](grow-strands.md): strands grown out of a surface.
 - [Cloth](../animation/cloth.md): Strands and Tube Sides, for simulating hair.

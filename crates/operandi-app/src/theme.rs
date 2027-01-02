@@ -476,7 +476,10 @@ pub mod viewport {
     /// style but Wireframe and Vertex Map): black, 1 px (VS-1).
     pub const SHADED_WIREFRAME: Color32 = Color32::from_rgb(0, 0, 0);
     pub const SOLID: Color32 = swatch([0.80, 0.80, 0.80]);
-    pub const SELECTION: Color32 = swatch([1., 0.83, 0.44]);
+    /// Selected vertices, edges and polygons: the brand's selection orange,
+    /// the same in every built-in scheme and apart from Accent (UIC-337;
+    /// Jason, 2027-01-01).
+    pub const SELECTION: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x20);
     /// The mirror-side half of a Symmetry selection, a dimmer selection tone.
     pub const MIRROR_SELECTION: Color32 = swatch([0.80, 0.58, 0.34]);
     /// LCK-23/24: locked vertices, edges and polygons, a cool grey-blue
@@ -485,6 +488,8 @@ pub mod viewport {
     /// Tool handle parts not under the pointer, such as a curve tool's
     /// points other than the current one (colours spec row 21).
     pub const HANDLE: Color32 = swatch([0.40, 1.00, 1.00]);
+    /// A tool handle part under the pointer or being dragged.
+    pub const HANDLE_ACTIVE: Color32 = swatch([1., 0.83, 0.44]);
     /// Lines a tool draws to measure by, such as Dimensions' (DMN-02).
     pub const GUIDE: Color32 = swatch([0.8, 0.6, 1.]);
     pub const HANDLES: [Color32; 3] = [
@@ -1157,7 +1162,7 @@ colors! {
     }
     "Handles" {
         Handle "viewport.handle" "Handle" = viewport::HANDLE;
-        HandleActive "viewport.handle_active" "Active" = viewport::SELECTION;
+        HandleActive "viewport.handle_active" "Active" = viewport::HANDLE_ACTIVE;
         HandleX "viewport.handle_x" "Axis X" = viewport::HANDLES[0];
         HandleY "viewport.handle_y" "Y" = viewport::HANDLES[1];
         HandleZ "viewport.handle_z" "Z" = viewport::HANDLES[2];
@@ -1233,7 +1238,6 @@ impl ColorId {
     /// for migrating legacy files. Keep these RGB values fixed.
     pub fn legacy_accent_default(self) -> Option<Color32> {
         match self {
-            Self::Selection | Self::SelectionFill => Some(Color32::from_rgb(0xFF, 0xC2, 0x4A)),
             Self::PanelDotActive => Some(Color32::from_rgb(0xFF, 0xB8, 0x28)),
             Self::ChannelChanged | Self::ItemsActiveMesh | Self::ItemsSelectedText => {
                 Some(Color32::from_rgb(0xF4, 0x9C, 0x1C))
@@ -1246,21 +1250,24 @@ impl ColorId {
     }
     /// Swatches whose default tracks another colour: an explicit choice
     /// is kept even when it equals the fixed default, and schemes leave
-    /// them alone unless they name them. The falloff's follow the mesh and
-    /// selection colours.
+    /// them alone unless they name them. Selection Fill follows Selection,
+    /// and the falloff's follow the mesh and selection colours.
     pub fn follows_another_by_default(self) -> bool {
         self.follows_accent_by_default()
             || matches!(
                 self,
-                Self::FieldText | Self::ItemsArrows | Self::FalloffCool | Self::FalloffWarm
+                Self::SelectionFill
+                    | Self::FieldText
+                    | Self::ItemsArrows
+                    | Self::FalloffCool
+                    | Self::FalloffWarm
             )
     }
     /// The live default, ignoring this swatch's own override.
     pub fn default_color(self) -> Color32 {
         // The polygon fill follows the (resolved) Selection colour, so a
-        // pinned or scheme Selection colour fills faces in that colour too
-        // (Jason, 2026-11-19: the fill looked missing when Selection was
-        // amber but the fill had gone Accent blue).
+        // pinned Selection colour fills faces in that colour too (Jason,
+        // 2026-11-19).
         if self == Self::SelectionFill {
             return color(Self::Selection);
         }

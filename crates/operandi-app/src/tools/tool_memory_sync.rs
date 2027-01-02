@@ -74,6 +74,10 @@ impl Operandi {
     /// Once a frame: take a changed memory as the user's, and write it
     /// when no tool is open.
     pub(crate) fn sync_tool_memory(&mut self) {
+        // What a lesson sets isn't how the user works.
+        if self.in_practice_scene() {
+            return;
+        }
         match &self.tool_memory.memory {
             Some(memory) if memory.matches(&self.editor) => {}
             // A new document's editor that nobody gave the memory to

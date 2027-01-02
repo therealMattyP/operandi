@@ -169,6 +169,7 @@ fn the_selection_menu_keeps_its_order() {
         "Select by Falloff",
         "Select Conditional Loop",
         "Grow / Shrink",
+        "Grow with Pattern",
         "Boundary Edges",
         "Select Loop",
         "Select Ring",

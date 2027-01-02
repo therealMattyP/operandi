@@ -176,15 +176,18 @@ pub enum Session {
     Capsule,
     Cone,
     Ellipsoid,
+    /// The Spiral curve tool, once it has a spiral.
+    Spiral,
     Torus,
     Tube,
 }
 impl Session {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Arc,
         Self::Capsule,
         Self::Cone,
         Self::Ellipsoid,
+        Self::Spiral,
         Self::Torus,
         Self::Tube,
     ];

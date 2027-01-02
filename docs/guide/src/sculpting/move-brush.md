@@ -29,6 +29,8 @@ pointer, so you can push a whole area around in one stroke.
   facing away from you, so a thin shape moves as one piece. Points further
   from the brush centre (measured through the model, not across the screen)
   move less, so the far side follows a little behind the near side.
+- With a pen tablet, pressure sets how closely the surface follows the pen. You
+  can press harder or lighter as you drag. **Emboss** works the same way.
 - Symmetry works with Move too: the mirrored side moves the same way.
 
 ## Related

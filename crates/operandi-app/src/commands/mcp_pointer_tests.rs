@@ -7,7 +7,7 @@ use crate::*;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
-const SIZE: egui::Vec2 = egui::vec2(1400., 900.);
+pub(super) const SIZE: egui::Vec2 = egui::vec2(1400., 900.);
 
 fn line(name: &str, arguments: Value) -> String {
     json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
@@ -16,7 +16,11 @@ fn line(name: &str, arguments: Value) -> String {
 }
 
 /// A call answered now: its structured result, or the error text.
-fn call(a: &mut Operandi, name: &str, arguments: Value) -> std::result::Result<Value, String> {
+pub(super) fn call(
+    a: &mut Operandi,
+    name: &str,
+    arguments: Value,
+) -> std::result::Result<Value, String> {
     let r = a.mcp_answer(&line(name, arguments)).expect("an answer");
     let result = &r["result"];
     if result["isError"] == json!(true) {
@@ -28,7 +32,7 @@ fn call(a: &mut Operandi, name: &str, arguments: Value) -> std::result::Result<V
 
 /// A call that may be answered on a later frame: queue it, draw frames
 /// until its answer comes (at most 200).
-fn call_later(
+pub(super) fn call_later(
     a: &mut Operandi,
     ctx: &Context,
     name: &str,

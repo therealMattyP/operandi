@@ -1,5 +1,5 @@
-//! Help mode (help_mode.rs, UIC-06 / UIC-301): F1, a click, the guide page
-//! for what was clicked, and nothing else happens.
+//! Help mode (help_mode.rs, UIC-06 / UIC-301): F1, a click, the card for
+//! what was clicked (help_card_tests.rs), and nothing else happens.
 use crate::help_mode::*;
 use crate::tests::{draw, key};
 use crate::update_check::Channel;
@@ -46,6 +46,10 @@ fn click(a: &mut Operandi, ctx: &Context, at: Pos2, button: PointerButton) {
 
 fn tool_on(a: &Operandi) -> bool {
     a.editor.session.has_active_task() || a.utility.is_some() || a.draw.is_some()
+}
+
+fn card(a: &Operandi) -> Option<&str> {
+    a.help_mode.card.as_ref().map(|card| card.id.as_str())
 }
 
 /// The box scene on its first frames, with the Cube button drawn.
@@ -144,16 +148,16 @@ fn the_smallest_control_then_the_smallest_panel_then_interface() {
     assert_eq!(pick(pos2(900., 900.), controls, &regions), INTERFACE);
 }
 
-/// UIC-06: F1, then a click on a toolbox button, opens that tool's page
+/// UIC-06: F1, then a click on a toolbox button, shows that tool's card
 /// and doesn't start the tool; help mode then ends.
 #[test]
-fn f1_then_a_toolbox_click_opens_the_tools_page_without_running_it() {
+fn f1_then_a_toolbox_click_shows_the_tools_card_without_running_it() {
     let (mut a, ctx, cube) = app();
     tap(&mut a, &ctx, Key::F1);
     assert!(a.help_mode.on, "F1 turns help mode on: {}", a.status);
     assert_eq!(a.status, HINT);
     click(&mut a, &ctx, cube.center(), PointerButton::Primary);
-    assert_eq!(a.opened_url.take(), Some(help_url("Cube")));
+    assert_eq!(card(&a), Some("Cube"));
     assert!(!tool_on(&a), "the click didn't start Cube");
     assert!(!a.help_mode.on);
     // The next click is an ordinary one again.
@@ -182,31 +186,28 @@ fn escape_or_a_right_click_leaves_without_opening_anything() {
 }
 
 #[test]
-fn a_click_in_the_view_or_a_panel_opens_its_page() {
+fn a_click_in_the_view_or_a_panel_shows_its_card() {
     let (mut a, ctx, _) = app();
     a.execute(COMMAND);
     let view = a.viewport_rect.center();
     click(&mut a, &ctx, view, PointerButton::Primary);
-    assert_eq!(a.opened_url.take(), Some(help_url(VIEW)));
+    assert_eq!(card(&a), Some(VIEW));
     assert!(a.editor.scene.selection.faces.is_empty());
     a.execute(COMMAND);
     let header = a.toolbox_rects["Tool Properties"];
     click(&mut a, &ctx, header.center(), PointerButton::Primary);
-    assert_eq!(a.opened_url.take(), Some(help_url(TOOL_PROPERTIES)));
+    assert_eq!(card(&a), Some(TOOL_PROPERTIES));
 }
 
 #[test]
-fn a_menu_entry_opens_its_commands_page_instead_of_running() {
+fn a_menu_entry_shows_its_commands_card_instead_of_running() {
     let (mut a, ctx, _) = app();
     a.execute(COMMAND);
     a.menu_action(
         &ctx,
         crate::app_menu::line_action("operandi.help.reportBug"),
     );
-    assert_eq!(
-        a.opened_url.take(),
-        Some(help_url("operandi.help.reportBug"))
-    );
+    assert_eq!(card(&a), Some("operandi.help.reportBug"));
     assert!(!a.report_bug.is_modal(), "Report Bug didn't run");
     assert!(!a.help_mode.on);
     // The Help menu has the entry, with F1 from the key map.

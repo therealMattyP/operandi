@@ -11,6 +11,7 @@ parts on sculpt brushes, and Mesh Paint. Core is
 - `painting.rs`: stage 1 (images, layers, commands, menus).
 - `painting_brush.rs`: stage 2, the paint tools and their strokes in the
   view (the biggest file).
+- `painting_clone.rs`: where Clone copies from, in both kinds of view.
 - `painting_inks.rs`, `painting_layout.rs`, `painting_prefs.rs`,
   `painting_uv.rs`, `painting_viewer.rs`, `painting_sculpt.rs`: later
   stages, by feature.

@@ -15,7 +15,8 @@ renderer: [`operandi-cycles`](../../../operandi-cycles/README.md).
   render thread's work around the renderer (helper render, background,
   output cache, saving); `render_motion.rs`: scene states across the
   shutter for motion blur; `camera_motion_ui.rs`: the Motion Blur rows
-  (camera) and a mesh item's Render section; `render_selected.rs`: Render
+  (camera) and a mesh item's Render section, whose Render Curves
+  rows are `curve_render_ui.rs`; `render_selected.rs`: Render
   Selected and Render Visible.
 - `preview.rs`, `preview_ui.rs`: the Preview window;
   `preview_navigation.rs`: moving its camera from the picture; `preview_kit.rs`:

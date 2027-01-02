@@ -1,0 +1,5 @@
+{
+  "title": "Select every other ring",
+  "text": "Select a polygon, edge or point, then choose Select > Conditional > Grow with Pattern. In Pattern, 1 keeps a ring and 0 skips it. Steps is how far it grows.",
+  "added": "2027-01-01"
+}

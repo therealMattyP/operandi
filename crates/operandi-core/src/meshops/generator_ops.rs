@@ -1532,9 +1532,14 @@ pub struct ScatterTool {
 impl crate::Editor {
     /// GO-20..24 UV Rectangle on the selected polygons (all when none), one
     /// undo step. Says how many islands weren't a full quad grid.
-    pub(crate) fn uv_rectangle_command(&mut self, options: RectangleOptions) -> Result<()> {
+    pub(crate) fn uv_rectangle_command(&mut self, mut options: RectangleOptions) -> Result<()> {
         let item = self.edge_insert_target("UV Rectangle")?;
         let mesh = &self.scene.active().ok_or("Select a mesh")?.mesh;
+        // An empty name means the map the other UV tools use, not a fixed
+        // "Texture" the mesh may not have (#3189).
+        if options.map.is_empty() {
+            options.map = crate::uv_tools::target_uv_map(mesh, None);
+        }
         let faces = if self.scene.selection.mode == crate::Mode::Polygon {
             self.scene.selection.faces.clone()
         } else {

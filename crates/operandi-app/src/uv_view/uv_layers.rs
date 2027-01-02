@@ -127,8 +127,8 @@ pub(super) fn layers(
     let polygons = &data.geometry.polygons;
     let tinted = |flags: &mut dyn Iterator<Item = Option<Color32>>| {
         let mut f = Fills::default();
-        for ((_, _, q), c) in polygons.iter().zip(flags) {
-            if let Some(c) = c {
+        for ((face, _, q), c) in polygons.iter().zip(flags) {
+            if let Some(c) = c.filter(|_| !data.geometry.is_hidden(*face)) {
                 f.polygon(q, c);
             }
         }
@@ -221,7 +221,11 @@ pub(super) fn smooth_wire_colour() -> Color32 {
 fn points_layer(data: &UvData, wire: Color32, seam: Color32) -> Arc<Layer> {
     let mut s = Segments::default();
     for copies in data.point_copies().chunk_by(|a, b| a.0 == b.0) {
-        let colour = if copies.len() > 1 { seam } else { wire };
+        let colour = if copies.len() > 1 || data.is_split(copies[0].0) {
+            seam
+        } else {
+            wire
+        };
         for &(_, uv) in copies {
             s.dot(uv, POINT_RADIUS, colour);
         }
@@ -282,13 +286,15 @@ fn draw_selection(
             ids.sort_unstable();
             ids.dedup();
             for id in ids {
-                if let Ok(i) = polygons.binary_search_by_key(&id, |p| p.0) {
+                if !data.geometry.is_hidden(id)
+                    && let Ok(i) = polygons.binary_search_by_key(&id, |p| p.0)
+                {
                     f.polygon(&polygons[i].2, fill);
                 }
             }
         } else {
             let faces: std::collections::HashSet<u32> = sel.faces.iter().copied().collect();
-            for (id, _, q) in polygons {
+            for (id, _, q) in data.geometry.shown() {
                 if faces.contains(id) {
                     f.polygon(q, fill);
                 }

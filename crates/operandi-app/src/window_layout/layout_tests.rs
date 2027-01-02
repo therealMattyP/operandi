@@ -269,9 +269,9 @@ fn m11_amendment_palette_semantics_keep_chrome_and_geometry_distinct() {
     assert_eq!(c::header().to_array(), [0x24, 0x29, 0x31, 255]);
     assert_eq!(c::active().to_array(), [0x7F, 0xB6, 0xE6, 255]);
     assert_eq!(v::background().to_array(), [0x2C, 0x31, 0x38, 255]);
-    // Jason, 2026-11-19: component selection follows Accent by default
-    // (overridable), so it no longer differs from the chrome's accent.
-    assert_eq!(v::selection(), c::active());
+    // UIC-337: selected geometry is orange in every scheme, apart from the
+    // chrome's accent.
+    assert_eq!(v::selection().to_array(), [0xF5, 0x9E, 0x20, 255]);
     assert_ne!(v::handles(), v::grid_axes());
 
     // The previous default look is still available as Classic Grey.
@@ -282,7 +282,7 @@ fn m11_amendment_palette_semantics_keep_chrome_and_geometry_distinct() {
     assert_eq!(c::header().to_array(), [0x34, 0x34, 0x34, 255]);
     assert_eq!(c::active().to_array(), [0xF8, 0x9A, 0x2B, 255]);
     assert_eq!(v::background().to_array(), [0x38, 0x38, 0x38, 255]);
-    assert_eq!(v::selection().to_array(), [255, 212, 112, 255]);
+    assert_eq!(v::selection().to_array(), [0xF5, 0x9E, 0x20, 255]);
     assert_ne!(c::active(), v::selection());
     assert_ne!(v::handles(), v::grid_axes());
     theme::set_overrides(&Default::default());

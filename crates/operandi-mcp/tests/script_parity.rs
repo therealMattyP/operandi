@@ -29,6 +29,13 @@ const OTHER: &[(&str, Instead)] = &[
     ("graph_kinds", Command("operandi.graph.kinds")),
     ("graph_query", Command("operandi.graph.query")),
     ("graph_types", Command("operandi.graph.types")),
+    ("help_point", Command("operandi.help.showWhere")),
+    (
+        "lesson",
+        Gap(
+            "`operandi.help.lessons` starts a built-in lesson, but a script can't hand one over or read how far it got",
+        ),
+    ),
     (
         "online_library",
         Gap("searching the online libraries and reading what a search found"),

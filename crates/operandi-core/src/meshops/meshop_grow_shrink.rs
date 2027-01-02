@@ -13,62 +13,7 @@
 //!   border edges included).
 use crate::Mesh;
 use crate::meshop_types::SelElement;
-
-/// Each element's neighbours by MSS-115's rule, for `element`.
-fn neighbours(mesh: &Mesh, element: SelElement, edges: &[(u32, u32)]) -> Vec<Vec<u32>> {
-    let points = mesh.vertices.len();
-    match element {
-        SelElement::Point => {
-            let mut out = vec![Vec::new(); points];
-            for &(a, b) in edges {
-                out[a as usize].push(b);
-                out[b as usize].push(a);
-            }
-            out
-        }
-        SelElement::Edge => {
-            let mut at_point: Vec<Vec<u32>> = vec![Vec::new(); points];
-            for (e, &(a, b)) in edges.iter().enumerate() {
-                at_point[a as usize].push(e as u32);
-                at_point[b as usize].push(e as u32);
-            }
-            edges
-                .iter()
-                .map(|&(a, b)| {
-                    let mut n: Vec<u32> = at_point[a as usize]
-                        .iter()
-                        .chain(&at_point[b as usize])
-                        .copied()
-                        .collect();
-                    n.sort_unstable();
-                    n.dedup();
-                    n
-                })
-                .collect()
-        }
-        SelElement::Polygon => {
-            let mut at_point: Vec<Vec<u32>> = vec![Vec::new(); points];
-            for (f, face) in mesh.faces.iter().enumerate() {
-                for &v in &face.vertices {
-                    at_point[v as usize].push(f as u32);
-                }
-            }
-            mesh.faces
-                .iter()
-                .map(|face| {
-                    let mut n: Vec<u32> = face
-                        .vertices
-                        .iter()
-                        .flat_map(|&v| at_point[v as usize].iter().copied())
-                        .collect();
-                    n.sort_unstable();
-                    n.dedup();
-                    n
-                })
-                .collect()
-        }
-    }
-}
+use crate::selections::grow_pattern::{self, neighbours};
 
 /// `below` grown (`steps` > 0) or shrunk (`steps` < 0) by that many
 /// rings (MSS-113..116); 0 hands it on unchanged.
@@ -83,7 +28,7 @@ pub(crate) fn grow_shrink(
     if steps == 0 {
         return sel;
     }
-    let near = neighbours(mesh, element, edges);
+    let near = neighbours(mesh, element.into(), edges);
     for _ in 0..steps.unsigned_abs() {
         sel = if steps > 0 {
             let mut next = sel.clone();
@@ -98,6 +43,27 @@ pub(crate) fn grow_shrink(
         };
     }
     sel
+}
+
+/// Grow with Pattern on the combined selection of the rows below.
+pub(crate) fn grow_by_pattern(
+    mesh: &Mesh,
+    element: SelElement,
+    edges: &[(u32, u32)],
+    below: &[bool],
+    (steps, offset, pattern): (u32, i32, &str),
+) -> Vec<bool> {
+    grow_pattern::grow_pattern(mesh, element.into(), edges, below, steps, offset, pattern)
+}
+
+impl From<SelElement> for grow_pattern::Part {
+    fn from(element: SelElement) -> Self {
+        match element {
+            SelElement::Point => Self::Vertex,
+            SelElement::Edge => Self::Edge,
+            SelElement::Polygon => Self::Polygon,
+        }
+    }
 }
 
 /// Boundary Edges (MSS-112): the outline of the polygons below, in

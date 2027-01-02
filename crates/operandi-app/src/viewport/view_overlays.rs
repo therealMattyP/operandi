@@ -621,11 +621,20 @@ impl Operandi {
             r,
             response.hover_pos().filter(|_| self.navigation.is_none()),
         );
-        // UIC-05: Bend's and DForm's handles say what dragging them does.
+        self.draw_spiral(
+            painter,
+            r,
+            response.hover_pos().filter(|_| self.navigation.is_none()),
+        );
+        // UIC-05: Bend's, DForm's and Spiral's handles say what dragging them does.
         if let Some(text) = response
             .hover_pos()
             .filter(|_| self.navigation.is_none())
-            .and_then(|p| self.bend_tooltip(p, r).or(self.bend_box_tooltip(p, r)))
+            .and_then(|p| {
+                self.bend_tooltip(p, r)
+                    .or(self.bend_box_tooltip(p, r))
+                    .or(self.spiral_tooltip(p, r))
+            })
         {
             self.show_handle_tip(response, r, text);
         }

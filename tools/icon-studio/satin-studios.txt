@@ -162,6 +162,7 @@ curve-replica satin-silver
 curve-scatter-clone satin-silver
 curve-slice satin-silver
 curve-speed satin-charcoal
+curve-spiral satin-silver
 curve-transform satin-silver
 curve-winding satin-silver
 cut satin-silver
@@ -273,6 +274,7 @@ item-list-bake-textures satin-silver
 item-list-camera satin-silver
 item-list-curve-generator satin-silver
 item-list-cylinder-light satin-silver
+item-list-delete satin-silver
 item-list-directional-light satin-silver
 item-list-dome-light satin-silver
 item-list-dynamics-constraint satin-charcoal

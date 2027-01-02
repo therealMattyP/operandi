@@ -475,6 +475,11 @@ fn volume_shading_sections(ui: &mut Ui, next: &mut Volume) {
         );
     });
     crate::form::rows::section(ui, "Light", true, |ui| {
+        crate::option_row::check(ui, "Use Scene Lights", &mut next.scene_lights).on_hover_text(
+            "Light the smoke with the scene's lights and the meshes' shadows in the Advanced \
+             view, as renders do. Light Direction and Light Color light it in a view without \
+             scene lights",
+        );
         let mut dir = DVec3::from_array(next.light_dir);
         crate::option_row::vector(
             ui,

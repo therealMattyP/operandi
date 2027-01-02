@@ -47,6 +47,7 @@ Click it, or move with the Up and Down arrows and press Enter.
 | You pick | What happens |
 | --- | --- |
 | A command | It runs, the same as its button. |
+| A command, with Shift+Enter, Shift+click or its **Show Me Where** button | Nothing runs. Operandi points at its button instead. See below. |
 | A Mesh Stack step from a kit | It is added to the selected mesh. |
 | An item | It is selected and shown in the Items list. The view stays. |
 | An item, with Shift+Enter, Shift+click or its **Frame** button | The view also moves to it. |
@@ -60,6 +61,20 @@ is closed, it opens. If its Filter hides the row, the Filter goes back to
 
 Tab switches between **All**, **Commands**, **Scene** and **Shader Tree**;
 Shift+Tab goes back.
+
+## Show me where a command is
+
+Move to a command and click **Show Me Where**, or press Shift+Enter. Operandi
+opens the tool bar tab the button is on, scrolls to it and draws a ring around
+it. The rest of the window goes a little darker. The command doesn't run.
+
+- A button inside a menu or a hold button: the ring is around the one that
+  opens it.
+- A command without a button: you get its place in the menus, such as
+  "Help > User Guide".
+- A greyed command works too. Point at its row and the button appears.
+
+The next click or key ends it and does what it always does.
 
 ## Convert To
 

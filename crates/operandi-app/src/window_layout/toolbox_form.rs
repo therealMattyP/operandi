@@ -729,6 +729,9 @@ impl Operandi {
         match item {
             Item::Section { key, label } => {
                 let mut open = !self.create_folded.contains(&key);
+                // Show Me Where looks inside; it stays closed otherwise.
+                let peek = !open && self.looks_for_button();
+                self.where_section(peek.then_some(key.as_str()));
                 let header = rhythm::header(ui, |ui| {
                     theme::chrome::disclosure_sized(ui, &key, &label, open, rhythm::HEADER_HEIGHT)
                 });
@@ -740,10 +743,10 @@ impl Operandi {
                     self.create_folded.remove(&key);
                 } else {
                     self.create_folded.insert(key);
-                    *skip = 1;
+                    *skip = usize::from(!peek);
                 }
             }
-            Item::SectionEnd => {}
+            Item::SectionEnd => self.where_section(None),
             Item::Separator => {
                 rhythm::divider(ui);
             }
@@ -1131,6 +1134,20 @@ impl Operandi {
             .map(|tip| crate::ui_text::hover_text(&tip))
     }
 
+    fn state_or_unknown(&self, line: &str) -> CommandState {
+        self.line_state(line).unwrap_or_else(|| CommandState {
+            unavailable: Some(format!("Unknown command: {line}")),
+            on: false,
+            title: None,
+        })
+    }
+
+    /// The button of `line` drew at `rect`.
+    fn button_drew(&mut self, ui: &Ui, line: &str, rect: Rect) {
+        self.place_of(ui, [line], rect);
+        self.form_rects.insert(line.to_owned(), rect);
+    }
+
     fn form_button(&mut self, ui: &mut Ui, control: &Control, icons: IconMode, place: Place) {
         let Some(line) = control.command.as_deref() else {
             return;
@@ -1155,7 +1172,7 @@ impl Operandi {
                 row_height()
             };
             let rect = self.unknown_button(ui, vec2(width, height), label, line);
-            self.form_rects.insert(line.to_owned(), rect);
+            self.button_drew(ui, line, rect);
             return;
         };
         // Compact: every button is one icon cell (TMB-04).
@@ -1278,7 +1295,7 @@ impl Operandi {
                 self.command_button(ui, button)
             }
         };
-        self.form_rects.insert(line.to_owned(), response.rect);
+        self.button_drew(ui, line, response.rect);
         if control.variants.shown() {
             self.run_shown_variant(ui, control, line, &response);
         } else if response.clicked() {
@@ -1345,7 +1362,7 @@ impl Operandi {
             // Sphere, Cylinder): the tool's cell wearing what is
             // shown, with its corner tag; the form runs the click.
             let response = self.tool_cell(ui, tool, size, icon_only, face);
-            self.form_rects.insert(line.to_owned(), response.rect);
+            self.button_drew(ui, line, response.rect);
             self.run_shown_variant(ui, control, line, &response);
             let tip = self.button_tooltip(control, line).unwrap_or_default();
             let tip = crate::ui_text::with_cut_text(&response, &tip);
@@ -1357,8 +1374,8 @@ impl Operandi {
         // A tool's button keeps its own look, tooltip and
         // shortcut; the lit state is its command's answer.
         let clicked = self.tool_button(ui, tool, size, icon_only, Some(face.active));
-        self.form_rects
-            .insert(line.to_owned(), self.toolbox_rects[tool.label()]);
+        let rect = self.toolbox_rects[tool.label()];
+        self.button_drew(ui, line, rect);
         if clicked {
             self.run_form_line(ui, control, line);
         }
@@ -1540,13 +1557,7 @@ impl Operandi {
             .collect();
         let states: Vec<CommandState> = lines
             .iter()
-            .map(|l| {
-                self.line_state(l).unwrap_or_else(|| CommandState {
-                    unavailable: Some(format!("Unknown command: {l}")),
-                    on: false,
-                    title: None,
-                })
-            })
+            .map(|line| self.state_or_unknown(line))
             .collect();
         let label_of = |i: usize| {
             if controls[i].label.is_empty() {
@@ -1585,6 +1596,7 @@ impl Operandi {
             (button.style, button.size) = self.bar_face(ui, button.style);
         }
         let response = self.command_button(ui, button);
+        self.place_of(ui, lines.iter().copied(), response.rect);
         self.form_rects
             .insert(format!("flyout:{key}"), response.rect);
         // The corner triangle.
@@ -1695,13 +1707,7 @@ impl Operandi {
             .collect();
         let states: Vec<CommandState> = lines
             .iter()
-            .map(|l| {
-                self.line_state(l).unwrap_or_else(|| CommandState {
-                    unavailable: Some(format!("Unknown command: {l}")),
-                    on: false,
-                    title: None,
-                })
-            })
+            .map(|line| self.state_or_unknown(line))
             .collect();
         let label_of = |i: usize| {
             if controls[i].label.is_empty() {
@@ -1745,6 +1751,7 @@ impl Operandi {
             ..CommandButton::row(ui, line, shown_label(&controls[0], line, shown), style)
         };
         let response = self.command_button(ui, cell);
+        self.place_of(ui, lines.iter().copied(), response.rect);
         self.form_rects.insert(line.to_owned(), response.rect);
         if let Some(tag) = shown_tag(shown) {
             let icon = style.icon_rect(response.rect);
@@ -2008,6 +2015,7 @@ impl Operandi {
         }
         let response = self.command_button(ui, button);
         let face = response.rect;
+        self.place_of(ui, lines.iter().copied(), face);
         self.form_rects.insert(format!("menu:{label}"), face);
         let mut run = None;
         let popup_id = Id::new(("form-menu-popup", response.id));

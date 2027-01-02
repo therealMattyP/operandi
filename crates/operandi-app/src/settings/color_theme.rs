@@ -72,10 +72,10 @@ pub struct ColorFile {
     /// New version-1 files use Steel as the base for omitted colours.
     #[serde(default)]
     steel_defaults: bool,
-    /// The built-in Steel leaves the selection swatches following Accent.
-    /// Files without this were written when picking Steel pinned them amber.
+    /// Selection is one orange in every built-in scheme. Files without this
+    /// were written when each scheme pinned a selection colour of its own.
     #[serde(default)]
-    steel_selection_links: bool,
+    one_selection_color: bool,
 }
 
 impl ColorFile {
@@ -87,7 +87,7 @@ impl ColorFile {
             accent_links: true,
             selection_accent_links: true,
             steel_defaults: true,
-            steel_selection_links: true,
+            one_selection_color: true,
             colors: overrides
                 .iter()
                 .map(|(id, c)| (id.entry().key.to_owned(), hex(*c)))
@@ -123,20 +123,18 @@ impl ColorFile {
     /// Explicit RGB values, with the legacy Accent-link migration applied.
     fn explicit_colors(&self) -> Overrides {
         let mut colors = self.valid_colors();
-        let steel_pinned = !self.steel_selection_links
-            && self.selected_scheme() == Some(Scheme::BuiltIn(Preset::Steel));
         colors.retain(|id, color| {
             if matches!(id, ColorId::Selection | ColorId::SelectionFill) {
-                if steel_pinned && *color == id.entry().default {
-                    return false;
-                }
-                let was_default = id.legacy_accent_default() == Some(*color)
-                    || (!self.steel_defaults && *color == id.entry().classic_default);
+                let was_default =
+                    *color == FORMER_AMBER || (!self.steel_defaults && *color == FORMER_CLASSIC);
                 self.selection_accent_links || self.built_in || !was_default
             } else {
                 self.accent_links || id.legacy_accent_default() != Some(*color)
             }
         });
+        if !self.one_selection_color {
+            drop_scheme_selection(&mut colors);
+        }
         colors
     }
 
@@ -152,9 +150,7 @@ impl ColorFile {
         let mut colors = self.explicit_colors();
         if !self.steel_defaults {
             for (id, color) in Preset::ClassicGrey.colors() {
-                if !matches!(id, ColorId::Selection | ColorId::SelectionFill) {
-                    colors.entry(id).or_insert(color);
-                }
+                colors.entry(id).or_insert(color);
             }
         }
         discard_defaults(&mut colors);
@@ -176,6 +172,38 @@ impl ColorFile {
         let bytes = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
         let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
         crate::resource_write::write_bytes(path, &temp, &bytes)
+    }
+}
+
+/// The selection colours the built-in schemes used to pin. Keep these RGB
+/// values fixed: they recognise old files.
+const FORMER_AMBER: Color32 = Color32::from_rgb(0xFF, 0xC2, 0x4A);
+const FORMER_CLASSIC: Color32 = Color32::from_rgb(0xFF, 0xD4, 0x70);
+const FORMER_SELECTIONS: [Color32; 6] = [
+    FORMER_AMBER,                        // Steel, Slate Blue, Fog
+    FORMER_CLASSIC,                      // Classic Grey, None More Black
+    Color32::from_rgb(0x43, 0xFF, 0xA3), // Gradient Sky
+    Color32::from_rgb(0xF7, 0xA2, 0x3B), // Charcoal
+    Color32::from_rgb(0xFF, 0xA0, 0x00), // Midnight
+    Color32::from_rgb(0xFF, 0xA7, 0x29), // Hazy Gray, Pewter
+];
+
+/// Forgets a selection colour that came from a built-in scheme, so it takes
+/// the one orange. Schemes wrote Selection and Selection Fill together; a
+/// user's own pick writes only the swatch they changed, so a former colour
+/// on Selection alone is theirs and stays.
+fn drop_scheme_selection(colors: &mut Overrides) {
+    let (Some(&selection), Some(&fill)) = (
+        colors.get(&ColorId::Selection),
+        colors.get(&ColorId::SelectionFill),
+    ) else {
+        return;
+    };
+    if FORMER_SELECTIONS.contains(&selection) {
+        colors.remove(&ColorId::Selection);
+        if fill == selection {
+            colors.remove(&ColorId::SelectionFill);
+        }
     }
 }
 
@@ -347,13 +375,11 @@ pub fn schemes(dir: &Path) -> Vec<String> {
 mod tests {
     use super::*;
 
-    const ACCENT_SWATCHES: [(ColorId, fn() -> Color32); 6] = [
+    const ACCENT_SWATCHES: [(ColorId, fn() -> Color32); 4] = [
         (ColorId::ChannelChanged, theme::channel_changed),
         (ColorId::ItemsActiveMesh, theme::workspace::active_mesh),
         (ColorId::ItemsSelectedText, theme::workspace::selected_text),
         (ColorId::PanelDotActive, theme::panel_dot_active),
-        (ColorId::Selection, theme::viewport::selection),
-        (ColorId::SelectionFill, theme::viewport::selection_fill),
     ];
 
     fn temp(name: &str) -> PathBuf {
@@ -408,12 +434,12 @@ mod tests {
             assert_eq!(
                 colors.len(),
                 match preset {
-                    // Accent followers but Selection, Field Text, the list
-                    // Arrows and the two falloff colours.
-                    Preset::ClassicGrey => COLORS.len() - 8,
+                    // The four Accent followers, Selection Fill, Field Text,
+                    // the list Arrows and the two falloff colours.
+                    Preset::ClassicGrey => COLORS.len() - 9,
                     Preset::Steel => 39,
                     Preset::HazyGray | Preset::Pewter => preset.viewport_scheme_len().unwrap(),
-                    _ => 42,
+                    _ => 40,
                 },
                 "{}",
                 preset.name()
@@ -706,13 +732,13 @@ mod tests {
     #[test]
     fn untouched_colours_follow_the_default_and_overrides_win() {
         theme::set_overrides(&Overrides::new());
-        assert_eq!(theme::viewport::selection(), theme::orange());
+        assert_eq!(theme::viewport::selection(), theme::viewport::SELECTION);
         let g = theme::generation();
         theme::set_override(ColorId::Selection, Some(Color32::from_rgb(1, 2, 3)));
         assert_eq!(theme::viewport::selection(), Color32::from_rgb(1, 2, 3));
         assert_ne!(theme::generation(), g, "a change invalidates caches");
         // An interface colour leaves the viewport's geometry alone; a
-        // viewport colour, or an Accent that one follows, rebuilds it.
+        // viewport colour rebuilds it. None follows Accent.
         let v = theme::viewport_generation();
         theme::set_override(ColorId::Panel, Some(Color32::from_rgb(9, 9, 9)));
         assert_eq!(theme::viewport_generation(), v, "a panel colour");
@@ -721,7 +747,7 @@ mod tests {
         theme::set_override(ColorId::Selection, None);
         let v = theme::viewport_generation();
         theme::set_override(ColorId::Accent, Some(Color32::from_rgb(4, 5, 6)));
-        assert_ne!(theme::viewport_generation(), v, "Accent, followed");
+        assert_eq!(theme::viewport_generation(), v, "Accent, not followed");
         theme::set_override(ColorId::Panel, None);
         theme::set_override(ColorId::Wireframe, None);
         theme::set_override(ColorId::Accent, None);
@@ -757,11 +783,7 @@ mod tests {
             theme::set_override(ColorId::Accent, Some(accent));
             assert_eq!(draw_color(), theme::ORANGE, "{id:?}");
             for (other, other_draw_color) in ACCENT_SWATCHES {
-                // The polygon fill follows Selection, so pinning
-                // Selection pins the fill's colour too.
-                if other == ColorId::SelectionFill && id == ColorId::Selection {
-                    assert_eq!(other_draw_color(), theme::ORANGE, "{other:?}");
-                } else if other != id {
+                if other != id {
                     assert_eq!(other_draw_color(), accent, "{other:?}");
                 }
             }
@@ -838,64 +860,73 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// UIC-337: selected geometry is one orange in every built-in scheme,
+    /// whatever Accent is, and a user's own colour wins.
     #[test]
-    fn viewport_selection_migrates_steel_defaults_and_preserves_pins() {
+    fn selection_is_one_orange_in_every_scheme() {
         use ColorId::{Accent, Selection, SelectionFill};
-        let former = Selection.entry().default;
-        let mut file = ColorFile::new(&Overrides::from([(Selection, former)]), None);
-        file.selection_accent_links = false;
-        assert!(file.overrides().is_empty());
-        file.steel_defaults = false;
-        assert!(file.overrides().is_empty());
-        let old_steel: ColorFile = serde_json::from_str(
-            r#"{"version":1,"scheme":"Steel","built_in":true,"steel_defaults":true}"#,
-        )
-        .unwrap();
-        assert!(old_steel.saved_overrides().is_empty());
-        file.selection_accent_links = true;
-        assert_eq!(file.overrides().get(&Selection), Some(&former));
+        let orange = Color32::from_rgb(0xF5, 0x9E, 0x20);
         for preset in Preset::ALL {
-            if preset == Preset::Steel {
-                continue; // Follows Accent: its own test below.
-            }
             let colors = Scheme::BuiltIn(preset).colors(Path::new("")).unwrap();
             theme::set_overrides(&colors);
             theme::set_override(Accent, Some(Color32::BLACK));
             for id in [Selection, SelectionFill] {
-                assert_eq!(Some(theme::color(id)), colors.get(&id).copied());
+                assert_eq!(theme::color(id), orange, "{}: {id:?}", preset.name());
+            }
+            let own = Color32::from_rgb(1, 2, 3);
+            theme::set_override(Selection, Some(own));
+            for id in [Selection, SelectionFill] {
+                assert_eq!(theme::color(id), own, "{}: {id:?}", preset.name());
             }
         }
         theme::set_overrides(&Overrides::new());
     }
 
-    /// Picking Steel after another scheme gives the factory Steel look:
-    /// the Selection section follows Accent without Reset Section.
+    /// Files saved while each scheme pinned its own selection colour come
+    /// back orange; a colour the user picked stays.
     #[test]
-    fn picking_steel_puts_the_selection_back_on_accent() {
-        use ColorId::{Accent, Selection, SelectionFill};
-        let steel = Scheme::BuiltIn(Preset::Steel);
-        let grey = Scheme::BuiltIn(Preset::ClassicGrey);
-        theme::set_overrides(&grey.colors(Path::new("")).unwrap());
-        assert_ne!(theme::color(Selection), theme::color(Accent));
-        theme::set_overrides(&steel.colors(Path::new("")).unwrap());
-        assert!(current().is_empty());
-        for id in [Selection, SelectionFill] {
-            assert_eq!(theme::color(id), theme::color(Accent));
-        }
-
-        // Preferences saved while Steel pinned its old amber come back
-        // following Accent; an amber the user picks from now on stays.
-        let amber = Selection.entry().default;
-        let pinned = Overrides::from([(Selection, amber), (SelectionFill, amber)]);
-        theme::set_overrides(&pinned);
-        let mut file = ColorFile::for_preferences(Some(&steel));
-        assert_eq!(file.saved_overrides(), pinned);
-        file.steel_selection_links = false;
-        assert!(file.saved_overrides().is_empty());
+    fn old_scheme_selections_turn_orange_and_picked_ones_stay() {
+        use ColorId::{Selection, SelectionFill};
         let own = Color32::from_rgb(1, 2, 3);
-        file.colors.insert(Selection.entry().key.into(), hex(own));
-        assert_eq!(file.saved_overrides(), Overrides::from([(Selection, own)]));
-        theme::set_overrides(&Overrides::new());
+        let old = |colors: Overrides, scheme: &str, built_in: bool| {
+            let mut file = ColorFile::new(&colors, Some(scheme.into()));
+            file.built_in = built_in;
+            file.one_selection_color = false;
+            file
+        };
+        for former in FORMER_SELECTIONS {
+            let pinned = Overrides::from([(Selection, former), (SelectionFill, former)]);
+            for (scheme, built_in) in [("Slate Blue", true), ("Steel", true), ("Mine", false)] {
+                let file = old(pinned.clone(), scheme, built_in);
+                assert!(file.saved_overrides().is_empty(), "{scheme} {former:?}");
+            }
+            // Picked in the new version: kept, even both alike.
+            let mut file = old(pinned.clone(), "Steel", true);
+            file.one_selection_color = true;
+            assert_eq!(file.saved_overrides(), pinned);
+            // Picked on Selection alone: the user's.
+            let picked = Overrides::from([(Selection, former)]);
+            assert_eq!(old(picked.clone(), "Steel", true).saved_overrides(), picked);
+            // One swatch changed on top of a scheme: that one stays.
+            let fill = old(
+                Overrides::from([(Selection, former), (SelectionFill, own)]),
+                "Fog",
+                true,
+            );
+            assert_eq!(
+                fill.saved_overrides(),
+                Overrides::from([(SelectionFill, own)])
+            );
+            let both = Overrides::from([(Selection, own), (SelectionFill, former)]);
+            assert_eq!(old(both.clone(), "Fog", true).saved_overrides(), both);
+        }
+        // Files from before the swatches linked to Accent.
+        for (former, steel_defaults) in [(FORMER_AMBER, true), (FORMER_CLASSIC, false)] {
+            let mut file = old(Overrides::from([(Selection, former)]), "Mine", false);
+            file.selection_accent_links = false;
+            file.steel_defaults = steel_defaults;
+            assert!(file.overrides().is_empty(), "{former:?}");
+        }
     }
 
     #[test]

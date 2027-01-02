@@ -137,6 +137,9 @@ pub(crate) struct StormView {
     baking: Arc<AtomicBool>,
     /// The scene last sent, to see what changed.
     last_scene: Option<operandi_core::Scene>,
+    /// The picture that scene was made for, while it depends on one (curves
+    /// so many pixels thick): another view then sends it again.
+    last_picture: Option<operandi_cycles::Picture>,
     last_check: Option<Instant>,
     /// The picture shown, and the view and scene it was drawn from.
     picture: Option<ViewportPicture>,
@@ -165,6 +168,7 @@ impl StormView {
             build_error: Default::default(),
             baking: Default::default(),
             last_scene: None,
+            last_picture: None,
             last_check: None,
             picture: None,
             finished: false,
@@ -417,6 +421,20 @@ impl LiveViews {
 pub(crate) fn live_view_pixels(ctx: &egui::Context, r: Rect) -> [u32; 2] {
     let scale = ctx.pixels_per_point();
     [r.width(), r.height()].map(|side| (side * scale).round() as u32)
+}
+
+/// The picture a helper draws with `live`.
+fn picture_of(live: &LiveView) -> operandi_cycles::Picture {
+    let [eye, right, up, forward] =
+        [live.eye, live.right, live.up, live.forward].map(glam::DVec3::from);
+    let half = live.half[1];
+    let mut view = operandi_cycles::View::perspective(eye, right, up, forward, half);
+    view.orthographic = live.orthographic.then_some(half);
+    operandi_cycles::Picture {
+        view,
+        width: live.width,
+        height: live.height,
+    }
 }
 
 /// The helper's camera for `camera` seen in a view of `pixels`, and the
@@ -715,13 +733,13 @@ impl Operandi {
             // live kit on this evaluated copy only, before comparing it.
             scene.render.renderer.clone_from(&v.renderer.id);
             v.last_check = Some(now);
-            let changed = v
-                .last_scene
-                .as_ref()
-                .is_none_or(|old| crate::preview::renders_differently(old, &scene));
+            let whole = picture_of(&live_view(&camera, r, pixels).0);
+            let picture = whole.matters_to(&scene);
+            let changed = picture != v.last_picture
+                || (v.last_scene.as_ref())
+                    .is_none_or(|old| crate::preview::renders_differently(old, &scene));
             v.poses.moving = changed;
             if changed && let Some(jobs) = &v.jobs {
-                let (eye, right, up, forward) = camera.basis();
                 // A kit that reads the scene itself gets it evaluated then.
                 let drawn = if v.renderer.reads_snapshot {
                     &scene
@@ -731,7 +749,7 @@ impl Operandi {
                 let job = Job {
                     renderer_displacement: v.renderer.renderer_displacement,
                     scene: self.painting.files.view_scene(&self.editor, drawn),
-                    view: operandi_cycles::View::perspective(eye, right, up, forward, 0.5),
+                    view: whole.view,
                     size: pixels,
                     number: v.poses.next_job(),
                     display: Arc::new(self.editor.scene.clone()),
@@ -740,6 +758,7 @@ impl Operandi {
                     v.last_activity = now;
                     v.progress.changed(now);
                     v.last_scene = Some(scene);
+                    v.last_picture = picture;
                     v.poses.queued += 1;
                 }
             }

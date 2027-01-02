@@ -21,6 +21,9 @@ pub(crate) mod painting_autocreate_tests;
 pub(crate) mod painting_brush;
 #[cfg(test)]
 pub(crate) mod painting_brush_tests;
+pub(crate) mod painting_clone;
+#[cfg(test)]
+pub(crate) mod painting_clone_tests;
 #[cfg(test)]
 pub(crate) mod painting_drive_tests;
 #[cfg(test)]

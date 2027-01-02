@@ -611,7 +611,13 @@ impl Operandi {
         let only = self.render.only.take();
         // Render fix F6: a scene with no polygons still renders its
         // environment (handy for checking an HDRI and its rotation).
-        let mut meshes = render_selected::meshes_now(&self.editor, only.as_ref())?;
+        let (w, h, view) = self.render_frame_with(pixels_per_point, &overrides)?;
+        let picture = operandi_cycles::Picture {
+            view,
+            width: w,
+            height: h,
+        };
+        let mut meshes = render_selected::meshes_now(&self.editor, only.as_ref(), picture)?;
         // Render outputs v1 §1: every enabled output; none, nothing to do.
         let outputs = self.editor.scene.shading_tree().render_outputs();
         if outputs.is_empty() {
@@ -631,7 +637,6 @@ impl Operandi {
             .as_ref()
             .map(|r| operandi_cycles::kit_outputs::plan(&outputs, &r.outputs, &r.label));
         let outputs = kit_plan.as_ref().map_or(outputs, |p| p.outputs.clone());
-        let (w, h, view) = self.render_frame_with(pixels_per_point, &overrides)?;
         let triangles = meshes.iter().map(|m| m.triangles.len() as u64).sum();
         let camera = match overrides.camera.or(self.editor.scene.render_camera()) {
             Some(id) => self

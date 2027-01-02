@@ -452,6 +452,13 @@ pub trait OpDef: Send + Sync {
         let _ = (key, values);
         None
     }
+    /// Whether another row stands in for the value `key` with these values:
+    /// a choice that turns one field into another (Spiral's Wind By). Only
+    /// for that; a value that doesn't apply is greyed.
+    fn field_replaced(&self, key: &str, values: &serde_json::Value) -> bool {
+        let _ = (key, values);
+        false
+    }
     /// The op on `ctx.input`. Values were read by [`OpDef::read`]; still
     /// re-check anything a script could have set out of range (SAFE-10).
     fn run(&self, ctx: &OpContext, values: &serde_json::Value) -> Result<Mesh>;
@@ -500,6 +507,10 @@ pub trait TypedOp: Serialize + DeserializeOwned + Default + Send + Sync + 'stati
     /// UIC-117: explain why a saved option is inactive in the current mode.
     fn field_unavailable(_key: &str, _values: &serde_json::Value) -> Option<String> {
         None
+    }
+    /// See [`OpDef::field_replaced`].
+    fn field_replaced(_key: &str, _values: &serde_json::Value) -> bool {
+        false
     }
     /// Bring values saved by an older `version` of this op up to date
     /// before they are read (a choice whose order changed).
@@ -642,6 +653,9 @@ impl<T: TypedOp> OpDef for Typed<T> {
     }
     fn field_unavailable(&self, key: &str, values: &serde_json::Value) -> Option<String> {
         T::field_unavailable(key, values)
+    }
+    fn field_replaced(&self, key: &str, values: &serde_json::Value) -> bool {
+        T::field_replaced(key, values)
     }
     fn selection_element_from(&self, values: &serde_json::Value) -> Option<SelElement> {
         T::selection_element_from(values)

@@ -1,5 +1,6 @@
 //! #1905: snapping while a pivot or centre is moved (spec
-//! pivot-snap-1905-2026-12-21, PS-01..08). Top view; A is a 1 m cube
+//! pivot-snap-1905-v2-2027-01-01, PS-01..08; Layers: center-snap-3160
+//! CS-08). Top view; A is a 1 m cube
 //! standing on the origin, selected; B a 0.5 m cube off to the side.
 use crate::snapping::{Layers, SnappingPreferences, Targets};
 use crate::tests::draw;
@@ -139,25 +140,47 @@ fn ps_03_a_pivot_snaps_onto_its_own_items_edge() {
     );
 }
 
-/// PS-04: Layers doesn't change pivot snapping; the own corner and B's
-/// corner are targets under each setting.
+/// CS-08 (corrects PS-04): Layers counts for a pivot. Active snaps only to
+/// the selected item, Background only to the others, Both to all.
 #[test]
-fn ps_04_layers_does_not_change_pivot_snapping() {
-    for layers in [Layers::Background, Layers::Active, Layers::Both] {
-        let mut rig = Rig::new(Mode::Pivot, VERTEX, Targets::NONE, layers);
-        rig.drag_near(A_CORNER_TOP);
-        let got = rig.frame(Mode::Pivot);
-        assert!(
-            (got.x - 0.5).abs() < 1e-6 && (got.z - 0.5).abs() < 1e-6,
-            "{layers:?}: own corner: {got}"
-        );
-        let mut rig = Rig::new(Mode::Pivot, VERTEX, Targets::NONE, layers);
-        rig.drag_near(B_CORNER_TOP);
-        let got = rig.frame(Mode::Pivot);
-        assert!(
-            (got.x - 2.25).abs() < 1e-6 && (got.z - 0.25).abs() < 1e-6,
-            "{layers:?}: B's corner: {got}"
-        );
+fn cs_08_layers_picks_what_a_pivot_snaps_to() {
+    for (layers, own, other) in [
+        (Layers::Active, true, false),
+        (Layers::Background, false, true),
+        (Layers::Both, true, true),
+    ] {
+        for (corner, snaps) in [(A_CORNER_TOP, own), (B_CORNER_TOP, other)] {
+            let mut rig = Rig::new(Mode::Pivot, VERTEX, Targets::NONE, layers);
+            rig.drag_near(corner);
+            let got = rig.frame(Mode::Pivot);
+            assert_eq!(
+                got.distance(corner) < 1e-6,
+                snaps,
+                "{layers:?}, corner {corner}: {got}"
+            );
+        }
+    }
+}
+
+/// CS-08: a centre snaps to other items under Background and Both, and to
+/// its own item under no setting.
+#[test]
+fn cs_08_layers_picks_what_a_centre_snaps_to() {
+    for (layers, other) in [
+        (Layers::Active, false),
+        (Layers::Background, true),
+        (Layers::Both, true),
+    ] {
+        for (corner, snaps) in [(A_CORNER_TOP, false), (B_CORNER_TOP, other)] {
+            let mut rig = Rig::new(Mode::Center, VERTEX, Targets::NONE, layers);
+            rig.drag_near(corner);
+            let got = rig.frame(Mode::Center);
+            assert_eq!(
+                got.distance(corner) < 1e-6,
+                snaps,
+                "{layers:?}, corner {corner}: {got}"
+            );
+        }
     }
 }
 

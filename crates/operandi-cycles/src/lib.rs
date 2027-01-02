@@ -12,6 +12,7 @@ use operandi_core::Result;
 pub use overlaps::separate_overlaps;
 
 pub mod bake;
+mod curve_export;
 pub mod dicing;
 mod geometry_share;
 pub mod gi_rows;
@@ -34,9 +35,11 @@ mod snapshot_network;
 mod strand_export;
 mod surface_export;
 pub mod volumes;
+pub use curve_export::Picture;
 use operandi_core::camera_light::{
     AreaShape, LightFalloff, LightKind, LightSettings, LinkMode, Projection, ShadowType,
 };
+use operandi_core::curve_render::CurveUnits;
 pub use operandi_core::material_values::MaterialValue;
 pub use operandi_core::render_outputs::CryptomatteType;
 use operandi_core::scene::Scene;
@@ -3544,7 +3547,7 @@ pub fn light_meshes(scene: &Scene, render_level: bool) -> Result<Vec<RenderMesh>
                     }
                     Some(scene.world_matrix(item.id)? * proto_world.inverse())
                 };
-                for mut mesh in scene_meshes_of(&only, render_level, false, None, None)? {
+                for mut mesh in scene_meshes_of(&only, render_level, false, None, None, None)? {
                     if let Some(m) = move_to {
                         let placed = mesh.transform.map_or(DMat4::IDENTITY, rows_matrix);
                         mesh.transform = Some(transform_rows(m * placed));
@@ -3658,7 +3661,19 @@ pub fn scene_meshes(scene: &Scene) -> Result<Vec<RenderMesh>> {
 /// (`render_level`) or their viewport level (the Preview below Final Render
 /// Quality).
 pub fn scene_meshes_at(scene: &Scene, render_level: bool) -> Result<Vec<RenderMesh>> {
-    scene_meshes_of(scene, render_level, true, None, None)
+    scene_meshes_of(scene, render_level, true, None, None, None)
+}
+
+/// [`scene_meshes_at`], or with `only` [`scene_meshes_only`], for a picture
+/// that isn't the render camera's at its render size: curves so many pixels
+/// thick are made for it.
+pub fn scene_meshes_for(
+    scene: &Scene,
+    render_level: bool,
+    only: Option<&BTreeSet<u64>>,
+    picture: Picture,
+) -> Result<Vec<RenderMesh>> {
+    scene_meshes_of(scene, render_level, true, only, None, Some(picture))
 }
 
 /// [`scene_meshes`] with only the items in `only`: the meshes, hidden ones
@@ -3666,7 +3681,7 @@ pub fn scene_meshes_at(scene: &Scene, render_level: bool) -> Result<Vec<RenderMe
 /// The lights stay: their glowing surfaces and volumes come from the scene
 /// as in any render.
 pub fn scene_meshes_only(scene: &Scene, only: &BTreeSet<u64>) -> Result<Vec<RenderMesh>> {
-    scene_meshes_of(scene, true, true, Some(only), None)
+    scene_meshes_of(scene, true, true, Some(only), None, None)
 }
 
 /// Whether a render shows `item`: by its eye, or with `only` when that
@@ -3684,13 +3699,15 @@ fn renders(scene: &Scene, item: &operandi_core::Item, only: Option<&BTreeSet<u64
 /// `scene_meshes_at`; `with_lights` adds the glowing cylinder and mesh
 /// lights and leaves out the mesh lights' prototypes. `only`: see
 /// [`renders`]. `bake` names the meshes and UV map a texture bake goes into
-/// (`RenderMesh::bake`).
+/// (`RenderMesh::bake`). `picture`: what the meshes are seen in, when that
+/// isn't the render camera's picture.
 fn scene_meshes_of(
     scene: &Scene,
     render_level: bool,
     with_lights: bool,
     only: Option<&BTreeSet<u64>>,
     bake: Option<&bake::BakeSetup>,
+    picture: Option<Picture>,
 ) -> Result<Vec<RenderMesh>> {
     let mut out = Vec::new();
     let tree = scene.shading_tree();
@@ -3723,6 +3740,9 @@ fn scene_meshes_of(
         render_level,
         bake,
         section_cuts: scene.items.iter().any(|i| i.section_cut.is_some()),
+        picture: picture
+            .or_else(|| Picture::of_render_camera(scene))
+            .filter(|_| operandi_core::curve_render::sized_in_pixels(scene)),
     };
     let prototypes = if with_lights {
         mesh_light_prototypes(scene)
@@ -3777,9 +3797,12 @@ fn scene_meshes_of(
             item.id
         };
         let replica_key = (item.mesh.stamp(), shade_id);
+        let curves = scene.rendered_curves(item);
+        // Curves so many pixels thick are another mesh at every distance.
+        let reused = replica && curves.is_none_or(|c| c.units == CurveUnits::Meters);
         // RP2-Q12: each copy's own random number (0 for other meshes).
         let random_id = operandi_core::replicator::shading_random(scene, item.id);
-        if replica && let Some(range) = replicas.get(&replica_key).cloned() {
+        if reused && let Some(range) = replicas.get(&replica_key).cloned() {
             for n in range.clone() {
                 let mut r = out[n].clone();
                 if let Some(own) = prototype_attributes.get(&replica_key) {
@@ -3806,8 +3829,10 @@ fn scene_meshes_of(
                 .enumerate()
                 .map(|(surface, group)| {
                     let mut r = lit_mesh(item.id, group);
-                    r.shared_geometry =
-                        Some(shared_geometry(item.mesh.stamp(), (surface, surfaces), &r));
+                    // The stamp says nothing of how thick its curves are.
+                    r.shared_geometry = curves
+                        .is_none()
+                        .then(|| shared_geometry(item.mesh.stamp(), (surface, surfaces), &r));
                     r.random_id = random_id;
                     r
                 })
@@ -3821,7 +3846,9 @@ fn scene_meshes_of(
                     point_weights(&copy_points, scene, item.id, r);
                 }
             }
-            replicas.insert(replica_key, first..out.len());
+            if reused {
+                replicas.insert(replica_key, first..out.len());
+            }
         }
     }
     // A texture bake goes over the whole surface.

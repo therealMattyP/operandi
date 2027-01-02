@@ -68,6 +68,22 @@ pub struct Frame<'a> {
     pub targets: Targets,
     /// This view's items of this renderer's kind.
     pub items: &'a [&'a KindDraw],
+    /// The view's scene lights and shadow maps, in a view that has them.
+    pub(crate) lights: Option<SceneLights<'a>>,
+}
+
+/// The Advanced view's light table and shadow maps (viewport_lighting.rs,
+/// advanced_shadows.rs), written before the kinds prepare, so a kind can
+/// light itself as the surfaces are lit.
+pub(crate) struct SceneLights<'a> {
+    /// The lights in the table's order (the table may hold fewer, its
+    /// header says how many).
+    pub(crate) lights: &'a [crate::graphics::viewport_lighting::Light],
+    /// `viewport_lighting.wgsl`'s `viewport_lights`.
+    pub(crate) table: &'a wgpu::Buffer,
+    /// Every shadow projection's depth, one layer each.
+    pub(crate) shadow_map: &'a wgpu::TextureView,
+    pub(crate) compare: &'a wgpu::Sampler,
 }
 
 pub trait KindRenderer {

@@ -101,6 +101,12 @@ pub struct Volume {
     pub light_color: [f64; 3],
     /// Light that reaches every voxel, shadowed or not (0–1).
     pub ambient: f64,
+    /// Use Scene Lights: the Advanced viewport lights the smoke with the
+    /// scene's own lights and their mesh shadows, as renders do, instead
+    /// of Light Direction and Light Color (those stay the fallback for a
+    /// view without scene lights). Left out of the file when off.
+    #[serde(skip_serializing_if = "is_false")]
+    pub scene_lights: bool,
     /// Self Shadow strength; 0 turns the shadow rays off.
     pub shadow: f64,
     pub shadow_steps: u32,
@@ -180,6 +186,7 @@ impl Default for Volume {
             light_dir: [0.4, 0.8, 0.3],
             light_color: [1.0, 0.95, 0.88],
             ambient: 0.25,
+            scene_lights: false,
             shadow: 1.0,
             shadow_steps: 6,
             shadow_reach: 256.0,
@@ -199,6 +206,12 @@ impl Default for Volume {
             proxy: 0,
         }
     }
+}
+
+/// Whether `scene` has a volume lit by the scene's lights, which an older
+/// build would refuse (`scene-features/volume_scene_lights.feature`).
+pub(crate) fn has_scene_lit_volumes(scene: &Scene) -> bool {
+    (scene.items.iter()).any(|i| i.volume.as_deref().is_some_and(|v| v.scene_lights))
 }
 
 /// A dim blue: a candle's base or a gas flame's cone glows far less than

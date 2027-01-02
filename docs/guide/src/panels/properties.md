@@ -99,7 +99,7 @@ Select the render camera and open **Camera Effects**. Each section has its own *
 
 You can use any of these effects on its own or together. Press **F9** to render.
 
-Motion blur works on final renders (**F9**), not in the live Preview. Each mesh item's **Mesh** tab has a **Render** section for it:
+Motion blur works on final renders (**F9**), not in the live Preview. Each mesh item's **Mesh** tab has a **Render** section, which also holds [Render Curves](../rendering/render-curves.md). For motion blur it has:
 
 - **Motion Blur Steps** (1 to 7): more steps follow curved or fast movement more closely, at the cost of a slower render. 1 suits straight movement.
 - **Deformation Blur**: also blurs changes in the mesh's shape (a bending arm, not just a moving item). Turn it off to blur only the item's movement.

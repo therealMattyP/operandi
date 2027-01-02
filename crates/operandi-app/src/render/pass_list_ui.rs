@@ -122,7 +122,8 @@ impl Operandi {
                 TreeEvent::DoubleClick(_)
                 | TreeEvent::Attributes(_)
                 | TreeEvent::Sweep { .. }
-                | TreeEvent::Drop { .. } => {}
+                | TreeEvent::Drop { .. }
+                | TreeEvent::Delete(_) => {}
             }
         }
     }

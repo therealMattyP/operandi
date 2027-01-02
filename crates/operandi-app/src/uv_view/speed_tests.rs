@@ -115,13 +115,13 @@ fn uv_view_big_mesh() {
         item.mesh.faces.len(),
         item.mesh.vertices.len()
     );
-    let geometry = time("uv_geometry", || uv_geometry(&item.mesh, &map));
+    let geometry = time("uv_geometry", || uv_geometry(&item.mesh, &map, vec![]));
     println!(
         "uv polygons {} seam segments {}",
         geometry.polygons.len(),
         geometry.seams.len()
     );
-    time("overlapping", || overlapping(&geometry.polygons));
+    time("overlapping", || overlapping(&geometry.polygons, |_| false));
     time("distortion_colours", || {
         distortion_colours(&item.mesh, &geometry.polygons)
     });
@@ -240,7 +240,7 @@ fn test_mesh() -> operandi_core::Mesh {
 #[test]
 fn seams_and_wire_match_the_polygon_outlines() {
     let mesh = test_mesh();
-    let g = uv_geometry(&mesh, "Texture");
+    let g = uv_geometry(&mesh, "Texture", vec![]);
     assert_eq!(
         sorted(g.seams.clone()),
         sorted(seams_reference(&g.polygons))
@@ -284,7 +284,7 @@ fn overlap_search_matches_checking_every_pair() {
     let tris: Vec<(usize, [DVec2; 3])> = polygons
         .iter()
         .enumerate()
-        .flat_map(|(k, p)| fan(&p.2).map(move |t| (k, t)))
+        .flat_map(|(k, p)| triangles(&p.2).map(move |t| (k, t)))
         .collect();
     let mut want = vec![false; polygons.len()];
     for (i, a) in tris.iter().enumerate() {
@@ -296,7 +296,7 @@ fn overlap_search_matches_checking_every_pair() {
         }
     }
     assert!(want.iter().filter(|&&o| o).count() >= 120);
-    assert_eq!(overlapping(&polygons), want);
+    assert_eq!(overlapping(&polygons, |_| false), want);
 }
 
 #[test]

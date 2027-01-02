@@ -266,6 +266,9 @@ fn unit_suffix(unit: Unit) -> &'static str {
 }
 
 /// A button; `enabled` false greys it with `why`.
+/// The button every tool's form ends with, which may name its key too.
+pub(crate) const DROP_TOOL: &str = "Drop Tool";
+
 pub(crate) struct Button<P> {
     pub(crate) label: String,
     pub(crate) tip: String,
@@ -1696,6 +1699,9 @@ impl Operandi {
                     ui.horizontal(|ui| {
                         for b in buttons {
                             let response = ui.gated(b.why(), egui::Button::new(&b.label));
+                            if b.label.starts_with(DROP_TOOL) {
+                                self.place_of(ui, ["Drop"], response.rect);
+                            }
                             self.button_clicked(response, b, out);
                         }
                     });

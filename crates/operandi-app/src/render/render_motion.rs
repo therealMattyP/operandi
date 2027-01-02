@@ -45,11 +45,15 @@ impl Operandi {
                 Some(ids) => self.editor.evaluated_only(ids, Some(time)),
                 None => self.editor.evaluated_at(time, Purpose::Final),
             };
-            views.push(
-                operandi_cycles::camera_view(&at, id, aspect)
-                    .ok_or("The camera can't render (check its settings)")?,
-            );
-            samples.push(render_selected::meshes_of(&at, only)?);
+            let view = operandi_cycles::camera_view(&at, id, aspect)
+                .ok_or("The camera can't render (check its settings)")?;
+            views.push(view);
+            let picture = operandi_cycles::Picture {
+                view,
+                width: settings.width,
+                height: settings.height,
+            };
+            samples.push(render_selected::meshes_of(&at, only, picture)?);
         }
         motion_samples::attach(meshes, &samples, |item| {
             scene

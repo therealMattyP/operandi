@@ -57,6 +57,11 @@ pub(crate) mod shape_plane_tests;
 pub(crate) mod solid_sketch_ui;
 #[cfg(test)]
 pub(crate) mod solid_sketch_ui_tests;
+pub(crate) mod spiral_drag;
+pub(crate) mod spiral_step_panel;
+pub(crate) mod spiral_tool;
+#[cfg(test)]
+mod spiral_tool_tests;
 pub(crate) mod work_plane_tool;
 #[cfg(test)]
 pub(crate) mod work_plane_tool_tests;

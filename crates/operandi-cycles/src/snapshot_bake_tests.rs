@@ -8,10 +8,11 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 
 /// An occlusion distance no other run has asked for, so its picture isn't on
-/// disk.
+/// disk. It stays under the setting's limit of a million, which a process
+/// number can pass on Linux.
 fn new_distance() -> f64 {
     let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
-    1. + f64::from(now.subsec_nanos()) * 1e-9 + f64::from(std::process::id())
+    1. + f64::from(now.subsec_nanos()) * 1e-9 + f64::from(std::process::id() % 900_000)
 }
 
 /// Two squares with UVs, one over the other.

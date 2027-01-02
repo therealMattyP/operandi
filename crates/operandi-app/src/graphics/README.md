@@ -81,7 +81,10 @@ watching.
 - `onion_gpu.rs`: onion skins (`anim/onion_view.rs`), see-through copies
   drawn over the scene through the item-kind hook.
 - `splat_*.rs`, `volume_*.rs`, `item_kinds_gpu.rs`: non-mesh items, read
-  in the background.
+  in the background. `volume_scene_lights.rs` lights VDB Volumes with the
+  Advanced view's light table and shadow maps (Use Scene Lights), through
+  pipelines of its own, and `volume_scene_grid.rs` keeps the smoke's shadow
+  toward each of those lights.
 - `kit_raymarch_gpu.rs`: the ray marched surfaces (`sdf` entries) of kit
   item drawings, from the kit's own WGSL (tests in
   `kits/kit_item_draw/tests/surface_tests.rs`).

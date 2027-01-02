@@ -56,6 +56,9 @@ pub(crate) mod macro_ui;
 pub(crate) mod materials_toolbox_tests;
 pub(crate) mod mcp;
 pub(crate) mod mcp_capture_frame;
+mod mcp_help;
+#[cfg(test)]
+mod mcp_help_tests;
 pub(crate) mod mcp_pointer;
 #[cfg(test)]
 pub(crate) mod mcp_pointer_tests;

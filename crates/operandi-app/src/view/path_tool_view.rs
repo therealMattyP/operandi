@@ -49,11 +49,7 @@ fn push_point(t: &mut PathTool, at: DVec3, current: Option<usize>) -> usize {
         .map(|point| point + 1)
         .filter(|&i| i < c.point_count())
     {
-        for values in [&mut c.banks, &mut c.weights] {
-            if i < values.len() {
-                values.insert(i, 0.);
-            }
-        }
+        c.make_room_for_point(i);
         if c.kind != PathKind::Bezier {
             c.points.insert(i, at);
             return i;

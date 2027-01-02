@@ -17,6 +17,7 @@
 //!   `operandi.paint.set <name>:<value>`.
 use crate::command_handlers::Commands;
 use crate::painting::word;
+use crate::painting_ui::painting_clone::{CloneSource, offset, sets_source};
 use crate::theme::viewport as palette;
 use crate::unavailable::Gate;
 use crate::*;
@@ -109,10 +110,8 @@ pub(crate) struct BrushState {
     /// The Paint tab joins the toolbox's tab strip once opened (a paint
     /// tool turned on, or the tab picked), like UV and Workbench.
     pub(crate) tab_shown: bool,
-    /// Clone (PNT-95, 96): the source point on screen, and the offset the
-    /// first dab after it fixed (kept for later strokes).
-    pub(crate) clone_source: Option<Pos2>,
-    pub(crate) clone_offset: Option<glam::DVec2>,
+    /// Clone: the spot every stroke starts copying from (painting_clone.rs).
+    pub(crate) clone_source: Option<CloneSource>,
     /// Lasso (PNT-115..120): drawing it is on, the lasso drawn, and the
     /// points of one being drawn.
     pub(crate) lasso_mode: bool,
@@ -150,7 +149,6 @@ impl Default for BrushState {
             adjust_at: None,
             tab_shown: false,
             clone_source: None,
-            clone_offset: None,
             lasso_mode: false,
             lasso: None,
             lasso_settings: operandi_core::paint_lasso::Lasso::default(),
@@ -370,7 +368,7 @@ fn tool_help(tool: PaintTool) -> &'static str {
             "Sharpen (the toolbox's Sharp): raises edge contrast (PNT-92). Turns the tool on or off."
         }
         PaintTool::Clone => {
-            "Clone: Ctrl+click sets the source, painting copies what the view shows at the same offset (PNT-95..98). Turns the tool on or off."
+            "Clone: Ctrl+click sets the source. Every stroke starts copying from it until you set a new one (CLN-01..06). Turns the tool on or off."
         }
         PaintTool::Line => {
             "Line: drag a Line, Circle or Rectangle, laid down with the tip on release (PNT-100..103). Turns the tool on or off."
@@ -1113,7 +1111,7 @@ impl Operandi {
     }
 
     /// The surface under `p` on mesh `item`.
-    fn paint_hit(&self, item: u64, p: Pos2, r: Rect) -> Option<DVec3> {
+    pub(super) fn paint_hit(&self, item: u64, p: Pos2, r: Rect) -> Option<DVec3> {
         let (hit_item, _, depth) =
             self.pick_surface()
                 .pick_in(&self.camera, p, r, Some(&[item]))?;
@@ -1145,6 +1143,22 @@ impl Operandi {
         self.paint_radius(at, r)
     }
 
+    /// The mesh a press at `p` paints: the one under the pointer, else the
+    /// selected one (PNT-Q40).
+    pub(super) fn paint_item_at(&self, p: Pos2, r: Rect) -> Option<u64> {
+        let layer = self.paint_target();
+        self.pick_surface()
+            .pick_in(&self.camera, p, r, None)
+            .map(|(id, _, _)| id)
+            .filter(|&id| self.editor.scene.item(id).is_some_and(|i| i.is_mesh()))
+            // A curve or an untextured mesh in front doesn't take the
+            // press from the selected, textured one.
+            .filter(|&id| {
+                paint::paint_target_problem_on(&self.editor.scene, layer, Some(id)).is_none()
+            })
+            .or(self.editor.scene.selection.item)
+    }
+
     /// The stroke for `tool` on the paint target, or why not (sets the
     /// status line): the checks every paint tool's press makes (PNT-13..18,
     /// PNT-304).
@@ -1160,18 +1174,7 @@ impl Operandi {
         Arc<operandi_core::paint::pixels::PaintImage>,
     )> {
         let layer = self.paint_target();
-        // The mesh under the pointer, else the selected one (PNT-Q40).
-        let item = self
-            .pick_surface()
-            .pick_in(&self.camera, p, r, None)
-            .map(|(id, _, _)| id)
-            .filter(|&id| self.editor.scene.item(id).is_some_and(|i| i.is_mesh()))
-            // A curve or an untextured mesh in front doesn't take the
-            // press from the selected, textured one.
-            .filter(|&id| {
-                paint::paint_target_problem_on(&self.editor.scene, layer, Some(id)).is_none()
-            })
-            .or(self.editor.scene.selection.item);
+        let item = self.paint_item_at(p, r);
         if let Some(problem) = paint::paint_target_problem_on(&self.editor.scene, layer, item) {
             if problem == paint::NO_TEXTURE && self.painting.prefs.auto_create {
                 self.painting.ask_add = true;
@@ -1381,20 +1384,22 @@ impl Operandi {
         let Some(tool) = self.painting.brush.tool else {
             return input::GestureKind::Blocked;
         };
-        if tool == PaintTool::Clone && (mods.ctrl || mods.command && !mods.mac_cmd) {
-            let b = &mut self.painting.brush;
-            b.clone_source = Some(p);
-            b.clone_offset = None;
-            self.status = "Clone source set: paint where the copy should go".into();
+        if tool == PaintTool::Clone && sets_source(mods) {
+            self.set_clone_source(p, r);
             return input::GestureKind::Blocked;
         }
         if let Some(kind) = self.ink_widget_press(p, r) {
             return kind;
         }
-        if tool == PaintTool::Clone && self.painting.brush.clone_source.is_none() {
-            self.paint_notice("Ctrl+click to set the clone source");
-            return input::GestureKind::Blocked;
-        }
+        // CLN-04: no stroke without a source in sight.
+        let source = match (tool == PaintTool::Clone).then(|| self.clone_source_at(r)) {
+            Some(Err(why)) => {
+                self.paint_notice(why);
+                return input::GestureKind::Blocked;
+            }
+            Some(Ok(at)) => Some(at),
+            None => None,
+        };
         let Some((mut stroke, layer, item, shown)) = self.begin_paint(tool, p, r) else {
             return input::GestureKind::Blocked;
         };
@@ -1458,20 +1463,8 @@ impl Operandi {
             self.paint_notice(&format!("{}: start the stroke on the mesh", tool.label()));
             return input::GestureKind::Blocked;
         };
-        if tool == PaintTool::Clone {
-            // PNT-96: the first dab after setting the source fixes the
-            // offset; later strokes keep it.
-            let b = &mut self.painting.brush;
-            if b.clone_offset.is_none()
-                && let Some(src) = b.clone_source
-            {
-                b.clone_offset = Some(glam::DVec2::new(
-                    f64::from(src.x - p.x),
-                    f64::from(src.y - p.y),
-                ));
-            }
-            stroke.clone_offset = b.clone_offset;
-        }
+        // CLN-02, 03: the press copies the source, in every stroke.
+        stroke.clone_offset = source.map(|at| offset(at, p));
         let radius = self.paint_radius(point, r);
         // Background 3D: a dab reaches the tip's radius around the curve.
         let reach = guide
@@ -1849,10 +1842,15 @@ impl Operandi {
         let Some(tool) = self.painting.brush.tool else {
             return false;
         };
-        if tool == PaintTool::Clone && self.painting.brush.clone_source.is_none() {
-            self.paint_notice("Ctrl+click to set the clone source");
-            return true;
-        }
+        // CLN-04, 06: no stroke without a source in sight.
+        let source = match (tool == PaintTool::Clone).then(|| self.uv_clone_source_at(&view)) {
+            Some(Err(why)) => {
+                self.paint_notice(why);
+                return true;
+            }
+            Some(Ok(at)) => Some(at),
+            None => None,
+        };
         let Some(layer) = self.paint_target() else {
             self.paint_notice(paint::NO_TEXTURE);
             return true;
@@ -1918,18 +1916,8 @@ impl Operandi {
             !tool.image_space() && tool != PaintTool::Line && self.painting.brush.tips.stamps();
         let uv = stroke.uv_at(screen).unwrap_or_default();
         let point = DVec3::new(uv.x, uv.y, 0.);
-        if tool == PaintTool::Clone {
-            let b = &mut self.painting.brush;
-            if b.clone_offset.is_none()
-                && let Some(src) = b.clone_source
-            {
-                b.clone_offset = Some(glam::DVec2::new(
-                    f64::from(src.x - p.x),
-                    f64::from(src.y - p.y),
-                ));
-            }
-            stroke.clone_offset = b.clone_offset;
-        }
+        // CLN-02, 03, 06: the press copies the source, in every stroke.
+        stroke.clone_offset = source.map(|at| offset(at, p));
         let shape = tool.image_space() || tool == PaintTool::Line || stamp;
         let place = DabPlace {
             screen: glam::Vec2::new(p.x, p.y),
@@ -2182,24 +2170,15 @@ impl Operandi {
         if tool.image_space() {
             return;
         }
+        if tool == PaintTool::Clone {
+            self.draw_clone_source(painter, hover, r, ring);
+        }
         let at = match (b.adjust_at, hover) {
             (Some(a), _) => a,
             (None, Some(h)) => h,
             _ => return,
         };
         self.draw_tip_rings(painter, at, r, ring, faint);
-        // PNT-97: a crosshair at the clone source.
-        if tool == PaintTool::Clone {
-            let src = match b.clone_offset {
-                Some(o) => Some(at + vec2(o.x as f32, o.y as f32)),
-                None => b.clone_source,
-            };
-            if let Some(c) = src {
-                let k = 6.;
-                painter.line_segment([c - vec2(k, 0.), c + vec2(k, 0.)], ring);
-                painter.line_segment([c - vec2(0., k), c + vec2(0., k)], ring);
-            }
-        }
     }
 
     /// Tool Properties for the active paint tool (PNT-40, 70..72, 80, 81,

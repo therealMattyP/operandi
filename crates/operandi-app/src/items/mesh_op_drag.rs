@@ -24,10 +24,10 @@ use operandi_core::animation::ChannelKey;
 use operandi_core::haul::{self, Button, Slot};
 use operandi_core::mesh_stack::OpKind;
 use operandi_core::mesh_stack_editor::OpRef;
-use operandi_core::meshop_bend_box::ring_channel;
 use operandi_core::meshop_effector::{EffectorEdit, effector_of};
 use operandi_core::meshop_effector_settings as settings;
 use operandi_core::meshop_types::{Field, FieldKind, OpDef};
+use operandi_core::step_rings::{hauled_channel, ring_changes, ring_channel, ring_value};
 use serde_json::{Map, Value};
 
 /// Where an operation keeps its numbers.
@@ -161,11 +161,19 @@ impl Operandi {
     pub(crate) fn op_haul_field(&self, op: OpRef, key: &str) -> Option<FieldInfo> {
         let n = self.mesh_op_numbers(op)?;
         let f = (n.fields.iter()).find(|f| f.key == key && is_number_field(&f.kind))?;
+        let elsewhere = hauled_channel(n.def.id(), &n.values, key)
+            .and_then(|channel| ring_value(n.def.id(), &n.values, &channel));
+        let value = match elsewhere {
+            Some(v) => v,
+            None => n.values.get(key)?.as_f64()?,
+        };
         Some(FieldInfo {
-            value: shown(&f.kind, n.values.get(key)?.as_f64()?),
+            value: shown(&f.kind, value),
             unit: unit(&f.kind),
             label: f.label.to_string(),
-            greyed: n.def.field_unavailable(key, &n.values),
+            greyed: (elsewhere.is_none())
+                .then(|| n.def.field_unavailable(key, &n.values))
+                .flatten(),
         })
     }
 
@@ -183,6 +191,14 @@ impl Operandi {
         for (key, v) in values {
             let f = (n.fields.iter().find(|f| f.key == key.as_str()))
                 .ok_or_else(|| format!("{key} isn't on this operation"))?;
+            if let Some(channel) = hauled_channel(n.def.id(), &n.values, key) {
+                changes.extend(
+                    ring_changes(n.def.id(), &n.values, &channel, *v)
+                        .into_iter()
+                        .flatten(),
+                );
+                continue;
+            }
             let v = stored(&f.kind, *v);
             if n.values.get(key) != Some(&v) {
                 changes.insert(key.clone(), v);
@@ -231,7 +247,7 @@ impl Operandi {
         let mut keys: Vec<String> = haul::meshop_row(n.def.id())
             .map(|r| r.pair(slot.button).get(slot.axis).to_vec())
             .unwrap_or_default();
-        keys.retain(|k| own(k).is_none_or(|s| s == slot));
+        keys.retain(|k| own(k).is_none_or(|s| s == slot) && !n.def.field_replaced(k, &n.values));
         for f in n.fields.iter().filter(|f| is_number_field(&f.kind)) {
             if own(&f.key) == Some(slot) && !keys.iter().any(|k| *k == *f.key) {
                 keys.push(f.key.to_string());

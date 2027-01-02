@@ -203,6 +203,7 @@ pub(crate) static ITEM: &[Channel] = &[
     light_axis!("vdbLightDirZ", 2),
     channel!("vdbLightColor", Colour, light_color),
     channel!("vdbAmbient", Percent, ambient),
+    channel!("vdbSceneLights", Bool, scene_lights),
     channel!("vdbShadow", Float, shadow),
     channel!("vdbShadowSteps", Int, shadow_steps),
     channel!("vdbShadowReach", Float, shadow_reach),

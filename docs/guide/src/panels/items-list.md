@@ -50,6 +50,11 @@ stays green. Right-click another camera and choose
   work while a tool is on, as does an Instancer's **Freeze Instancer**.
   Press **Enter** to rename the selected item while the Items list has
   focus or while your pointer is over it.
+- **Delete an item**: move the pointer over its row and click the small
+  **x** at the right end. It deletes just that item, selected or not; the
+  other items you had selected stay selected, unless it was the first one
+  you picked. An item with children asks first whether to delete them too.
+  **Edit > Undo** brings it back.
 - **Parent an item**: drag it onto another item; drag it to the top level
   to unparent it. Hold the pointer near the top or bottom of the list
   while dragging and the list scrolls, faster the nearer the edge.

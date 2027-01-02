@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 fn matches_rebuild(item: &operandi_core::Item) -> Rc<uv_cache::UvData> {
     let cached = uv_cache::uv_data(item, "Texture");
-    let fresh = uv_geometry(&item.mesh, "Texture");
+    let hidden = cached.geometry.hidden.clone();
+    let fresh = uv_geometry(&item.mesh, "Texture", hidden);
     assert_eq!(cached.geometry.polygons, fresh.polygons);
     assert_eq!(cached.geometry.wire, fresh.wire);
     assert_eq!(cached.geometry.seams, fresh.seams);
@@ -42,7 +43,7 @@ fn small_uv_edits_reuse_geometry_and_match_rebuilt_seams_and_picks() {
     assert_ne!(moved.point_copies(), before_copies);
     assert_eq!(
         moved.point_copies(),
-        uv_partners::point_copies(&moved.geometry)
+        uv_partners::point_copies(moved.geometry.polygons.iter())
     );
     drop(moved);
     // Pull one interior corner away from the other three on its point,
@@ -55,6 +56,30 @@ fn small_uv_edits_reuse_geometry_and_match_rebuilt_seams_and_picks() {
     // A partially mapped polygon disappears from both rendering and picking.
     item.mesh.uv_maps.get_mut("Texture").unwrap()[0][2] = None;
     matches_rebuild(item);
+}
+
+/// #3210: dragging beside hidden polygons patches the drawn lines too, and
+/// so does moving a hidden one.
+#[test]
+fn small_uv_edits_beside_hidden_polygons_match_a_rebuild() {
+    let mut app = Operandi::empty();
+    app.run(Command::NewMesh);
+    let item = app.editor.scene.active_mut().unwrap();
+    item.mesh = big_uv_grid(51).into();
+    let hide = [0, 1, 51, 52, 2600];
+    item.elements.hidden.faces = hide.into_iter().collect();
+    let buffer = matches_rebuild(item).geometry.polygons.as_ptr();
+    for face in [2, 0, 2599, 2600] {
+        for uv in item.mesh.uv_maps.get_mut("Texture").unwrap()[face].iter_mut() {
+            *uv = uv.map(|p| p + DVec2::new(1e-9, 0.));
+        }
+        let patched = matches_rebuild(item);
+        assert_eq!(patched.geometry.polygons.as_ptr(), buffer);
+    }
+    for face in [2, 0] {
+        item.mesh.uv_maps.get_mut("Texture").unwrap()[face][1] = Some(DVec2::splat(2.));
+        matches_rebuild(item);
+    }
 }
 
 /// A previously rendered or saved snapshot must survive a succession of

@@ -27,6 +27,8 @@ show, run the binary inside the bundle: `OPERANDI_PEN_DEBUG=1 ".../Contents/MacO
 - [ ] Push on a subdivided cube: a light stroke raises less than a hard
   one; a stroke getting harder along its path ramps up smoothly (no
   steps between frames).
+- [ ] Move, touching down lightly and pressing harder as you drag: the
+  surface follows more closely from there on, with no jump. Emboss the same.
 - [ ] Each stroke is one undo step ("Push Stroke"); Undo/Redo restore it.
 - [ ] Eraser end on Push digs in (like Ctrl). Preferences > Eraser End =
   Smooth: the eraser smooths (undo label "Smooth Stroke").

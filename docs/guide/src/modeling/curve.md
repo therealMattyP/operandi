@@ -39,4 +39,4 @@
 ## Related
 
 - [Interface](../interface/window.md): the **Toolbox** and **Tool Properties**
-- [Bezier](bezier.md), [B-Spline](b-spline.md), [Sketch](sketch.md)
+- [Bezier](bezier.md), [B-Spline](b-spline.md), [Spiral](spiral.md), [Sketch](sketch.md)

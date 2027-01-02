@@ -53,12 +53,16 @@ pub fn path_of(mesh: &Mesh, f: usize, to: DMat4) -> Option<PathCurve> {
         } => (start_control, end_control),
         _ => (false, false),
     };
+    let outward = crate::outward::read(mesh, f);
     let path = PathCurve {
         kind: path_kind_of(curve),
         points,
         closed,
         start_control,
         end_control,
+        outward: (outward.iter())
+            .map(|&way| to.transform_vector3(way).normalize_or(way))
+            .collect(),
         ..PathCurve::default()
     };
     (path.points.len() >= path.minimum_points()).then_some(path)
@@ -180,6 +184,7 @@ pub fn copy_shape(path: &mut PathCurve, c: &PathCurve) -> Result<()> {
     path.kind = c.kind;
     path.clear_points();
     path.points = c.points.clone();
+    path.outward = c.outward.clone();
     path.closed = c.closed;
     path.start_control = c.start_control;
     path.end_control = c.end_control;

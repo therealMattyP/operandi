@@ -54,7 +54,10 @@ pub fn run(e: &mut Editor, _name: &str, a: &Args) -> Result<Option<Command>> {
     for id in &converted {
         // It takes a copy of the stack it showed (instance_stacks.rs).
         let stack = (e.scene.instance_stack_source(*id)).and_then(|s| s.mesh_stack.clone());
+        // And of how its curves render (curve_render.rs).
+        let curves = before.item(*id).and_then(|i| before.curve_rows(i));
         if let Some(item) = e.scene.item_mut(*id) {
+            item.common.curves = curves.cloned().map(Box::new);
             if stack.is_some() {
                 item.mesh_stack = stack;
             }
