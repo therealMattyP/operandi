@@ -586,7 +586,6 @@ impl Operandi {
 
     /// A slot for the pane with this key, as a layout file would hold it.
     fn slot_of(&self, pane: Pane) -> Slot {
-        let default_display = self.new_view_display().settings;
         let mut slot = match pane {
             Pane::Viewport(key) => {
                 let display = if key == self.active_view {
@@ -594,8 +593,17 @@ impl Operandi {
                 } else {
                     self.displays.get(&key)
                 };
+                // A piece keeps no camera, so it opens in Perspective: an
+                // untouched flat view's Wireframe stays out of it.
+                let camera = if key == self.active_view {
+                    Some(&self.camera)
+                } else {
+                    self.cameras.get(&key)
+                };
+                let start =
+                    self.new_view_display_in(camera.map_or(camera::View::Perspective, |c| c.view));
                 let mut slot = Slot::new(VIEW_3D);
-                if let Some(d) = display.filter(|d| d.settings != default_display)
+                if let Some(d) = display.filter(|d| d.settings != start.settings)
                     && let Ok(value) = serde_json::to_value(d.settings)
                 {
                     slot.settings = serde_json::json!({ "display": value });

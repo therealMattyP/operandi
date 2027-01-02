@@ -143,12 +143,20 @@ fn full_name(label: &str, line: &str) -> String {
 /// 2026-12-31): looking for one finds DForm.
 const DFORM_DOES: &str = "bend taper twist bulge";
 
+/// Edge Chamfer has no button any more (the maintainer, 2027-01-02): looking
+/// for it finds Edge Bevel.
+const EDGE_BEVEL_DOES: &str = "edge chamfer";
+
 /// What else finds a command: its other names, and what it stands in for.
 fn other_words(entry: &operandi_core::command_registry::Entry) -> String {
     let mut words = entry.aliases.join(" ");
     if entry.name == operandi_core::Tool::BendBox.label() {
         words.push(' ');
         words.push_str(DFORM_DOES);
+    }
+    if entry.name == operandi_core::Tool::EdgeBevel.label() {
+        words.push(' ');
+        words.push_str(EDGE_BEVEL_DOES);
     }
     words
 }

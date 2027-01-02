@@ -20,6 +20,7 @@ pub(crate) mod material_canvas;
 #[cfg(test)]
 mod material_columns_tests;
 mod material_inputs;
+mod material_picture;
 mod material_state;
 mod material_values;
 mod material_wires;

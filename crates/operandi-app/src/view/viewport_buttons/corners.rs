@@ -253,7 +253,7 @@ impl Operandi {
                             ..Default::default()
                         },
                     );
-                    self.displays.insert(id, Default::default());
+                    self.displays.insert(id, self.new_view_display_in(kind));
                 }
                 // The view gets smaller; keep its world scale.
                 if let Some(rect) = self.view_rects.get(&view) {

@@ -518,7 +518,7 @@ fn edge_bevel_chamfer_relax_rows_shortcut_handle_and_bridge() {
     // KEY-02: B starts Edge Bevel in Edge mode.
     let mut a = cube();
     draw(&mut a, &ctx, size, vec![]);
-    for row in ["Edge Bevel", "Edge Chamfer", "Edge Relax", "Bridge"] {
+    for row in ["Edge Bevel", "Edge Relax", "Bridge"] {
         button_by_line(&a, row);
     }
     let viewport = a.viewport_rect.center();

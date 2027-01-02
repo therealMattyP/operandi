@@ -28,6 +28,33 @@ settings (**Sides**, **Radius** and the rest) are the ones you used last.
 **Add** points, **Edit** them, or **Delete** them. **Add Point** and
 **Remove Last** add or remove a point at the end of the path.
 
+### Along selected edges
+
+For pipes, trims, rims and cables that follow a model you already have:
+
+1. In **Edge** mode, select the edges the tube should follow. Double-click
+   an edge to select its whole loop.
+2. Start **Tube**, then click **Use Selected Edges** in
+   **Tool Properties**.
+3. Set **Radius** and **Sides**.
+
+Edges that join end to end make one tube, a loop makes a closed one, and
+separate runs make a tube each, all with the same settings. Where more
+than two selected edges meet, the two that go straightest on belong
+together. The edges themselves don't change.
+
+This turns on **Straight** and sets **Segments** to 1, so the tube stays on
+the edges and has one row per edge. Untick **Straight** for a smooth,
+flowing tube through the same points. The next tube you draw has your own
+**Segments**, **Caps**, **Closed** and **Straight** back.
+
+The path is made of ordinary points: drag, add or delete them as usual.
+With several tubes, **Shift**+middle-click deletes only to the end of that
+tube.
+
+To do it all with one key, give the command `Tube Along Edges` a shortcut
+in the **Input Map**: it starts **Tube** and uses the selected edges.
+
 ## Properties
 
 | Name | What it does | Default |
@@ -40,8 +67,9 @@ settings (**Sides**, **Radius** and the rest) are the ones you used last.
 | **End Radius** | The radius at the last point. 0 closes the tube to a point. Greyed until **Taper** is on. | 0 m |
 | **Twist** | Turns the rows progressively along the tube. | 0° |
 | **Caps** | Closes each open end. Greyed when **Closed** is on. | On |
-| **Closed** | Joins the last point back to the first. | Off |
-| **By Length** | Spaces the rows evenly along the whole tube instead of evenly between points. | Off |
+| **Closed** | Joins the last point back to the first. With several tubes, it is for the one the current point is on. | Off |
+| **Straight** | Goes straight from point to point, with clean corners, instead of a smooth curve through them. | Off |
+| **By Length** | Spaces the rows evenly along the whole tube instead of evenly between points. Greyed when **Straight** is on. | Off |
 | **Make UVs** | Gives the shape a UV layout in the **Texture** UV map, for textures. | On |
 | **Profile** | Narrows the tube along its length with a profile from the library. **None** is a plain tube. | None |
 | **Scale** | How far the profile pulls the tube in. 0 % is a plain tube, 100 % closes it to a point where the profile is narrowest, more turns it inside out there, and less than 0 % pushes it out. | 50 % |
@@ -54,6 +82,10 @@ tapered radius there with **Taper** on. Raise
 **Segments** if a profile looks cut short: each of its points needs a row.
 **Tube** can't use a profile that runs past its own ends (**T Slot**),
 or a saved curve with more than one curved piece.
+
+**Use Selected Edges** is greyed when no edges are selected in **Edge**
+mode. Select them before you start **Tube**: the selection can't change
+while the tool is open.
 
 - **Apply** adds the tube to the mesh and keeps the tool, so you can
   make another.
@@ -70,3 +102,4 @@ or a saved curve with more than one curved piece.
 - [Primitives](../interface/window.md): the **Toolbox** on the **Main** tab
 - [Interface](../interface/window.md): the **Work Plane** and **Tool Properties**
 - [Cylinder](cylinder.md)
+- [Edges To Curves](../edge/edge-commands.md): curves from edges, instead of a tube

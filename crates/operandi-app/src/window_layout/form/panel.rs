@@ -195,6 +195,18 @@ pub(crate) fn strip_length(ui: &Ui, tabs: &[Tab]) -> f32 {
         .sum()
 }
 
+/// Draws tab `index` of a popover; true when it did.
+type DrawTab<'a> = Box<dyn FnOnce(usize, &mut Ui) -> bool + 'a>;
+
+/// What a caller draws itself inside a panel.
+enum Own<'a> {
+    Nothing,
+    /// A popover's tab, by index; true when it drew it (UIC-102).
+    PopoverTab(DrawTab<'a>),
+    /// Something under the last row, scrolling with the rows.
+    UnderRows(Box<dyn FnOnce(&mut Ui) + 'a>),
+}
+
 /// Draws `tabs` filling `ui`'s available rect. `mixed` lists rows whose
 /// selected items disagree; they show "(mixed)" (UIC-118).
 pub(crate) fn show(
@@ -205,15 +217,22 @@ pub(crate) fn show(
     values: &mut Values,
     mixed: &BTreeSet<String>,
 ) -> Changes {
-    show_panel(
-        ui,
-        id,
-        tabs,
-        state,
-        values,
-        mixed,
-        None::<fn(usize, &mut Ui) -> bool>,
-    )
+    show_panel(ui, id, tabs, state, values, mixed, Own::Nothing)
+}
+
+/// `show`, with `under` drawn below the last row: the panel takes all the
+/// room there is, so what comes after it would be out of sight (#3205).
+pub(crate) fn show_with_end(
+    ui: &mut Ui,
+    id: &str,
+    tabs: &[Tab],
+    state: &mut State,
+    values: &mut Values,
+    mixed: &BTreeSet<String>,
+    under: impl FnOnce(&mut Ui),
+) -> Changes {
+    let own = Own::UnderRows(Box::new(under));
+    show_panel(ui, id, tabs, state, values, mixed, own)
 }
 
 /// UIC-102: Viewport Properties scrolls with the wheel or by dragging, like
@@ -227,7 +246,8 @@ pub(crate) fn show_popover(
     mixed: &BTreeSet<String>,
     draw_tab: impl FnOnce(usize, &mut Ui) -> bool,
 ) -> Changes {
-    show_panel(ui, id, tabs, state, values, mixed, Some(draw_tab))
+    let own = Own::PopoverTab(Box::new(draw_tab));
+    show_panel(ui, id, tabs, state, values, mixed, own)
 }
 
 fn show_panel(
@@ -237,7 +257,7 @@ fn show_panel(
     state: &mut State,
     values: &mut Values,
     mixed: &BTreeSet<String>,
-    draw_popover_tab: Option<impl FnOnce(usize, &mut Ui) -> bool>,
+    own: Own<'_>,
 ) -> Changes {
     let mut changes = Changes::default();
     if tabs.is_empty() {
@@ -255,7 +275,7 @@ fn show_panel(
     let mut fields: Fields = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
     fields.text_ids.clear();
     let whole = ui.available_rect_before_wrap();
-    let popover = draw_popover_tab.is_some();
+    let popover = matches!(own, Own::PopoverTab(_));
     let with_tabs = tabs.len() > 1;
     if with_tabs {
         let strip = Rect::from_min_max(pos2(whole.right() - TAB_STRIP, whole.top()), whole.max);
@@ -302,9 +322,16 @@ fn show_panel(
         .id_salt(("form-panel-scroll", state.tab))
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            if draw_popover_tab.is_some_and(|draw| draw(state.tab, ui)) {
-                return;
-            }
+            let under = match own {
+                Own::Nothing => None,
+                Own::PopoverTab(draw) => {
+                    if draw(state.tab, ui) {
+                        return;
+                    }
+                    None
+                }
+                Own::UnderRows(under) => Some(under),
+            };
             let cols = layout::panel_layout(content.width(), longest, false, bar);
             for section in &tab.sections {
                 let open = match &section.name {
@@ -337,6 +364,13 @@ fn show_panel(
                     }
                     ui.add_space(ROW_GAP);
                 }
+            }
+            if let Some(under) = under {
+                ui.scope(|ui| {
+                    // Beside the scroll bar, not under it.
+                    ui.set_max_width(cols.content_width);
+                    under(ui);
+                });
             }
         });
     changes.text_ids = fields.text_ids.clone();

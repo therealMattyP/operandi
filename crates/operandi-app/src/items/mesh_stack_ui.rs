@@ -7,6 +7,7 @@
 //! view, MO-28); Add Operator is a menu, not the preset browser (MO-15); no
 //! Filter header button yet (MO-25), no Defer/Pause (MO-29). Ghosted view
 //! and Hide: MSS-102 (stack_ghost.rs draws the ghost).
+use crate::items::mesh_op_links::{FormLinks, RowLink};
 use crate::meshblend_ui::sections as blend_sections;
 use crate::tools::value_strip::StripNumber;
 use crate::tree_list::{
@@ -2217,6 +2218,7 @@ impl Operandi {
         let mut dragged = false;
         let mut blend_commands = Vec::new();
         let mut blend_dragged = false;
+        let mut links = std::mem::take(&mut self.step_links);
         rows::scope(ui, "mesh-op-properties", |ui| {
             let title = operandi_core::mesh_stack::op_labels(&stack.ops)[index].clone();
             rows::section(ui, &title, false, |ui| {
@@ -2225,7 +2227,14 @@ impl Operandi {
                 }
                 // The form comes from the op's type (KIT-4: kits describe
                 // their forms, the app draws them).
-                for f in def.fields() {
+                let mut linked = FormLinks {
+                    links: &mut links,
+                    form: def.id(),
+                    owner: step_owner(r),
+                    fields: def.fields(),
+                    values: &values,
+                };
+                for (at, f) in def.fields().iter().enumerate() {
                     let key: &str = &f.key;
                     if f.kind == FieldKind::Hidden || def.field_replaced(key, &values) {
                         continue;
@@ -2260,9 +2269,16 @@ impl Operandi {
                     };
                     let response = ui
                         .gated_ui(why.as_deref(), |ui| {
-                            op_field_row(ui, &f.kind, &row, &lists, &mut changes, &mut open_editor)
+                            let link = linked.row(at);
+                            let edited = (&mut changes, &mut open_editor);
+                            op_field_row(ui, &f.kind, &row, &lists, edited, link)
                         })
                         .inner;
+                    if response.changed() {
+                        // UIC-56/57: a linked X/Y/Z row takes the others along.
+                        let greyed = |key: &str| def.field_unavailable(key, &values).is_some();
+                        linked.spread(ui, at, greyed, &mut changes);
+                    }
                     dragged |= response.dragged();
                 }
             });
@@ -2275,6 +2291,7 @@ impl Operandi {
                 (picked_row, selop_open) = self.op_selection_section(ui, op);
             }
         });
+        self.step_links = links;
         let op_label = operandi_core::mesh_stack::op_labels(&stack.ops)[index].clone();
         self.apply_op_edits(
             ui,
@@ -2320,10 +2337,17 @@ impl Operandi {
         let Some(def) = kind.def() else {
             return;
         };
+        let values = def.shown(kind.values());
         let (changes, dragged) = strip_rows(
             ui,
-            def.fields(),
-            (&def.shown(kind.values()), &def.shown(def.defaults())),
+            FormLinks {
+                links: &mut self.step_links,
+                form: def.id(),
+                owner: step_owner(r),
+                fields: def.fields(),
+                values: &values,
+            },
+            &def.shown(def.defaults()),
             |key, values| def.field_unavailable(key, values),
             keys,
             width,
@@ -2400,6 +2424,11 @@ impl Operandi {
             } else {
                 Vec::new()
             };
+        let materials = if def.fields().iter().any(|f| names_a_material(&f.key)) {
+            self.editor.scene.material_names()
+        } else {
+            Vec::new()
+        };
         FieldLists {
             meshes,
             any_items,
@@ -2407,6 +2436,7 @@ impl Operandi {
             font_names,
             layers,
             bottom_up: merges,
+            materials,
         }
     }
 
@@ -2643,6 +2673,8 @@ pub(crate) struct FieldLists {
     pub(crate) layers: Vec<(String, String)>,
     /// The linked items read from the bottom up, as Merge Meshes' (MMS-14).
     bottom_up: bool,
+    /// The scene's materials, for a step that names one (#3236).
+    materials: Vec<String>,
 }
 
 /// A field drawn as a number row (a count, a distance, an angle, a
@@ -2678,25 +2710,27 @@ pub(crate) fn field_numbers(
 
 /// The value strip's boxes for number fields `keys` of a step or its
 /// effector, each `width` wide. Returns what was changed and whether a box
-/// was dragged. `with` is the values and their defaults.
+/// was dragged. `form` has the fields, their values and their links, which
+/// count here too (their buttons stay in Properties).
 pub(crate) fn strip_rows(
     ui: &mut Ui,
-    fields: &[operandi_core::meshop_types::Field],
-    with: (&serde_json::Value, &serde_json::Value),
+    mut form: FormLinks<'_>,
+    defaults: &serde_json::Value,
     why: impl Fn(&str, &serde_json::Value) -> Option<String>,
     keys: &[String],
     width: f32,
 ) -> (serde_json::Map<String, serde_json::Value>, bool) {
-    let (values, defaults) = with;
+    let (fields, values) = (form.fields, form.values);
     let mut changes = serde_json::Map::new();
     let mut dragged = false;
     for n in field_numbers(fields, values) {
         if !keys.contains(&n.key) {
             continue;
         }
-        let Some(f) = fields.iter().find(|f| *f.key == *n.key) else {
+        let Some(at) = fields.iter().position(|f| *f.key == *n.key) else {
             continue;
         };
+        let f = &fields[at];
         let value = values.get(&n.key).cloned().unwrap_or_default();
         let default = defaults.get(&n.key).cloned().unwrap_or_default();
         let row = FieldRow {
@@ -2707,15 +2741,23 @@ pub(crate) fn strip_rows(
             tip: "",
         };
         let size = vec2(width, crate::option_row::ROW_HEIGHT);
-        let why = why(&n.key, values);
+        let greyed = why(&n.key, values);
         ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
             ui.set_width(width);
             crate::form::rows::scope(ui, &format!("value-strip-{}", n.key), |ui| {
                 crate::form::captions::with(ui, |ui| {
-                    let drawn = ui.gated_ui(why.as_deref(), |ui| {
-                        plain_field_row(ui, &f.kind, &row, &mut changes)
+                    let link = match form.row(at) {
+                        RowLink::Off => RowLink::Off,
+                        _ => RowLink::Room,
+                    };
+                    let drawn = ui.gated_ui(greyed.as_deref(), |ui| {
+                        number_field_row(ui, &f.kind, &row, &mut changes, link)
                     });
                     dragged |= drawn.inner.dragged();
+                    if drawn.inner.changed() {
+                        let greyed = |key: &str| why(key, values).is_some();
+                        form.spread(ui, at, greyed, &mut changes);
+                    }
                 });
             });
         });
@@ -2723,24 +2765,65 @@ pub(crate) fn strip_rows(
     (changes, dragged)
 }
 
-/// One row of an op's form, drawn by its field kind.
+/// The step `r` as its links' owner ([`FormLinks::owner`]).
+fn step_owner(r: OpRef) -> String {
+    format!("step {}.{}", r.item, r.op)
+}
+
+/// The keys of the steps' fields that hold one material's name.
+pub(crate) const MATERIAL_KEYS: [&str; 6] = [
+    "conductorMaterial",
+    "matName",
+    "material",
+    "materialName",
+    "materialTag",
+    "tieMaterial",
+];
+
+/// Whether a step's field `key` names a material, so its row lists the
+/// scene's.
+fn names_a_material(key: &str) -> bool {
+    MATERIAL_KEYS.contains(&key)
+}
+
+/// A step's material name: typed, or picked from the scene's `materials`.
+fn material_row(
+    ui: &mut Ui,
+    row: &FieldRow,
+    materials: &[String],
+    changes: &mut serde_json::Map<String, serde_json::Value>,
+) -> egui::Response {
+    let mut name = row.value.as_str().unwrap_or_default().to_string();
+    let default = row.default.as_str().unwrap_or_default();
+    let names = materials.to_vec();
+    let r = crate::form::rows::text_pick_d(ui, row.label, &mut name, default, names, row.tip);
+    if r.changed() {
+        changes.insert(row.key.into(), name.into());
+    }
+    r
+}
+
+/// One row of an op's form, drawn by its field kind. Returns its edits in
+/// the changes and the text editor to open.
 fn op_field_row(
     ui: &mut Ui,
     kind: &FieldKind,
     row: &FieldRow,
     lists: &FieldLists,
-    changes: &mut serde_json::Map<String, serde_json::Value>,
-    open_editor: &mut Option<(String, String)>,
+    (changes, open_editor): (
+        &mut serde_json::Map<String, serde_json::Value>,
+        &mut Option<(String, String)>,
+    ),
+    link: RowLink<'_>,
 ) -> egui::Response {
     match kind {
-        FieldKind::Check
-        | FieldKind::Choice(_)
-        | FieldKind::Count { .. }
-        | FieldKind::Text
-        | FieldKind::Number
-        | FieldKind::Distance
-        | FieldKind::Angle
-        | FieldKind::Percent => plain_field_row(ui, kind, row, changes),
+        _ if is_number_field(kind) => number_field_row(ui, kind, row, changes, link),
+        FieldKind::Text if names_a_material(row.key) => {
+            material_row(ui, row, &lists.materials, changes)
+        }
+        FieldKind::Check | FieldKind::Choice(_) | FieldKind::Text => {
+            plain_field_row(ui, kind, row, changes)
+        }
         _ => linked_field_row(ui, kind, row, lists, changes, open_editor),
     }
 }
@@ -2752,7 +2835,7 @@ pub(crate) fn plain_field_row(
     row: &FieldRow,
     changes: &mut serde_json::Map<String, serde_json::Value>,
 ) -> egui::Response {
-    use crate::form::{Unit, rows};
+    use crate::form::rows;
     let FieldRow {
         key,
         label,
@@ -2761,6 +2844,7 @@ pub(crate) fn plain_field_row(
         tip,
     } = *row;
     match kind {
+        _ if is_number_field(kind) => number_field_row(ui, kind, row, changes, RowLink::Off),
         FieldKind::Check => {
             let mut on = value.as_bool().unwrap_or(false);
             let d = default.as_bool().unwrap_or(false);
@@ -2784,15 +2868,6 @@ pub(crate) fn plain_field_row(
             }
             r
         }
-        FieldKind::Count { min, max } => {
-            let mut n = value.as_u64().unwrap_or(0) as u32;
-            let d = default.as_u64().unwrap_or(0) as u32;
-            let r = rows::number_d(ui, label, &mut n, d, Unit::Count, *min..=*max, tip);
-            if r.changed() {
-                changes.insert(key.into(), n.into());
-            }
-            r
-        }
         FieldKind::Text => {
             let mut t = value.as_str().unwrap_or_default().to_string();
             let d = default.as_str().unwrap_or_default();
@@ -2802,23 +2877,52 @@ pub(crate) fn plain_field_row(
             }
             r
         }
-        FieldKind::Number | FieldKind::Distance | FieldKind::Angle | FieldKind::Percent => {
-            let (unit, shown, back): (Unit, Convert, Convert) = match kind {
-                FieldKind::Angle => (Unit::Angle, f64::to_degrees, f64::to_radians),
-                FieldKind::Percent => (Unit::Percent, |v| v * 100., |v| v / 100.),
-                FieldKind::Number => (Unit::Scalar, |v| v, |v| v),
-                _ => (Unit::Distance, |v| v, |v| v),
-            };
-            let mut x = shown(value.as_f64().unwrap_or(0.));
-            let d = shown(default.as_f64().unwrap_or(0.));
-            let r = rows::number_d(ui, label, &mut x, d, unit, -1e9..=1e9, tip);
-            if r.changed() {
-                changes.insert(key.into(), back(x).into());
-            }
-            r
-        }
         _ => ui.label(""),
     }
+}
+
+/// A count, distance, angle, percentage or plain number row, with its
+/// X/Y/Z group's `link`.
+pub(crate) fn number_field_row(
+    ui: &mut Ui,
+    kind: &FieldKind,
+    row: &FieldRow,
+    changes: &mut serde_json::Map<String, serde_json::Value>,
+    link: RowLink<'_>,
+) -> egui::Response {
+    use crate::form::Unit;
+    let (value, default) = (row.value, row.default);
+    if let FieldKind::Count { min, max } = kind {
+        let mut n = value.as_u64().unwrap_or(0) as u32;
+        let d = default.as_u64().unwrap_or(0) as u32;
+        let r = link.number(
+            ui,
+            row.key,
+            row.label,
+            &mut n,
+            d,
+            Unit::Count,
+            *min..=*max,
+            row.tip,
+        );
+        if r.changed() {
+            changes.insert(row.key.into(), n.into());
+        }
+        return r;
+    }
+    let (unit, shown, back): (Unit, Convert, Convert) = match kind {
+        FieldKind::Angle => (Unit::Angle, f64::to_degrees, f64::to_radians),
+        FieldKind::Percent => (Unit::Percent, |v| v * 100., |v| v / 100.),
+        FieldKind::Number => (Unit::Scalar, |v| v, |v| v),
+        _ => (Unit::Distance, |v| v, |v| v),
+    };
+    let mut x = shown(value.as_f64().unwrap_or(0.));
+    let d = shown(default.as_f64().unwrap_or(0.));
+    let r = link.number(ui, row.key, row.label, &mut x, d, unit, -1e9..=1e9, row.tip);
+    if r.changed() {
+        changes.insert(row.key.into(), back(x).into());
+    }
+    r
 }
 
 /// Long text, font and item-link rows.
@@ -2845,6 +2949,7 @@ fn linked_field_row(
         font_names,
         layers,
         bottom_up,
+        materials: _,
     } = lists;
     match kind {
         // #160: a preview of the document and the

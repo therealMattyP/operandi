@@ -222,7 +222,7 @@ impl Default for Parameters {
             bevel: Default::default(),
             twist_bevel: Default::default(),
             chamfer: Default::default(),
-            edge_bevel: Default::default(),
+            edge_bevel: crate::EdgeBevelPreset::default().options,
             poly_haul_offset: 0.,
             poly_haul_mode: Default::default(),
             poly_haul_target: Default::default(),

@@ -137,7 +137,8 @@ Simulations blur too. A simulated body follows its simulated frames through the 
 - **Link X, Y and Z**: click the chain at the end of the first row, so
   changing one changes all three, whether you type a value or drag a
   row's arrows. Tool Properties X, Y and Z rows (such as Move's
-  Position) have the same chain.
+  Position) have the same chain, and so do the
+  [Mesh Stack's steps](mesh-stack-tool-steps.md#change-x-y-and-z-together).
 - **Animate a value**: click the dot before a field to set a key on it.
   Right-click a row for Add Key, Remove Key, Remove Animation, Reset and
   Bake; on a selected row they act on every selected channel.

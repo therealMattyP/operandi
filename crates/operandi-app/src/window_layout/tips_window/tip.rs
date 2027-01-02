@@ -128,6 +128,8 @@ pub(super) fn with_keys(text: &str, key: impl Fn(&str) -> Option<String>) -> Str
 /// An Input Map key in words, as a sentence says it: a Mac's "Alt" is
 /// "Option" there.
 pub(super) fn key_words(binding: &str, mac: bool) -> String {
+    // The tip says "hold" itself.
+    let binding = crate::input_devices::hold_keys::plain(binding);
     if !mac {
         return input::display_chord(binding);
     }

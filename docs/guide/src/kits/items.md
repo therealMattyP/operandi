@@ -160,7 +160,8 @@ preview surface, for item drawings only. `triangles` lists corner
 numbers into `points`, three at a time, counter-clockwise seen from the
 front; `colors` gives every point an sRGB colour from 0 to 1, or is left
 out for the role's colour. It draws shaded and hidden behind geometry
-like a mesh, and a selected item's preview lights up like a selected
+like a mesh in every shading style but **Wireframe**, selected or not,
+and a selected item's preview lights up like a selected
 mesh. It isn't a mesh, though: you can't edit it, and renders and
 exports don't see it. A kit that wants it rendered makes a real mesh or
 uses a Mesh Stack step. A mesh entry must be `tested`, and every corner

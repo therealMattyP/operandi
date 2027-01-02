@@ -16,6 +16,7 @@ mod edge_bevel_flat;
 pub(crate) mod edge_bevel_folds;
 mod edge_bevel_hold;
 pub(crate) mod edge_bevel_junctions;
+pub(crate) mod edge_bevel_shading;
 pub(crate) mod edge_chamfer_mitering;
 pub(crate) mod edge_chamfer_profile;
 pub(crate) mod edge_chamfer_rim;

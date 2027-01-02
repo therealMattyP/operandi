@@ -6,8 +6,10 @@ use crate::view::preset_switch::every_path_for_tests;
 use crate::view::view_display::{Background, Include, Style, WIRE_OPACITY, built_in};
 use crate::*;
 
+/// A new Perspective view (`box_app` itself looks from the front).
 fn fresh() -> Operandi {
     let mut a = box_app();
+    a.camera.view = View::Perspective;
     a.display = a.new_view_display();
     a
 }
@@ -248,6 +250,7 @@ fn every_setting_can_be_kept_alone() {
 /// Quit with these settings, start again.
 fn relaunch(a: &Operandi) -> Operandi {
     let mut b = box_app();
+    b.camera.view = a.camera.view;
     b.corner.properties.presets.default = a.corner.properties.presets.default;
     // What a layout file keeps of a view: its settings, nothing else.
     b.display = view_display::ViewDisplay {
@@ -314,4 +317,156 @@ fn changes_on_top_of_a_saved_default_survive_a_restart() {
     a.display.settings.inactive.style = Style::Cel;
     let left = a.display.settings;
     assert_eq!(relaunch(&a).display.settings, left);
+}
+
+const FLAT: [View; 6] = [
+    View::Top,
+    View::Bottom,
+    View::Front,
+    View::Back,
+    View::Right,
+    View::Left,
+];
+
+/// Top, Front, Right and their opposites start in Wireframe; Perspective and
+/// Orthographic start in Performance (Jason 2027-01-01).
+#[test]
+fn flat_views_start_in_wireframe() {
+    let a = box_app();
+    let presets = a.viewport_presets();
+    for (view, name) in FLAT
+        .map(|v| (v, "Wireframe"))
+        .into_iter()
+        .chain([View::Perspective, View::Orthographic].map(|v| (v, "Performance")))
+    {
+        let d = a.new_view_display_in(view);
+        assert_eq!(d.current(&presets).unwrap().name, name, "{view:?}");
+        assert!(!d.modified(&presets), "{view:?}");
+    }
+}
+
+/// The user's own Default for 3D Viewport still decides every view's start.
+#[test]
+fn a_saved_default_wins_in_flat_views_too() {
+    let mut a = fresh();
+    pick(&mut a, "Matcap");
+    let saved = a.display.settings;
+    a.corner.properties.presets.default = Some(saved);
+    assert_eq!(a.new_view_display_in(View::Top).settings, saved);
+}
+
+/// Four Views from a lone Perspective view: three wireframe views, and the
+/// view itself keeps its look.
+#[test]
+fn four_views_start_flat_views_in_wireframe() {
+    let mut a = fresh();
+    pick(&mut a, "Quality");
+    a.make_quad(0);
+    assert_eq!(a.shading_button_label(), "Quality");
+    for view in a.views.viewports().into_iter().filter(|&v| v != 0) {
+        assert!(a.cameras[&view].view.is_flat());
+        assert_eq!(
+            a.displays[&view].settings.active.style,
+            Style::Wireframe,
+            "view {view}"
+        );
+    }
+}
+
+/// Work in the Top view; opening a layout gives its views new keys.
+fn show_top(a: &mut Operandi) {
+    a.cameras.insert(a.active_view, a.camera.clone());
+    let top = a
+        .views
+        .viewports()
+        .into_iter()
+        .find(|v| a.cameras[v].view == View::Top)
+        .unwrap();
+    a.activate_view(top);
+}
+
+/// A layout file leaves out a start nobody changed, and brings back a style
+/// picked in a flat view.
+#[test]
+fn a_layout_keeps_a_style_picked_in_a_flat_view() {
+    let mut a = fresh();
+    a.make_quad(0);
+    let doc = a.capture_layout().unwrap();
+    assert!(!doc.to_json().contains("display"), "{}", doc.to_json());
+    a.apply_layout_doc(&doc).unwrap();
+    show_top(&mut a);
+    assert_eq!(a.shading_button_label(), "Wireframe");
+
+    pick(&mut a, "Matcap");
+    let doc = a.capture_layout().unwrap();
+    a.apply_layout_doc(&doc).unwrap();
+    show_top(&mut a);
+    assert_eq!(a.shading_button_label(), "Matcap");
+}
+
+/// Starting Operandi: a flat view opens in Wireframe, or in Performance if
+/// that's what it was left in, never in Quality. Perspective is as before.
+#[test]
+fn a_restart_starts_each_view_in_its_own_look() {
+    for (view, left, opens) in [
+        (View::Top, "Wireframe", "Wireframe"),
+        (View::Top, "Performance", "Performance"),
+        (View::Top, "Quality", "Wireframe"),
+        (View::Perspective, "Wireframe", "Performance"),
+        (View::Perspective, "Quality", "Performance"),
+    ] {
+        let mut a = fresh();
+        a.camera.view = view;
+        pick(&mut a, left);
+        a.display.applied = None;
+        a.start_views_on_new_look();
+        assert_eq!(a.shading_button_label(), opens, "{view:?} left in {left}");
+    }
+}
+
+/// Views Four Views made before, with the bare defaults nobody picked, take
+/// the new start when Operandi opens with their layout.
+#[test]
+fn an_older_four_views_layout_takes_the_new_start() {
+    let mut a = fresh();
+    a.make_quad(0);
+    let others: Vec<u32> = a
+        .views
+        .viewports()
+        .into_iter()
+        .filter(|&v| v != 0)
+        .collect();
+    for view in &others {
+        a.displays
+            .insert(*view, view_display::ViewDisplay::default());
+    }
+    let doc = a.capture_layout().unwrap();
+    assert!(doc.to_json().contains("display"));
+    a.apply_layout_doc(&doc).unwrap();
+    a.start_views_on_new_look();
+    for view in a.views.viewports() {
+        a.activate_view(view);
+        let start = if a.camera.view.is_flat() {
+            "Wireframe"
+        } else {
+            "Performance"
+        };
+        assert_eq!(a.shading_button_label(), start);
+    }
+}
+
+/// The style belongs to the view, not to its type: switching between
+/// Perspective and Top keeps it both ways (FVS-01, measured).
+#[test]
+fn a_type_switch_keeps_the_style() {
+    let mut a = fresh();
+    for command in ["Top View", "Perspective View"] {
+        a.execute(command);
+        assert_eq!(a.shading_button_label(), "Performance", "{command}");
+    }
+    a.execute("Front View");
+    a.display = a.new_view_display_in(a.camera.view);
+    a.execute("Perspective View");
+    assert_eq!(a.camera.view, View::Perspective);
+    assert_eq!(a.shading_button_label(), "Wireframe");
 }

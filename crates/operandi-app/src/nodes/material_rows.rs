@@ -193,6 +193,15 @@ pub(crate) fn number_text(v: f64) -> String {
     ((v * DECIMALS).round() / DECIMALS).to_string()
 }
 
+/// What a picture's field shows: the file's name, in either system's
+/// spelling, or that there is none yet.
+fn file_name(path: &str) -> String {
+    match path.rsplit(['/', '\\']).next() {
+        None | Some("") => "Choose…".to_owned(),
+        Some(name) => name.to_owned(),
+    }
+}
+
 /// The number `input` holds: its own, or its part of the whole's.
 pub(crate) fn number(level: &GraphLevel, input: &PortRef) -> Option<f64> {
     let whole = input.whole();
@@ -244,6 +253,7 @@ fn field(
             own.text.clone(),
             CellKind::Switch(own.text.trim() == "true"),
         ),
+        PortType::Text if own.file => (file_name(&own.text), CellKind::File(own.text.clone())),
         PortType::Text => (own.text.clone(), CellKind::Text),
         _ => return None,
     };

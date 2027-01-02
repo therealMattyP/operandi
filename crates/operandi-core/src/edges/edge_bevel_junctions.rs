@@ -517,10 +517,11 @@ struct RowShape<'a> {
     /// both side points: the round turns about the old point so it stays
     /// in that polygon ([`end_in_cap`]).
     in_cap: bool,
-    /// Square or Sharp where [`CORNER_STRIPS`] or more meet: how far the middle
-    /// row ends along the strip's own edge (EBQ-02, research 2026-12-14),
-    /// the Inset every edge at the kept point slides.
-    square_slide: Option<f64>,
+    /// Where [`CORNER_STRIPS`] or more meet: how far along the strip's own
+    /// edge the sides of its round meet, which is where Square's middle row
+    /// ends (EBQ-02, research 2026-12-14). It is the Inset, whatever the
+    /// corner's angles and the side points' levels (EBK-19).
+    corner_slide: Option<f64>,
 }
 
 /// From this many strips on, a point is a corner whose Square middle rows
@@ -610,7 +611,8 @@ fn end_rows(
         // EBQ-01..05: the old point stays and the middle row ends the
         // Inset along the edge, whatever the side points' levels; the
         // corner patch then meets on the kept point in quads.
-        None if let Some(d) = shape.square_slide => v + (other - v).normalize_or_zero() * d,
+        // EBK-19: a round at such a corner turns about that same point.
+        None if let Some(d) = shape.corner_slide => v + (other - v).normalize_or_zero() * d,
         None => profile_corner(v, other, a, b, shape.at_point),
     };
     draw(corner, a, b)
@@ -1617,6 +1619,8 @@ struct StripShape {
     chamfer: bool,
     /// Edge Chamfer with Edge End Triangle Fan (EBC-B3-07).
     fan_ends: bool,
+    /// Each strip keeps its full width at a corner: Edge Chamfer's Parallel,
+    /// Edge Bevel's Even Width.
     parallel: bool,
     /// Square or Sharp: one row at the original edge.
     square: bool,
@@ -1624,7 +1628,8 @@ struct StripShape {
     profile_in_ends: bool,
     /// Edge Bevel: a picked profile's points across the strip (PR-21).
     shaped: Option<Vec<DVec2>>,
-    /// Edge Chamfer: the same, as `edge_chamfer_profile::laid` gives them.
+    /// Edge Chamfer, and Edge Bevel on a flat wall: the same, as
+    /// `edge_chamfer_profile::laid` gives them.
     laid: Option<Vec<DVec2>>,
 }
 
@@ -1672,7 +1677,11 @@ impl<'a> Strips<'a> {
         // triangles from it; with Profile it keeps the point.
         let fan_ends = settings.chamfer && options.edge_end == EdgeEnd::TriangleFan;
         let (width, chamfer) = (settings.width, settings.chamfer);
-        let parallel = chamfer && options.parallel;
+        let parallel = if chamfer {
+            options.parallel
+        } else {
+            options.even_width
+        };
         // EBC-P-02 / EBC-B3-08 / EBS-03: Square and Sharp keep one row at the
         // original edge whatever the Level or Segments, Level 0 / Segments 1
         // included (EBC-Q12 v1).
@@ -1680,6 +1689,8 @@ impl<'a> Strips<'a> {
         // sets the rows (Edge Bevel: its own points at Segments 1).
         let (shaped, laid) = if chamfer {
             (None, edge_chamfer_profile::laid(options))
+        } else if let Some(laid) = edge_chamfer_profile::on_flat_wall(mesh, selected, options) {
+            (None, Some(laid))
         } else {
             let shaped = crate::edge_bevel::strip_profile(&options.profile, settings.rows);
             (shaped, None)
@@ -1805,7 +1816,7 @@ impl<'a> Strips<'a> {
     fn mean_factor(&self, v: u32) -> f64 {
         self.at_point.get(&v).map_or(1., |&(sum, n)| sum / n)
     }
-    /// Edge Chamfer: the rows of a picked profile between the side points
+    /// Edge Chamfer, and Edge Bevel on a flat wall: the rows of a picked profile between the side points
     /// `a` (on the polygon that runs along the edge from its lower point)
     /// and `b` at the strip's end at `v`.
     fn profile_rows(
@@ -1840,12 +1851,12 @@ impl<'a> Strips<'a> {
             |a, b| self.face_of[&(a, b)],
         )
     }
-    /// How many selected edges meet at `v`.
+    /// How many selected edges meet at `v`. Asked at every strip's ends, so
+    /// it reads the count made once in [`Strips::new`].
     fn strips_at(&self, v: u32) -> usize {
-        self.selected
-            .iter()
-            .filter(|&&(a, b)| a == v || b == v)
-            .count()
+        self.at_point
+            .get(&v)
+            .map_or(0, |&(_, count)| count as usize)
     }
     /// The selected edge sharing a polygon corner with unselected (v, s).
     fn partner(&self, v: u32, s: u32) -> Option<u32> {
@@ -2133,7 +2144,11 @@ impl<'a> Strips<'a> {
             return None;
         }
         let base = self.width * self.weight(v) * (self.factor_of(v, a) + self.factor_of(v, b)) / 2.;
-        let x = bisector_offset((ua, ub), normal, base);
+        let x = if self.shape.parallel {
+            sides_cross((ua.cross(normal), normal.cross(ub)), base)
+        } else {
+            bisector_offset((ua, ub), normal, base)
+        };
         let along = self.p(s) - self.p(v);
         if x.dot(along) >= along.length_squared() {
             return None;
@@ -2470,8 +2485,7 @@ fn slide_edge_point(facts: &Strips, build: &mut Build, v: u32, s: u32) -> Result
         on_edge.insert((v, s), id);
         return Ok(());
     }
-    if chamfer
-        && parallel
+    if parallel
         && let Some((q, def)) = facts.flat_mitre(v, s)
         && (q - p(v)).dot(dir) < len
     {
@@ -2571,6 +2585,19 @@ fn bisector_offset((ua, ub): (DVec3, DVec3), normal: DVec3, base: f64) -> DVec3 
     into * (base * (ua + ub).length().max(1.))
 }
 
+/// How far the point inside a polygon corner lies from the old point where
+/// the two strips' sides cross, each `base` from its edge: Edge Chamfer's
+/// Parallel and Edge Bevel's Even Width. `na` and `nb` point into the polygon,
+/// across the corner's two edges.
+fn sides_cross((na, nb): (DVec3, DVec3), base: f64) -> DVec3 {
+    let cos = na.dot(nb);
+    if cos > -1. + 1e-9 {
+        (na + nb) * (base / (1. + cos))
+    } else {
+        DVec3::ZERO
+    }
+}
+
 /// The point inside polygon corner `c` at `v`, between two selected edges.
 fn inside_corner_point(facts: &Strips, build: &mut Build, v: u32, c: &Corner) -> Result<()> {
     let mesh = facts.mesh;
@@ -2604,18 +2631,12 @@ fn inside_corner_point(facts: &Strips, build: &mut Build, v: u32, c: &Corner) ->
     // top), the point still goes to the polygon's side.
     let normal = newell(mesh, c.face);
     let (na, nb) = (ua.cross(normal), normal.cross(ub));
-    let offset = if chamfer && !parallel {
+    let offset = if parallel {
+        sides_cross((na, nb), base)
+    } else if chamfer {
         (ua + ub) * base
-    } else if !chamfer {
-        bisector_offset((ua, ub), normal, base)
     } else {
-        // Edge Chamfer's Parallel: where the strip's two sides cross.
-        let cos = na.dot(nb);
-        if cos > -1. + 1e-9 {
-            (na + nb) * (base / (1. + cos))
-        } else {
-            DVec3::ZERO
-        }
+        bisector_offset((ua, ub), normal, base)
     };
     // Where the polygon is too thin for the width (the sliver
     // between a rounded hole corner and the old square corner),
@@ -2784,6 +2805,15 @@ struct Cove {
     split: Option<u32>,
 }
 
+/// Whether a polygon's corner bends inward (or runs straight on): `ua` and
+/// `ub` run along its two edges, away from it.
+fn bends_in((ua, ub): (DVec3, DVec3), normal: DVec3) -> bool {
+    (ua + ub).dot(ua.cross(normal) + normal.cross(ub)) <= 1e-12
+}
+
+/// How much of a strip's side an opened corner may use up at one end.
+const COVE_ROOM: f64 = 0.9;
+
 /// The corner's mitre point, and the two points it opens into; `None` where
 /// it stays one point ([`sweep_coves`]).
 fn cove_ends(facts: &Strips, build: &Build, cove: &Cove) -> Option<(DVec3, DVec3, DVec3)> {
@@ -2813,12 +2843,30 @@ fn cove_ends(facts: &Strips, build: &Build, cove: &Cove) -> Option<(DVec3, DVec3
     } else {
         newell(facts.mesh, cove.faces.0)
     };
-    if (ua + ub).dot(ua.cross(normal) + normal.cross(ub)) > 1e-12 {
+    if !bends_in((ua, ub), normal) {
         return None;
     }
     let at = |id: u32| build.out.vertices[id as usize];
     let mitre = at(cove.point(build));
-    let (sa, sb) = ((at(oa) - mitre).dot(ua), (at(ob) - mitre).dot(ub));
+    // No further than the strip's other end on this polygon: past it the
+    // polygon and the strip would cross themselves. Less than all the way, so
+    // no two points land on each other, and half of that where the other end
+    // may open toward this one.
+    let room = |face: usize, o: u32, along: DVec3| {
+        let inside = build.inside.get(&(face, o));
+        let corner = facts.corners[&o].iter().find(|c| c.face == face);
+        let beyond = corner.map(|c| if c.prev == v { c.next } else { c.prev });
+        let slid = beyond.and_then(|s| build.on_edge.get(&(o, s)));
+        let end = inside.or(slid).map_or(p(o), |&id| at(id));
+        let opens = corner.is_some_and(|c| {
+            let toward = |s: u32| (p(s) - p(o)).normalize_or_zero();
+            bends_in((toward(c.prev), toward(c.next)), normal)
+        });
+        let share = if opens { COVE_ROOM / 2. } else { COVE_ROOM };
+        (end - mitre).dot(along) * share
+    };
+    let sa = (at(oa) - mitre).dot(ua).min(room(cove.faces.0, a, ua));
+    let sb = (at(ob) - mitre).dot(ub).min(room(cove.faces.1, b, ub));
     let (qa, qb) = (mitre + ua * sa, mitre + ub * sb);
     let small = 1e-6 * facts.width;
     let fits = sa > small
@@ -3159,6 +3207,16 @@ fn strip_ends(facts: &Strips, build: &mut Build) -> Result<()> {
                         Some(tp + e * (s - tp).dot(e))
                     })
                     .flatten();
+                // Measured where both side points lie inside their polygon's
+                // corner (EBK-20), not slid along an unselected edge.
+                let slid = |q: u32| {
+                    arch_ends.contains(&q) || matches!(defs.get(&q), Some(Def::Edge { .. }))
+                };
+                let both_in_corners = !slid(q1) && !slid(q2);
+                // Even Width: the side points lie as Edge Chamfer's do at
+                // such a corner, so the round turns where its does.
+                let even_corner =
+                    facts.shape.parallel && facts.strips_at(v) >= CORNER_STRIPS && both_in_corners;
                 let shape = RowShape {
                     rows,
                     depth,
@@ -3171,13 +3229,17 @@ fn strip_ends(facts: &Strips, build: &mut Build) -> Result<()> {
                     // Edge Bevel's ends turn about the old point
                     // (EBC-Q-RND1); where the strip turns a corner its
                     // rows are mitred first (EB-FOLD-01).
-                    at_point: !chamfer,
+                    at_point: !chamfer && !even_corner,
                     in_cap: false,
                     // Two strips running on through a point aren't such a
                     // corner: their shared middle row is the old point
                     // itself (EBQ-09), also where they run dead straight
                     // on and have no mitre to find it (#1672).
-                    square_slide: (square && !chamfer && facts.strips_at(v) >= CORNER_STRIPS)
+                    // A picked profile wasn't measured there (EBK-Q06).
+                    corner_slide: (!chamfer
+                        && !even_corner
+                        && (square || (shaped.is_none() && both_in_corners))
+                        && facts.strips_at(v) >= CORNER_STRIPS)
                         .then(|| facts.width * facts.weight(v) * facts.mean_factor(v)),
                 };
                 let turn = turn_partner(&corners[&v], other, |s| is_sel(v, s)).map(p);
@@ -4171,7 +4233,7 @@ fn copied_polygons(
     strips: &[(u32, u32, usize, usize)],
     pieces: &[Piece],
 ) -> Vec<Option<usize>> {
-    // Neither a Mesh Stack step nor Edge Chamfer with a profile was.
+    // Neither a Mesh Stack step nor a profile standing on its strip was.
     if facts.settings.options.stack_step || facts.shape.laid.is_some() {
         return Vec::new();
     }

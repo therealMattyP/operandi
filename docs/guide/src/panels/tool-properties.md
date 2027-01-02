@@ -137,7 +137,8 @@ value back, and a click elsewhere accepts it too.
 Space is only the default key. To use another, change **Mini Properties**
 in **System > Input Map…**; Space is then free for any
 other action, such as **Select Next Mode**, which drops the tool or changes
-the selection mode. Holding Space still opens the Dynamic Toolbox. The first
+the selection mode. Holding Space still opens the Dynamic Toolbox (its
+[own row](../interface/input-map.md#tap-and-hold) in the Input Map). The first
 time Space opens Mini Properties, a note offers to set those keys for you (see
 [Selection modes](../selection/selection-modes.md#space-for-the-selection-modes)).
 

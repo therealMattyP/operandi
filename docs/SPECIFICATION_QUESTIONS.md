@@ -2687,15 +2687,16 @@ Linking (LP-30..32) is **not built**: Operandi has no item groups yet
   when rendering; one that can't be read renders as a plain point light,
   with a status note.
 - **LPROP-Q17 Cylinder in Cycles.** Cycles has no cylinder lamp: it renders
-  as a hidden glowing open tube (32 sides) with the light's radiance, and
-  casts no shadow itself. Visible to Camera applies; Visible to Reflection
+  as a hidden open tube (32 sides) glowing on its outside with the light's
+  radiance (#3247), and casts no shadow itself. Visible to Camera applies; Visible to Reflection
   follows Affect Specular (Cycles can't separate them on a surface),
   refraction always sees it. Falloff is ignored as for every light. No
   viewport handles yet; Radius and Length sit in the Move/Rotate/Transform
   tool panel.
 - **LPROP-Q18 Mesh light.** Any mesh light that renders hides its
   prototype from the render (it's still drawn in the viewport); the
-  prototype's own materials are replaced by the glow. Use Prototype
+  prototype's own materials are replaced by the glow. A closed prototype
+  glows on its outside, an open one on both sides (#3247). Use Prototype
   Transform off places the prototype's shape by the light's transform. The
   prototype renders at its render subdivision level.
 
@@ -2807,6 +2808,7 @@ none). Every choice below is ours, to be checked against a future spec:
   out. Shadows follow the same sets (shadow linking): an item a light
   doesn't light also doesn't cast that light's shadow. Cycles allows 64
   sets; scenes with more distinct combinations share set 0 for the rest.
+  A Replicator's copies use the set of the mesh they are made from (#3246).
 - **GRP-Q07 Empty cases.** Include with no group or an empty group lights
   nothing; Exclude with no group lights everything (as the brief asked).
 - **GRP-Q08 Native version 18** for groups and Light Linking (17 at first; renumbered at merge because the Material Shading Model took 17).

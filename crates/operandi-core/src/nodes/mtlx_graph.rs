@@ -128,6 +128,8 @@ pub struct OwnValue {
     pub set: bool,
     /// The colour space the graph gives it, for colours and pictures.
     pub colorspace: Option<String>,
+    /// It names a file (a picture), where `PortType` says only text.
+    pub file: bool,
 }
 
 /// The real node behind a wire to one part of a port (NG-270a).
@@ -487,6 +489,7 @@ impl<'a> Reader<'a> {
                 text,
                 set,
                 colorspace: from.colorspace.clone().filter(|_| coloured && set),
+                file: declared.ty == "filename",
             },
         );
     }
@@ -763,6 +766,7 @@ fn fold_combine(level: &mut GraphLevel, node: &NodeKey) -> Option<PortRef> {
             text: own.join(", "),
             set: true,
             colorspace: None,
+            file: false,
         },
     );
     Some(to)
@@ -879,6 +883,7 @@ fn blender_node(out: &mut GraphLevel, g: &StoredGraph, n: &GraphNode, links: &[G
                 text,
                 set: true,
                 colorspace: None,
+                file: false,
             },
         );
     }

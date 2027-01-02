@@ -338,7 +338,7 @@ impl Look {
         self.use_shader_tree && self.use_texture && self.advanced.textures
     }
 
-    fn fills(&self) -> bool {
+    pub(crate) fn fills(&self) -> bool {
         self.style != crate::view_display::Style::Wireframe
     }
     /// Whether selected polygons fill with dots (gpu/wire_marks.rs): the

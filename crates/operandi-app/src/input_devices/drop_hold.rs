@@ -1,8 +1,11 @@
 //! Sticky Drop key (pilot of Greg's "sticky keys" idea, Jason
 //! 2026-12-21; a deliberate departure from the reference, not parity).
 //!
-//! - A tap of the Drop key (Q on the factory map) drops the tool, as
-//!   before.
+//! - The Input Map has a row for each since 2027-01-02: **Drop** (a tap of
+//!   Q on the factory map) and **Suspend Tool** (hold Q). This file is for
+//!   both on one key; on a key of its own, or with another command on the
+//!   tap, Suspend Tool starts in tap_hold.rs and ends here.
+//! - A tap drops the tool, as before.
 //! - Holding it suspends the tool: the tool drops on the press, so
 //!   clicks, drags and selection keys select as with no tool on. Letting
 //!   go brings the same tool back, live on the new selection (Jason
@@ -20,11 +23,10 @@
 //! - Input > Keys > Key Toggles turns this off with the tool key toggles
 //!   (MN-02.8): one switch for "holding a key does something else".
 use crate::Operandi;
-use crate::input_devices::input;
 use eframe::egui::{Context, Event, Key};
 use operandi_core::{ActiveTask, Tool};
 
-/// The Drop key held down after it suspended a tool.
+/// A key held down after it suspended a tool.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DropHold {
     pub(crate) key: Key,
@@ -38,21 +40,17 @@ pub(crate) struct DropHold {
 }
 
 impl Operandi {
-    /// After a key ran the input map's Drop: start a hold when it dropped
-    /// a live tool with the Drop key itself (not Esc's fallback).
-    pub(crate) fn note_drop_hold(&mut self, key: Key, before: Option<ActiveTask>) {
-        if !self.input_preferences.key_toggles {
+    /// After `key` ran the input map's Drop: start a hold when it dropped a
+    /// live tool and the map also has Suspend Tool on that key (`suspends`;
+    /// never Esc's fallback).
+    pub(crate) fn note_drop_hold(&mut self, key: Key, before: Option<ActiveTask>, suspends: bool) {
+        if !suspends || !self.input_preferences.key_toggles {
             return;
         }
         let Some(ActiveTask::Live(tool)) = before else {
             return;
         };
-        let drop_key = self
-            .bindings
-            .get("Drop")
-            .and_then(|chord| input::chord(chord))
-            .map(|(_, k)| k);
-        if drop_key != Some(key) || self.editor.session.active_task().is_some() {
+        if self.editor.session.active_task().is_some() {
             return;
         }
         self.drop_hold = Some(DropHold {

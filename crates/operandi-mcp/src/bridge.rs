@@ -1349,7 +1349,8 @@ fn tool_run_definition(tool_ids: &[&str]) -> Value {
                 "radial_segments": {"type": "integer", "description": "prim.sphere: latitude bands; prim.cylinder: rows along the height."},
                 "group_polygons": {"type": "boolean"}, "make_uvs": {"type": "boolean"},
                 "chamfer": {"type": "object", "properties": {
-                    "offset": {"type": "number", "description": "metres"}, "segments": {"type": "integer"}, "depth": {"type": "number", "description": "0-1 (1 = 100 %)"}
+                    "offset": {"type": "number", "description": "metres"}, "segments": {"type": "integer"}, "depth": {"type": "number", "description": "0-1 (1 = 100 %)"},
+                    "even_width": {"type": "boolean", "description": "edge.bevel only: every strip keeps its full width at a corner (default true)"}
                 }, "additionalProperties": false},
                 "smooth_shift": {"type": "object", "properties": {
                     "offset": {"type": "number", "description": "metres"}, "scale": {"type": "number", "description": "factor"}, "angle": {"type": "number", "description": "radians"},
@@ -2639,6 +2640,9 @@ fn apply_tool_param(
                     "segments" => p.chamfer.segments = as_u32(v)?,
                     // 0-1 here; the tool keeps percent.
                     "depth" => p.chamfer.depth = num(v)? * 100.,
+                    "even_width" if tool == Tool::EdgeBevel => {
+                        p.edge_bevel.even_width = boolean(v)?
+                    }
                     _ => return Err(format!("Unknown chamfer parameter {k}")),
                 }
             }

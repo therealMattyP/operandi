@@ -433,8 +433,10 @@ fn wireframe_selection_paint_reaches_both_sides() {
     }
 }
 
+/// The right button reaches through in Wireframe (#2318), the middle one
+/// takes what is visible (LSH-50, LSH-51).
 #[test]
-fn wireframe_selection_lasso_reaches_both_sides_with_either_button() {
+fn wireframe_lasso_reaches_both_sides_with_the_right_button_only() {
     let (mut a, ctx) = front_app();
     overlapping_quads(&mut a);
     a.display
@@ -442,11 +444,121 @@ fn wireframe_selection_lasso_reaches_both_sides_with_either_button() {
     draw(&mut a, &ctx, SIZE, vec![]);
     let (lo, hi) = screen_bounds(&a);
     let region = around(lo, hi, 20.);
-    for (mode, expected) in [(Mode::Vertex, 8), (Mode::Edge, 8), (Mode::Polygon, 2)] {
+    for (mode, all, visible) in [
+        (Mode::Vertex, 8, 4),
+        (Mode::Edge, 8, 4),
+        (Mode::Polygon, 2, 1),
+    ] {
         a.run(Command::Mode(mode));
-        for middle in [false, true] {
+        for (middle, expected) in [(false, all), (true, visible)] {
             let hits = a.lasso_hits(&region, middle, a.viewport_rect).unwrap();
             assert_eq!(hits[0].1.len(), expected, "{mode:?}, middle = {middle}");
         }
     }
+
+    // A cube seen at an angle shows 9 of its 12 edges.
+    a.editor.scene.active_mut().unwrap().mesh =
+        operandi_core::primitive::cube_geometry(DVec3::ZERO, DVec3::ONE)
+            .unwrap()
+            .into();
+    a.camera.view = View::Perspective;
+    a.run(Command::Mode(Mode::Edge));
+    draw(&mut a, &ctx, SIZE, vec![]);
+    let (lo, hi) = screen_bounds(&a);
+    let region = around(lo, hi, 20.);
+    for (middle, expected) in [(false, 12), (true, 9)] {
+        let hits = a.lasso_hits(&region, middle, a.viewport_rect).unwrap();
+        assert_eq!(hits[0].1.len(), expected, "cube, middle = {middle}");
+    }
+}
+
+/// #3226, measured (LSH-01, LSH-20, LSH-30): a box around one corner of a cube
+/// seen straight on holds just the edge that runs away from the viewer, and
+/// its two points. A wireframe view takes them all, a shaded one only the
+/// near point.
+#[test]
+fn lasso_takes_an_edge_seen_end_on_only_in_wireframe() {
+    use crate::view_display::Style;
+    for view in [View::Front, View::Top] {
+        for (style, edges, points) in [(Style::Wireframe, 1, 2), (Style::Shaded, 0, 1)] {
+            let (mut a, ctx) = front_app();
+            a.editor.scene.active_mut().unwrap().mesh =
+                operandi_core::primitive::cube_geometry(DVec3::ZERO, DVec3::ONE)
+                    .unwrap()
+                    .into();
+            a.camera.view = view;
+            a.display.set_style(style, false);
+            draw(&mut a, &ctx, SIZE, vec![]);
+            let (lo, _) = screen_bounds(&a);
+            let corner = around(lo, lo, 20.);
+            for (mode, expected) in [(Mode::Edge, edges), (Mode::Vertex, points)] {
+                a.run(Command::Mode(mode));
+                a.run(Command::ClearSelection);
+                lasso(&mut a, &ctx, &corner, Modifiers::NONE);
+                let taken = a.editor.scene.selection.component_count();
+                assert_eq!(taken, expected, "{view:?} {style:?} {mode:?}");
+            }
+        }
+    }
+}
+
+/// Ours (LSH-15): a point exactly behind another point or an outline of its
+/// own mesh is hidden, every time, wherever the cube is in the view. In the
+/// reference some of a cube's far corners now and then count as visible.
+#[test]
+fn what_lies_exactly_behind_a_cubes_outline_is_always_hidden() {
+    use crate::view_display::Style;
+    let (mut a, ctx) = front_app();
+    let views = [
+        View::Front,
+        View::Back,
+        View::Top,
+        View::Bottom,
+        View::Left,
+        View::Right,
+    ];
+    let mut wrong = Vec::new();
+    for (at, size) in [
+        (DVec3::ZERO, DVec3::ONE),
+        (DVec3::new(0.137, -0.291, 0.713), DVec3::ONE),
+        (DVec3::new(-1.1, 0.7, 0.3), DVec3::new(0.3, 1.7, 0.9)),
+    ] {
+        a.editor.scene.active_mut().unwrap().mesh =
+            operandi_core::primitive::cube_geometry(at, size)
+                .unwrap()
+                .into();
+        // The last one is turned about Y, and still straight from Top.
+        for (shift, turn) in [
+            (DVec3::ZERO, 0.),
+            (DVec3::new(0.1, 0.2, -0.3), 0.),
+            (DVec3::new(0.1, 0.2, -0.3), 0.37),
+        ] {
+            let placed = &mut a.editor.scene.active_mut().unwrap().transform;
+            placed.translation = shift;
+            placed.rotation = DVec3::Y * turn;
+            for (view, distance) in views.into_iter().flat_map(|v| [(v, 12.), (v, 7.3)]) {
+                if turn != 0. && !matches!(view, View::Top | View::Bottom) {
+                    continue;
+                }
+                a.camera.view = view;
+                a.camera.distance = distance;
+                // Wireframe's middle button and Shaded's right one.
+                for (style, middle) in [(Style::Wireframe, true), (Style::Shaded, false)] {
+                    a.display.set_style(style, false);
+                    for mode in [Mode::Edge, Mode::Vertex] {
+                        a.run(Command::Mode(mode));
+                        draw(&mut a, &ctx, SIZE, vec![]);
+                        let (lo, hi) = screen_bounds(&a);
+                        let region = around(lo, hi, 20.);
+                        let hits = a.lasso_hits(&region, middle, a.viewport_rect).unwrap();
+                        let taken = hits[0].1.len();
+                        if taken != 4 {
+                            wrong.push((at, shift, turn, view, distance, mode, taken));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:?}", wrong.len());
 }

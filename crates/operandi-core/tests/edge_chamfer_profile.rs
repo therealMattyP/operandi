@@ -288,3 +288,47 @@ fn every_library_shape_makes_a_sound_mesh() {
         chamfer(&tube(8), &edges[..3], &settings(shape.into(), 0.1));
     }
 }
+
+/// Edge Bevel across a flat wall: the profile stands out as Edge Chamfer's
+/// does (the maintainer, 2027-01-02). It used to come out flat there.
+#[test]
+fn edge_bevel_stands_out_on_a_flat_wall_too() {
+    for (m, edges) in [(wall(0.), vec![(0, 1)]), (tube(16), tube_loop(16))] {
+        for shape in [half_circle(), Profile::Shape(ProfileShape::Step)] {
+            let chamfered = settings(shape, 0.1);
+            let mut bevelled = EdgeBevelSettings {
+                chamfer: false,
+                ..chamfered.clone()
+            };
+            // The profile's own points set the rows, and it replaces the
+            // Edge Shape.
+            bevelled.rows = 5;
+            bevelled.options.shape = EdgeBevelShape::Square;
+            let bevel = |s: &EdgeBevelSettings| edge_bevel_with(&m, &edges, s, None).unwrap().mesh;
+            let (a, b) = (bevel(&bevelled), bevel(&chamfered));
+            a.validate().unwrap();
+            assert_eq!(a.faces, b.faces);
+            let apart = (a.vertices.iter().zip(b.vertices.iter())).map(|(p, q)| p.distance(*q));
+            assert!(apart.fold(0., f64::max) < 1e-12);
+            // A saved Mesh Stack step keeps its look.
+            bevelled.options.stack_step = true;
+            assert_ne!(bevel(&bevelled).vertices, b.vertices);
+        }
+    }
+}
+
+/// At a corner Edge Bevel keeps its own layout, also beside a flat edge.
+#[test]
+fn edge_bevel_keeps_its_layout_at_corners() {
+    let chamfered = settings(half_circle(), 0.1);
+    let bevelled = EdgeBevelSettings {
+        chamfer: false,
+        ..chamfered.clone()
+    };
+    let bevel = |s| {
+        edge_bevel_with(&wall(90.), &[(0, 1)], s, None)
+            .unwrap()
+            .mesh
+    };
+    assert_ne!(bevel(&bevelled).vertices, bevel(&chamfered).vertices);
+}

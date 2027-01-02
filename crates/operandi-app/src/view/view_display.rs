@@ -787,6 +787,9 @@ impl Preset {
 /// can run them by name (`Viewport Preset <name>`).
 /// The built-in preset new views draw with.
 pub const STARTING_PRESET: &str = PERFORMANCE;
+/// The one a new flat view (Top, Front, Right and their opposites) starts
+/// with (Jason 2027-01-01).
+pub const FLAT_STARTING_PRESET: &str = "Wireframe";
 
 /// Lux's two built-in presets (Jason 2026-12-22). Lux itself is the
 /// renderer's name.
@@ -843,7 +846,7 @@ pub fn built_in() -> Vec<Preset> {
         }
     };
     vec![
-        style("Wireframe", Style::Wireframe, None).with_overlay(Overlay::Uniform),
+        style(FLAT_STARTING_PRESET, Style::Wireframe, None).with_overlay(Overlay::Uniform),
         style("Vertex Map", Style::VertexMap, None),
         style("Matcap", Style::Reflection, None),
         style("Random", Style::Random, None),

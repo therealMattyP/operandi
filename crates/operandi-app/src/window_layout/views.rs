@@ -1663,7 +1663,7 @@ impl Operandi {
                 .displays
                 .get(&view)
                 .cloned()
-                .unwrap_or_else(|| self.new_view_display());
+                .unwrap_or_else(|| self.new_view_display_in(self.camera.view));
             let saved_display = std::mem::replace(&mut self.display, display);
             self.view_passive = true;
             ui.scope_builder(pane, |ui| {
@@ -1702,7 +1702,7 @@ impl Operandi {
             .displays
             .get(&view)
             .cloned()
-            .unwrap_or_else(|| self.new_view_display());
+            .unwrap_or_else(|| self.new_view_display_in(self.camera.view));
         if let Some(&rect) = self.view_rects.get(&view) {
             self.viewport_rect = rect;
         }

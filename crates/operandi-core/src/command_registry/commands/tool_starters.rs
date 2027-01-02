@@ -58,6 +58,8 @@ pub(super) const COMMANDS: &[Entry] = &[
         .modo("tool.set prim.arc on").tool(),
     action("Tube", Tools, "Starts the Tube tool.")
         .modo("tool.set prim.tube on").tool(),
+    action("Tube Along Edges", Tools, "Runs the Tube tool along the selected edges: one tube per run of joined edges, closed for a loop. Starts Tube if it isn't on.")
+        .operandi().tool(),
     // Solid Sketch (spec solid-sketch v0.3): the button and menu run the
     // SS Default preset (Subdiv Mode Level 1); `tool.set solid.sketch on`
     // is the bare tool (Level 2).

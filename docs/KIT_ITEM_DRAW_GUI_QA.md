@@ -17,7 +17,7 @@ capability `item.draw@1`) and turn it on.
    name stays on top.
 3. Click the ring in Items mode: the item is selected, its lines (the
    orange square too) take the selection colour and the pyramid lights up as a selected mesh
-   does. Click empty space: they go back. Click the pyramid: the item is
+   does. Click empty space: they go back, and the pyramid stays. Click the pyramid: the item is
    selected again. Try to enter Polygons mode on it: nothing to edit.
    Uncheck Solid Marker: the pyramid goes away.
 4. In Properties > Kit Item set Radius to 1 m: the ring grows. Set Spokes

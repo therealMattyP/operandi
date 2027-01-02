@@ -60,7 +60,7 @@ pub const SHAPE_PARAMS: [(&str, &str); 9] = [
     ),
     (
         "tube",
-        "points [[x,y,z], ...] (required; at least 2, 3 when closed); radius m; sides; segments; caps (bool); closed; by_length; twist radians; make_uvs; profile (a built-in profile, such as \"round\" or \"v-groove\") with profile_scale (1 = 100 %, default 0.5), profile_repeat (default true), reverse_inset, reverse_direction",
+        "points [[x,y,z], ...] (required; at least 2, 3 when closed); radius m; sides; segments; caps (bool); closed; by_length; straight (bool: straight pieces with mitred corners instead of a smooth curve); twist radians; make_uvs; profile (a built-in profile, such as \"round\" or \"v-groove\") with profile_scale (1 = 100 %, default 0.5), profile_repeat (default true), reverse_inset, reverse_direction",
     ),
 ];
 
@@ -119,6 +119,11 @@ pub fn definition() -> Value {
         json!({"type": "string"}),
     );
     for (name, schema, help) in [
+        (
+            "straight",
+            &flag,
+            "tube: straight pieces with mitred corners instead of a smooth curve",
+        ),
         (
             "profile",
             &text,
@@ -434,6 +439,7 @@ fn tube(fields: &mut Fields) -> Result<(Command, Command)> {
     fields.flag("caps", &mut t.caps)?;
     fields.flag("closed", &mut t.closed)?;
     fields.flag("by_length", &mut t.by_length)?;
+    fields.flag("straight", &mut t.straight)?;
     let mut twist = None;
     fields.number_opt("twist", &mut twist)?;
     if let Some(twist) = twist {

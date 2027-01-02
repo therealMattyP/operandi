@@ -116,7 +116,7 @@ impl Operandi {
             if tab == SETTINGS_TAB {
                 renderer_row(ui, &mut s, &mut note);
                 if let Some(renderer) = &kit {
-                    let sections = renderer.setting_sections(None);
+                    let sections = renderer.shown_sections(&s, None);
                     let rows = (renderer, &sections[..]);
                     renderer_settings_ui::rows(self, ui, &mut s, rows, &mut pressed, &mut note);
                 }
@@ -288,6 +288,7 @@ fn frame_size_rows(
         defaults.channel(channel);
         note(linked_number_d(
             ui,
+            label,
             label,
             &mut s.frame[side],
             defaults.frame[side],

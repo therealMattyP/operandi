@@ -53,7 +53,7 @@ fn tab_name(renderer: &KitRenderer, tab: &str) -> &'static str {
 pub(super) fn tabs(s: &RenderSettings) -> Vec<&'static str> {
     let renderer = kit_render::renderer(&s.renderer);
     renderer.map_or_else(Vec::new, |r| {
-        let tabs = r.setting_tabs();
+        let tabs = r.shown_tabs(s);
         tabs.into_iter().map(|tab| tab_name(&r, tab)).collect()
     })
 }
@@ -66,10 +66,10 @@ pub(super) fn tab_rows(
 ) -> Option<(KitRenderer, Vec<SettingSection>)> {
     let renderer = kit_render::renderer(&s.renderer)?;
     let tab = renderer
-        .setting_tabs()
+        .shown_tabs(s)
         .into_iter()
         .find(|tab| tab_name(&renderer, tab) == shown)?;
-    let sections = renderer.setting_sections(Some(tab));
+    let sections = renderer.shown_sections(s, Some(tab));
     Some((renderer, sections))
 }
 
@@ -144,9 +144,9 @@ impl Operandi {
         let mut pressed = None;
         ui.label("Shared by all views and renders using this renderer.");
         // One page: the tabs' sections one under the other, named after both.
-        let mut sections = renderer.setting_sections(None);
-        for tab in renderer.setting_tabs() {
-            sections.extend(renderer.setting_sections(Some(tab)));
+        let mut sections = renderer.shown_sections(&s, None);
+        for tab in renderer.shown_tabs(&s) {
+            sections.extend(renderer.shown_sections(&s, Some(tab)));
         }
         for section in &mut sections {
             if let (Some(tab), Some(name)) = (&section.tab, &section.name) {
@@ -290,7 +290,8 @@ pub(super) fn rows(
             let mut left = settings.as_slice();
             while let Some((setting, rest)) = left.split_first() {
                 let why = renderer.greyed_out(s, setting);
-                // Greyed in place, never hidden (UIC-92, UIC-117).
+                // Greyed in place (UIC-92, UIC-117); only a `shown_by` of
+                // the kit hides a row, and then it isn't in `sections`.
                 let colour = ui.gated_ui(why.as_deref(), |ui| {
                     if let Some(r) = renderer_color_row(app, ui, s, &renderer.id, left) {
                         note(r);

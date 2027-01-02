@@ -21,7 +21,7 @@
 | Name | What it does | Default |
 |---|---|---|
 | **Inset** | How far along each edge the cut is made. An inset longer than an edge stops at its far end. | 0 m |
-| **Use Material**, **Material Name** | Gives the new polygon a material of its own. | Off |
+| **Use Material**, **Material Name** | Gives the new polygon a material of its own. Type a name, or click **▾** to pick one of the scene's materials. | Off |
 | **Segments** | How many segments round each side of the cap; 1 is flat. Above 1 the count is even (2, 4, 6 ...): an odd number steps on to the next even one. | 1 |
 
 With nothing selected, Vertex Bevel cuts off every point of the mesh, as

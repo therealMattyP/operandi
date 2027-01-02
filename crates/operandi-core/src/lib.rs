@@ -207,7 +207,7 @@ pub use primitives::new_item_primitive::NewItemPrimitive;
 #[allow(unused_imports)]
 pub use primitives::{
     cone, cone_editor, ellipsoid, plane_item, primitive, primitive_shapes, shape_falloff, shapes,
-    teapot, tube_profile, unit_insert,
+    teapot, tube_paths, tube_profile, unit_insert,
 };
 #[allow(unused_imports)]
 pub(crate) use primitives::{cone_grid, ellipsoid_editor, shape_editor};
@@ -360,7 +360,7 @@ pub use detriangulate::{DetriangulateOptions, DetriangulatePreset};
 pub use edge_bevel::{
     CornerPattern, EdgeBevelMode, EdgeBevelOptions, EdgeBevelPreset, EdgeBevelResult,
     EdgeBevelSettings, EdgeBevelShape, EdgeBevelToolPreset, EdgeChamferToolPreset, EdgeEnd,
-    edge_bevel_geometry, edge_bevel_with,
+    edge_bevel_geometry, edge_bevel_tool, edge_bevel_with,
 };
 pub use edge_commands::{
     EdgeCommand, SUBDIVIDE_PERCENT, edge_bridge, edge_bridge_geometry, edge_command_geometry,
@@ -491,6 +491,7 @@ pub use selections::shared_list::SharedList;
 pub use shared::Shared;
 pub use symmetry::{Side, SymmetrizeSide, Symmetry};
 pub use tool_card::ToolCard;
+pub use tube_paths::{DrawnTube, TubePath};
 pub use tube_profile::TubeProfile;
 pub type Result<T> = std::result::Result<T, String>;
 

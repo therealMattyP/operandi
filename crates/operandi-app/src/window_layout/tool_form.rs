@@ -46,6 +46,9 @@ pub(crate) type OptionThumbs = Rc<dyn Fn(&Ui, usize, Rect, Color32)>;
 /// An option's own command, given the parameters with the change made.
 pub(crate) type OwnCommand<P> = Rc<dyn Fn(&mut Operandi, &P)>;
 
+/// The names a words field can list (the scene's materials).
+pub(crate) type NamesInUse = fn(&Operandi) -> Vec<String>;
+
 /// How a field reads and writes the tool's parameters.
 pub(crate) enum Bind<P> {
     /// Draft text read back by the row's unit; `set` may refuse it.
@@ -116,6 +119,8 @@ pub(crate) struct Field<P> {
     /// The field's axis in an X/Y/Z group made by [`vector`]: the group
     /// has one link button on its first row (UIC-56, MN-06b).
     pub(crate) link_axis: Option<usize>,
+    /// Names already in use that a words field lists beside it (UIC-91).
+    names: Option<NamesInUse>,
 }
 
 impl<P> Field<P> {
@@ -142,7 +147,14 @@ impl<P> Field<P> {
             script_degrees: false,
             script_when_greyed: false,
             link_axis: None,
+            names: None,
         }
+    }
+    /// UIC-91: a ▾ beside this words field lists `names` to pick from. It
+    /// is asked only when the list opens.
+    pub(crate) fn names_in_use(mut self, names: NamesInUse) -> Self {
+        self.names = Some(names);
+        self
     }
     /// BN-46: `tool.attr <tool> <attr> <n>` reads a bare `n` as degrees.
     pub(crate) fn script_degrees(mut self) -> Self {
@@ -244,7 +256,7 @@ impl<P> Field<P> {
         }
     }
 
-    fn parse_number(&self, app: &Operandi, text: &str) -> Result<f64> {
+    pub(crate) fn parse_number(&self, app: &Operandi, text: &str) -> Result<f64> {
         let quantity = if crate::live_fields::scale_factor_field(app, &self.row.key) {
             Quantity::ScaleFactor
         } else {
@@ -665,6 +677,7 @@ fn lift_field<P: 'static, Q: 'static>(f: Field<P>, (get, get_mut): Lens<Q, P>) -
         script_degrees: f.script_degrees,
         script_when_greyed: f.script_when_greyed,
         link_axis: f.link_axis,
+        names: f.names,
         command: f
             .command
             .map(|c| -> OwnCommand<Q> { Rc::new(move |app, q| c(app, get(q))) }),
@@ -1441,8 +1454,16 @@ impl Operandi {
     }
 
     /// A one-line words field (not a number), confirmed on Enter or when
-    /// it loses focus, like the numeric fields.
-    pub(crate) fn text_field(&mut self, ui: &mut Ui, key: &str, label: &str, value: &str) {
+    /// it loses focus, like the numeric fields. With `names` a ▾ beside it
+    /// lists them; the one picked is returned.
+    fn text_field(
+        &mut self,
+        ui: &mut Ui,
+        key: &str,
+        label: &str,
+        value: &str,
+        names: Option<NamesInUse>,
+    ) -> Option<String> {
         self.confirmed_fields
             .entry(key.into())
             .or_insert_with(|| value.into());
@@ -1450,13 +1471,26 @@ impl Operandi {
             .fields
             .entry(key.into())
             .or_insert_with(|| value.into());
-        let response = option_row::row(ui, label, |ui| {
-            ui.add_sized(
-                [ui.available_width().max(52.), option_row::ROW_HEIGHT],
-                crate::controls::field_edit::singleline(text).id_salt(key),
-            )
+        // The ▾ sits in the field's own row, and the field gives it room.
+        let arrow = names.map_or(0., |_| crate::form::widgets::LIST_ARROW);
+        let (response, arrow_rect) = option_row::row(ui, label, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            let width = (ui.available_width() - arrow).max(52.);
+            let size = [width, option_row::ROW_HEIGHT];
+            let field = crate::controls::field_edit::singleline(text).id_salt(key);
+            let response = ui.add_sized(size, field);
+            let space = vec2(arrow, option_row::ROW_HEIGHT);
+            let (rect, _) = ui.allocate_exact_size(space, Sense::hover());
+            (response, rect)
         })
         .inner;
+        let picked = names.and_then(|names| {
+            let width = response.rect.union(arrow_rect).width();
+            let ink = ui.visuals().text_color();
+            let id = response.id.with("names");
+            let list = || names(self);
+            crate::form::name_list::show(ui, arrow_rect, id, (value, width, ink), list).1
+        });
         self.field_rects.insert(key.into(), response.rect);
         self.text_editors.insert(response.id);
         if let Some(text) = self.fields.get(key) {
@@ -1467,7 +1501,7 @@ impl Operandi {
             self.field_focus_words = true;
         }
         if self.modal_owned_input || self.has_modal() {
-            return;
+            return picked;
         }
         let editing = response.has_focus() || response.lost_focus();
         if editing && ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -1475,7 +1509,7 @@ impl Operandi {
                 self.fields.insert(key.into(), text);
             }
             response.surrender_focus();
-            return;
+            return picked;
         }
         let enter = editing && ui.input(|i| i.key_pressed(Key::Enter));
         if enter || response.lost_focus() {
@@ -1484,6 +1518,7 @@ impl Operandi {
                 response.surrender_focus();
             }
         }
+        picked
     }
 
     /// The text of a `Bind::Draft` field (its default until typed in).
@@ -1796,11 +1831,17 @@ impl Operandi {
                 self.drawing_link = None;
                 self.drawing_whole = false;
             }
-            (Bind::Text { get, .. }, _) => {
-                self.text_field(ui, key, label, &get(p));
+            (Bind::Text { get, set }, _) => {
+                if let Some(name) = self.text_field(ui, key, label, &get(p), f.names) {
+                    let set = set.clone();
+                    picked = Some(Rc::new(move |p: &mut P, ()| {
+                        // A name in use is one the field takes.
+                        let _ = set(p, name.clone());
+                    }));
+                }
             }
             (Bind::Draft { default }, _) => {
-                self.text_field(ui, key, label, default);
+                self.text_field(ui, key, label, default, None);
             }
             (Bind::Check { get, set }, _) => {
                 let mut on = get(p);

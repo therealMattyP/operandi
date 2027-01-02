@@ -15,11 +15,11 @@ shortcut text, pen tablets (pressure, tilt), and 3D mice (SpaceMouse).
   and Materials; `pointer_art.rs` draws them and the navigation pointers.
 - `key_toggles.rs`, `drop_keys.rs`: hold-to-use and the way out of any
   tool.
-- `space_hold.rs`: tap Space for Tool Properties, hold it for the Dynamic
-  Toolbox.
+- `hold_keys.rs`: a tap and a hold of one key are two keys in the map.
+- `tap_hold.rs`: whether a key with a hold was tapped or held, and what
+  each does (tap Space for Tool Properties, hold it for the toolbox).
 - `window_menu_key.rs`: Windows: keeps Alt+Space from opening the window menu.
-- `space_tap.rs`: what the tap does (Preferences > Input > Keys > Space
-  Bar).
+- `space_tap.rs`: what a tap of such a key runs.
 - `lasso_partial_key.rs`: 8, tapped or held, for Lasso Partial.
 - `tablet.rs`: pen tablet input.
 - `space_mouse/`: 3D mice (decode, motion, buttons, preferences, and the

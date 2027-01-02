@@ -689,7 +689,7 @@ impl crate::Operandi {
                 "Key Toggles",
                 &mut self.input_preferences.key_toggles,
                 true,
-                "Hold a tool's key and drag to use it briefly; letting go of the key drops it. Hold Drop (Q) to pause the tool and pick; letting go brings it back. A quick tap still turns the tool on or drops it",
+                "Hold a tool's key and drag to use it briefly; letting go of the key drops it. The Input Map's own holds need it too: Suspend Tool (hold Q), Show Dynamic Toolbox (hold Space) and any tool you put on a held key. Off, every key acts as soon as you press it",
             );
         });
         if (self.input_preferences.navigation != before || self.input_preferences != pen_before)

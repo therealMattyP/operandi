@@ -106,6 +106,16 @@ pub struct EdgeBevelOptions {
     /// away from the source edge (on), or the Offset along the side edge
     /// (off, like Edge Bevel's Inset). Edge Bevel ignores it.
     pub parallel: bool,
+    /// Edge Bevel: each strip keeps the full width at a corner, its sides
+    /// running on until they cross (on), as Edge Chamfer's Parallel does, or
+    /// each corner point moves the width along the corner (off, EB-FOLD-03,
+    /// as measured). Off here; the tool starts with it on (the maintainer,
+    /// 2027-01-02), also where its remembered values are older than it.
+    #[serde(default = "tool_starts_even")]
+    pub even_width: bool,
+    /// Edge Bevel: the polygons beside the bevel keep their shading and only
+    /// the strips turn (`edge_bevel_shading.rs`). The tool alone reads it.
+    pub clean_shading: bool,
     /// Edge Chamfer: the whole chamfer stops as soon as two sliding points
     /// meet on an unselected edge, or one reaches its far end; in Mode Width
     /// each point stops by itself (CSE-01..13, `edge_chamfer_stop.rs`).
@@ -124,9 +134,9 @@ pub struct EdgeBevelOptions {
     /// polygons' planes; 0 adds none. Edge Chamfer's Mitering, with its own
     /// rules (ECO-03, `edge_chamfer_mitering.rs`).
     pub support: f64,
-    /// Edge Chamfer: a selected open rim edge grows a flap (on), or is left
-    /// alone (off) (ECO-06, `edge_chamfer_rim.rs`). Edge Bevel refuses rim
-    /// edges either way.
+    /// A selected open rim edge grows a flap (on), or is left alone (off)
+    /// (ECO-06, `edge_chamfer_rim.rs`): Edge Chamfer, and the Edge Bevel
+    /// tool (`edge_bevel_tool`).
     pub boundary_extend: bool,
     /// Edge Bevel: how corners where strips meet are filled (Patch, the
     /// measured fill, by default). Edge Chamfer ignores it.
@@ -148,6 +158,8 @@ impl Default for EdgeBevelOptions {
             mode: EdgeBevelMode::Inset,
             shape: EdgeBevelShape::Round,
             parallel: true,
+            even_width: false,
+            clean_shading: false,
             stop_at_edge: true,
             auto_weld: false,
             edge_end: EdgeEnd::Profile,
@@ -160,6 +172,11 @@ impl Default for EdgeBevelOptions {
             stack_step: false,
         }
     }
+}
+
+/// Even Width where the Edge Bevel tool starts from scratch.
+fn tool_starts_even() -> bool {
+    true
 }
 
 /// What Edge Bevel / Edge Chamfer keep between uses besides the width,
@@ -177,7 +194,10 @@ impl Default for EdgeBevelPreset {
         Self {
             segments: 1,
             depth: 100.,
-            options: Default::default(),
+            options: EdgeBevelOptions {
+                even_width: tool_starts_even(),
+                ..Default::default()
+            },
         }
     }
 }
@@ -259,67 +279,16 @@ pub fn edge_bevel_with(
     } else {
         "Edge Bevel"
     };
-    mesh.validate()?;
-    let EdgeBevelSettings {
-        width, rows, depth, ..
-    } = *settings;
-    if !width.is_finite()
-        || width < 0.
-        || !(1..=MAX_ROWS).contains(&rows)
-        // DT-21 (measured): Depth has no limit either way; the bulge grows
-        // in a straight line with it, and a negative one bends inward.
-        || !depth.is_finite()
-    {
-        return Err(format!(
-            "{what} needs a nonnegative width, 1–{MAX_ROWS} rows and a finite Depth"
-        ));
-    }
-    if settings.options.use_material && settings.options.material.trim().is_empty() {
-        return Err(format!(
-            "{what}: enter a material name or untick Use Material"
-        ));
-    }
     let selected: BTreeSet<(u32, u32)> = edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
-    if selected.is_empty() {
-        return Err(format!("Select edges for {what}"));
-    }
-    // Each selected edge makes about `rows` polygons, or as many as an Edge
-    // Chamfer's profile has pieces (CPF-12).
-    let profile = settings
-        .chamfer
-        .then(|| crate::edges::edge_chamfer_profile::laid(&settings.options))
-        .flatten();
-    let across = profile.map_or(rows as usize, |laid| laid.len() - 1);
-    let added = selected.len().saturating_mul(across);
-    if added.saturating_add(mesh.faces.len()) > crate::MAX_MESH_ELEMENTS {
-        return Err(format!(
-            "{what}: that many rows would make the mesh too large"
-        ));
-    }
-    let support = settings.options.support;
-    if !support.is_finite() || support < 0. {
-        return Err(format!(
-            "{what}: Mitering Offset must be a distance of 0 or more"
-        ));
-    }
+    check_settings(mesh, &selected, settings, what)?;
+    let (width, support) = (settings.width, settings.options.support);
     if settings.chamfer {
         let held = edge_chamfer_stop::held(mesh, &selected, settings, weights);
-        let rims = edge_chamfer_rim::rim_edges(mesh, &selected);
-        if !rims.is_empty() {
-            mesh_can_be_bevelled(mesh, weights, what)?;
-            let others = edge_chamfer_rim::others(&selected, &rims);
-            let chamfered = if others.is_empty() {
-                EdgeBevelResult {
-                    mesh: mesh.clone(),
-                    strip_edges: Vec::new(),
-                    selected_after: Vec::new(),
-                }
-            } else {
-                // CSE-12: these hold at the limit the rim edges count in;
-                // the flaps keep growing with the Offset.
-                edge_bevel_with(mesh, &others, held.as_ref().unwrap_or(settings), weights)?
-            };
-            return edge_chamfer_rim::extend(chamfered, mesh, &rims, settings, weights, what);
+        // CSE-12: the other edges hold at the limit the rim edges count in;
+        // the flaps keep growing with the Offset.
+        let inner = held.as_ref().unwrap_or(settings);
+        if let Some(r) = with_open_edges(mesh, &selected, (settings, inner), weights, what)? {
+            return Ok(r);
         }
         if let Some(held) = held {
             return edge_bevel_with(mesh, edges, &held, weights);
@@ -407,6 +376,107 @@ pub fn edge_bevel_with(
     add_support_edges(bevelled, &beside, mesh.faces.len(), support, what)
 }
 
+/// What the Edge Bevel and Edge Chamfer tools make: [`edge_bevel_with`], and
+/// with Edge Bevel too, selected open edges grow a flap or are left alone
+/// (Boundary Extend). Everything else that bevels (Mesh Stack steps, Poly
+/// Haul) still refuses open edges, so saved scenes keep their look.
+pub fn edge_bevel_tool(
+    mesh: &Mesh,
+    edges: &[(u32, u32)],
+    settings: &EdgeBevelSettings,
+    weights: Option<&[f64]>,
+) -> Result<EdgeBevelResult> {
+    if !settings.chamfer {
+        let what = "Edge Bevel";
+        let selected = edges.iter().map(|&(a, b)| edge_key(a, b)).collect();
+        check_settings(mesh, &selected, settings, what)?;
+        let same = (settings, settings);
+        if let Some(r) = with_open_edges(mesh, &selected, same, weights, what)? {
+            return Ok(r);
+        }
+    }
+    edge_bevel_with(mesh, edges, settings, weights)
+}
+
+/// The bevel where some selected edges are open ones, or `None` when none
+/// is: the others bevelled with `inner`, then the flaps with `settings`.
+fn with_open_edges(
+    mesh: &Mesh,
+    selected: &BTreeSet<(u32, u32)>,
+    (settings, inner): (&EdgeBevelSettings, &EdgeBevelSettings),
+    weights: Option<&[f64]>,
+    what: &str,
+) -> Result<Option<EdgeBevelResult>> {
+    let rims = edge_chamfer_rim::rim_edges(mesh, selected);
+    if rims.is_empty() {
+        return Ok(None);
+    }
+    mesh_can_be_bevelled(mesh, weights, what)?;
+    let others = edge_chamfer_rim::others(selected, &rims);
+    let bevelled = if others.is_empty() {
+        EdgeBevelResult {
+            mesh: mesh.clone(),
+            strip_edges: Vec::new(),
+            selected_after: Vec::new(),
+        }
+    } else {
+        edge_bevel_with(mesh, &others, inner, weights)?
+    };
+    edge_chamfer_rim::extend(bevelled, mesh, &rims, settings, weights, what).map(Some)
+}
+
+/// Refuses settings neither tool can work with.
+fn check_settings(
+    mesh: &Mesh,
+    selected: &BTreeSet<(u32, u32)>,
+    settings: &EdgeBevelSettings,
+    what: &str,
+) -> Result<()> {
+    mesh.validate()?;
+    let EdgeBevelSettings {
+        width, rows, depth, ..
+    } = *settings;
+    if !width.is_finite()
+        || width < 0.
+        || !(1..=MAX_ROWS).contains(&rows)
+        // DT-21 (measured): Depth has no limit either way; the bulge grows
+        // in a straight line with it, and a negative one bends inward.
+        || !depth.is_finite()
+    {
+        return Err(format!(
+            "{what} needs a nonnegative width, 1–{MAX_ROWS} rows and a finite Depth"
+        ));
+    }
+    if settings.options.use_material && settings.options.material.trim().is_empty() {
+        return Err(format!(
+            "{what}: enter a material name or untick Use Material"
+        ));
+    }
+    if selected.is_empty() {
+        return Err(format!("Select edges for {what}"));
+    }
+    // Each selected edge makes about `rows` polygons, or as many as an Edge
+    // Chamfer's profile has pieces (CPF-12).
+    let profile = settings
+        .chamfer
+        .then(|| crate::edges::edge_chamfer_profile::laid(&settings.options))
+        .flatten();
+    let across = profile.map_or(rows as usize, |laid| laid.len() - 1);
+    let added = selected.len().saturating_mul(across);
+    if added.saturating_add(mesh.faces.len()) > crate::MAX_MESH_ELEMENTS {
+        return Err(format!(
+            "{what}: that many rows would make the mesh too large"
+        ));
+    }
+    let support = settings.options.support;
+    if !support.is_finite() || support < 0. {
+        return Err(format!(
+            "{what}: Mitering Offset must be a distance of 0 or more"
+        ));
+    }
+    Ok(())
+}
+
 /// Edge Bevel where a selected edge touches a bad one (BED-50, BED-51,
 /// BED-72); `None` when none does.
 fn near_bad_edges(
@@ -426,6 +496,9 @@ fn near_bad_edges(
         use_material: settings.options.use_material,
         material: settings.options.material.clone(),
         stack_step: settings.options.stack_step,
+        even_width: settings.options.even_width,
+        clean_shading: settings.options.clean_shading,
+        boundary_extend: settings.options.boundary_extend,
         ..EdgeBevelOptions::default()
     };
     if settings.rows != 1 || settings.options != measured {

@@ -103,6 +103,28 @@ follows the graph while you edit it.
 From a script, use `operandi.falloff.setCurve` and `operandi.falloff.getCurve`. See
 [Commands](../reference/commands.md).
 
+## Set a falloff from a script
+
+`tool.attr` sets what Tool Properties shows, with or without a tool on. To fade
+from the top of a shape to the bottom:
+
+```text
+Falloff Linear
+tool.attr falloff.linear start {0 1 0}
+tool.attr falloff.linear end {0 -1 0}
+tool.attr falloff.linear shape Smooth
+```
+
+- **One number**: `start.X`, `start.Y`, `start.Z`, and the same for `end`.
+- **Fit to the selection**: `tool.attr falloff.linear autoSize y` does what
+  **Auto Size Y** does.
+- **Read a value**: put `?` in place of it.
+- **Other types** go by their own name, such as `falloff.radial`. With more than
+  one falloff, `falloff.2` is the second.
+
+**Start** and **End** can't be in the same place, so to swap them set one somewhere
+else first.
+
 ## Use more than one
 
 1. Pick the first one.

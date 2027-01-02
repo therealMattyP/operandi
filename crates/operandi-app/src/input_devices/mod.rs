@@ -14,6 +14,9 @@ pub(crate) mod drop_keys_tests;
 pub(crate) mod frame_panel;
 #[cfg(test)]
 pub(crate) mod frame_panel_tests;
+pub(crate) mod hold_keys;
+#[cfg(test)]
+mod hold_keys_tests;
 pub(crate) mod input;
 #[cfg(test)]
 pub(crate) mod input_focus_tests;
@@ -64,9 +67,6 @@ pub(crate) mod reference_keymap_tests;
 pub(crate) mod shifted_key_tests;
 #[cfg(test)]
 mod shortcut_spec_tests;
-pub(crate) mod space_hold;
-#[cfg(test)]
-mod space_hold_tests;
 pub(crate) mod space_mode_keys;
 pub(crate) mod space_mouse;
 pub(crate) mod space_tap;
@@ -74,6 +74,9 @@ pub(crate) mod space_tap;
 mod space_tap_tests;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) mod tablet;
+pub(crate) mod tap_hold;
+#[cfg(test)]
+mod tap_hold_tests;
 #[cfg(test)]
 pub(crate) mod tool_keys_tests;
 pub(crate) mod window_menu_key;

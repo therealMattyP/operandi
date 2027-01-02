@@ -90,3 +90,83 @@ fn a_globe_still_lassos_its_front_and_not_its_back() {
     assert!(front > 0);
     assert_eq!((missed, back_taken), (0, 0));
 }
+
+/// Whether a lasso around the view takes an edge whose stretches `covers`
+/// (0 to 1 along it) lie behind polygons, which are `own` or another mesh's.
+fn takes_covered_edge(covers: &[(f64, f64)], own: bool, partial: bool) -> bool {
+    use crate::tests::face;
+    let quad = |x: (f64, f64), y: (f64, f64), z: f64| {
+        [(x.0, y.0), (x.1, y.0), (x.1, y.1), (x.0, y.1)].map(|(x, y)| DVec3::new(x, y, z))
+    };
+    let mesh_of = |quads: &[[DVec3; 4]]| operandi_core::Mesh {
+        vertices: quads.concat(),
+        faces: (0..quads.len() as u32)
+            .map(|k| face((4 * k..4 * k + 4).collect()))
+            .collect::<Vec<_>>()
+            .into(),
+        ..Default::default()
+    };
+    // The edge is the top of the first polygon, points 2 and 3.
+    let mut mine = vec![quad((-2., 2.), (-1., 0.), 0.)];
+    let along = |t: f64| 4. * t - 2.;
+    let covers = covers
+        .iter()
+        .map(|&(from, to)| quad((along(from), along(to)), (-0.5, 0.5), 1.));
+    let mut a = Operandi::empty();
+    if own {
+        mine.extend(covers);
+    } else {
+        a.run(Command::NewMesh);
+        a.editor.scene.active_mut().unwrap().mesh = mesh_of(&covers.collect::<Vec<_>>()).into();
+    }
+    a.run(Command::NewMesh);
+    let item = a.editor.scene.active_mut().unwrap();
+    item.mesh = mesh_of(&mine).into();
+    let id = item.id;
+    a.run(Command::Mode(Mode::Edge));
+    a.lasso_partial = partial;
+    a.camera.view = View::Front;
+    a.camera.distance = 12.;
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(700., 700.));
+    let region = r.shrink(1.);
+    let region = [
+        region.left_top(),
+        region.right_top(),
+        region.right_bottom(),
+        region.left_bottom(),
+    ];
+    let hits = a.lasso_hits(&region, false, r).unwrap();
+    let (_, mine) = hits.iter().find(|(item, _)| *item == id).unwrap();
+    mine.contains(&Component::Edge(2, 3))
+}
+
+/// Measured (LSH-10, LSH-42, LSH-60): a plain lasso wants both ends of an
+/// edge free, whatever covers its middle; Partial wants the middle free.
+#[test]
+fn a_lasso_sees_an_edge_by_its_ends_and_partial_by_its_middle() {
+    for (covers, plain, partial) in [
+        (&[][..], true, true),
+        (&[(0.45, 0.55)], true, false),
+        (&[(0.05, 0.95)], true, false),
+        (&[(-0.1, 0.03)], false, true),
+        (&[(-0.1, 0.48)], false, true),
+        (&[(-0.1, 0.52)], false, false),
+        (&[(-0.1, 0.45), (0.55, 1.1)], false, true),
+    ] {
+        assert_eq!(takes_covered_edge(covers, true, false), plain, "{covers:?}");
+        assert_eq!(
+            takes_covered_edge(covers, true, true),
+            partial,
+            "partial {covers:?}"
+        );
+    }
+}
+
+/// Another mesh still hides an edge by covering its middle (LSH-43).
+#[test]
+fn another_mesh_hides_an_edge_from_the_lasso_by_its_middle() {
+    for partial in [false, true] {
+        assert!(!takes_covered_edge(&[(0.45, 0.55)], false, partial));
+        assert!(takes_covered_edge(&[(-0.1, 0.45)], false, partial));
+    }
+}

@@ -5,12 +5,12 @@ use crate::*;
 
 const SIZE: Vec2 = vec2(1440., 900.);
 
-struct Rig {
-    a: Operandi,
+pub(super) struct Rig {
+    pub(super) a: Operandi,
     ctx: Context,
 }
 
-fn key_event(key: Key, pressed: bool, repeat: bool) -> Event {
+pub(super) fn key_event(key: Key, pressed: bool, repeat: bool) -> Event {
     Event::Key {
         key,
         physical_key: None,
@@ -22,7 +22,7 @@ fn key_event(key: Key, pressed: bool, repeat: bool) -> Event {
 
 impl Rig {
     /// Polygon mode, one face selected, Move live.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let ctx = Context::default();
         theme::install(&ctx);
         let mut a = box_app();
@@ -35,22 +35,22 @@ impl Rig {
         rig.frame(vec![]);
         rig
     }
-    fn frame(&mut self, events: Vec<Event>) {
+    pub(super) fn frame(&mut self, events: Vec<Event>) {
         draw(&mut self.a, &self.ctx, SIZE, events);
     }
-    fn press(&mut self, key: Key) {
+    pub(super) fn press(&mut self, key: Key) {
         let at = self.corner();
         self.frame(vec![Event::PointerMoved(at), key_event(key, true, false)]);
     }
-    fn release(&mut self, key: Key) {
+    pub(super) fn release(&mut self, key: Key) {
         self.frame(vec![key_event(key, false, false)]);
         self.frame(vec![]);
     }
     /// Away from the mesh and every handle.
-    fn corner(&self) -> Pos2 {
+    pub(super) fn corner(&self) -> Pos2 {
         self.a.viewport_rect.left_top() + vec2(80., 80.)
     }
-    fn click_corner(&mut self) {
+    pub(super) fn click_corner(&mut self) {
         let at = self.corner();
         self.frame(vec![pointer(at, true, Modifiers::NONE)]);
         self.frame(vec![pointer(at, false, Modifiers::NONE)]);
@@ -70,7 +70,7 @@ impl Rig {
         self.frame(vec![pointer(to, false, Modifiers::NONE)]);
         self.frame(vec![]);
     }
-    fn tool(&self) -> Option<Tool> {
+    pub(super) fn tool(&self) -> Option<Tool> {
         self.a.editor.session.live.as_ref().map(|l| l.tool)
     }
 }

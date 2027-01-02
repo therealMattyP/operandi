@@ -37,8 +37,10 @@ one too.
   **Edge Shape**. **Reverse Direction** reads it from the other side,
   **Reverse Depth** turns a round into a cove (or a groove into a ridge),
   and **Depth** flattens it toward a straight chamfer. **Segments** 1
-  follows the profile's own points.
-- **Edge Chamfer**: pick a shape from **Profile** with **Edge Shape** on
+  follows the profile's own points. When all the edges you selected lie on a
+  flat wall, the profile stands out of the wall with its own proportions, and
+  its own points always set the rows.
+- **Edge Chamfer** (an older tool without a button): pick a shape from **Profile** with **Edge Shape** on
   **Round**. It stands on the new strip with its own proportions, on a flat
   wall as well as on a corner: a half circle on a strip 20 cm wide stands
   10 cm out. **Depth** makes it higher or lower, and a negative **Depth** or
@@ -81,5 +83,5 @@ its own **Inset**, **Width** or **Depth**.
 ## Related
 
 - [Bevel (polygons)](polygon-bevel.md)
-- [Edge Bevel and Edge Chamfer](../edge/edge-bevel.md)
+- [Edge Bevel](../edge/edge-bevel.md)
 - [Slice tools](../edit/slice-tools.md)

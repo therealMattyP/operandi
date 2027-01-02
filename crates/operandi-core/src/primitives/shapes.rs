@@ -7,6 +7,7 @@
 //! Angles around an axis follow NPR's convention: measured from the first
 //! perpendicular axis toward the second, starting at -90° and decreasing,
 //! so the first point of a ring sits on the negative second axis.
+use crate::tube_paths::Mitre;
 use crate::{Face, Mesh, Result};
 use glam::{DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -1024,11 +1025,20 @@ pub struct TubeParameters {
     pub caps: bool,
     pub closed: bool,
     pub by_length: bool,
+    /// Straight from point to point, with mitred corners, instead of a
+    /// smooth curve through them (#3122).
+    pub straight: bool,
     /// Degrees of turn from the first ring to the last.
     pub twist: f64,
     pub make_uvs: bool,
     /// Narrows the tube along its length (#1457).
     pub profile: crate::TubeProfile,
+    /// More tubes with the same settings, as from several runs of edges.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<crate::TubePath>,
+    /// What selected edges changed here, for the next tube to go back to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_edges: Option<crate::DrawnTube>,
 }
 impl Default for TubeParameters {
     fn default() -> Self {
@@ -1042,9 +1052,12 @@ impl Default for TubeParameters {
             caps: true,
             closed: false,
             by_length: false,
+            straight: false,
             twist: 0.,
             make_uvs: true,
             profile: Default::default(),
+            more: Vec::new(),
+            before_edges: None,
         }
     }
 }
@@ -1053,68 +1066,72 @@ impl TubeParameters {
         self.sides = self.sides.max(3);
         self.segments = self.segments.max(1);
         // Closed tubes have no ends to cap (NPR-O-TUB-04 values).
-        if self.closed {
+        if self.all_closed() {
             self.caps = false;
         }
         self
     }
-    /// Taper is on and there are ends to go between.
-    fn tapers(&self) -> bool {
-        self.taper && !self.closed
-    }
-    /// The radius at the first point and at the last.
-    fn end_radii(&self) -> (f64, f64) {
-        let end = if self.tapers() {
+    /// The radius at the first point and at the last of a tube that is
+    /// `closed` or not: only Taper on one with ends makes them differ.
+    fn end_radii(&self, closed: bool) -> (f64, f64) {
+        let end = if self.taper && !closed {
             self.end_radius
         } else {
             self.radius
         };
         (self.radius, end)
     }
-    fn spans(&self) -> usize {
-        if self.closed {
-            self.points.len()
-        } else {
-            self.points.len().saturating_sub(1)
-        }
-    }
     pub fn validate(&self) -> Result<()> {
-        let needed = if self.closed { 3 } else { 2 };
-        if self.points.len() < needed {
-            return Err(if self.closed {
+        finite_size("Tube", &[self.radius, self.end_radius, self.twist])?;
+        let mut faces = 0;
+        for (points, closed) in self.paths() {
+            self.validate_path(points, closed)?;
+            let spans = tube_spans(points, closed);
+            let rings = spans as u64 * u64::from(self.segments.max(1)) + 1;
+            faces += rings * u64::from(self.sides.max(3));
+        }
+        check_budget("Tube", faces)
+    }
+    fn validate_path(&self, points: &[DVec3], closed: bool) -> Result<()> {
+        let needed = if closed { 3 } else { 2 };
+        if points.len() < needed {
+            return Err(if closed {
                 "Closed Tube needs at least 3 control points".into()
             } else {
                 "Tube needs at least 2 control points; add points".into()
             });
         }
-        if self.points.len() > 10_000 {
-            return Err("Tube has too many control points".into());
-        }
-        for &q in &self.points {
+        for &q in points {
             finite_position("Tube point", q)?;
         }
-        let n = self.points.len();
-        for i in 0..self.spans() {
-            if (self.points[(i + 1) % n] - self.points[i]).length() <= 1e-12 {
+        let n = points.len();
+        for i in 0..tube_spans(points, closed) {
+            if (points[(i + 1) % n] - points[i]).length() <= crate::tube_paths::SAME_PLACE {
                 return Err(
                     "Tube control points next to each other can't be in the same place".into(),
                 );
             }
         }
-        finite_size("Tube", &[self.radius, self.end_radius, self.twist])?;
-        let (start, end) = self.end_radii();
+        let (start, end) = self.end_radii(closed);
         if start < 0. || end < 0. {
             return Err("Tube Radius and End Radius can't be below zero".into());
         }
         if start.max(end) <= 0. {
-            return Err(if self.tapers() {
+            return Err(if self.taper && !closed {
                 "Tube Radius or End Radius must be above zero".into()
             } else {
                 "Tube Radius must be above zero".into()
             });
         }
-        let rings = self.spans() as u64 * u64::from(self.segments.max(1)) + 1;
-        check_budget("Tube", rings * u64::from(self.sides.max(3)))
+        Ok(())
+    }
+}
+
+fn tube_spans(points: &[DVec3], closed: bool) -> usize {
+    if closed {
+        points.len()
+    } else {
+        points.len().saturating_sub(1)
     }
 }
 
@@ -1127,9 +1144,10 @@ struct TubeCurve {
     points: Vec<DVec3>,
     tangents: Vec<DVec3>,
     closed: bool,
+    straight: bool,
 }
 impl TubeCurve {
-    fn new(points: &[DVec3], closed: bool) -> Self {
+    fn new(points: &[DVec3], closed: bool, straight: bool) -> Self {
         let n = points.len();
         let tangents = (0..n)
             .map(|i| {
@@ -1170,14 +1188,11 @@ impl TubeCurve {
             points: points.to_vec(),
             tangents,
             closed,
+            straight,
         }
     }
     fn spans(&self) -> usize {
-        if self.closed {
-            self.points.len()
-        } else {
-            self.points.len() - 1
-        }
+        tube_spans(&self.points, self.closed)
     }
     /// Position and derivative at curve parameter `u` in 0..=spans.
     fn eval(&self, u: f64) -> (DVec3, DVec3) {
@@ -1185,6 +1200,9 @@ impl TubeCurve {
         let span = (u.floor() as usize).min(self.spans() - 1);
         let t = u - span as f64;
         let (p0, p1) = (self.points[span], self.points[(span + 1) % n]);
+        if self.straight {
+            return (p0.lerp(p1, t), p1 - p0);
+        }
         let (m0, m1) = (self.tangents[span], self.tangents[(span + 1) % n]);
         let (t2, t3) = (t * t, t * t * t);
         let position = p0 * (2. * t3 - 3. * t2 + 1.)
@@ -1196,6 +1214,15 @@ impl TubeCurve {
             + p1 * (-6. * t2 + 6. * t)
             + m1 * (3. * t2 - 2. * t);
         (position, derivative)
+    }
+    /// The direction of the ring at `u`, and its mitre at a straight
+    /// tube's corners.
+    fn frame(&self, u: f64) -> (DVec3, Option<Mitre>) {
+        if self.straight {
+            Mitre::at(&self.points, self.closed, u)
+        } else {
+            (self.direction(u), None)
+        }
     }
     fn direction(&self, u: f64) -> DVec3 {
         let (p, d) = self.eval(u);
@@ -1281,12 +1308,11 @@ fn interpolate(from: &[f64], to: &[f64], x: f64) -> f64 {
 /// goes evenly to the End Radius over the curve's real length, so points
 /// placed unevenly don't show in it (#1460).
 fn ring_radii(
-    p: &TubeParameters,
+    (start, end): (f64, f64),
     layout: &[crate::tube_profile::TubeRing],
     params: &[f64],
     lengths: Option<&TubeLengths>,
 ) -> Vec<f64> {
-    let (start, end) = p.end_radii();
     layout
         .iter()
         .zip(params)
@@ -1297,59 +1323,125 @@ fn ring_radii(
         .collect()
 }
 
-/// NPR-TUB-01..03. By Length spaces rings evenly along the curve; Twist
-/// turns ring k by Twist·k/(rings−1) about the curve (provisional, NPR-Q08;
-/// per ring with a profile too, TP-12).
+/// Each ring's reference direction, turned as little as possible from the
+/// one before (rotation-minimizing frames from the first ring's).
+fn ring_references(tangents: &[DVec3], between: &[DVec3]) -> Vec<DVec3> {
+    let mut out = vec![tube_reference(tangents[0])];
+    for (k, pair) in tangents.windows(2).enumerate() {
+        out.push(carried_on(out[k], pair[0], between.get(k), pair[1]));
+    }
+    out
+}
+
+/// As [`carried`], by way of the direction of the row in between. A
+/// straight tube needs it: its corner rings face half-way round the corner,
+/// and going from one to the next directly would twist the row.
+fn carried_on(reference: DVec3, previous: DVec3, between: Option<&DVec3>, t: DVec3) -> DVec3 {
+    match between {
+        Some(&row) => carried(carried(reference, previous, row), row, t),
+        None => carried(reference, previous, t),
+    }
+}
+
+/// `reference` carried from a ring facing `previous` to one facing `t`.
+fn carried(reference: DVec3, previous: DVec3, t: DVec3) -> DVec3 {
+    let turned = match previous.cross(t).try_normalize() {
+        Some(axis) => rotate(reference, axis, previous.dot(t).clamp(-1., 1.).acos()),
+        None => reference,
+    };
+    (turned - t * t.dot(turned))
+        .try_normalize()
+        .unwrap_or_else(|| t.any_orthonormal_vector())
+}
+
+/// How far a loop's references have turned by the time they are back at
+/// the first ring. A loop that isn't flat ends up turned.
+fn loop_turn(references: &[DVec3], tangents: &[DVec3], between: &[DVec3]) -> f64 {
+    let (first, last) = (references[0], references.len() - 1);
+    let back = carried_on(
+        references[last],
+        tangents[last],
+        between.get(last),
+        tangents[0],
+    );
+    (tangents[0].dot(first.cross(back))).atan2(first.dot(back))
+}
+
+/// NPR-TUB-01..03, for each of the tubes.
 pub fn tube_geometry(parameters: &TubeParameters) -> Result<Mesh> {
     let p = parameters.clone().normalized();
     p.validate()?;
-    let curve = TubeCurve::new(&p.points, p.closed);
+    let mut mesh = Mesh::default();
+    let mut uvs = Vec::new();
+    for (points, closed) in p.paths() {
+        uvs.extend(one_tube(&mut mesh, &p, points, closed)?);
+    }
+    // Make UVs: walls unrolled (U around, V along); caps have no published
+    // layout and are left without UVs (provisional).
+    finish(mesh, p.make_uvs.then_some(uvs))
+}
+
+/// One tube through `points`. By Length spaces rings evenly along the curve
+/// (a straight tube keeps its corners instead); Twist turns ring k by
+/// Twist·k/(rings−1) about the curve (provisional, NPR-Q08; per ring with a
+/// profile too, TP-12).
+fn one_tube(
+    mesh: &mut Mesh,
+    p: &TubeParameters,
+    points: &[DVec3],
+    closed: bool,
+) -> Result<Vec<Vec<Option<DVec2>>>> {
+    let curve = TubeCurve::new(points, closed, p.straight);
     let spans = curve.spans();
-    let layout = p.profile.rings(spans, p.segments as usize, p.closed)?;
+    let mut layout = p.profile.rings(spans, p.segments as usize, closed)?;
+    if p.straight {
+        layout = crate::tube_paths::with_corners(layout, spans, closed);
+    }
     let rings = layout.len();
-    let lengths = (p.by_length || p.tapers()).then(|| TubeLengths::new(&curve));
+    let by_length = p.by_length && !p.straight;
+    let lengths = (by_length || p.taper && !closed).then(|| TubeLengths::new(&curve));
     let params: Vec<f64> = layout
         .iter()
         .map(|r| match &lengths {
-            Some(l) if p.by_length => l.parameter_at(r.along),
+            Some(l) if by_length => l.parameter_at(r.along),
             _ => r.along * spans as f64,
         })
         .collect();
-    let radii = ring_radii(&p, &layout, &params, lengths.as_ref());
-    let tangents: Vec<DVec3> = params.iter().map(|&u| curve.direction(u)).collect();
-    // Rotation-minimizing frames from the first ring's reference.
-    let mut reference = tube_reference(tangents[0]);
+    let ends = p.end_radii(closed);
+    let radii = ring_radii(ends, &layout, &params, lengths.as_ref());
+    let (tangents, mitres): (Vec<DVec3>, Vec<Option<Mitre>>) =
+        params.iter().map(|&u| curve.frame(u)).unzip();
+    // The directions of a straight tube's rows, the one closing a loop last.
+    let between: Vec<DVec3> = if p.straight {
+        let ends = params.iter().skip(1).copied().chain([spans as f64]);
+        let middles = params.iter().zip(ends).map(|(a, b)| (a + b) / 2.);
+        middles.map(|u| curve.frame(u).0).collect()
+    } else {
+        Vec::new()
+    };
+    let references = ring_references(&tangents, &between);
     let n = p.sides;
     // A ring the profile or the taper closes to nothing is one point
     // (TP-28: no zero-size cap, a deliberate difference).
-    let (start, end) = p.end_radii();
-    let closed_radius = start.max(end) * CLOSED_WIDTH;
+    let closed_radius = ends.0.max(ends.1) * CLOSED_WIDTH;
     let closes: Vec<bool> = radii.iter().map(|r| r.abs() <= closed_radius).collect();
-    let bands = if p.closed { rings } else { rings - 1 };
+    let bands = if closed { rings } else { rings - 1 };
     let mut starts = Vec::with_capacity(rings);
-    let mut mesh = Mesh::default();
     mesh.vertices.reserve(rings * n as usize);
-    let twist = p.twist.to_radians();
+    let mut twist = p.twist.to_radians();
+    if closed && p.straight {
+        // Shared over the loop, so it doesn't all show in the last row.
+        twist -= loop_turn(&references, &tangents, &between);
+    }
     let twist_steps = bands.max(1) as f64;
     for k in 0..rings {
-        let t = tangents[k];
-        if k > 0 {
-            let previous = tangents[k - 1];
-            let axis = previous.cross(t);
-            if let Some(axis) = axis.try_normalize() {
-                let angle = previous.dot(t).clamp(-1., 1.).acos();
-                reference = rotate(reference, axis, angle);
-            }
-            reference = (reference - t * t.dot(reference))
-                .try_normalize()
-                .unwrap_or_else(|| t.any_orthonormal_vector());
-        }
+        let (t, reference) = (tangents[k], references[k]);
         let centre = curve.eval(params[k]).0;
         starts.push(mesh.vertices.len() as u32);
         if closes[k] {
             // Between two others closed to nothing it has no polygons.
             let open_after = (k < bands).then(|| closes[(k + 1) % rings]);
-            let open_before = (k > 0 || p.closed).then(|| closes[(k + rings - 1) % rings]);
+            let open_before = (k > 0 || closed).then(|| closes[(k + rings - 1) % rings]);
             if [open_before, open_after].contains(&Some(false)) {
                 mesh.vertices.push(centre);
             }
@@ -1358,14 +1450,19 @@ pub fn tube_geometry(parameters: &TubeParameters) -> Result<Mesh> {
         let turn = twist * k as f64 / twist_steps;
         for i in 0..n {
             let angle = TAU * f64::from(i) / f64::from(n) + turn;
-            mesh.vertices
-                .push(centre + rotate(reference, t, angle) * radii[k]);
+            let offset = rotate(reference, t, angle) * radii[k];
+            let offset = mitres[k].map_or(offset, |m| m.stretched(offset));
+            mesh.vertices.push(centre + offset);
         }
     }
-    let uvs = tube_faces(&mut mesh, &p, &starts, &closes, bands);
-    // Make UVs: walls unrolled (U around, V along); caps have no published
-    // layout and are left without UVs (provisional).
-    finish(mesh, p.make_uvs.then_some(uvs))
+    Ok(tube_faces(
+        mesh,
+        n,
+        p.caps && !closed,
+        &starts,
+        &closes,
+        bands,
+    ))
 }
 
 /// A ring this share of the Radius or less is a single point.
@@ -1375,12 +1472,12 @@ const CLOSED_WIDTH: f64 = 1e-9;
 /// `starts[k]`; one that `closes` is a single point, met by triangles.
 fn tube_faces(
     mesh: &mut Mesh,
-    p: &TubeParameters,
+    n: u32,
+    caps: bool,
     starts: &[u32],
     closes: &[bool],
     bands: usize,
 ) -> Vec<Vec<Option<DVec2>>> {
-    let n = p.sides;
     let rings = starts.len();
     let at = |k: usize, i: u32| {
         let k = k % rings;
@@ -1388,7 +1485,7 @@ fn tube_faces(
     };
     let mut uvs = Vec::new();
     let wall_uv = |i: f64, k: usize| Some(DVec2::new(i / f64::from(n), k as f64 / bands as f64));
-    if p.caps && !closes[0] {
+    if caps && !closes[0] {
         mesh.faces
             .push(face((0..n).map(|i| at(0, n - i)).collect()));
         uvs.push(vec![None; n as usize]);
@@ -1421,7 +1518,7 @@ fn tube_faces(
             uvs.push(corners);
         }
     }
-    if p.caps && !closes[rings - 1] {
+    if caps && !closes[rings - 1] {
         mesh.faces
             .push(face((0..n).map(|i| at(rings - 1, i)).collect()));
         uvs.push(vec![None; n as usize]);

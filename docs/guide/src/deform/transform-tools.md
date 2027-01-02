@@ -21,6 +21,11 @@ held it. A lasso still being drawn when you let go finishes first. Esc
 always just drops the tool. Turning off **Key Toggles** (**Edit >
 Preferences… > Input > Keys**) turns this off too, so **Q** only drops.
 
+The pause has its own row in the **Input Map**, **Suspend Tool**, apart from
+**Drop**. Move one and the other stays. With **Drop** on another key, the
+tool comes back each time you let go of **Q**, also when you picked nothing.
+See [Tap and hold](../interface/input-map.md#tap-and-hold).
+
 This is a trial: tell us how it feels.
 
 After a drag in a 3D view, **Tool Properties** keeps the drag's values. Edit

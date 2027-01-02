@@ -31,6 +31,7 @@
 //! `diff_from` / `apply_onto` take the keys a file is measured against:
 //! the factory keys for a shared file, the factory keys plus the Key Maps
 //! folder for the user's own input-map.json.
+use crate::input_devices::hold_keys;
 use crate::input_devices::input;
 use crate::input_devices::keymap::{self, Binding};
 use crate::input_devices::new_defaults;
@@ -210,6 +211,7 @@ pub fn apply_onto(base: Keys, file: &KeymapFile) -> Keys {
         modifiers,
     };
     new_defaults::yield_to_own_keys(&mut keys, &changed, &file.extras, file.edition);
+    hold_keys::carry_over(&mut keys, &changed, file.edition);
     keys
 }
 

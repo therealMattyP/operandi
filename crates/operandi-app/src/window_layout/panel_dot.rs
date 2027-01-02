@@ -1860,13 +1860,13 @@ impl Operandi {
         let (camera, display) = if view == self.active_view {
             (self.camera.clone(), self.display.clone())
         } else {
-            (
-                self.cameras.get(&view).cloned().unwrap_or_default(),
-                self.displays
-                    .get(&view)
-                    .cloned()
-                    .unwrap_or_else(|| self.new_view_display()),
-            )
+            let camera = self.cameras.get(&view).cloned().unwrap_or_default();
+            let display = self
+                .displays
+                .get(&view)
+                .cloned()
+                .unwrap_or_else(|| self.new_view_display_in(camera.view));
+            (camera, display)
         };
         self.cameras.insert(copy, camera.unlocked());
         self.displays.insert(copy, display);
@@ -2011,7 +2011,7 @@ impl Operandi {
                 .displays
                 .get(&first)
                 .cloned()
-                .unwrap_or_else(|| self.new_view_display());
+                .unwrap_or_else(|| self.new_view_display_in(self.camera.view));
             if let Some(&rect) = self.view_rects.get(&first) {
                 self.viewport_rect = rect;
             }

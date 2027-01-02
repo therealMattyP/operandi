@@ -55,8 +55,8 @@ pub(super) fn draw_held(
     a.take_tool_tab_keys(ctx, &mut raw);
     a.take_tool_set_keys(ctx, &mut raw);
     a.hold_bound_tab(ctx, &mut raw);
-    // The held Space's repeats go.
-    a.space_hold_take_repeats(&mut raw);
+    // A held key's repeats go.
+    a.tap_hold_take_repeats(&mut raw);
     // And the one that hands puck button presses in as keys.
     a.space_mouse_take_events(&mut raw.events);
     a.space_mouse_take_numbers();

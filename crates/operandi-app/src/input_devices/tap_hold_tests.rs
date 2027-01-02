@@ -1,6 +1,6 @@
 //! Tap Space for Tool Properties, hold it for the Dynamic Toolbox
-//! (space_hold.rs).
-use super::space_hold::HOLD_SECONDS;
+//! (tap_hold.rs).
+use super::tap_hold::HOLD_SECONDS;
 use crate::form_editor::dynamic::OPEN_LINE;
 use crate::panel_popover::{PopPanel, line_panel};
 use crate::tests::{draw, pointer};
@@ -128,7 +128,7 @@ fn a_tap_shows_and_hides_tool_properties_only() {
 fn a_tap_reported_late_by_a_slow_frame_is_still_a_tap() {
     let mut r = Rig::new("compact");
     r.space(true);
-    r.a.space_hold.as_mut().unwrap().since -= 2. * HOLD_SECONDS;
+    r.a.tap_hold.as_mut().unwrap().since -= 2. * HOLD_SECONDS;
     r.release();
     assert!(r.props());
     assert!(!r.toolbox());
@@ -322,11 +322,23 @@ fn the_hold_stays_on_space_when_mini_properties_moves() {
 }
 
 #[test]
-fn another_command_on_space_acts_on_the_press_without_a_hold() {
+fn another_command_on_space_keeps_its_tap_and_the_hold() {
     let mut r = Rig::new("compact");
     r.a.bindings
         .insert(mini_properties::ACTION.into(), String::new());
     r.a.bindings.insert("Edges".into(), "Space".into());
+    r.a.run(Command::Mode(Mode::Polygon));
+    r.idle();
+    r.hold();
+    assert!(r.toolbox());
+    r.release();
+    assert!(!r.toolbox());
+    assert_eq!(r.a.editor.scene.selection.mode, Mode::Polygon, "not a tap");
+    r.tap();
+    assert_eq!(r.a.editor.scene.selection.mode, Mode::Edge);
+    // With no hold on Space the command acts on the press again.
+    r.a.bindings
+        .insert(super::hold_keys::SHOW_TOOLBOX.into(), String::new());
     r.a.run(Command::Mode(Mode::Polygon));
     r.idle();
     r.space(true);

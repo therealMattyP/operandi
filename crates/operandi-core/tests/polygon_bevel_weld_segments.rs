@@ -84,3 +84,45 @@ fn auto_weld_with_segments_and_no_inset_range_does_not_panic() {
     // Every source polygon stays, plus the side bands.
     assert!(beveled.mesh.faces.len() > source.faces.len());
 }
+
+/// An L whose arms are as wide as each other closes along a line everywhere
+/// at once. Auto Weld refused it ("Degenerate face"); it closes now, as a
+/// rectangle does.
+#[test]
+fn auto_weld_closes_an_l_shape() {
+    let outline = [[0., 0.], [2., 0.], [2., 1.], [1., 1.], [1., 2.], [0., 2.]];
+    let polygon = Face {
+        vertices: (0..6).collect(),
+        uv: None,
+        material: Default::default(),
+        smooth: false,
+        part: None,
+        material_label: None,
+    };
+    let mesh = Mesh {
+        vertices: outline.map(|[x, z]| DVec3::new(x, 0., -z)).to_vec(),
+        faces: vec![polygon].into(),
+        ..Default::default()
+    };
+    for (shift, inset) in [(0., 0.5), (0., 0.7), (0.2, 0.5), (0.2, 3.)] {
+        let options = BevelOptions {
+            auto_weld: true,
+            ..Default::default()
+        };
+        let made = bevel_geometry(&mesh, &[0], shift, inset, true, &options, None)
+            .unwrap_or_else(|e| panic!("{shift} {inset}: {e}"))
+            .mesh;
+        made.validate().unwrap();
+        // The cap is gone: a wall for each side, meeting on an L of lines.
+        assert_eq!(made.faces.len(), 6, "{shift} {inset}");
+        let used: std::collections::BTreeSet<u32> = (made.faces.iter())
+            .flat_map(|f| f.vertices.clone())
+            .collect();
+        assert_eq!(used.len(), 9, "{shift} {inset}");
+        for at in [[1.5, 0.5], [0.5, 0.5], [0.5, 1.5]] {
+            let want = DVec3::new(at[0], shift, -at[1]);
+            let there = |v: &u32| made.vertices[*v as usize].distance(want) < 1e-6;
+            assert!(used.iter().any(there), "{shift} {inset}: nothing at {want}");
+        }
+    }
+}

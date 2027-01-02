@@ -311,6 +311,8 @@ const NO_SPEC: &[&str] = &[
     "Node View | no spec",
     "Preferences | no spec (the Mac's usual Cmd+,)",
     "Previous Tool Set | Windows and Linux only",
+    "Show Dynamic Toolbox | our own hold (Jason, 2027-01-02)",
+    "Suspend Tool | our own hold (Jason, 2027-01-02)",
     "Toggle UV Tear Off | UV view only",
     "UI Build Mode | no spec",
 ];

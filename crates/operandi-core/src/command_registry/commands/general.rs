@@ -74,7 +74,7 @@ pub(super) const COMMANDS: &[Entry] = &[
         .tool()
         .query()
         .example("tool.set prim.cube ?"),
-    script("tool.attr", Tools, "Sets or queries (?) one setting of the live tool. For a live transform in Vertex mode, duplicateSelection true starts a copy of the selected loose points.")
+    script("tool.attr", Tools, "Sets or queries (?) one setting of the live tool. For a live transform in Vertex mode, duplicateSelection true starts a copy of the selected loose points. falloff.linear (or falloff.2, the second falloff) in place of the tool sets a falloff, with or without a tool on.")
         .args(&[arg("tool", TEXT, N), arg("attr", TEXT, N), arg("value", TEXT, N)])
         .query()
         .example("tool.attr poly.spikey factor ?").undo(),

@@ -468,16 +468,19 @@ impl crate::viewport::KitItemDrawings for super::ItemDraws {
         if let Some((geometry, generation, placement)) =
             self.meshes.mesh(item.id, &drawing, item.world, item.live)
         {
-            // Drawn like an inactive mesh, highlighted whole when
-            // selected; nothing edits it.
-            draw.items.push((
-                item.id,
-                generation,
-                geometry,
-                None,
-                crate::gpu::LookGroup::Inactive,
-                placement,
-            ));
+            // Drawn like an inactive mesh, highlighted whole when selected;
+            // nothing edits it. A preview has no wire of its own, so where
+            // inactive meshes are wires only (Performance and Quality) it
+            // takes the active meshes' look, or only its selection
+            // highlight would show (#3206).
+            let [active, inactive] = &draw.looks;
+            let group = if active.fills() && !inactive.fills() {
+                crate::gpu::LookGroup::Active
+            } else {
+                crate::gpu::LookGroup::Inactive
+            };
+            draw.items
+                .push((item.id, generation, geometry, None, group, placement));
             if item.selected {
                 draw.whole_selected.insert(item.id);
             }

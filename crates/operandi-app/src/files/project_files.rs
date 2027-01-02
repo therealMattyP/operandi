@@ -152,6 +152,7 @@ impl crate::Operandi {
         let kind = match purpose {
             Purpose::BackdropImage(_) | Purpose::CameraBackground(_) => REFERENCES,
             Purpose::ShaderImage(_)
+            | Purpose::GraphPicture(_)
             | Purpose::ClipLoad
             | Purpose::ClipReplace(_)
             | Purpose::ClipSequence

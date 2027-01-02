@@ -427,6 +427,82 @@ fn a_panel_image_follows_its_file() {
     assert_eq!(size(), Some([16, 4]), "a new frame replaces the picture");
 }
 
+/// A panel's `[[panel.image]]` draws right under its last button, inside
+/// the window: the form takes all the room there is (#3205).
+#[test]
+fn a_panel_picture_shows_under_the_buttons() {
+    let _turn = kit_table_turn();
+    let root = temp("panel-picture");
+    let file = root.join("frame.png");
+    image::RgbImage::from_pixel(8, 4, image::Rgb([255, 0, 0]))
+        .save(&file)
+        .unwrap();
+    let rel = file
+        .strip_prefix(std::env::temp_dir())
+        .expect("test folder under temp")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let decl = serde_json::from_value(serde_json::json!({
+        "id": "p", "label": "P", "status": "Idle",
+        "button": [{"label": "Go", "command": "select.all"}],
+        "image": [{"path": format!("{{temp}}/{rel}")}],
+    }))
+    .unwrap();
+    operandi_core::kit_panel::set_kit_panels("picture_toy", "Picture Toy", &[decl]);
+    let (mut a, _data) = app(&root);
+    let size = egui::vec2(320., 360.);
+    // In its own window, and docked or popped over, where it scrolls.
+    for scrolls in [false, true] {
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if scrolls {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| a.kit_panel_ui(ui, "picture_toy.p"));
+                    } else {
+                        a.kit_panel_ui(ui, "picture_toy.p");
+                    }
+                });
+            });
+            shapes = out.shapes;
+        }
+        let button = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Go" => {
+                    Some(s.shape.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .expect("the button");
+        let (picture, clip) = shapes
+            .iter()
+            .find_map(|s| {
+                let rect = s.shape.visual_bounding_rect();
+                let pictured = s.shape.texture_id() != egui::TextureId::default();
+                pictured.then_some((rect, s.clip_rect))
+            })
+            .expect("the picture");
+        let note = format!("scrolls {scrolls}: {picture:?} under {button:?} in {clip:?}");
+        assert!(picture.top() >= button.bottom(), "{note}");
+        assert!(picture.top() < button.bottom() + 30., "{note}");
+        assert!(clip.contains_rect(picture), "{note}");
+        assert!(
+            (picture.width() / picture.height() - 2.).abs() < 0.01,
+            "{note}"
+        );
+        assert!(picture.width() > size.x * 0.8, "{note}");
+    }
+    operandi_core::kit_panel::forget_kit("picture_toy");
+}
+
 /// The kit view's sums: where the picture goes, the info line's values and
 /// the region command's line.
 #[test]

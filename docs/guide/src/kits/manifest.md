@@ -467,7 +467,7 @@ is in [renderers](renderers.md); the scene format the helper reads is
 | `ignores` | list of text | no | Rows of the Render item it doesn't use: `"samples"`. |
 | `command` | text | no | The kit's `[[python.command]]` that [renders a frame](renderers.md#render-with-a-command), instead of a helper. |
 | `[[renderer.setting]]` | tables | no | The renderer's [settings](renderers.md#renderer-settings). |
-| `[[renderer.button]]` | tables | no | [Buttons](renderers.md#add-buttons) among its settings: `label`, `command`, `hint`, `tab`, `section`, `enabled_by`. |
+| `[[renderer.button]]` | tables | no | [Buttons](renderers.md#add-buttons) among its settings: `label`, `command`, `hint`, `tab`, `section`, `enabled_by`, `shown_by`. |
 | `[renderer.helper]` | table | unless `command` | Platform keys and paths as for `[importer.helper]`. |
 
 ## [[item]]

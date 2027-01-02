@@ -598,8 +598,8 @@ outside renderer (KIT-2, KIT-3) reads it with the query
 materials by tag (main values and image files), the top visible environment
 (its image or its material, including gradient exponents, sun light ID,
 sun direction and daylight settings as described in [Reading the scene](guide/src/kits/scene-data.md)),
-every light that renders (kind, world rows, intensity, colour, sizes and
-angles, and the render snapshot's own light keys: unit, Dissolve, scaled
+every light that renders (kind, world rows, intensity with Dissolve and the
+light material's opacity applied, colour, sizes and angles, and the render snapshot's own light keys: unit, Dissolve, scaled
 area size and shape, falloff, ray visibility, light group, linking, a mesh
 light's mesh and a dome light's radiance, from the same core description,
 `render_snapshot_lights.rs`), the enabled Render Outputs (type, depth range,

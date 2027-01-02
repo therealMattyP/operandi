@@ -31,9 +31,6 @@
       "command": "Edge Relax"
     },
     {
-      "command": "Edge Chamfer"
-    },
-    {
       "command": "Offset Cut"
     },
     {

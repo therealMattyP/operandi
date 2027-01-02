@@ -975,7 +975,9 @@ fn edge_tab_uses_its_studio_icons() {
             );
         }
     }
-    assert!(expected.is_empty(), "unused Edge icons {expected:?}");
+    // Edge Chamfer has no button (2027-01-02); its Mesh Stack step has the icon.
+    let left: Vec<_> = expected.into_iter().collect();
+    assert_eq!(left, ["edge-chamfer"], "unused Edge icons");
 }
 
 /// Batch 4: the Edge tab's Add Loop / Add Point rows run their commands,

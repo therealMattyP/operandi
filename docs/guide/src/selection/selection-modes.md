@@ -73,7 +73,9 @@ To switch modes with the space bar, put **Select Next Mode** on **Space** in
 - **Shift+Space** drops the tool first too. Press it again to switch to
   **Items** and back.
 - Holding **Space** still opens the
-  [Dynamic Toolbox](../interface/form-editor.md#dynamic-toolbox).
+  [Dynamic Toolbox](../interface/form-editor.md#dynamic-toolbox), and holding
+  **Q** still pauses the tool: holds are
+  [keys of their own](../interface/input-map.md#tap-and-hold).
 
 **Select Next Mode** drops a tool first on any key you give it.
 
@@ -143,9 +145,13 @@ you, set **Preferences > Input > Selection > Polygon Selection** to
 the far side in every view style.
 
 Paint drags in a **Wireframe** view reach vertices, edges and polygons on
-both sides of the mesh, taking the closest edge at each spot. With the default **Polygon Selection** and
-**Lasso: Ignore Shading Style** settings, either lasso button also reaches
-both sides in Wireframe.
+both sides of the mesh, taking the closest edge at each spot.
+
+Right-drag a lasso to follow the view style: in a shaded view it takes only
+what you can see, and in **Wireframe** it takes both sides. Middle-drag does
+the opposite: everything in a shaded view, and only what you could see in a
+shaded view in **Wireframe**. This is with the default **Polygon Selection**
+and **Lasso: Ignore Shading Style** settings.
 
 With no tool active, press **Esc** to clear the selection. In
 **Vertices**, **Edges** or **Polygons**, press it a second time to deselect

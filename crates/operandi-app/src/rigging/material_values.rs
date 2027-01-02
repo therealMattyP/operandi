@@ -44,6 +44,8 @@ pub(super) enum ValueEdit {
         on: bool,
         every: bool,
     },
+    /// Ask for a picture.
+    Browse,
 }
 
 pub(super) type Edits = Vec<(PortRef, ValueEdit)>;
@@ -198,6 +200,12 @@ fn panel_row(
                 push(edit, input);
             }
         });
+        if own.file {
+            // The field's button, on the row under it (UIC-116).
+            let browse = crate::option_row::button(ui, "Browse…")
+                .on_hover_text("Pick a picture file for this input");
+            push(browse.clicked().then_some(ValueEdit::Browse), input);
+        }
         if colour.is_some() {
             return;
         }
@@ -302,6 +310,7 @@ impl Operandi {
                 }
                 ValueEdit::SlideEnd(cancel) => self.material_drag_end(cancel),
                 ValueEdit::Split { on, every } => self.material_split(level, &input, on, every),
+                ValueEdit::Browse => self.material_browse(level, &input),
             }
         }
     }
@@ -360,6 +369,7 @@ impl Operandi {
             }
             // No node input lists its choices yet.
             CellEdit::Picked(_) => {}
+            CellEdit::Browse => self.material_browse(level, input),
             CellEdit::Drag {
                 dx,
                 started,

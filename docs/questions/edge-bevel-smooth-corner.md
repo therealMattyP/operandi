@@ -25,3 +25,12 @@
 - **EBK-Q03 (open).** Four strips in Edge Bevel's Default style also use the
   even grid, so only Edge Chamfer and the Patch style got the smooth surface
   there. Default keeps the grid until the maintainer wants it changed.
+- **EBK-Q06 (open).** A picked **Profile** on a corner of three or more
+  strips that isn't square. Plain rounds turn about the point the Inset along
+  each strip's own edge (EBK-19); with a profile it isn't measured, so those
+  corners are drawn as before, about the old corner (2027-01-02).
+- **EBK-Q07 (open).** Corners of three or more strips where a side isn't flat
+  (a cube with one corner pulled out). The measured side points follow the sum
+  of the two edges' directions; Operandi lays them into the polygon's average
+  plane, up to about 0.2 x Inset away. Also open: mixed corners beside a
+  leaning wall, about 0.3 x Inset (EBK-17). Left as they were (2027-01-02).

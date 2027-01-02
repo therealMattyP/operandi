@@ -458,12 +458,15 @@ fn keys_are_the_users_own() {
     );
 }
 
-/// After "Use Space for Modes" Drop has no key: the tip about holding it
-/// is left out, and the next one shows instead.
+/// With no key for Suspend Tool, the tip about holding it is left out, and
+/// the next one shows instead.
 #[test]
 fn a_tip_about_a_key_you_have_not_set_is_left_out() {
     let mut a = box_app();
-    a.bindings.insert("Drop".into(), String::new());
+    a.bindings.insert(
+        crate::input_devices::hold_keys::SUSPEND.into(),
+        String::new(),
+    );
     let id = |a: &Operandi| Tip::all()[a.tips.open.as_ref().unwrap().page()].id.clone();
     let seen = Tips {
         seen: Some(

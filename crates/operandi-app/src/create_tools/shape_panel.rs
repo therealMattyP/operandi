@@ -23,6 +23,11 @@ use crate::tool_form::{self as tf, Button, ToolFields, ToolForm};
 
 type P = ShapeParameters;
 
+/// Why Use Selected Edges is greyed.
+pub(crate) const TUBE_NEEDS_EDGES: &str = "Select edges in Edge mode first, then start Tube";
+/// A smooth tube needs rows between its points; one from edges has none.
+const SMOOTH_SEGMENTS: u32 = 10;
+
 /// Field keys: one prefix per tool so drafts never cross tools.
 fn prefix(kind: ShapeKind) -> &'static str {
     match kind {
@@ -38,7 +43,7 @@ fn prefix(kind: ShapeKind) -> &'static str {
 /// Reads one shape's value (the default for other shapes).
 macro_rules! get {
     ($shape:ident, |$t:ident| $e:expr) => {
-        |p: &P| match p {
+        move |p: &P| match p {
             ShapeParameters::$shape($t) => $e,
             _ => Default::default(),
         }
@@ -47,7 +52,7 @@ macro_rules! get {
 /// Writes one shape's value.
 macro_rules! put {
     ($shape:ident, |$t:ident, $v:ident| $e:expr) => {
-        |p: &mut P, $v| {
+        move |p: &mut P, $v| {
             if let ShapeParameters::$shape($t) = p {
                 $e;
             }
@@ -552,6 +557,7 @@ fn tube(
     f: &mut ToolForm<P>,
     t: &TubeParameters,
     current: Option<usize>,
+    edges_selected: bool,
     user: &[std::sync::Arc<operandi_core::CustomProfile>],
 ) {
     // DPM-01/08/11: Mode first, as on the curve tools.
@@ -561,9 +567,10 @@ fn tube(
     ));
     // #44 (Steve Hill): as on the curve tools, the current point's
     // position only (the one last clicked in the view, else the last).
-    let count = t.points.len();
+    let count = t.point_count();
     f.note(format!("Number of Points {count}"));
-    if let Some(c) = current.filter(|&c| c < count).or(count.checked_sub(1)) {
+    let current = current.filter(|&c| c < count).or(count.checked_sub(1));
+    if let Some(c) = current {
         f.note(format!(
             "Current Point {} · click a point in the view to edit another",
             c + 1
@@ -572,37 +579,47 @@ fn tube(
             "tub_current",
             "Position",
             move |p: &P| match p {
-                ShapeParameters::Tube(t) => t.points.get(c).copied().unwrap_or_default(),
+                ShapeParameters::Tube(t) => t.all_points().nth(c).unwrap_or_default(),
                 _ => DVec3::ZERO,
             },
             move |p, a, v| {
                 if let ShapeParameters::Tube(t) = p
-                    && let Some(point) = t.points.get_mut(c)
+                    && let Some(point) = t.point_mut(c)
                 {
                     point[a] = v;
                 }
             },
         ));
     }
+    let at = current.unwrap_or(0);
+    let loops = t.all_closed();
     f.buttons(vec![
         Button::change("Add Point", |p: &mut P| {
             if let ShapeParameters::Tube(t) = p {
-                let next = match t.points.as_slice() {
+                let last = t.paths().last().map_or(&[][..], |(points, _)| points);
+                let next = match last {
                     [] => DVec3::ZERO,
                     [only] => *only + DVec3::Y,
                     [.., a, b] => *b + (*b - *a),
                 };
-                t.points.push(next);
+                t.insert_point(None, next);
             }
         })
         .tip("Add a point after the last one, continuing its direction"),
         Button::change("Remove Last", |p: &mut P| {
             if let ShapeParameters::Tube(t) = p {
-                t.points.pop();
+                let last = t.point_count().saturating_sub(1);
+                t.remove_point(last, false);
             }
         })
-        .enabled_if(!t.points.is_empty(), "No points to remove"),
+        .enabled_if(count > 0, "No points to remove"),
     ])
+    // #3122: our own addition, not a measured option.
+    .wide(
+        Button::run("Use Selected Edges", Operandi::tube_along_edges)
+            .tip("Run the tube along the selected edges instead of these points: one tube for each run of joined edges, closed for a loop")
+            .enabled_if(edges_selected, TUBE_NEEDS_EDGES),
+    )
     .separator()
     .field(whole(
         "tub_sides",
@@ -631,7 +648,7 @@ fn tube(
             get!(Tube, |t| t.taper),
             put!(Tube, |t, b| t.taper = b),
         )
-        .enabled_if(!t.closed, "A closed tube has no ends to taper between")
+        .enabled_if(!loops, "A closed tube has no ends to taper between")
         .tip("Go evenly from Radius at the first point to End Radius at the last"),
     )
     .field(
@@ -643,8 +660,8 @@ fn tube(
             put!(Tube, |t, v| t.end_radius = v),
         )
         .enabled_if(
-            t.taper && !t.closed,
-            if t.closed {
+            t.taper && !loops,
+            if loops {
                 "A closed tube has no ends to taper between"
             } else {
                 "Tick Taper to use this"
@@ -666,28 +683,53 @@ fn tube(
             get!(Tube, |t| t.caps),
             put!(Tube, |t, b| t.caps = b),
         )
-        .enabled_if(!t.closed, "A closed tube has no ends to cap"),
-    )
-    .field(tf::check(
-        "tub-closed",
-        "Closed",
-        get!(Tube, |t| t.closed),
-        put!(Tube, |t, b| {
-            // Turning Closed off brings Caps back on, as Reset has it.
-            if t.closed && !b {
-                t.caps = true;
-            }
-            t.closed = b
-        }),
-    ))
-    .field(tf::check(
-        "tub-by-length",
-        "By Length",
-        get!(Tube, |t| t.by_length),
-        put!(Tube, |t, b| t.by_length = b),
-    ))
-    .field(make_uvs("tub-uvs"));
+        .enabled_if(!loops, "A closed tube has no ends to cap"),
+    );
+    tube_path(f, t, at);
     tube_profile(f, t, user);
+}
+
+/// How the Tube runs through its points. `at` is the current point.
+fn tube_path(f: &mut ToolForm<P>, t: &TubeParameters, at: usize) {
+    f.field(
+        tf::check(
+            "tub-closed",
+            "Closed",
+            get!(Tube, |t| t.closed_at(at)),
+            put!(Tube, |t, b| {
+                // Turning Closed off brings Caps back on, as Reset has it.
+                if t.all_closed() && !b {
+                    t.caps = true;
+                }
+                t.set_closed_at(at, b)
+            }),
+        )
+        .tip("Join the last point back to the first. With several tubes, only the current point's"),
+    )
+    .field(
+        tf::check(
+            "tub-straight",
+            "Straight",
+            get!(Tube, |t| t.straight),
+            put!(Tube, |t, b| {
+                if t.straight && !b && t.segments == 1 {
+                    t.segments = SMOOTH_SEGMENTS;
+                }
+                t.straight = b
+            }),
+        )
+        .tip("Go straight from point to point with clean corners, instead of a smooth curve"),
+    )
+    .field(
+        tf::check(
+            "tub-by-length",
+            "By Length",
+            get!(Tube, |t| t.by_length),
+            put!(Tube, |t, b| t.by_length = b),
+        )
+        .enabled_if(!t.straight, "A straight tube keeps a row at each corner"),
+    )
+    .field(make_uvs("tub-uvs"));
 }
 
 /// The Tube's profile and its switches (#1457, PR-11..13), greyed until
@@ -789,6 +831,7 @@ impl ToolFields for ShapeFields {
                     &mut f,
                     t,
                     app.point_modes.tube_current,
+                    app.editor.has_tube_edges(),
                     &app.profile_library.user,
                 );
                 // Each profile's curve beside its name.
@@ -979,6 +1022,40 @@ mod tests {
         a.run(Command::Apply);
         assert_eq!(counts(&a), (8, 1));
         assert!(a.editor.session.shape.is_some());
+    }
+
+    /// #3122: the button and the command run the tube along the edges,
+    /// starting the tool when it isn't on, and it is greyed without any.
+    #[test]
+    fn use_selected_edges_from_the_panel() {
+        let mut a = Operandi::empty();
+        a.execute("Cube Unit");
+        a.execute("Tube Along Edges");
+        assert_eq!(a.status, TUBE_NEEDS_EDGES);
+        assert!(a.editor.session.shape.is_none(), "nothing starts");
+        a.editor.scene.selection.mode = Mode::Edge;
+        let edges = a.editor.scene.active().unwrap().mesh.edges();
+        a.editor.scene.selection.edges = vec![edges[0]].into();
+        a.execute("Tube Along Edges");
+        let tube = a.live_tube().unwrap().clone();
+        assert_eq!((tube.points.len(), tube.segments), (2, 1));
+        assert!(tube.straight && tube.caps);
+        // Again on the open tool: the same path, not a second one.
+        a.tube_along_edges();
+        assert_eq!(a.live_tube(), Some(&tube));
+        a.form_change::<ShapeFields>(|p| {
+            if let ShapeParameters::Tube(t) = p {
+                t.radius = 0.02;
+            }
+        });
+        let before = counts(&a);
+        a.run(Command::Drop);
+        let (points, faces) = counts(&a);
+        assert_eq!(
+            (points - before.0, faces - before.1),
+            (2 * tube.sides as usize, tube.sides as usize + 2)
+        );
+        assert_eq!(a.editor.scene.selection.edges.len(), 1, "still selected");
     }
 
     #[test]

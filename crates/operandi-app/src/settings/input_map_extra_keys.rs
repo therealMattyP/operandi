@@ -9,6 +9,7 @@
 //! the more specific one wins where both apply (IM-22).
 //!
 //! Extra keys are global; a layout's own keys (LAY-20) are one per row.
+use crate::input_devices::hold_keys;
 use crate::input_devices::keymap::{Binding, KeyMap, MODES, Panel, Scope as KeyScope, When};
 use crate::settings::input_map_editor::{Recording, same_chord, shortcut_button};
 use crate::unavailable::Gate;
@@ -52,6 +53,8 @@ pub struct NewKey {
     pub command: String,
     /// The pressed key; empty until one is pressed.
     pub chord: String,
+    /// The key works while it is held, not on a tap (hold_keys.rs).
+    pub hold: bool,
     pub panel: Panel,
     /// Which selection modes, in [`MODES`] order.
     pub modes: [bool; 4],
@@ -68,6 +71,7 @@ impl NewKey {
         Self {
             command: command.to_owned(),
             chord: String::new(),
+            hold: hold_keys::hold_only(command),
             panel: Panel::Any,
             modes: MODES.map(|m| works.has(m, false) || works.has(m, true)),
             tool: ToolState::Any,
@@ -90,7 +94,11 @@ impl NewKey {
             _ => vec![],
         };
         Binding {
-            chord: self.chord.clone(),
+            chord: if self.hold {
+                hold_keys::hold_of(&self.chord)
+            } else {
+                self.chord.clone()
+            },
             command: self.command.clone(),
             scope: KeyScope {
                 panel: self.panel,
@@ -167,6 +175,28 @@ pub fn already_does(
                 "a clash: both are kept, and your own key runs instead of a factory one"
             };
             format!("{} ({}): {who}", other.command, scope_words(&other.scope))
+        })
+        .collect();
+    lines.dedup();
+    lines
+}
+
+/// With a hold on a key, its tap waits for the release: one line per
+/// command the same key runs on a tap where `key` works.
+fn tap_lines(rows: &BTreeMap<String, String>, extras: &[Binding], key: &Binding) -> Vec<String> {
+    let Some(tap) = hold_keys::held_key(&key.chord) else {
+        return vec![];
+    };
+    let mut lines: Vec<String> = KeyMap::new(rows, extras)
+        .bindings
+        .into_iter()
+        .filter(|other| same_chord(&other.chord, tap) && other.scope.overlaps(&key.scope))
+        .map(|other| {
+            format!(
+                "A tap still does {} ({}), when you let go",
+                other.command,
+                scope_words(&other.scope)
+            )
         })
         .collect();
     lines.dedup();
@@ -261,7 +291,7 @@ impl Operandi {
             .stroke(egui::Stroke::new(1.0_f32, theme::cyan()))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                self.new_key_chord_row(ui, &form);
+                self.new_key_chord_row(ui, &mut form);
                 new_key_scope_row(ui, &mut form);
                 let key = form.binding();
                 let lines = already_does(
@@ -271,6 +301,13 @@ impl Operandi {
                 );
                 for line in &lines {
                     ui.label(RichText::new(format!("Already does {line}")).small());
+                }
+                for line in tap_lines(
+                    &self.input_map_ui.bindings_draft,
+                    &self.input_map_ui.extra_keys_draft,
+                    &key,
+                ) {
+                    ui.label(RichText::new(line).small());
                 }
                 done = self.new_key_buttons(ui, &key);
             });
@@ -282,7 +319,7 @@ impl Operandi {
     }
 
     /// "New key for X:" and the button that records it.
-    fn new_key_chord_row(&mut self, ui: &mut egui::Ui, form: &NewKey) {
+    fn new_key_chord_row(&mut self, ui: &mut egui::Ui, form: &mut NewKey) {
         ui.horizontal(|ui| {
             ui.label(format!("New key for {}:", self.action_label(&form.command)));
             let recording = self.input_map_ui.recording == Some(Recording::NewKey);
@@ -299,6 +336,16 @@ impl Operandi {
                 .clicked()
             {
                 self.input_map_ui.recording = (!recording).then_some(Recording::NewKey);
+            }
+            // Only a tool has something to do when the key comes up again.
+            if !hold_keys::hold_only(&form.command) && hold_keys::starts_a_tool(&form.command) {
+                ui.selectable_value(&mut form.hold, false, "On a tap")
+                    .on_hover_text("The key turns the tool on, and it stays on");
+                ui.selectable_value(&mut form.hold, true, "While held")
+                    .on_hover_text(
+                        "The tool is on only while the key is down; letting go brings back the \
+                     tool before it. A tap of the key can do something else.",
+                    );
             }
         });
     }

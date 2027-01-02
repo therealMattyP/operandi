@@ -10,6 +10,8 @@
 //! 4. Only drawings with a mesh are listed as meshed, so the graphics card
 //!    lets the others' mesh buffers go.
 //! 5. It adds nothing to the file and no mesh to the scene.
+//! 6. It shows selected or not in every built-in look that shades, also
+//!    where inactive meshes are wires (#3206).
 use super::*;
 
 /// A one-metre square of two triangles at y = 0, red, green, blue and
@@ -238,4 +240,61 @@ fn the_graphics_card_draws_the_mesh_in_its_colours() {
         let lit = corner_pixels(style, true).unwrap();
         assert_ne!(lit, plain, "{style:?}");
     }
+}
+
+/// The look group `id`'s preview mesh draws in under `display`, and
+/// whether that group's look fills.
+fn preview_group(
+    rig: &mut Rig,
+    id: u64,
+    display: &crate::view_display::ViewDisplay,
+) -> (crate::gpu::LookGroup, bool) {
+    use crate::viewport::KitItemDrawings;
+    let scene = &rig.a.editor.scene;
+    let mode = scene.selection.mode;
+    let mut draw = crate::graphics::frame_key::tests::world();
+    draw.items.clear();
+    draw.looks = crate::gpu::Look::pair(display, mode);
+    let item = crate::viewport::KitItemView {
+        id,
+        world: scene.world_matrix(id).unwrap(),
+        selected: scene.selection.has_item(id),
+        live: false,
+        camera: &rig.a.camera,
+        rect: view_rect(),
+        half_while_moving: false,
+        navigating: false,
+    };
+    rig.a.kit_pythons.item_draws.add_to_world(&mut draw, item);
+    let (.., group, _) = draw.items.first().unwrap();
+    let look = match group {
+        crate::gpu::LookGroup::Active => draw.looks[0],
+        _ => draw.looks[1],
+    };
+    (*group, look.fills())
+}
+
+#[test]
+fn an_unselected_preview_mesh_shades_where_inactive_meshes_are_wires() {
+    use crate::view_display::{Style, ViewDisplay, built_in};
+    let mut rig = Rig::new("meshlooks", false, Box::new(square));
+    let id = rig.add();
+    rig.frame();
+    rig.a.run(Command::ClearSelection);
+    assert!(!rig.a.editor.scene.selection.has_item(id));
+    for mode in [Mode::Item, Mode::Polygon, Mode::Vertex] {
+        rig.a.run(Command::Mode(mode));
+        for preset in built_in() {
+            let mut display = ViewDisplay::default();
+            display.settings = preset.apply_to(display.settings);
+            let shades = display.settings.active.style != Style::Wireframe;
+            let (_, fills) = preview_group(&mut rig, id, &display);
+            assert_eq!(fills, shades, "{} in {mode:?}", preset.name);
+        }
+    }
+    // Inactive meshes that shade give the preview their own look.
+    let mut display = ViewDisplay::default();
+    display.settings.inactive.style = Style::Texture;
+    let (group, _) = preview_group(&mut rig, id, &display);
+    assert_eq!(group, crate::gpu::LookGroup::Inactive);
 }

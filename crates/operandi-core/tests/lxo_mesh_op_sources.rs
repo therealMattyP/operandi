@@ -195,6 +195,11 @@ fn scenes_without_the_new_settings_save_as_before() {
         let (mut e, item) = with_base(quad());
         let curve = other(&mut e, polyline(&[[0.; 3], [1., 1., 0.]]));
         let op = add(&mut e, item, kind, json!({}));
+        if kind == "edge.bevel.item" {
+            // A new step starts with Even Width on, which is newer still.
+            let values = serde_json::Map::from_iter([("evenWidth".to_owned(), json!(false))]);
+            e.dispatch(Command::MeshOpSet { op, values }).unwrap();
+        }
         assert!(version(&e.scene) < needed, "{kind}");
         let value = match key {
             "profileCurve" => json!(curve),

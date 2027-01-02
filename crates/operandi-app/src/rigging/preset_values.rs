@@ -158,6 +158,8 @@ impl Operandi {
             CellEdit::Picked(i) => choices(key)
                 .and_then(|list| list.get(i))
                 .map(|(word, _)| Value::String((*word).to_owned())),
+            // No preset value is a file.
+            CellEdit::Browse => None,
             CellEdit::Typed(text) => operandi_core::numeric::parse_quantity(
                 text.trim(),
                 operandi_core::numeric::Quantity::Scalar,

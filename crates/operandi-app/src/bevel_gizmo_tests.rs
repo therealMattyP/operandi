@@ -298,27 +298,32 @@ fn edge_chamfer_mitering_field_and_script_attribute() {
 }
 
 /// ECO-06: Boundary Extend is on from the start, so an open edge grows a
-/// strip; off leaves it alone. Set by script, for Edge Chamfer only.
+/// strip; off leaves it alone. Set by script, for both tools.
 #[test]
-fn edge_chamfer_boundary_extend_script_attribute() {
-    let mut a = live(Mode::Edge, Tool::EdgeChamfer, |a| {
-        let item = a.editor.scene.active_mut().unwrap();
-        let rest: Vec<u32> = (1..item.mesh.faces.len() as u32).collect();
-        let open = operandi_core::polygon_remove::delete_geometry(&item.mesh, &rest, &[]);
-        item.mesh = open.unwrap().into();
-        let side = mesh(a).faces[0].vertices[..2].to_vec();
-        let edge = (side[0].min(side[1]), side[0].max(side[1]));
-        a.editor.scene.selection.edges = vec![edge].into();
-    });
-    a.fields.insert("chamfer_offset".into(), "0.2 m".into());
-    assert!(a.confirm_fields(), "{}", a.status);
-    assert_eq!(mesh(&a).faces.len(), 2);
-    a.execute("tool.attr edge.chamfer boundExtend ?");
-    assert_eq!(a.status, "1");
-    a.execute("tool.attr edge.chamfer boundExtend off");
-    assert_eq!(mesh(&a).faces.len(), 1);
-    a.execute("tool.attr edge.chamfer boundExtend on");
-    assert_eq!(mesh(&a).faces.len(), 2);
+fn boundary_extend_script_attribute() {
+    for (tool, name) in [
+        (Tool::EdgeChamfer, "edge.chamfer"),
+        (Tool::EdgeBevel, "edge.bevel"),
+    ] {
+        let mut a = live(Mode::Edge, tool, |a| {
+            let item = a.editor.scene.active_mut().unwrap();
+            let rest: Vec<u32> = (1..item.mesh.faces.len() as u32).collect();
+            let open = operandi_core::polygon_remove::delete_geometry(&item.mesh, &rest, &[]);
+            item.mesh = open.unwrap().into();
+            let side = mesh(a).faces[0].vertices[..2].to_vec();
+            let edge = (side[0].min(side[1]), side[0].max(side[1]));
+            a.editor.scene.selection.edges = vec![edge].into();
+        });
+        a.fields.insert("chamfer_offset".into(), "0.2 m".into());
+        assert!(a.confirm_fields(), "{}", a.status);
+        assert_eq!(mesh(&a).faces.len(), 2);
+        a.execute(&format!("tool.attr {name} boundExtend ?"));
+        assert_eq!(a.status, "1");
+        a.execute(&format!("tool.attr {name} boundExtend off"));
+        assert_eq!(mesh(&a).faces.len(), 1);
+        a.execute(&format!("tool.attr {name} boundExtend on"));
+        assert_eq!(mesh(&a).faces.len(), 2);
+    }
 }
 
 /// Edge Bevel's Auto Weld (the maintainer, 2026-12-31) by script; the typed
@@ -351,6 +356,27 @@ fn edge_bevel_auto_weld_script_attribute() {
     a.execute("tool.set edge.chamfer on");
     a.execute("tool.attr edge.chamfer autoWeld ?");
     assert_eq!(a.status, "0");
+}
+
+/// Edge Bevel's Even Width and Clean Shading (the maintainer, 2027-01-02):
+/// Even Width on and Clean Shading off from the start, switched by script.
+#[test]
+fn edge_bevel_even_width_script_attribute() {
+    let edges = mesh(&box_app()).edges().to_vec();
+    let mut a = live(Mode::Edge, Tool::EdgeBevel, |a| {
+        a.editor.scene.selection.edges = edges.into();
+    });
+    a.execute("tool.attr edge.bevel evenWidth ?");
+    assert_eq!(a.status, "1");
+    a.execute("tool.attr edge.bevel evenWidth off");
+    a.execute("tool.attr edge.bevel evenWidth ?");
+    assert_eq!(a.status, "0");
+    // Clean Shading: off from the start.
+    a.execute("tool.attr edge.bevel cleanShading ?");
+    assert_eq!(a.status, "0");
+    a.execute("tool.attr edge.bevel cleanShading on");
+    a.execute("tool.attr edge.bevel cleanShading ?");
+    assert_eq!(a.status, "1");
 }
 
 /// Edge Bevel's Mitering Style dropdown (2026-11-24; Corner Pattern until

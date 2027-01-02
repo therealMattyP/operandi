@@ -750,8 +750,8 @@ operandi_state! {
     key_hold: Option<key_toggles::KeyHold>,
     /// The Drop key held down after it suspended a tool (drop_hold.rs).
     drop_hold: Option<input_devices::drop_hold::DropHold>,
-    /// The Mini Properties key while it is down (space_hold.rs).
-    space_hold: Option<input_devices::space_hold::SpaceHold>,
+    /// A key that has a hold, while it is down (tap_hold.rs).
+    tap_hold: Option<input_devices::tap_hold::TapHold>,
     /// Status when this frame began, and whether `run` dispatched an action in
     /// this frame. Together they identify feedback an action (for example a
     /// Commands-row refusal) produced earlier in the same frame, so a numeric
@@ -1078,6 +1078,8 @@ operandi_state! {
     /// The Mesh Stack tab's list state and its drag gesture (mesh_stack_ui.rs).
     mesh_stack_tree: Box<tree_list::TreeState<mesh_stack_ui::OpKey>>,
     mesh_stack_gesture: Option<u64>,
+    /// The links of the step forms' X/Y/Z rows (mesh_op_links.rs).
+    step_links: crate::items::mesh_op_links::StepLinks,
     /// The undo step an effector settings drag folds into (effector_ui.rs).
     effector_gesture: Option<u64>,
     /// The Tool Chain falloff picked in the Mesh Stack list, with its op
@@ -3359,6 +3361,7 @@ impl Operandi {
         self.release_idle_field_over_view(ctx);
         self.accept_item_field_on_press(ctx);
         self.drop_key_in_tool_field(ctx);
+        self.tap_hold_before_clicks(ctx);
         self.follow_mesh_op_pick();
         self.drop_paint_keys(ctx);
         self.drop_uv_brush_keys(ctx);
@@ -3428,7 +3431,7 @@ impl Operandi {
         // MN-02: a held tool key's release, before anything can return.
         self.key_hold_frame(ctx);
         self.drop_hold_frame(ctx);
-        self.space_hold_frame(ctx);
+        self.tap_hold_frame(ctx);
         let held_tab = std::mem::take(&mut self.held_tab);
         // The quick layout switcher owns the keys while it is open (UIC-18).
         if self.switcher_input(ctx, &held_tab) {
@@ -3622,17 +3625,18 @@ impl Operandi {
                 return true;
             }
         }
-        // UIC-66: the Mini Properties key (Space by default, remappable): a
-        // tap shows and hides Tool Properties, a hold the Dynamic Toolbox.
-        self.space_hold_key(ctx)
+        // Keys with a hold of their own, and the Mini Properties key
+        // (UIC-66: Space by default): tap_hold.rs.
+        self.tap_hold_keys(ctx)
     }
     /// Runs the commands the input map binds to this frame's key presses
     /// (and the window's Cut/Copy/Paste events), with `held_tab`'s
     /// replayed Tab presses.
     fn run_key_commands(&mut self, ctx: &Context, held_tab: &[Event]) {
         let mut commands = Vec::new();
-        // Which key ran each command, for key toggles (MN-02).
-        let mut command_keys: Vec<(String, Key)> = Vec::new();
+        // Which key ran each command, for key toggles (MN-02), and whether
+        // holding that key suspends the tool (drop_hold.rs).
+        let mut command_keys: Vec<(String, Key, bool)> = Vec::new();
         let mut conflict = false;
         let mut missing_physical = false;
         let scope = self.key_scope(ctx);
@@ -3681,7 +3685,11 @@ impl Operandi {
                     conflict |= event_commands.len() > 1;
                     if event_commands.len() == 1 {
                         if !*repeat {
-                            command_keys.push((event_commands[0].clone(), *key));
+                            let command = event_commands[0].clone();
+                            let suspends = command == "Drop"
+                                && self.hold_command(&scope, press).as_deref()
+                                    == Some(input_devices::hold_keys::SUSPEND);
+                            command_keys.push((command, *key, suspends));
                         }
                         commands.extend(event_commands);
                     }
@@ -3734,16 +3742,11 @@ impl Operandi {
             }
         }
         for c in commands {
-            if scope.pointer_over_view && viewport_buttons::hovered_view_action(&c) {
-                self.activate_view(scope.hovered_view);
-            }
             let before = self.editor.session.active_task();
-            let line = self.action_center_key_line(&c);
-            self.tool_view.hovered = scope.pointer_over_view.then_some(scope.hovered_view);
-            self.execute_from(operandi_core::Source::Key, &line);
-            if let Some(&(_, key)) = command_keys.iter().find(|(a, _)| *a == c) {
+            self.run_key_line(&scope, &c);
+            if let Some(&(_, key, suspends)) = command_keys.iter().find(|(a, ..)| *a == c) {
                 if c == "Drop" {
-                    self.note_drop_hold(key, before);
+                    self.note_drop_hold(key, before, suspends);
                 } else {
                     self.drop_hold_key_used();
                 }
@@ -4240,7 +4243,7 @@ impl eframe::App for Operandi {
         // Alt+Tab / Alt+Shift+Tab switch tool sets (tool_set_cycle.rs).
         self.take_tool_set_keys(ctx, input);
         self.hold_bound_tab(ctx, input);
-        self.space_hold_take_repeats(input);
+        self.tap_hold_take_repeats(input);
         // The drag benchmark's scripted pointer events.
         if let Some(bench) = &mut self.drag_bench {
             input.events.append(&mut bench.events);

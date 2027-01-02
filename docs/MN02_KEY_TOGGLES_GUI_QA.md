@@ -31,3 +31,14 @@ Polygon mode, a polygon selected, Move (W) on.
     doesn't bring it back.
 15. Try 10 with Bevel and Edge Bevel too.
 16. Key Toggles off: hold Q, click, let go: the tool stays dropped.
+
+## Taps and holds as separate keys (2027-01-02)
+
+17. Input Map: search "hold". Suspend Tool says Hold Q, Show Dynamic Toolbox
+    says Hold Space.
+18. Put Drop on Space and clear Mini Properties; save. Tap Space drops the
+    tool, hold Space shows the toolbox, hold Q pauses the tool and letting
+    go brings it back.
+19. On the Rotate row click +, press W, choose While held, Add Key, save.
+    Tap W: Move. Hold W and drag: Rotate. Let go: Move is back.
+20. Reset All to Defaults; save. Q and Space work as before.

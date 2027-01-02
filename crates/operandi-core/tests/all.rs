@@ -374,6 +374,8 @@ mod edge_bevel_cap_edges;
 mod edge_bevel_cap_point;
 #[path = "edge_bevel_chain_bends.rs"]
 mod edge_bevel_chain_bends;
+#[path = "edge_bevel_clean_shading.rs"]
+mod edge_bevel_clean_shading;
 #[path = "edge_bevel_corner_data.rs"]
 mod edge_bevel_corner_data;
 #[cfg(operandi_specs)]
@@ -381,6 +383,8 @@ mod edge_bevel_corner_data;
 mod edge_bevel_corner_measured;
 #[path = "edge_bevel_corner_pattern.rs"]
 mod edge_bevel_corner_pattern;
+#[path = "edge_bevel_even_width.rs"]
+mod edge_bevel_even_width;
 #[path = "edge_bevel_folds.rs"]
 mod edge_bevel_folds;
 #[path = "edge_bevel_hole.rs"]
@@ -400,6 +404,8 @@ mod edge_bevel_miter_cap;
 mod edge_bevel_miter_ring;
 #[path = "edge_bevel_normal_map.rs"]
 mod edge_bevel_normal_map;
+#[path = "edge_bevel_open_edges.rs"]
+mod edge_bevel_open_edges;
 #[path = "edge_bevel_options.rs"]
 mod edge_bevel_options;
 #[path = "edge_bevel_packed_points.rs"]
@@ -1806,6 +1812,8 @@ mod transformed_component_tools;
 mod tree_list_commands;
 #[path = "tree_select_keeps_tool.rs"]
 mod tree_select_keeps_tool;
+#[path = "tube_edges.rs"]
+mod tube_edges;
 #[path = "tube_profile.rs"]
 mod tube_profile;
 #[cfg(operandi_specs)]

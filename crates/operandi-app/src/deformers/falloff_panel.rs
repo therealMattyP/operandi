@@ -350,25 +350,28 @@ fn draw_button(i: usize) -> tf::Button<FalloffP> {
     .tip("The next press in the view sets the falloff's origin; drag to size it")
 }
 
-pub(crate) fn auto_size_layer(app: &mut Operandi, i: usize, axis: Option<usize>) {
+/// Auto Size on layer `i`. False when it couldn't (the status says why).
+pub(crate) fn auto_size_layer(app: &mut Operandi, i: usize, axis: Option<usize>) -> bool {
     let Some(mut stack) = FalloffP::of(&app.editor) else {
-        return;
+        return false;
     };
     let Some(field) = layer_mut(&mut stack, i) else {
-        return;
+        return false;
     };
     match fitted_to_selection(app, *field, axis) {
-        None => return,
+        None => return false,
         Some(Ok(fit)) => *field = fit,
         Some(Err(e)) => {
             app.status = e;
-            return;
+            return false;
         }
     }
-    if app.publish_form::<FalloffFields>(stack, vec![]) && i == 0 {
+    let fitted = app.publish_form::<FalloffFields>(stack, vec![]);
+    if fitted && i == 0 {
         // The fit places the primary handles. The next tool drag should use them.
         app.falloff_draw_armed = false;
     }
+    fitted
 }
 
 /// `field` fitted to the selection: a Linear along `axis`, a Radial or
@@ -550,8 +553,10 @@ fn radial_rows(i: usize, r: operandi_core::RadialFalloff, rows: &mut LayerRows) 
         },
     ));
     buttons.push(
-        tf::Button::run("Auto Size", move |app| auto_size_layer(app, i, None))
-            .tip("Fit the falloff to the selection's bounds"),
+        tf::Button::run("Auto Size", move |app| {
+            auto_size_layer(app, i, None);
+        })
+        .tip("Fit the falloff to the selection's bounds"),
     );
     fields.push(world());
     buttons.push(draw());
@@ -612,8 +617,10 @@ fn cylinder_rows(i: usize, c: CylinderFalloff, rows: &mut LayerRows) {
         .tip("The direction the tube runs; Size along it is unused"),
     );
     buttons.push(
-        tf::Button::run("Auto Size", move |app| auto_size_layer(app, i, None))
-            .tip("Fit the falloff to the selection's bounds"),
+        tf::Button::run("Auto Size", move |app| {
+            auto_size_layer(app, i, None);
+        })
+        .tip("Fit the falloff to the selection's bounds"),
     );
     fields.push(world());
     buttons.push(draw());

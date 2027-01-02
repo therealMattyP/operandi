@@ -8,11 +8,15 @@
 //!
 //! Edge Bevel lays its profile out differently
 //! ([`strip_profile`](crate::edge_bevel::strip_profile)): only Edge Chamfer
-//! was measured. Open points are in `docs/questions/edge-chamfer-profile.md`.
+//! was measured. Where that layout would come out flat, on edges that don't
+//! bend at all, the Edge Bevel tool uses this one ([`on_flat_wall`]; the
+//! maintainer, 2027-01-02: Edge Chamfer's options move there). Open points are
+//! in `docs/questions/edge-chamfer-profile.md`.
+use crate::Mesh;
 use crate::edge_bevel::{EdgeBevelOptions, EdgeBevelShape};
 use crate::topology::edge_key;
 use glam::{DVec2, DVec3};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// CPF-24, a deliberate difference: ends whose heights differ by less than
 /// this share of the profile's length are level, so a dip stays a dip. The
@@ -83,6 +87,44 @@ pub(crate) fn laid(options: &EdgeBevelOptions) -> Option<Vec<DVec2>> {
         }
     }
     Some(laid)
+}
+
+/// Two polygons are one flat wall when their normals are this close (about
+/// half a degree).
+const FLAT: f64 = 1e-2;
+
+/// The profile for the Edge Bevel tool where every selected edge runs across
+/// a flat wall; `None` otherwise, and for a Mesh Stack step, so saved scenes
+/// keep their look.
+pub(crate) fn on_flat_wall(
+    mesh: &Mesh,
+    selected: &BTreeSet<(u32, u32)>,
+    options: &EdgeBevelOptions,
+) -> Option<Vec<DVec2>> {
+    if options.stack_step || options.profile.shape.is_none() {
+        return None;
+    }
+    let mut first: BTreeMap<(u32, u32), DVec3> = BTreeMap::new();
+    for (f, face) in mesh.faces.iter().enumerate() {
+        let ring = &face.vertices;
+        for i in 0..ring.len() {
+            let edge = edge_key(ring[i], ring[(i + 1) % ring.len()]);
+            if !selected.contains(&edge) {
+                continue;
+            }
+            let normal = mesh.normal(f).normalize_or_zero();
+            match first.get(&edge) {
+                None => _ = first.insert(edge, normal),
+                Some(other) if other.distance(normal) < FLAT => {}
+                Some(_) => return None,
+            }
+        }
+    }
+    // Edge Bevel has the profile replace Edge Shape.
+    laid(&EdgeBevelOptions {
+        shape: EdgeBevelShape::Round,
+        ..options.clone()
+    })
 }
 
 /// One strip's end at a point, for [`rows`].

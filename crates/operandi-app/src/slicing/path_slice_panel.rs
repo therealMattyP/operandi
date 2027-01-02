@@ -228,6 +228,7 @@ fn cutter_fields(
             move |p: &Parameters| c.0(p).material.clone(),
             move |p, t| c.1(p).material = t,
         )
+        .names_in_use(crate::live_fields::scene_materials)
         .tip("Stencil: polygons inside the outline get this material. Union, Intersect, Subtract and Add: new polygons get it")
         .enabled_if(
             solid || o.operation == SliceOperation::Stencil,

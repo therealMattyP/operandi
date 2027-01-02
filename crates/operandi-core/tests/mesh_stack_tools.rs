@@ -339,6 +339,23 @@ fn edge_bevel_auto_weld_closes_the_box() {
     assert_eq!(set(&mut e, json!({ "autoWeld": false })), on);
 }
 
+/// A new Edge Bevel step has Even Width on, as the tool; one from a scene
+/// that doesn't mention it stays off, and turning it off saves as before.
+#[test]
+fn edge_bevel_even_width_is_on_for_new_steps_only() {
+    let (mut e, id) = with_base(cube());
+    add(&mut e, id, "edge.bevel.item", json!({}));
+    let kind = |e: &Editor| {
+        let item = e.scene.item(id).unwrap();
+        item.mesh_stack.as_ref().unwrap().ops[0].kind.clone()
+    };
+    assert_eq!(kind(&e).values()["evenWidth"], true);
+    let old = operandi_core::mesh_stack::OpKind::new("edge.bevel.item").unwrap();
+    assert!(old.values().get("evenWidth").is_none());
+    let again = operandi_core::mesh_stack::OpKind::from_raw("edge.bevel.item", 1, old.values());
+    assert!(again.values().get("evenWidth").is_none());
+}
+
 /// Edge Chamfer's Mitering (ECO-03) works in the stack as in the tool.
 #[test]
 fn edge_chamfer_mitering_adds_lines() {

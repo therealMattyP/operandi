@@ -9,6 +9,7 @@
 //!   line can have a key (G3), not only the Input Map's actions. They change
 //!   the global map and save it at once, like the Input Map's Save; a
 //!   clash warns and keeps both (IM-35).
+use crate::input_devices::hold_keys;
 use crate::input_devices::keymap::{Binding, KeyMap, Panel};
 use crate::input_devices::keymap_file;
 use crate::settings::input_map_editor::{self, Recording};
@@ -60,6 +61,8 @@ pub(crate) fn scoped_key(args: &[Option<String>]) -> Result<Binding, String> {
         return Err("needs command:".into());
     }
     let mut form = NewKey::new(&command);
+    // "Hold+W" is a hold of W; some commands are holds only.
+    form.hold |= hold_keys::held_key(&chord).is_some();
     form.chord = chord;
     form.panel = match args[2].as_deref().unwrap_or("anywhere") {
         "view" => Panel::View,

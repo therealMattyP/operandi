@@ -46,9 +46,10 @@ impl Editor {
         self.shape_target(target, kind)?;
         let mut requested = self.presets.get::<crate::ShapePreset>().get(kind);
         // GitHub #92: each start draws a new Tube. Its settings (sides,
-        // radius, caps ...) carry over; the last tube's points don't.
+        // radius, caps ...) carry over; the last tube's points don't, nor
+        // what Tube Along Edges set for its edges.
         if let ShapeParameters::Tube(t) = &mut requested {
-            t.points.clear();
+            t.start_next();
         }
         self.session.shape = Some(NumericShape::armed(target, requested.clone()));
         // Torus, Capsule, Arc and Tube are drawn in the viewport, like Cone
@@ -82,6 +83,10 @@ impl Editor {
             )?,
             _ => p.geometry()?,
         };
+        // #3122: edges picked on both sides already give both halves.
+        if matches!(p, ShapeParameters::Tube(t) if self.tube_mirrors_itself(t)) {
+            return Ok(self.scene.mesh_from_workplane(mesh));
+        }
         self.new_shape_in_world(&self.scene, mesh)
     }
     fn normalized_shape(p: ShapeParameters) -> ShapeParameters {

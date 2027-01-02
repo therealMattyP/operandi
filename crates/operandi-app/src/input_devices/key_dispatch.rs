@@ -381,6 +381,47 @@ impl Operandi {
             && binding.matches(press.key, press.modifiers)
     }
 
+    /// A press of `key` as the shortcut filter sees it, with the native
+    /// layer's word on which of two twin keys it was.
+    pub(crate) fn key_press(&self, key: Key, modifiers: Modifiers) -> KeyPress {
+        let digit = input::physical_digit(key);
+        let reported = digit.and_then(|digit| {
+            self.native_numbers
+                .iter()
+                .find(|n| n.digit == digit && n.pressed)
+                .map(|n| n.keypad)
+        });
+        KeyPress {
+            key,
+            modifiers,
+            digit: digit.is_some(),
+            location: input::key_location(digit, reported),
+        }
+    }
+
+    /// The command that holding this key runs here, if the map has one
+    /// (hold_keys.rs). Of two equally specific ones the user's own wins.
+    pub(crate) fn hold_command(&self, scope: &KeyScope, press: KeyPress) -> Option<String> {
+        let keymap = KeyMap::new(&self.bindings, &self.global_keys.extras).holds();
+        let winners = keymap.resolve(|b| self.key_binding_applies(scope, b, press));
+        let factory = KeyMap::factory().holds();
+        winners
+            .iter()
+            .find(|b| !factory.bindings.contains(b))
+            .or(winners.first())
+            .map(|b| b.command.clone())
+    }
+
+    /// Runs one line a key is bound to: over a view it acts on that view.
+    pub(crate) fn run_key_line(&mut self, scope: &KeyScope, command: &str) {
+        if scope.pointer_over_view && viewport_buttons::hovered_view_action(command) {
+            self.activate_view(scope.hovered_view);
+        }
+        let line = self.action_center_key_line(command);
+        self.tool_view.hovered = scope.pointer_over_view.then_some(scope.hovered_view);
+        self.execute_from(operandi_core::Source::Key, &line);
+    }
+
     /// The commands one key press runs (more than one is a conflict): the
     /// most specific matching bindings (IM-22), so over the Items list its
     /// L (Add Locator) beats Select Loop's.

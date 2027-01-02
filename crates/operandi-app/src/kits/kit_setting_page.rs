@@ -162,7 +162,13 @@ impl Operandi {
             values.set(&row.key, value);
         }
         let tabs = [form::panel::Tab::new(&settings.name, sections)];
-        let changed = self.kept_form_panel(ui, &format!("kit-settings/{id}"), &tabs, &mut values);
+        let changed = self.kept_form_panel(
+            ui,
+            &format!("kit-settings/{id}"),
+            &tabs,
+            &mut values,
+            |_| {},
+        );
         for key in changed {
             if let Some(file) = key.strip_prefix(BROWSE) {
                 self.browse_kit_setting(&settings, file, values.text(file));

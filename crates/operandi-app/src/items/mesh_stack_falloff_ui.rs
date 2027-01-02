@@ -13,6 +13,7 @@
 //! shown on the falloff's tab in Properties; rows drag to reorder. The
 //! slot is typed (MSF-06): only ops whose type declares a Falloffs slot
 //! show it, and it takes falloff items only.
+use crate::items::mesh_op_links::{self, RowLink, StepLinks};
 use crate::tools::value_strip::StripNumber;
 use crate::tree_list::{Cell, RowIcon, TreeRow};
 use crate::unavailable::Gate;
@@ -170,6 +171,7 @@ pub(crate) fn falloff_layer_rows(
     kept: &operandi_core::ShapeWeights,
     fit: &serde_json::Value,
     light: &dyn Fn(&str),
+    (links, owner): (&mut StepLinks, &str),
 ) -> Option<operandi_core::ShapeWeights> {
     use crate::form::{Unit, rows};
     use operandi_core::{Falloff, FalloffShape, FalloffSymmetric};
@@ -193,17 +195,22 @@ pub(crate) fn falloff_layer_rows(
         .map(|(i, shape)| (Some(i), shape.label()))
         .collect();
     // `channel`: the channels' stem (`start` → startX, startY, startZ).
-    let vector = |ui: &mut egui::Ui, label: &str, channel: &str, v: &mut glam::DVec3, tip: &str| {
-        let first = format!("{label} X");
-        for (a, l) in [(0, first.as_str()), (1, "Y"), (2, "Z")] {
-            // "Y" and "Z" repeat under the tab's other vector, so each field
-            // is keyed by its channel (#2939).
-            let key = format!("{channel}{}", ["X", "Y", "Z"][a]);
-            light(&key);
-            let range = -1e9..=1e9;
-            rows::number_keyed_d(ui, &key, l, &mut v[a], 0., Unit::Distance, range, tip);
-        }
-    };
+    let mut vector =
+        |ui: &mut egui::Ui, label: &str, channel: &str, v: &mut glam::DVec3, tip: &str| {
+            let group = link_group(channel);
+            let first = format!("{label} X");
+            for (a, l) in [(0, first.as_str()), (1, "Y"), (2, "Z")] {
+                // "Y" and "Z" repeat under the tab's other vector, so each field
+                // is keyed by its channel (#2939).
+                let key = format!("{channel}{}", ["X", "Y", "Z"][a]);
+                light(&key);
+                let range = -1e9..=1e9;
+                let of = (owner, group.as_str());
+                mesh_op_links::vector_row(ui, links, of, v, a, |ui, v, link| {
+                    link.number(ui, &key, l, v, 0., Unit::Distance, range, tip)
+                });
+            }
+        };
     // Solid Core (GitHub #214), shown as a percentage of the radius.
     let core_row = |ui: &mut egui::Ui, core: &mut f64| {
         let mut shown = *core * 100.;
@@ -309,6 +316,11 @@ pub(crate) fn falloff_layer_rows(
         first,
         added: kept.added.clone(),
     })
+}
+
+/// The link of falloff vector `channel` (UIC-56), shared by every falloff.
+fn link_group(channel: &str) -> String {
+    format!("falloff {channel}")
 }
 
 const AXES: [&str; 3] = ["X", "Y", "Z"];
@@ -666,7 +678,9 @@ impl Operandi {
         };
         let kept = kept.clone();
         let mut next = kept.clone();
+        let owner = format!("item {falloff}");
         for (stem, name, v) in handle_vectors(&mut next.first) {
+            let group = link_group(stem);
             for (a, axis) in AXES.into_iter().enumerate() {
                 let key = format!("{stem}{axis}");
                 if !keys.contains(&key) {
@@ -679,7 +693,12 @@ impl Operandi {
                         captions::with(ui, |ui| {
                             let label = format!("{name} {axis}");
                             let any = -1e9..=1e9;
-                            rows::number_d(ui, &label, &mut v[a], 0., Unit::Distance, any, "")
+                            let of = (owner.as_str(), group.as_str());
+                            let links = &mut self.step_links;
+                            mesh_op_links::vector_row(ui, links, of, v, a, |ui, v, _| {
+                                let link = RowLink::Room;
+                                link.number(ui, &key, &label, v, 0., Unit::Distance, any, "")
+                            });
                         })
                     });
                 });
@@ -720,6 +739,7 @@ impl Operandi {
         let row_edit = op
             .zip(link)
             .and_then(|(op, link)| edit_falloff_row(ui, op, link, &chain));
+        let mut links = std::mem::take(&mut self.step_links);
         let mut next = None;
         let mut map_edit = None;
         let mut kit_edit = None;
@@ -753,7 +773,8 @@ impl Operandi {
                         light.apply(false);
                     }
                 };
-                next = falloff_layer_rows(ui, &layers, &fit, &light);
+                let owner = format!("item {falloff}");
+                next = falloff_layer_rows(ui, &layers, &fit, &light, (&mut links, &owner));
                 if let Some(operandi_core::FalloffShape::Curve(curve)) = layers.first.shape() {
                     ui.push_id(falloff, |ui| {
                         curve_edit = falloff_curve_ui::edit(ui, "falloff-item-curve", curve);
@@ -791,6 +812,7 @@ impl Operandi {
                  selected.",
             );
         });
+        self.step_links = links;
         if let Some(next) = next {
             self.apply_falloff_layers(ui, falloff, &layers, next);
         }

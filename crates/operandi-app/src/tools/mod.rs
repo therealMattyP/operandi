@@ -62,6 +62,8 @@ pub(crate) mod kit_tool_tests;
 pub(crate) mod link_button_tests;
 pub(crate) mod link_mode;
 pub(crate) mod live_fields;
+#[cfg(test)]
+mod material_name_list_tests;
 pub(crate) mod mini_fields;
 #[cfg(test)]
 pub(crate) mod mini_fields_tests;

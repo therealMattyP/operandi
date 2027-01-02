@@ -64,6 +64,42 @@ The extra key shows under the action's row with where it works. Click
 would clash with loses that key. As with every change here, nothing is
 kept until **Save Input Map**.
 
+## Tap and hold
+
+One key can do one thing when you tap it and another while you hold it. The
+two are set apart, so changing one leaves the other. A hold reads **Hold Q**
+in the list. Two rows are always holds: click the shortcut and press the
+key, as for any row.
+
+| Row | Starts on | While you hold it |
+|---|---|---|
+| **Suspend Tool** | **Hold Q** | Pauses the tool so you can select; letting go brings it back |
+| **Show Dynamic Toolbox** | **Hold Space** | Shows the [Dynamic Toolbox](form-editor.md#dynamic-toolbox) |
+
+So to drop tools with Space, put **Drop** on **Space** and clear **Mini
+Properties** or move it. **Hold Q** still pauses the tool and **Hold Space**
+still shows the toolbox.
+
+Any tool can have a hold too, on any key:
+
+1. Click **+** at the end of the tool's row, **Rotate** for example, and
+   press the key, such as **W**.
+2. Choose **While held** beside the key.
+3. Click **Add Key**, then **Save Input Map**.
+
+A tap of **W** is still **Move**. Hold **W** and you have **Rotate** until you
+let go; then the tool you had before comes back.
+
+- A key with a hold does its tap when you let go, because until then it may
+  be a hold. Clear the hold and the key acts on the press again. **Drop** on
+  the same key as **Suspend Tool** always acts on the press.
+- It counts as a hold after about a fifth of a second. For a tool or the
+  pause, a click in the view makes it a hold at once.
+- To add and take away with one hand, give **Suspend Tool** extra keys with
+  **+**, such as **Shift+Z** and **Alt+Z**. Press the modifier first.
+- On a Mac, a hold can't use **Cmd**.
+- **Key Toggles** in **Preferences > Input > Keys** turns every hold off.
+
 ## Give any command line a key
 
 A key can run any command line, not only the actions listed in the Input
@@ -85,7 +121,8 @@ Lines with keys of their own show at the end of the Input Map's list. The
 key an **Assign Key…** button gives a line shows there too.
 
 Scripts can do the same with **operandi.key.bind** (add
-`activeTool:Bevel` for a key that works only in that tool), take a key away with
+`activeTool:Bevel` for a key that works only in that tool, or write the key
+as `Hold+W` for a hold), take a key away with
 **operandi.key.unbind**, and ask what a key does with
 **operandi.key.query**. These save the Input Map straight away.
 

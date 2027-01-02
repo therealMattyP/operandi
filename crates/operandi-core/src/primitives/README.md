@@ -11,6 +11,8 @@ Teapot and Plane, with their numeric sessions, unit versions
 - `primitive.rs`: Cube bounds.
 - `shapes.rs` + `shape_editor.rs`: Torus, Capsule, Arc, Tube and their
   shared numeric session.
+- `tube_paths.rs`: the Tube's paths (one or several), Tube Along Edges,
+  and the corners of a Straight tube.
 - `cone.rs`, `cone_grid.rs`, `cone_editor.rs`: Cone.
 - `ellipsoid.rs`, `ellipsoid_editor.rs`: Ellipsoid.
 - `teapot.rs` (+ `utah_teapot.patches`), `plane_item.rs`.
@@ -29,7 +31,7 @@ live tool like any tool; preview, history and targeting belong to the
 
 `tests/primitives_*.rs`, `primitive_*.rs`, `cone_*.rs`, `ellipsoid_*.rs`,
 `unit_*.rs`, `new_primitives_*.rs`, `teapot_spec.rs`,
-`cylinder_quad_grid.rs`, `capsule_drawn_height.rs`.
+`cylinder_quad_grid.rs`, `capsule_drawn_height.rs`, `tube_edges.rs`.
 
 ## Gotchas
 

@@ -537,6 +537,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("Axis Rotate", "Alt+Shift+E"),
     ("Scale", "R"),
     ("Drop", "Q"),
+    // A tap and a hold of one key are two keys (hold_keys.rs).
+    (crate::input_devices::hold_keys::SUSPEND, "Hold+Q"),
+    (crate::input_devices::hold_keys::SHOW_TOOLBOX, "Hold+Space"),
     // CV-03 / UIC-66: Space opens Mini Properties by default; both are
     // remappable (Jason, 2026-11-30), e.g. Space for Select Next Mode.
     (crate::mini_properties::ACTION, "Space"),
@@ -861,7 +864,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     // Layouts stage 2 (UIC-18, LAY-32): "Ctrl" is the real Control key on
     // macOS (Cmd+Shift+Tab and Cmd+` are the system's). Jason, 2026-12-22:
     // the Layouts pie moves to Ctrl+Alt+`. The Dynamic Toolbox has no key
-    // of its own: holding Space opens it (space_hold.rs; Jason, 2026-12-27).
+    // of its own: holding Space opens it (tap_hold.rs; Jason, 2026-12-27).
     (crate::pie_menu::LAYOUTS_LINE, "Ctrl+Alt+`"),
     (crate::form_editor::dynamic::OPEN_LINE, ""),
     // The Windows pie (window_pie.rs): Option+Space, as Leo asked
@@ -1011,13 +1014,16 @@ pub fn load_bindings(path: &std::path::Path) -> std::collections::BTreeMap<Strin
     load_keys(path).actions
 }
 
-/// Same chord, including the keypad/main-row distinction.
+/// Same chord, including the keypad/main-row distinction. A tap and a hold
+/// of a key are different chords.
 pub fn same_chord(a: &str, b: &str) -> bool {
     match (chord(a), chord(b)) {
         (Some(x), Some(y)) => {
             use crate::input_devices::custom_modifiers::named;
+            use crate::input_devices::hold_keys::held_key;
             format!("{x:?}") == format!("{y:?}")
                 && a.contains("Numpad") == b.contains("Numpad")
+                && held_key(a).is_some() == held_key(b).is_some()
                 && named(a) == named(b)
         }
         _ => false,
@@ -1029,7 +1035,7 @@ pub fn same_chord(a: &str, b: &str) -> bool {
 /// A version 2 file is a diff on the factory keys plus the key maps in
 /// the Key Maps folder beside it (G9, key_map_files.rs).
 pub fn load_keys(path: &std::path::Path) -> crate::input_devices::keymap_file::Keys {
-    use crate::input_devices::{key_map_files, keymap_file, new_defaults};
+    use crate::input_devices::{hold_keys, key_map_files, keymap_file, new_defaults};
     let Some(bytes) = std::fs::read(path).ok() else {
         // No map of the user's own yet: the factory and Key Maps folder.
         return key_map_files::base_beside(path);
@@ -1044,6 +1050,7 @@ pub fn load_keys(path: &std::path::Path) -> crate::input_devices::keymap_file::K
     };
     let changed = new_defaults::changed_rows(&keys.actions);
     new_defaults::yield_to_own_keys(&mut keys, &changed, &[], 0);
+    hold_keys::carry_over(&mut keys, &changed, 0);
     keys
 }
 
@@ -1221,6 +1228,9 @@ pub fn display_chord(text: &str) -> String {
     display_chord_on(text, CMD_IS_CTRL)
 }
 fn display_chord_on(text: &str, cmd_is_ctrl: bool) -> String {
+    if let Some(key) = crate::input_devices::hold_keys::held_key(text) {
+        return format!("Hold {}", display_chord_on(key, cmd_is_ctrl));
+    }
     if !cmd_is_ctrl || chord_on(text, true).is_none() {
         return text.to_owned();
     }
@@ -1243,6 +1253,10 @@ pub fn chord(text: &str) -> Option<(Modifiers, eframe::egui::Key)> {
     chord_on(text, CMD_IS_CTRL)
 }
 fn chord_on(text: &str, cmd_is_ctrl: bool) -> Option<(Modifiers, eframe::egui::Key)> {
+    if let Some(key) = crate::input_devices::hold_keys::held_key(text) {
+        // macOS doesn't say when a key pressed with Cmd comes up.
+        return chord_on(key, cmd_is_ctrl).filter(|(mods, _)| !mods.mac_cmd);
+    }
     let mut mods = Modifiers::NONE;
     let mut parts = text.split('+').peekable();
     while let Some(part) = parts.next() {
@@ -1341,8 +1355,13 @@ pub fn unshifted(key: eframe::egui::Key) -> eframe::egui::Key {
         other => other,
     }
 }
+/// Whether pressing `key` is a press of `text`. Never for a hold, which the
+/// press alone doesn't make (tap_hold.rs).
 pub fn matches_chord(text: &str, key: eframe::egui::Key, mods: Modifiers) -> bool {
     use eframe::egui::Key;
+    if crate::input_devices::hold_keys::held_key(text).is_some() {
+        return false;
+    }
     chord(text).is_some_and(|(expected, k)| {
         // Shift+/ arrives as "?" on most layouts: a Slash binding takes it
         // too (NAV-14). The same for every shifted symbol: Shift+] arrives
@@ -1650,7 +1669,11 @@ pub fn bindings_valid(bindings: &std::collections::BTreeMap<String, String>) -> 
             return false;
         };
         by_chord
-            .entry(format!("{parsed:?}:{}", binding.contains("Numpad")))
+            .entry(format!(
+                "{parsed:?}:{}:{}",
+                binding.contains("Numpad"),
+                crate::input_devices::hold_keys::held_key(binding).is_some()
+            ))
             .or_default()
             .push(action);
     }

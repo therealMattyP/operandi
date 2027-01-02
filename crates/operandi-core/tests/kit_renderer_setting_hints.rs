@@ -1,6 +1,7 @@
 //! The hints a kit renderer gives its settings (`<helper> list`;
 //! docs/guide/src/kits/renderers.md): choices, a range, tabs, sections and
-//! what greys a row out; and that a bad hint never hides a setting.
+//! what greys a row out or hides it; and that a bad hint never hides a
+//! setting.
 #![cfg(unix)]
 use operandi_core::kit_folder::{self, KitState};
 use operandi_core::kit_render::{self, KitRenderer, SettingValue};
@@ -182,6 +183,94 @@ fn a_setting_is_greyed_out_until_the_one_it_names_allows_it() {
     let fog = r.settings.iter_mut().find(|s| s.key == "fog").unwrap();
     fog.enabled_by = Some(serde_json::from_str("\"thickness\"").unwrap());
     assert_eq!(why(&r, &s, "thickness"), None);
+}
+
+/// A view with looks of its own: `npr` shows `look`, which shows `size` or
+/// `tint`; `soft` greys out with its switch.
+const LOOKS: &str = r#"[
+ {"key": "view", "label": "View", "type": "string", "default": "plain", "choices": ["plain", "npr"]},
+ {"key": "look", "label": "Look", "type": "string", "default": "ink", "choices": ["ink", "toon"],
+  "shown_by": {"key": "view", "is": ["npr"]}},
+ {"key": "size", "label": "Size", "type": "float", "default": 2, "section": "Ink",
+  "shown_by": {"key": "look", "is": ["ink"]}},
+ {"key": "hatch", "label": "Hatch", "type": "bool", "default": false, "section": "Ink",
+  "shown_by": {"key": "look", "is": ["ink"]}},
+ {"key": "soft", "label": "Soft", "type": "float", "default": 1, "section": "Ink",
+  "enabled_by": "hatch", "shown_by": {"key": "look", "is": ["ink"]}},
+ {"key": "r", "label": "R", "type": "float", "default": 1, "tab": "Toon",
+  "shown_by": {"key": "look", "is": ["toon"]}, "color": {"label": "Tint", "green": "g", "blue": "b"}},
+ {"key": "g", "label": "G", "type": "float", "default": 1},
+ {"key": "b", "label": "B", "type": "float", "default": 1}]"#;
+
+#[test]
+fn a_setting_is_hidden_until_the_one_it_names_shows_it() {
+    let mut r = listed("looks", LOOKS);
+    r.buttons = serde_json::from_str(
+        r#"[{"label": "Reset", "command": "x", "section": "Help", "shown_by": {"key": "view", "is": ["npr"]}}]"#,
+    )
+    .unwrap();
+    let mut s = RenderSettings::new_scene();
+    let set = |s: &mut RenderSettings, key: &str, v: SettingValue| {
+        kit_render::set_setting_value(s, &r.id, r.setting(key).unwrap(), &v).unwrap();
+    };
+    let shown = |s: &RenderSettings, tab: Option<&str>| -> Vec<String> {
+        r.shown_sections(s, tab)
+            .into_iter()
+            .map(|part| {
+                let keys: Vec<String> = part.settings.into_iter().map(|s| s.key).collect();
+                format!("{}:{}", part.name.unwrap_or_default(), keys.join(" "))
+            })
+            .collect()
+    };
+    // Look is at Ink, but it is hidden, so its rows are too. A section and
+    // a tab without rows are gone.
+    assert_eq!(shown(&s, None), [":view"]);
+    assert!(r.shown_tabs(&s).is_empty());
+    set(&mut s, "view", text("npr"));
+    assert_eq!(
+        shown(&s, None),
+        [":view look", "Ink:size hatch soft", "Help:"]
+    );
+    // Showing a row doesn't enable it.
+    let soft = r.setting("soft").unwrap();
+    assert_eq!(r.greyed_out(&s, soft).unwrap(), "Used while Hatch is on");
+    set(&mut s, "size", SettingValue::Float(5.));
+    set(&mut s, "look", text("toon"));
+    assert_eq!(shown(&s, None), [":view look", "Help:"]);
+    // A colour's three numbers hide and show together.
+    assert_eq!(r.shown_tabs(&s), ["Toon"]);
+    assert_eq!(shown(&s, Some("Toon")), [":r g b"]);
+    // A hidden setting keeps its value and is still sent.
+    s.renderer.clone_from(&r.id);
+    let sent = kit_render::sent_settings(&s);
+    assert_eq!(sent.get("size"), Some(&SettingValue::Float(5.)));
+}
+
+#[test]
+fn no_rule_hides_a_setting_for_good() {
+    let r = listed(
+        "stuck",
+        r#"[
+ {"key": "a", "label": "A", "type": "bool", "default": false, "shown_by": "b"},
+ {"key": "b", "label": "B", "type": "bool", "default": false, "shown_by": "a"},
+ {"key": "c", "label": "C", "type": "bool", "default": false, "shown_by": "c"},
+ {"key": "d", "label": "D", "type": "bool", "default": false, "shown_by": "nobody"},
+ {"key": "e", "label": "E", "type": "int", "default": 1, "min": 1, "max": 3},
+ {"key": "f", "label": "F", "type": "bool", "default": false, "shown_by": {"key": "e", "is": [7]}},
+ {"key": "g", "label": "G", "type": "bool", "default": false, "shown_by": {"key": "e", "is": []}},
+ {"key": "h", "label": "H", "type": "bool", "default": false, "shown_by": ["e"]},
+ {"key": "r", "label": "R", "type": "float", "default": 1, "shown_by": "g1",
+  "color": {"label": "Tint", "green": "g1", "blue": "b1"}},
+ {"key": "g1", "label": "G", "type": "float", "default": 1},
+ {"key": "b1", "label": "B", "type": "float", "default": 1}]"#,
+    );
+    let ruled: Vec<&str> = r
+        .settings
+        .iter()
+        .filter(|s| s.shown_by.is_some())
+        .map(|s| s.key.as_str())
+        .collect();
+    assert_eq!(ruled, ["b"], "only B names a setting above it");
 }
 
 #[test]

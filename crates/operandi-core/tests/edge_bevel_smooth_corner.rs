@@ -594,3 +594,59 @@ fn a_tiny_outline_bevels_the_same() {
         assert_eq!(t.vertices, l.vertices);
     }
 }
+
+/// A cube whose top is scaled by `top`, so its four walls lean.
+fn leaning_box(top: f64) -> Mesh {
+    let mut m = cube();
+    for p in m.vertices.iter_mut().filter(|p| p.z > 0.) {
+        p.x *= top;
+        p.y *= top;
+    }
+    m
+}
+
+/// The measured numbers are rounded to five decimals.
+const MEASURED_ROUNDING: f64 = 2e-5;
+
+/// EBK-19, measured (corner-cases.json, "pyramid top, 4 edges"): on a corner
+/// that isn't square, each strip's round turns about the point of its own
+/// edge that lies the Inset from the corner.
+#[test]
+fn rounds_at_a_slanted_corner_are_the_measured_ones() {
+    let tip = DVec3::new(0., 0.5, 0.);
+    let rim = [(0.5, 0.5), (-0.5, 0.5), (-0.5, -0.5), (0.5, -0.5)];
+    let mut points: Vec<DVec3> = rim.map(|(x, z)| DVec3::new(x, 0., z)).to_vec();
+    points.push(tip);
+    let mut polygons: Vec<Vec<u32>> = (0..4).map(|i| vec![(i + 1) % 4, i, 4]).collect();
+    polygons.push(vec![0, 1, 2, 3]);
+    let m = mesh_of(points, polygons);
+    let out = bevel(
+        &m,
+        &edges_at(&m, tip),
+        &settings(2, false, CornerPattern::Balanced),
+    );
+    for (x, z) in [(1., 1.), (-1., 1.), (-1., -1.), (1., -1.)] {
+        let middle = DVec3::new(0.05774 * x, 0.41048, 0.05774 * z);
+        let nearest = (out.vertices.iter())
+            .map(|p| p.distance(middle))
+            .fold(f64::MAX, f64::min);
+        assert!(nearest < MEASURED_ROUNDING, "{middle} is {nearest} away");
+    }
+}
+
+/// A wall leaning by a hair used to switch every corner to a pinched round
+/// (the maintainer's bevel check, 2027-01-01).
+#[test]
+fn a_wall_leaning_a_little_changes_the_corner_a_little() {
+    const LEAN: f64 = 1e-4;
+    let bevelled = |top: f64| {
+        let m = leaning_box(top);
+        let edges = edges_at(&m, DVec3::new(top, top, 1.));
+        bevel(&m, &edges, &settings(4, false, CornerPattern::Balanced))
+    };
+    let (upright, leaning) = (bevelled(1.), bevelled(1. - LEAN));
+    assert_eq!(upright.vertices.len(), leaning.vertices.len());
+    for (a, b) in upright.vertices.iter().zip(leaning.vertices.iter()) {
+        assert!(a.distance(*b) < 4. * LEAN, "{a} jumped to {b}");
+    }
+}

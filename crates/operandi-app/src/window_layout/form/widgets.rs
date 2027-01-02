@@ -14,10 +14,12 @@ use std::collections::BTreeMap;
 pub(super) const RADIUS: u8 = 2;
 /// The down-triangle and mini-slider arrows' width at a field's right.
 const END: f32 = 14.;
+/// The width of the ▾ that lists names beside a words field.
+pub(crate) const LIST_ARROW: f32 = END;
 /// Text inset inside a field.
 const INSET: f32 = 5.;
 /// A choice list longer than this gets a filter field (UIC-42).
-const FILTER_FROM: usize = 12;
+pub(super) const FILTER_FROM: usize = 12;
 /// What a mixed multi-selection shows (UIC-118).
 pub(super) const MIXED: &str = "(mixed)";
 
@@ -354,7 +356,8 @@ fn number(
     let text_id = id.with("text");
     let focused = ui.memory(|m| m.has_focus(text_id));
     let arrows = arrows_cell(rect);
-    let text_end = match row.linked {
+    // Side by side (the value strip) the link's button stays in the panel.
+    let text_end = match row.linked && !super::captions::on() {
         true => link_cell(rect).left(),
         false => arrows.left(),
     };
@@ -415,6 +418,10 @@ fn number(
             && !ui.input(|i| i.key_pressed(Key::Escape))
         {
             changed = commit_draft(row, unit, (min, max), draft, value, fields);
+            // Enter on a linked row's own value still gives it to the
+            // others (UIC-56), so it counts as an edit.
+            let entered = row.linked && ui.input(|i| i.key_pressed(Key::Enter));
+            changed |= entered && !fields.drafts.contains_key(&row.key);
         }
     }
     // The mini-slider arrows (UIC-90).
@@ -548,7 +555,7 @@ fn paint_arrows(ui: &Ui, rect: Rect, color: Color32) {
 }
 
 /// A small down-pointing triangle centred at `c`.
-fn paint_down(ui: &Ui, c: Pos2, color: Color32) {
+pub(super) fn paint_down(ui: &Ui, c: Pos2, color: Color32) {
     let (w, h) = (4., 3.5);
     ui.painter().add(Shape::convex_polygon(
         vec![
@@ -887,33 +894,14 @@ fn text_field(
         focus_field(&response, text, fields);
     }
     if has_list {
-        let arrow = ui
-            .interact(list_rect, id.with("list"), Sense::click())
-            .on_hover_text("Existing names");
-        let enabled = ui.is_enabled();
-        arrow.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, enabled, "Existing names"));
-        paint_down(ui, list_rect.center(), field_text_colour(ui));
-        let picked = egui::Popup::menu(&arrow)
-            .width(rect.width())
-            .align(egui::RectAlign::BOTTOM_END)
-            .show(|ui| {
-                ui.set_min_width(rect.width() - 8.);
-                let mut picked = None;
-                egui::ScrollArea::vertical()
-                    .max_height(320.)
-                    .show(ui, |ui| {
-                        for name in suggestions {
-                            if ui.selectable_label(name == text, name).clicked() {
-                                picked = Some(name.clone());
-                            }
-                        }
-                    });
-                if picked.is_some() {
-                    ui.close();
-                }
-                picked
-            })
-            .and_then(|r| r.inner);
+        let ink = field_text_colour(ui);
+        let (arrow, picked) = super::name_list::show(
+            ui,
+            list_rect,
+            id.with("list"),
+            (text, rect.width(), ink),
+            || suggestions.to_vec(),
+        );
         if let Some(name) = picked {
             *text = name;
         }

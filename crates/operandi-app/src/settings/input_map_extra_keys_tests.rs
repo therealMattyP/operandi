@@ -1,6 +1,7 @@
 //! Extra keys in the Input Map (IM-32..35): the Add Key form, the words
 //! for a scope, what a key already does, saving and loading.
 use crate::input_devices::keymap::{Panel, default_extra_keys};
+use crate::settings::input_map_editor::clashes_with;
 use crate::settings::input_map_extra_keys::{NewKey, ToolState, already_does, scope_words};
 use crate::tests::{draw, pointer};
 use crate::*;
@@ -162,4 +163,36 @@ fn a_clashing_key_is_kept_with_a_warning_and_saves() {
         (loaded["Move"].as_str(), loaded["Scale"].as_str()),
         ("R", "R")
     );
+}
+
+/// Tap W for Move, hold W for Rotate: a tool's extra key can be a hold.
+#[test]
+fn a_tool_can_go_on_a_held_key() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    ctx.enable_accesskit();
+    let mut a = Operandi::empty();
+    a.open_input_map();
+    a.input_map_ui.search = "Edge Bevel".into();
+    for _ in 0..2 {
+        frame(&mut a, &ctx, vec![]);
+    }
+    click(&mut a, &ctx, "+");
+    frame(&mut a, &ctx, vec![press(Key::W, Modifiers::NONE)]);
+    click(&mut a, &ctx, "While held");
+    click(&mut a, &ctx, "Add Key");
+    let added = a.input_map_ui.extra_keys_draft.last().unwrap().clone();
+    assert_eq!(added.chord, "Hold+W");
+    assert!(
+        clashes_with(
+            &a.input_map_ui.bindings_draft,
+            &a.input_map_ui.extra_keys_draft,
+            &added
+        )
+        .is_empty(),
+        "Move keeps its tap"
+    );
+    click(&mut a, &ctx, "Save Input Map");
+    let loaded = input::load_keys(&a.environment.paths().input_map());
+    assert!(loaded.extras.contains(&added));
 }

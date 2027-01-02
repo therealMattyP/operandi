@@ -265,7 +265,7 @@ fn fixed_help(topic: &str) -> &'static str {
             "Help: tool.set <preset> <on|off|?>. IDs: prim.pen|cube|sphere|cylinder|ellipsoid|cone|toroid|capsule|arc|tube|makeVertex, poly.bevel|extrude|smshift|spikey|haul|sweep|reduct|inset|shift|loopSlice|knife, chamfer.edit, Thicken, Transform, TransformMove|Rotate|Scale, edge.bridge|extend|extrude|slide|crease|bevel|chamfer|relax|knife|addLoop|addPoint, vert.bevel|extrude|merge|tear|slide, *.Slide (vert.slide or edge.slide by mode), DragWeld, ElementMove, xfrm.push|smooth. Old ids (tweak, prim.torus, vert.create, vert.mergeTool, vert.weld, deform.*, slice.*) still work and are deprecated. Names: box or cube, prim.cube; smooth shift, poly.smshift."
         }
         "tool.attr" => {
-            "Help: tool.attr poly.spikey factor <scalar|?>; tool.attr poly.smshift <shift|scale|maxAngle|thicken|sharp|angleWeight|bothSides> <value|?>. Shift is distance, scale factor (1 = 100 %) or %, maxAngle radians (or 30deg), others booleans. Percents are 0–1 (or 50%) and angles radians, as in scripts. Bridge: tool.attr edge.bridge <segments|twist|mode|remove|flip|orient|tension> <value|?>; tension is factor or percent. Edge Bevel/Chamfer: tool.attr edge.bevel|edge.chamfer <option> <value|?>, options as in the panel (stopAtEdge, useMat, matName…). Polygon Reduction: tool.attr poly.reduct <number|boundaryWeight|materialWeight|method>. Edge Extend: tool.attr edge.extend <offX|offY|offZ|rotX|rotY|rotZ|sclX|sclY|sclZ|segs|inset|shift|moveHandle|rotateHandle|scaleHandle|localHandle|planeHandle none/move/scale|hauling global/local|uvs none/u/v>. Other properties unsupported."
+            "Help: tool.attr poly.spikey factor <scalar|?>; tool.attr poly.smshift <shift|scale|maxAngle|thicken|sharp|angleWeight|bothSides> <value|?>. Shift is distance, scale factor (1 = 100 %) or %, maxAngle radians (or 30deg), others booleans. Percents are 0–1 (or 50%) and angles radians, as in scripts. Bridge: tool.attr edge.bridge <segments|twist|mode|remove|flip|orient|tension> <value|?>; tension is factor or percent. Edge Bevel/Chamfer: tool.attr edge.bevel|edge.chamfer <option> <value|?>, options as in the panel (stopAtEdge, useMat, matName…). Falloffs: tool.attr falloff.linear <start|end|start.X|…|shape|symmetric|autoSize> <value|?>, with or without a tool; start and end take {x y z}, autoSize takes x, y or z; falloff.2 is the second falloff. Polygon Reduction: tool.attr poly.reduct <number|boundaryWeight|materialWeight|method>. Edge Extend: tool.attr edge.extend <offX|offY|offZ|rotX|rotY|rotZ|sclX|sclY|sclZ|segs|inset|shift|moveHandle|rotateHandle|scaleHandle|localHandle|planeHandle none/move/scale|hauling global/local|uvs none/u/v>. Other properties unsupported."
         }
         "tool.reset" => {
             "Help: tool.reset [owner] resets the active tool's values to the factory ones; the tool stays active (Edit > Reset Tool Attributes, Ctrl+D)."
@@ -1441,6 +1441,9 @@ impl Operandi {
         attr: &str,
         value: &str,
     ) -> Option<std::result::Result<Option<String>, String>> {
+        if let Some(answer) = self.falloff_attr(owner, attr, value) {
+            return Some(answer.inspect_err(|e| fail(self, e)));
+        }
         if let Err(e) = self.kit_tool_owns(owner) {
             return Some(Err(e));
         }

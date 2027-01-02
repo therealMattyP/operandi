@@ -138,8 +138,9 @@ and `ground_albedo`. With all environments hidden, `environment` is `null`.
 
 Call `operandi.scene_snapshot()` in Python or run `operandi.scene.snapshot`.
 `lights` lists every light that renders. Each light gives its `kind`,
-`world` rows (it shines down its local −Z), `intensity` (already dimmed by
-Dissolve), `color`, `shadows`, `visible_to_camera` and its raw sizes and
+`world` rows (it shines down its local −Z), `intensity` (Dissolve and
+the light material's opacity already applied; 0 with the light material's
+Enable off), `color`, `shadows`, `visible_to_camera` and its raw sizes and
 angles (`radius`, `width`, `height`, `length`, `spread_angle`,
 `cone_angle`, `soft_edge` in degrees, `ellipse`).
 

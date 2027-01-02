@@ -706,9 +706,6 @@
         "controls": [
           {
             "command": "Edge Relax"
-          },
-          {
-            "command": "Edge Chamfer"
           }
         ]
       }

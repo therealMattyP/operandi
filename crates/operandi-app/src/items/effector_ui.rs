@@ -266,8 +266,14 @@ impl Operandi {
         let values = self.effector_values(fx, &defaults);
         let (changes, dragged) = crate::items::mesh_stack_ui::strip_rows(
             ui,
-            &fields,
-            (&values, &defaults),
+            crate::items::mesh_op_links::FormLinks {
+                links: &mut self.step_links,
+                form: "effector",
+                owner: format!("item {fx}"),
+                fields: &fields,
+                values: &values,
+            },
+            &defaults,
             |key, values| def.as_ref()?.field_unavailable(key, values),
             keys,
             width,

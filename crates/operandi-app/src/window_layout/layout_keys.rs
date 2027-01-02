@@ -202,7 +202,9 @@ impl Operandi {
         let chord = match key.map(str::trim) {
             None => None,
             Some(k) if k.eq_ignore_ascii_case("none") || k.is_empty() => Some(String::new()),
-            Some(k) if input::chord(k).is_some() => Some(k.to_owned()),
+            Some(k) if input::chord(k).is_some() => {
+                Some(crate::input_devices::hold_keys::for_action(action, k))
+            }
             Some(k) => return Err(format!("operandi.layout.setKey: {k} isn't a key")),
         };
         if let Some(chord) = &chord

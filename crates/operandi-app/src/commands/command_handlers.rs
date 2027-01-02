@@ -1966,6 +1966,7 @@ fn clipboard_and_curve_phrases(r: &mut Commands) {
         ],
         |a, _| a.run(Command::ResetShape),
     );
+    on(r, &["tube along edges"], |a, _| a.tube_along_edges());
     on(
         r,
         &[

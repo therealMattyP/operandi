@@ -280,6 +280,7 @@ values it takes, never how the value travels.
 | `folder` | `file` | `true` picks a folder instead of a file. |
 | `choices_change` | `int`, `string` | `true` lets your kit [change the choices](#choices-that-change) while it runs. |
 | `enabled_by` | all | Greys the row out until another setting allows it: `"use_fog"` while that switch is on, `"!use_fog"` while it is off, or `{"key": "mode", "is": ["path"]}` while it has one of those values. |
+| `shown_by` | all | Shows the row only while another setting allows it, written like `enabled_by`. The other setting must come before this one in your list. |
 
 ```json
 [
@@ -297,6 +298,15 @@ values it takes, never how the value travels.
   no longer fits on a screen.
 - A greyed-out row stays where it is and keeps its value, and the snapshot
   still sends it. Ignore the ones your renderer doesn't need.
+- A hidden row keeps its value too, and the snapshot still sends it. While
+  a section has no row to show, its title is gone as well, and so is a tab.
+  A row also hides while the setting that shows it is hidden.
+- Use `enabled_by` for a row that belongs to a switch near it, so the rows
+  around it don't move. Use `shown_by` when one choice decides which of
+  several groups of settings count, so people see only the group they
+  picked. A row can have both.
+- An Operandi from before `shown_by` shows every row. Give those rows an
+  `enabled_by` as well and they are greyed out there.
 - Sections and tabs keep the order in which you first name them.
 - A tab named like one the Render item already has, such as `Preview`,
   gets your renderer's name in front.
@@ -430,6 +440,7 @@ hint = "Put this tab's settings back to their defaults"
 | `hint` | | A sentence of help for its tooltip. |
 | `tab`, `section` | | Where it sits, as for a setting. Buttons come under the rows there. |
 | `enabled_by` | | Greys it out, as for a setting. |
+| `shown_by` | | Hides it, as for a setting. |
 
 A button is also grey while its command can't run. A command that changes
 several settings is one undo step:

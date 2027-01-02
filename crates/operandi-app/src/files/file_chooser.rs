@@ -175,6 +175,17 @@ pub(crate) type AllChosen = std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>>;
 /// Shows a panel; `None` when cancelled.
 pub(crate) type Chooser = fn(Choose) -> Option<PathBuf>;
 
+/// The input a picture is being chosen for. The panel doesn't block, so by
+/// its answer the Schematic may show another level, or another scene may be
+/// in front.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PictureFor {
+    pub scene: operandi_core::DocumentToken,
+    pub graph: u64,
+    pub node: operandi_core::materialx::source::NodeAt,
+    pub input: String,
+}
+
 /// What to do with the chosen path.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Purpose {
@@ -205,6 +216,8 @@ pub(crate) enum Purpose {
     CameraBackground(u64),
     /// The picture for shader tree Image Map layer `0`.
     ShaderImage(u64),
+    /// The picture of a material graph's input (material_picture.rs).
+    GraphPicture(PictureFor),
     /// Images panel > Load Image…: a picture added to the scene's images.
     ClipLoad,
     /// Images panel > Load Sequence…: one file of the set (IMS-01).
@@ -672,6 +685,7 @@ fn image_panel_options(purpose: &Purpose) -> (&'static str, &'static str, Vec<St
     let supported = crate::image_viewer::LOAD_EXTENSIONS;
     let (title, filter, extensions): (_, _, &[&str]) = match purpose {
         Purpose::ShaderImage(_) => ("Load Image Map", "Pictures", supported),
+        Purpose::GraphPicture(_) => ("Choose Picture", "Pictures", supported),
         Purpose::ClipLoad => ("Load Image", "Pictures", supported),
         Purpose::ClipReplace(_) => ("Replace Image", "Pictures", supported),
         Purpose::ClipSequence => ("Load Image Sequence", "Pictures", supported),
@@ -1114,6 +1128,7 @@ impl crate::Operandi {
                 let path = self.adopt_file(SOURCE_IMAGES, &path);
                 self.shader_image_chosen(node, path)
             }
+            Purpose::GraphPicture(to) => self.graph_picture_chosen(&to, &path),
             // Copied into the project on the way (images_panel.rs).
             Purpose::ClipLoad => self.clip_file_chosen(None, &path),
             Purpose::ClipReplace(image) => self.clip_file_chosen(Some(image), &path),

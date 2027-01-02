@@ -11,6 +11,7 @@
 //! - **Reassign as Global** on a panel key moves it to anywhere, replacing
 //!   any app-wide key it would clash with there (IM-36). Like every edit
 //!   in the editor it waits for Save Input Map; Cancel undoes it.
+use crate::input_devices::hold_keys;
 use crate::input_devices::keymap::{Binding, KeyMap, Panel};
 use crate::settings::input_map_extra_keys::scope_words;
 use crate::{Operandi, input, theme};
@@ -148,8 +149,10 @@ pub fn key_rows(
             || binding.command.to_lowercase().contains(&query)
             || label(&binding.command).to_lowercase().contains(&query)
             || input::display_chord(&binding.chord).to_lowercase() == query
+            || (query == "hold" && hold_keys::held_key(&binding.chord).is_some())
             || (input::chord(search.trim()).is_some()
-                && input::same_chord(&binding.chord, search.trim()));
+                && (input::same_chord(&binding.chord, search.trim())
+                    || input::same_chord(hold_keys::plain(&binding.chord), search.trim())));
         if !(in_mode && found && chips.pass(&binding.chord)) {
             continue;
         }

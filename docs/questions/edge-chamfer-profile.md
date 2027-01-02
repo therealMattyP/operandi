@@ -19,3 +19,8 @@ Chamfer half of PR-Q02 and EBC-Q-PRF1; Edge Bevel keeps its own layout.
   Fan, open edges with Boundary Extend, the Mesh Stack's Edge Chamfer.** Not
   measured with a profile. The corner fills are unchanged, the flap on an open
   edge stays flat, and the Mesh Stack operation has no profile.
+- **CPF-Q04 (open) Edge Bevel with a profile on a flat wall.** Not measured.
+  Built: Edge Chamfer's layout when every selected edge is flat (its own used
+  to come out flat there), as the maintainer is moving Edge Chamfer's options
+  into Edge Bevel (2027-01-02). With any bent edge in the selection, Edge
+  Bevel's own layout, as before. The Mesh Stack step is unchanged.

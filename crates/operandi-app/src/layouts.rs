@@ -1266,17 +1266,18 @@ impl Operandi {
                 } else {
                     self.displays.get(&key)
                 };
-                let mut slot = Slot::new(VIEW_3D);
-                if let Some(d) = display.filter(|d| d.settings != self.new_view_display().settings)
-                    && let Ok(value) = serde_json::to_value(d.settings)
-                {
-                    slot.settings = serde_json::json!({ "display": value });
-                }
                 let camera = if key == self.active_view {
                     Some(&self.camera)
                 } else {
                     self.cameras.get(&key)
                 };
+                let start = self.new_view_display_in(camera.map_or(View::Perspective, |c| c.view));
+                let mut slot = Slot::new(VIEW_3D);
+                if let Some(d) = display.filter(|d| d.settings != start.settings)
+                    && let Ok(value) = serde_json::to_value(d.settings)
+                {
+                    slot.settings = serde_json::json!({ "display": value });
+                }
                 if let Some(camera) = camera.filter(|c| !c.looks_through()) {
                     let saved = ViewCamera::from(camera);
                     if saved != ViewCamera::from(&Camera::default())
@@ -1753,7 +1754,7 @@ impl Operandi {
             .displays
             .get(&view)
             .cloned()
-            .unwrap_or_else(|| self.new_view_display());
+            .unwrap_or_else(|| self.new_view_display_in(self.camera.view));
         // Views of other layouts (their cameras are stashed) leave the
         // per-view maps.
         self.forget_unlisted_views();

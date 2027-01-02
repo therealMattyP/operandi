@@ -590,6 +590,10 @@ pub struct EdgeBevelOp {
     /// Auto Weld (2026-12-31). Older scenes read off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auto_weld: bool,
+    /// Every strip keeps its full width at a corner, as the tool's Even
+    /// Width (2027-01-02). New steps start with it on; older scenes read off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub even_width: bool,
 }
 impl Default for EdgeBevelOp {
     fn default() -> Self {
@@ -606,6 +610,7 @@ impl Default for EdgeBevelOp {
             depth: 1.,
             bound_extend: true,
             auto_weld: false,
+            even_width: false,
         }
     }
 }
@@ -632,6 +637,8 @@ struct EdgeBevelOpSaved {
     bound_extend: bool,
     #[serde(default)]
     auto_weld: bool,
+    #[serde(default)]
+    even_width: bool,
     #[serde(default, rename = "loopSlide")]
     _loop_slide: Option<bool>,
 }
@@ -653,16 +660,24 @@ impl From<EdgeBevelOpSaved> for EdgeBevelOp {
             depth: s.depth,
             bound_extend: s.bound_extend,
             auto_weld: s.auto_weld,
+            even_width: s.even_width,
         }
     }
 }
 /// Whether a scene has an Edge Bevel step with Auto Weld on: it is only
 /// saved then.
 pub(crate) fn has_edge_bevel_auto_weld(scene: &crate::Scene) -> bool {
+    has_edge_bevel_value(scene, "autoWeld")
+}
+/// Whether a scene has an Edge Bevel step with Even Width on, likewise.
+pub(crate) fn has_edge_bevel_even_width(scene: &crate::Scene) -> bool {
+    has_edge_bevel_value(scene, "evenWidth")
+}
+fn has_edge_bevel_value(scene: &crate::Scene, name: &str) -> bool {
     (scene.items.iter())
         .filter_map(|item| item.mesh_stack.as_ref())
         .flat_map(|stack| &stack.ops)
-        .any(|op| op.kind.type_id() == EDGE_BEVEL && op.kind.values().get("autoWeld").is_some())
+        .any(|op| op.kind.type_id() == EDGE_BEVEL && op.kind.values().get(name).is_some())
 }
 const EDGE_BEVEL: &str = "edge.bevel.item";
 fn bevel_mode(mode: u32) -> Result<crate::EdgeBevelMode> {
@@ -681,6 +696,9 @@ fn bevel_shape(shape: u32) -> Result<crate::EdgeBevelShape> {
     }
 }
 impl TypedOp for EdgeBevelOp {
+    fn created(values: &mut serde_json::Value, _picked: &[u64]) {
+        values["evenWidth"] = true.into();
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         finite(
             &[self.inset, self.depth, self.mitering],
@@ -701,6 +719,7 @@ impl TypedOp for EdgeBevelOp {
                 material: self.mat_name.clone(),
                 support: self.mitering,
                 auto_weld: self.auto_weld,
+                even_width: self.even_width,
                 stack_step: true,
                 ..Default::default()
             },
@@ -780,6 +799,8 @@ impl TypedOp for EdgeChamferOp {
                 mode: bevel_mode(self.mode)?,
                 shape: bevel_shape(self.shape.min(1))?,
                 parallel: self.parallel,
+                even_width: false,
+                clean_shading: false,
                 stop_at_edge: self.stop_at_edge,
                 auto_weld: self.auto_weld,
                 edge_end: if self.edge_end == 1 {
@@ -970,6 +991,7 @@ pub(crate) fn edge_entries() -> Vec<Arc<dyn OpDef>> {
         choice("shape", "Edge Shape", &["Round", "Square", "Sharp"]),
         Field::new("depth", "Depth", FieldKind::Percent),
         distance("mitering", "Mitering Offset"),
+        check("evenWidth", "Even Width"),
         check("autoWeld", "Auto Weld"),
     ];
     bevel.extend(material());

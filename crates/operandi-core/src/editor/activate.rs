@@ -445,14 +445,14 @@ impl Editor {
             } else if t == Tool::EdgeCrease {
                 crate::edge_crease_geometry(&item.mesh, edges, 0., false)?;
             } else if matches!(t, Tool::EdgeBevel | Tool::EdgeChamfer) {
-                crate::edge_bevel_geometry(
-                    &item.mesh,
-                    edges,
-                    1e-6,
-                    1,
-                    100.,
-                    t == Tool::EdgeChamfer,
-                )?;
+                let probe = crate::EdgeBevelSettings {
+                    width: 1e-6,
+                    rows: 1,
+                    depth: 100.,
+                    chamfer: t == Tool::EdgeChamfer,
+                    options: Default::default(),
+                };
+                crate::edge_bevel_tool(&item.mesh, edges, &probe, None)?;
             } else if t == Tool::OffsetCut {
                 crate::offset_cut::check(&item.mesh, edges)?;
             } else if t == Tool::EdgeRelax {

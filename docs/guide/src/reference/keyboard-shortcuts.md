@@ -92,6 +92,8 @@ These are the keys Operandi starts with. You can change any of them in the **Inp
 | Axis Rotate | **Alt+Shift+E** |
 | Scale | **R** |
 | Drop | **Q** |
+| Suspend Tool | **Hold Q** |
+| Show Dynamic Toolbox | **Hold Space** |
 | Mini Properties | **Space** |
 | Select Next Mode | **Control+Shift+Space** |
 | Toggle Item Mode | **Shift+Space** |

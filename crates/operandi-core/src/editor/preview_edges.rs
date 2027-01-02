@@ -351,7 +351,19 @@ impl Editor {
             chamfer: live.tool == Tool::EdgeChamfer,
             options: p.edge_bevel.clone(),
         };
-        let result = crate::edge_bevel_with(&item.mesh, &edges, &settings, weights.as_deref())?;
+        let mut result = crate::edge_bevel_tool(&item.mesh, &edges, &settings, weights.as_deref())?;
+        let options = &settings.options;
+        if options.clean_shading && !settings.chamfer && settings.width > 0. {
+            let round =
+                options.shape == crate::EdgeBevelShape::Round && options.profile.shape.is_none();
+            crate::edges::edge_bevel_shading::keep_sides_clean(
+                &mut result.mesh,
+                &item.mesh,
+                &edges,
+                &scene.smoothing,
+                round,
+            );
+        }
         scene.active_mut().unwrap().mesh = result.mesh.into();
         // EBC-J-01 / EBC-P-02: Edge Bevel selects the strips' edges,
         // Edge Chamfer nothing (the original edges with Square).

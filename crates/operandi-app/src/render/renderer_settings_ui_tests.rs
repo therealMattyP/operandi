@@ -1,5 +1,6 @@
 //! A kit renderer's settings on the Render item (renderer_settings_ui.rs):
-//! its own tabs, drop-downs, greyed rows, units and the item's name.
+//! its own tabs, drop-downs, greyed and hidden rows, units and the item's
+//! name.
 use crate::render_item_ui::{FRAME_TAB, SETTINGS_TAB, TABS};
 use crate::render_item_ui_tests::{click, field_rects, renderer_panel};
 use crate::shading_panel::ShaderKey;
@@ -72,6 +73,58 @@ fn a_greyed_out_row_stays_in_place_and_takes_no_clicks() {
     click(&mut a, &ctx, live.center());
     kit_render::set_kit_renderers(Vec::new());
     assert_eq!(stored(&a, "photons"), Some(SettingValue::Bool(true)));
+}
+
+#[test]
+fn a_hidden_row_goes_with_its_section_and_tab_and_comes_back_as_it_was() {
+    let _turn = crate::render_kit_tests::TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (mut a, ctx, mut renderer) = renderer_panel();
+    renderer.settings = serde_json::from_str(
+        r#"[
+ {"key": "view", "label": "Kit View", "type": "string", "default": "plain", "choices": ["plain", "npr"]},
+ {"key": "dots", "label": "Dots", "type": "bool", "default": false, "section": "Drawing",
+  "shown_by": {"key": "view", "is": ["npr"]}},
+ {"key": "paper", "label": "Paper", "type": "bool", "default": false, "tab": "Paper",
+  "shown_by": {"key": "view", "is": ["npr"]}}]"#,
+    )
+    .unwrap();
+    kit_render::set_kit_renderers(vec![renderer]);
+    a.execute("operandi.render.renderer name:fake.fast");
+    a.properties_tab = SETTINGS_TAB.into();
+    let below = "Maximum Quality";
+    let plain = field_rects(&mut a, &ctx);
+    assert!(plain.contains_key("Kit View") && !plain.contains_key("Dots"));
+    assert!(!a.property_tabs().contains(&"Paper"));
+    a.execute("operandi.render.rendererSetting key:view value:npr");
+    let npr = field_rects(&mut a, &ctx);
+    assert!(npr[below].top() > plain[below].top());
+    assert!(a.property_tabs().contains(&"Paper"));
+    click(&mut a, &ctx, npr["Dots"].center());
+    assert_eq!(stored(&a, "dots"), Some(SettingValue::Bool(true)));
+    // The section's title goes too: the rows below are where they were.
+    a.execute("operandi.render.rendererSetting key:view value:plain");
+    let again = field_rects(&mut a, &ctx);
+    assert!(!again.contains_key("Dots"));
+    assert_eq!(again[below], plain[below]);
+    assert_eq!(stored(&a, "dots"), Some(SettingValue::Bool(true)));
+    // The same rows in the 3D view's Viewport Properties.
+    let live = |a: &mut Operandi| {
+        crate::ui_inventory::take_rects();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                a.live_renderer_rows(ui, kit_render::renderer("fake.fast").unwrap());
+            });
+        });
+        crate::ui_inventory::take_rects()
+    };
+    let rows = live(&mut a);
+    assert!(rows.contains_key("Kit View") && !rows.contains_key("Dots"));
+    a.execute("operandi.render.rendererSetting key:view value:npr");
+    let rows = live(&mut a);
+    assert!(rows.contains_key("Dots") && rows.contains_key("Paper"));
+    kit_render::set_kit_renderers(Vec::new());
 }
 
 #[test]

@@ -525,10 +525,11 @@ impl Operandi {
         let (mut sections, mut values) = panel_sections(&p);
         self.show_button_states(&p, &mut sections);
         let tabs = vec![form::panel::Tab::new(&p.decl.label, sections)];
-        let changed = self.kept_form_panel(ui, panel_id, &tabs, &mut values);
-        for img in &p.decl.images {
-            panel_image(ui, img);
-        }
+        let changed = self.kept_form_panel(ui, panel_id, &tabs, &mut values, |ui| {
+            for img in &p.decl.images {
+                panel_image(ui, img);
+            }
+        });
         for key in changed {
             if let Some(i) = key.strip_prefix("button").and_then(|i| i.parse().ok()) {
                 self.press_kit_panel_button(panel_id, i);
@@ -571,18 +572,20 @@ impl Operandi {
     }
 
     /// Draws `tabs` as a kit's form panel `id`; the rows changed and
-    /// buttons pressed. Folded sections stay folded across restarts
-    /// (UIC-106).
+    /// buttons pressed. `under` draws below the last row and scrolls with
+    /// the rows. Folded sections stay folded across restarts (UIC-106).
     pub(crate) fn kept_form_panel(
         &mut self,
         ui: &mut egui::Ui,
         id: &str,
         tabs: &[form::panel::Tab],
         values: &mut form::Values,
+        under: impl FnOnce(&mut egui::Ui),
     ) -> Vec<String> {
         let memory_key = memory_key(id);
         let mut state = self.dialog_memory.panel(&memory_key);
-        let changes = form::panel::show(ui, id, tabs, &mut state, values, &Default::default());
+        let mixed = Default::default();
+        let changes = form::panel::show_with_end(ui, id, tabs, &mut state, values, &mixed, under);
         self.text_editors.extend(changes.text_ids.iter().copied());
         if changes.state {
             self.dialog_memory.set_panel(&memory_key, state);

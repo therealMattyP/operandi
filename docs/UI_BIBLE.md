@@ -366,6 +366,13 @@ Version 1, 2026-11-07. Behaviour only. Open questions and exceptions are tracked
   another command put on Space acts on the press and has no hold.
   (the maintainer, 2026-12-29; replaces the Space Bar preference of
   2026-12-28.)
+  **A tap and a hold are two keys** (the maintainer, 2027-01-02; replaces
+  "the hold stays on Space" and "has no hold" above). Holds have their own
+  Input Map rows, **Suspend Tool** (Hold Q) and **Show Dynamic Toolbox**
+  (Hold Space), and any tool can have a hold as an extra key. A tap and a
+  hold of one key never clash. With a hold on a key, its tap acts when the
+  key comes up, whatever command it is; Drop with Suspend Tool on the same
+  key still acts on the press. A key without a hold acts on the press.
   (the maintainer, 2026-12-24; replaces the separate short-list popover at the
   pointer of 2026-11-10 and 2026-11-24, whose code is kept, switched off.)
   Its background is slightly see-through (95% solid, on top of Popup
@@ -730,6 +737,7 @@ showing its key. Nothing else.
   responding, but the row stays exactly where it is. Rows never appear,
   disappear or move as settings change. The greying updates live as the
   user changes the controlling setting. [ref]
+  Exception: a renderer kit may hide rows, see UIC-117.
 - **UIC-93** Rows are ordered so a controlling option sits **above** the
   rows it greys out [OP; matches every example seen].
 
@@ -943,6 +951,12 @@ small header row at the top holds the preset pop-ups.
   a transform's Tear Off and UV Symmetry) is shown only while the tool
   works in that kind of view, and is left out elsewhere [ref, UVT-310;
   the maintainer, 2026-12-07].
+  Exception: a renderer kit may hide its own settings and buttons with
+  `shown_by`, when one choice decides which of several groups of settings
+  count (the looks of a View menu, for example). Only the group that was
+  picked shows, and hidden settings keep their values. A row that belongs to
+  a switch near it still greys out (`enabled_by`), and so does everything
+  outside renderer kits [OP, maintainer approved 2027-01-02, #3219].
 - **UIC-118** **Several items selected:** a row edits all of them
   (UIC-56/57 apply). Where their values differ, the field shows "(mixed)"
   until it is edited [OP][Q].

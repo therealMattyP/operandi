@@ -70,7 +70,7 @@ The strength is called **Radiant Exitance**, **Radiant Intensity** or
 | **Point Light** | A bare bulb |
 | **Cylinder Light** | A glowing tube |
 | **Dome Light** | Even light from all around |
-| **Mesh Light** | A mesh that glows |
+| **Mesh Light** | A mesh that glows. A closed shape glows outward, a flat one on both sides. |
 | **Photometric Light** | A real lamp, from its IES file |
 | **Portal** | Not a light. Put it in a window to help the sky light a room. |
 

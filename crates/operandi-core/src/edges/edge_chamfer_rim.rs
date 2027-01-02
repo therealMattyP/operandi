@@ -14,11 +14,16 @@
 //!   rim edge itself (EBC-Q-BEX2).
 //! * Off: rim edges are left as they are, where the reference cuts small
 //!   holes at their corners (EBC-Q-BEX1).
+//!
+//! The Edge Bevel tool does the same (the maintainer, 2027-01-02: Edge
+//! Chamfer's options move there). That is carried over from Edge Chamfer,
+//! not measured on Edge Bevel (docs/questions/edge-bevel-open-edges.md).
 use crate::edge_bevel::{EdgeBevelMode, EdgeBevelResult, EdgeBevelSettings, EdgeBevelShape};
 use crate::topology::edge_key;
 use crate::{Face, Mesh, NormalRow, Result};
 use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::{FRAC_1_SQRT_2, SQRT_2};
 
 /// How far off the rim's line a point may be and still lie on it, relative
 /// to the edge's length.
@@ -156,7 +161,9 @@ fn pieces(
     };
     let full = match settings.options.mode {
         EdgeBevelMode::Inset => settings.width,
-        EdgeBevelMode::Width => settings.width * std::f64::consts::FRAC_1_SQRT_2,
+        // As far as the sides of a square edge move (EBC-B3-01).
+        EdgeBevelMode::Width if settings.chamfer => settings.width * FRAC_1_SQRT_2,
+        EdgeBevelMode::Width => settings.width * SQRT_2,
     };
     // A falloff scales the height as it does a chamfer's width (FAL-T-02).
     let height = |t: f64| {

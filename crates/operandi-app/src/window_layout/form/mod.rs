@@ -19,6 +19,7 @@ mod dialog;
 pub(crate) mod find_rows;
 pub(crate) mod inline_path;
 pub(crate) mod layout;
+pub(crate) mod name_list;
 pub(crate) mod node_ports;
 pub(crate) mod panel;
 pub(crate) use crate::range_labels;
@@ -26,7 +27,7 @@ pub(crate) mod rows;
 #[cfg(test)]
 mod rows_port_tests;
 pub(crate) mod status;
-mod widgets;
+pub(crate) mod widgets;
 
 pub(crate) use dialog::{Dialog, Outcome, RowRects};
 

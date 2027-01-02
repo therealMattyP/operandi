@@ -244,6 +244,8 @@ impl Operandi {
                 }
                 CellEdit::Switched(on) => Some(Edit::Number(f64::from(u8::from(on)))),
                 CellEdit::Picked(i) => Some(Edit::Index(i)),
+                // No channel shows a file field.
+                CellEdit::Browse => None,
                 CellEdit::Typed(text) if editors::value_kind(scene, &key) == ValueKind::Text => {
                     Some(Edit::Text(text))
                 }

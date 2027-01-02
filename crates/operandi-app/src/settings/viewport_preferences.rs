@@ -219,13 +219,27 @@ impl crate::Operandi {
     /// "Default for 3D Viewport" (Viewport Properties > All Tabs) wins over
     /// all of it.
     pub(crate) fn new_view_display(&self) -> crate::view_display::ViewDisplay {
+        self.new_view_display_in(crate::camera::View::Perspective)
+    }
+    /// The same for a new view of type `view`: Top, Front, Right and their
+    /// opposites start in the built-in Wireframe preset (Jason 2027-01-01).
+    pub(crate) fn new_view_display_in(
+        &self,
+        view: crate::camera::View,
+    ) -> crate::view_display::ViewDisplay {
+        use crate::view_display::{FLAT_STARTING_PRESET, STARTING_PRESET};
+        let preset = if view.is_flat() {
+            FLAT_STARTING_PRESET
+        } else {
+            STARTING_PRESET
+        };
         let mut display = crate::view_display::ViewDisplay::default();
-        if let Some(simple) = self
+        if let Some(start) = self
             .viewport_presets()
             .into_iter()
-            .find(|p| p.name == crate::view_display::STARTING_PRESET)
+            .find(|p| p.name == preset)
         {
-            display.settings = simple.apply_to(display.settings);
+            display.settings = start.apply_to(display.settings);
         }
         if let Some(saved) = self.corner.properties.presets.default {
             display.settings = saved;
@@ -233,17 +247,44 @@ impl crate::Operandi {
         display
     }
     /// At launch, after the layout opened: every 3D view starts in the
-    /// new-view Shading Style (Performance, or the one in the user's own
-    /// "Default for 3D Viewport"), whatever its layout was saved with
-    /// (Jason 2026-12-20: a heavy scene must never open straight into Lux).
+    /// new-view Shading Style for its type (Performance, or Wireframe in a
+    /// flat view; or the one in the user's own "Default for 3D Viewport"),
+    /// whatever its layout was saved with (Jason 2026-12-20: a heavy scene
+    /// must never open straight into Lux). A flat view left in Performance
+    /// stays in it: the user picked it, and it is light enough to open in.
     /// The other Viewport Properties the user changed stay (#3054).
     /// Switching layouts later in the session still brings their saved looks.
     pub(crate) fn start_views_on_new_look(&mut self) {
-        let fresh = self.new_view_display();
+        use crate::view_display::STARTING_PRESET;
+        let shaded = self.new_view_display();
+        let flat = self.new_view_display_in(crate::camera::View::Top);
         let presets = self.viewport_presets();
-        self.display = self.display.at_launch(&fresh, &presets);
-        for display in self.displays.values_mut() {
-            *display = display.at_launch(&fresh, &presets);
+        let start = |display: &crate::view_display::ViewDisplay, camera: &crate::Camera| {
+            let picked_shaded = display
+                .current(&presets)
+                .is_some_and(|p| p.name == STARTING_PRESET);
+            let fresh = if camera.view.is_flat() && !picked_shaded {
+                &flat
+            } else {
+                &shaded
+            };
+            // Four Views used to give its new views the bare defaults, not
+            // the new-view look. Nobody picked those: start them fresh.
+            if display.settings == Default::default() {
+                fresh.clone()
+            } else {
+                display.at_launch(fresh, &presets)
+            }
+        };
+        self.display = start(&self.display, &self.camera);
+        let other = crate::Camera::default();
+        for (key, display) in &mut self.displays {
+            let camera = if *key == self.active_view {
+                &self.camera
+            } else {
+                self.cameras.get(key).unwrap_or(&other)
+            };
+            *display = start(display, camera);
         }
     }
     /// Hand what core reads (new names, Backdrop sizing) and the new-view

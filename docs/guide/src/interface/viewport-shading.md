@@ -15,7 +15,11 @@ Lux (named Advanced before) shows materials and lighting as you work in a
 If the panel is short, use the mouse wheel or press and drag the settings
 up or down. Scroll over the tab strip to reach tabs below its edge.
 
-A new view draws the meshes you aren't working on in **Wireframe**. To
+A new **Perspective** view starts in **Performance**. New **Top**, **Bottom**, **Front**,
+**Back**, **Right** and **Left** views start in **Wireframe**, so a box selection there
+reaches everything inside it, also behind other polygons. Changing a view's type keeps its style.
+
+A new **Perspective** view draws the meshes you aren't working on in **Wireframe**. To
 change that, choose a **Shading Style** under **Inactive Meshes** in
 **Viewport Properties**, for example **Lux** to give them the same shading
 as the active mesh. The **Animate** layout starts with every mesh shaded, so a
@@ -23,7 +27,8 @@ picture plane plays without being selected; **Make Inactive Same as Active** in
 **Viewport Properties** turns that off. Each viewport keeps its choices in its layout
 while Operandi runs. Every time Operandi starts, the views open on
 **Performance** (or your own **Default for 3D Viewport**), so a heavy scene
-never opens straight into **Quality**. Other settings you
+never opens straight into **Quality**. **Top**, **Front** and the other flat views open in
+**Wireframe**, unless you left them in **Performance**. Other settings you
 changed in **Viewport Properties** stay as you left them.
 
 To see the active meshes' polygons flat in one view, press **Numpad =** (on
@@ -100,7 +105,8 @@ preset. Cycles options stay in your preferences and kit renderer settings
 stay with the scene.
 
 The settings you've changed are kept when you close Operandi and open it again.
-What starts fresh is the viewport preset: each viewport opens in **Performance**,
+What starts fresh is the viewport preset: each viewport opens in **Performance**
+(flat views in **Wireframe**, unless you left them in **Performance**),
 or in your own **Default for 3D Viewport** if you saved one, so a heavy scene never
 opens straight into a slow view. To use a look in other layouts, save it as a preset.
 

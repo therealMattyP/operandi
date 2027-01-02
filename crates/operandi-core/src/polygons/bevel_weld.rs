@@ -95,6 +95,148 @@ pub(crate) fn check_nothing_to_weld(
     Ok(())
 }
 
+/// Each two outline points that are each other's nearest within `reach`, the
+/// one of the lower `rank` first.
+fn nearest_pairs(
+    boundary: &BTreeSet<u32>,
+    base: &impl Fn(u32) -> DVec3,
+    rank: &BTreeMap<u32, usize>,
+    reach: f64,
+) -> Vec<(u32, u32)> {
+    // Mutual nearest source contacts avoid transitive proximity chains. Source
+    // corner order breaks equal-distance identity ties; geometry is not averaged.
+    let mut nearest = BTreeMap::new();
+    for &a in boundary {
+        if let Some(b) = boundary
+            .iter()
+            .copied()
+            .filter(|&b| b != a && base(a).distance(base(b)) < reach)
+            .min_by(|&b, &c| {
+                base(a)
+                    .distance_squared(base(b))
+                    .total_cmp(&base(a).distance_squared(base(c)))
+                    .then(rank[&b].cmp(&rank[&c]))
+            })
+        {
+            nearest.insert(a, b);
+        }
+    }
+    nearest
+        .iter()
+        .filter_map(|(&a, &b)| {
+            (rank[&a] < rank[&b] && nearest.get(&b) == Some(&a)).then_some((a, b))
+        })
+        .collect()
+}
+
+/// How Weld Range turns the directions near pairs move in.
+struct Turned<'a> {
+    n: DVec3,
+    incoming: &'a BTreeMap<u32, DVec3>,
+    clearance: f64,
+    even: bool,
+}
+
+impl Turned<'_> {
+    fn turn(
+        &self,
+        pairs: &[(u32, u32)],
+        edges: &BTreeSet<(u32, u32)>,
+        base: &impl Fn(u32) -> DVec3,
+        inset: &mut BTreeMap<u32, DVec3>,
+    ) -> Result<()> {
+        for &(a, b) in pairs {
+            let adjacent = edges.contains(&edge_key(a, b));
+            let d = (base(b) - base(a)).normalize();
+            let axis = if adjacent { self.n.cross(d) } else { d };
+            let factor = if adjacent {
+                1. + self.clearance
+            } else {
+                1. - self.clearance
+            };
+            for v in [a, b] {
+                let old = inset[&v];
+                if old.length_squared() < 1e-24 {
+                    continue;
+                }
+                let raw = old + axis * (old.dot(axis) * (factor - 1.));
+                let corrected = if self.even {
+                    let side = self.incoming[&v];
+                    let divisor = raw.dot(side);
+                    if divisor.abs() < 1e-12 * raw.length() {
+                        return Err(
+                            "Weld Range gives a singular contour direction; source retained".into(),
+                        );
+                    }
+                    raw * (old.dot(side) / divisor)
+                } else {
+                    if raw.length_squared() < 1e-24 {
+                        return Err(
+                            "Weld Range cancels a contour direction; source retained".into()
+                        );
+                    }
+                    raw.normalize() * old.length()
+                };
+                inset.insert(v, corrected);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A cap with less area than this share of its outline's length squared has
+/// closed up.
+const CLOSED: f64 = 1e-9;
+
+/// Whether the outline closed up onto a line everywhere at once (an L with
+/// arms of one width): there is no cap left, and points that arrived at one
+/// place are one point, neighbours or not.
+fn closed_up(region: &Region, n: DVec3, origin: DVec3, at: &impl Fn(u32) -> DVec3) -> bool {
+    let (mut area, mut length) = (0., 0.);
+    for e in &region.boundary {
+        let (a, b) = (at(e.a) - origin, at(e.b) - origin);
+        area += a.cross(b).dot(n) / 2.;
+        length += a.distance(b);
+    }
+    f64::abs(area) <= CLOSED * length * length
+}
+
+/// Joins the outline points `vs` that met at one place: the point each one
+/// becomes, and the point whose UVs that one takes.
+fn join_contacts(
+    region: &Region,
+    vs: Vec<u32>,
+    contacts: &BTreeSet<(u32, u32)>,
+    rank: &BTreeMap<u32, usize>,
+    at: &impl Fn(u32) -> DVec3,
+    same_place: f64,
+) -> (BTreeMap<u32, u32>, BTreeMap<u32, u32>) {
+    let mut root: BTreeMap<_, _> = region.vertices.iter().map(|&v| (v, v)).collect();
+    let mut uv_owner = root.clone();
+    let mut ordered = vs;
+    ordered.sort_by_key(|v| rank[v]);
+    for (index, &a) in ordered.iter().enumerate() {
+        let r = root[&a];
+        for &b in &ordered[index + 1..] {
+            if contacts.contains(&edge_key(a, b)) && at(a).distance(at(b)) <= same_place {
+                let old = root[&b];
+                for value in root.values_mut() {
+                    if *value == old {
+                        *value = r;
+                    }
+                }
+                let last = if rank[&uv_owner[&r]] > rank[&uv_owner[&old]] {
+                    uv_owner[&r]
+                } else {
+                    uv_owner[&old]
+                };
+                uv_owner.insert(r, last);
+            }
+        }
+    }
+    (root, uv_owner)
+}
+
 pub(crate) fn plan(
     source: &Mesh,
     region: &Region,
@@ -141,8 +283,6 @@ pub(crate) fn plan(
     if !carrier.is_finite() || carrier <= eps {
         return Err("Auto Weld has a collapsed source contour".into());
     }
-    // Mutual nearest source contacts avoid transitive proximity chains. Source
-    // corner order breaks equal-distance identity ties; geometry is not averaged.
     let mut rank = BTreeMap::new();
     for &f in &region.faces {
         for &v in &source.faces[f].vertices {
@@ -150,67 +290,18 @@ pub(crate) fn plan(
             rank.entry(v).or_insert(next);
         }
     }
-    let mut nearest = BTreeMap::new();
-    for &a in &boundary {
-        if let Some(b) = boundary
-            .iter()
-            .copied()
-            .filter(|&b| b != a && base(a).distance(base(b)) < range - eps)
-            .min_by(|&b, &c| {
-                base(a)
-                    .distance_squared(base(b))
-                    .total_cmp(&base(a).distance_squared(base(c)))
-                    .then(rank[&b].cmp(&rank[&c]))
-            })
-        {
-            nearest.insert(a, b);
-        }
-    }
-    let pairs: Vec<_> = nearest
-        .iter()
-        .filter_map(|(&a, &b)| {
-            (rank[&a] < rank[&b] && nearest.get(&b) == Some(&a)).then_some((a, b))
-        })
-        .collect();
+    let pairs = nearest_pairs(&boundary, &base, &rank, range - eps);
     let active: BTreeSet<_> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
     let mut inset: BTreeMap<_, _> = moves.iter().map(|(&v, &(_, i))| (v, i)).collect();
     let clearance = (range - shift.length()).max(0.) / carrier;
     if !rail {
-        for &(a, b) in &pairs {
-            let adjacent = edges.contains(&edge_key(a, b));
-            let d = (base(b) - base(a)).normalize();
-            let axis = if adjacent { n.cross(d) } else { d };
-            let factor = if adjacent {
-                1. + clearance
-            } else {
-                1. - clearance
-            };
-            for v in [a, b] {
-                let old = inset[&v];
-                if old.length_squared() < 1e-24 {
-                    continue;
-                }
-                let raw = old + axis * (old.dot(axis) * (factor - 1.));
-                let corrected = if even {
-                    let side = incoming[&v];
-                    let divisor = raw.dot(side);
-                    if divisor.abs() < 1e-12 * raw.length() {
-                        return Err(
-                            "Weld Range gives a singular contour direction; source retained".into(),
-                        );
-                    }
-                    raw * (old.dot(side) / divisor)
-                } else {
-                    if raw.length_squared() < 1e-24 {
-                        return Err(
-                            "Weld Range cancels a contour direction; source retained".into()
-                        );
-                    }
-                    raw.normalize() * old.length()
-                };
-                inset.insert(v, corrected);
-            }
-        }
+        let directions = Turned {
+            n,
+            incoming,
+            clearance,
+            even,
+        };
+        directions.turn(&pairs, &edges, &base, &mut inset)?;
     }
     let mut limits: BTreeMap<_, _> = boundary.iter().map(|&v| (v, 1_f64)).collect();
     let mut stop = 1_f64;
@@ -276,31 +367,12 @@ pub(crate) fn plan(
     for (&v, i) in &mut inset {
         *i *= limits.get(&v).copied().unwrap_or(1.).min(stop);
     }
-    let mut root: BTreeMap<_, _> = region.vertices.iter().map(|&v| (v, v)).collect();
-    let mut uv_owner = root.clone();
-    let mut ordered = vs;
-    ordered.sort_by_key(|v| rank[v]);
-    for (index, &a) in ordered.iter().enumerate() {
-        let r = root[&a];
-        for &b in &ordered[index + 1..] {
-            if contacts.contains(&edge_key(a, b))
-                && (base(a) + inset[&a]).distance(base(b) + inset[&b]) <= span * 1e-7
-            {
-                let old = root[&b];
-                for value in root.values_mut() {
-                    if *value == old {
-                        *value = r;
-                    }
-                }
-                let last = if rank[&uv_owner[&r]] > rank[&uv_owner[&old]] {
-                    uv_owner[&r]
-                } else {
-                    uv_owner[&old]
-                };
-                uv_owner.insert(r, last);
-            }
-        }
+    let arrived = |v: u32| base(v) + inset[&v];
+    if closed_up(region, n, origin, &arrived) {
+        let all = |(i, &a): (usize, &u32)| vs[i + 1..].iter().map(move |&b| edge_key(a, b));
+        contacts.extend(vs.iter().enumerate().flat_map(all));
     }
+    let (root, uv_owner) = join_contacts(region, vs, &contacts, &rank, &arrived, span * 1e-7);
     let mut metric_uv = BTreeSet::new();
     for (a, b) in metric_pairs {
         if root[&a] == root[&b] {

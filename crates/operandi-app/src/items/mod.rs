@@ -47,6 +47,9 @@ pub(crate) mod mesh_op_channel_rows;
 #[cfg(test)]
 pub(crate) mod mesh_op_channel_rows_tests;
 pub(crate) mod mesh_op_drag;
+pub(crate) mod mesh_op_links;
+#[cfg(test)]
+pub(crate) mod mesh_op_links_tests;
 #[cfg(test)]
 pub(crate) mod mesh_stack_falloff_groups_tests;
 pub(crate) mod mesh_stack_falloff_groups_ui;

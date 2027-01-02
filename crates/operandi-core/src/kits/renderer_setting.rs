@@ -5,9 +5,9 @@
 //! The helper describes each setting as data and the app draws it (KIT-4).
 //! `key`, `label`, `type` and `default` are all a setting needs. The rest
 //! are hints: a list of choices, a range, a unit, a tooltip, the tab and
-//! section its row sits in, and the setting that greys it out. A hint
-//! that can't be read, or that doesn't fit the setting, is left out and
-//! the plain field stays: a hint must never hide a working setting.
+//! section its row sits in, and the settings that grey it out or hide it.
+//! A hint that can't be read, or that doesn't fit the setting, is left out
+//! and the plain field stays: a bad hint must never hide a working setting.
 use crate::Result;
 pub use crate::render_settings::SettingValue;
 use crate::render_settings::{RenderSettings, is_built_in_renderer};
@@ -70,6 +70,10 @@ pub struct RendererSetting {
     /// The setting that greys this one out (UIC-92, UIC-117).
     #[serde(default, deserialize_with = "hint", skip_serializing_if = "no")]
     pub enabled_by: Option<EnabledBy>,
+    /// The setting, listed before this one, that hides its row: for the
+    /// settings of one mode among several.
+    #[serde(default, deserialize_with = "hint", skip_serializing_if = "no")]
+    pub shown_by: Option<EnabledBy>,
     /// `int` and `string`: the kit changes the choices while it runs
     /// (`renderer_choices`), so a value that isn't among them stays.
     #[serde(
@@ -118,6 +122,8 @@ pub struct RendererButton {
     pub section: Option<String>,
     #[serde(default, deserialize_with = "hint", skip_serializing_if = "no")]
     pub enabled_by: Option<EnabledBy>,
+    #[serde(default, deserialize_with = "hint", skip_serializing_if = "no")]
+    pub shown_by: Option<EnabledBy>,
 }
 
 fn off(hint: &bool) -> bool {
@@ -219,6 +225,7 @@ impl RendererSetting {
             tab: None,
             section: None,
             enabled_by: None,
+            shown_by: None,
             choices_change: false,
             file: false,
             extensions: Vec::new(),
@@ -252,6 +259,16 @@ impl RendererSetting {
         self.coerce(value)
             .filter(|v| self.choices_change || self.choices.is_empty() || self.offers(v))
             .filter(|v| v.number().is_none_or(|n| self.in_range(n)))
+    }
+
+    /// Whether `rule` names this setting and some value of it that the
+    /// setting can have.
+    fn can_meet(&self, rule: &EnabledBy) -> bool {
+        rule.key() == self.key
+            && match rule {
+                EnabledBy::Switch(_) => true,
+                EnabledBy::Value { is, .. } => is.iter().any(|v| self.accept(v).is_some()),
+            }
     }
 
     /// Whether `value` is one of its choices.
@@ -436,6 +453,8 @@ pub(super) fn usable_buttons(
         tidy([&mut b.hint, &mut b.tab, &mut b.section]);
         b.enabled_by
             .take_if(|by| !settings.iter().any(|s| s.key == by.key()));
+        b.shown_by
+            .take_if(|by| !settings.iter().any(|s| s.can_meet(by)));
     }
     buttons
 }
@@ -458,6 +477,14 @@ pub(super) fn from_list(listed: Vec<serde_json::Value>) -> Vec<RendererSetting> 
         s.check_hints();
         settings.push(s);
     }
+    // Only a setting above it may hide a row, and only until it has a value
+    // it can have: so no row is hidden for good.
+    for i in 0..settings.len() {
+        let (above, rest) = settings.split_at_mut(i);
+        rest[0]
+            .shown_by
+            .take_if(|by| !above.iter().any(|s| s.can_meet(by)));
+    }
     // A colour is one row: its three numbers sit where the red one does.
     for i in 0..settings.len().saturating_sub(2) {
         let red = settings[i].clone();
@@ -467,6 +494,7 @@ pub(super) fn from_list(listed: Vec<serde_json::Value>) -> Vec<RendererSetting> 
                 channel.tab.clone_from(&red.tab);
                 channel.section.clone_from(&red.section);
                 channel.enabled_by.clone_from(&red.enabled_by);
+                channel.shown_by.clone_from(&red.shown_by);
             }
         }
     }
@@ -534,6 +562,37 @@ impl super::kit_render::KitRenderer {
         sections
     }
 
+    /// The sections of `tab` with the rows that show with the values in
+    /// `settings`. A section or a tab with none of its rows left isn't there.
+    pub fn shown_sections(
+        &self,
+        settings: &RenderSettings,
+        tab: Option<&str>,
+    ) -> Vec<SettingSection> {
+        let mut sections = self.setting_sections(tab);
+        for section in &mut sections {
+            let shows = |rule: &Option<EnabledBy>| self.shows(settings, rule.as_ref());
+            section.settings.retain(|s| shows(&s.shown_by));
+            section.buttons.retain(|b| shows(&b.shown_by));
+        }
+        sections.retain(|s| !s.settings.is_empty() || !s.buttons.is_empty());
+        sections
+    }
+
+    /// The tabs of [`Self::setting_tabs`] with a row to show.
+    pub fn shown_tabs(&self, settings: &RenderSettings) -> Vec<&str> {
+        let mut tabs = self.setting_tabs();
+        tabs.retain(|tab| !self.shown_sections(settings, Some(tab)).is_empty());
+        tabs
+    }
+
+    /// Whether what has the `shown_by` rule `rule` shows now. A row that a
+    /// hidden setting would show is hidden too.
+    fn shows(&self, settings: &RenderSettings, rule: Option<&EnabledBy>) -> bool {
+        self.unmet(settings, rule, |s| s.shown_by.as_ref())
+            .is_none()
+    }
+
     /// Why `setting` does nothing with the values in `settings`; `None`
     /// while it applies. A setting whose own switch is greyed out is too.
     pub fn greyed_out(
@@ -549,6 +608,17 @@ impl super::kit_render::KitRenderer {
         &self,
         settings: &RenderSettings,
         rule: Option<&EnabledBy>,
+    ) -> Option<String> {
+        self.unmet(settings, rule, |s| s.enabled_by.as_ref())
+    }
+
+    /// What keeps `rule` from being met: the setting it names, or that
+    /// setting's own rule, which `next` gives.
+    fn unmet<'a>(
+        &'a self,
+        settings: &RenderSettings,
+        rule: Option<&'a EnabledBy>,
+        next: impl Fn(&'a RendererSetting) -> Option<&'a EnabledBy>,
     ) -> Option<String> {
         let mut rule = rule;
         // At most once per setting, so rules that name each other end.
@@ -588,7 +658,7 @@ impl super::kit_render::KitRenderer {
                         .collect();
                     return Some(format!("Used while {label} is {}", names.join(" or ")));
                 }
-                _ => rule = master.enabled_by.as_ref(),
+                _ => rule = next(master),
             }
         }
         None

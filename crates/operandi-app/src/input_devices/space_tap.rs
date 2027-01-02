@@ -7,7 +7,7 @@
 //!   the selection stay. With no tool on, goes to the next mode. The Toggle
 //!   Item Mode key (Shift+Space) then drops a tool first too.
 //!
-//! Holding Space opens the Dynamic Toolbox either way (space_hold.rs).
+//! What holding Space does is a key of its own (hold_keys.rs).
 //!
 //! For two days Preferences > Input > Keys had a Space Bar menu instead;
 //! [`Operandi::retire_space_tap`] turns it into keys.
@@ -30,26 +30,27 @@ impl SpaceTap {
     }
 }
 
-/// What letting go of Space runs when it wasn't held.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What letting go of a key with a hold runs when it wasn't held.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TapAction {
     MiniProperties,
-    NextMode,
-    /// No key uses Space here: only the hold does something.
+    /// The command the Input Map has on the key here.
+    Line(String),
+    /// Nothing is on the key here: only the hold does something.
     Nothing,
 }
 
 impl Operandi {
-    /// CV-03 / MP-01 / UIC-66: the key was tapped.
-    pub(crate) fn space_tapped(&mut self, ctx: &Context, tap: TapAction) {
+    /// The key was tapped (CV-03 / MP-01 / UIC-66 for Mini Properties).
+    pub(crate) fn key_tapped(&mut self, ctx: &Context, tap: TapAction) {
         match tap {
             TapAction::MiniProperties => {
                 self.mini_properties_anchor = ctx.pointer_hover_pos();
                 self.execute(mini_properties::SPACE_LINE);
             }
-            // It drops a tool first by itself.
-            TapAction::NextMode => {
-                self.execute_from(operandi_core::Source::Key, NEXT_MODE_ACTION);
+            TapAction::Line(line) => {
+                let scope = self.key_scope(ctx);
+                self.run_key_line(&scope, &line);
             }
             TapAction::Nothing => {}
         }

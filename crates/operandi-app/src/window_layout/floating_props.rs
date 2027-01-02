@@ -6,7 +6,7 @@
 //!   (Auto-Show Tool Properties, on by default); Space hides it and brings
 //!   it back. Hidden, it stays hidden for that tool and returns with the
 //!   next one. While Space holds the Dynamic Toolbox open, it waits for
-//!   the release (space_hold.rs).
+//!   the release (tap_hold.rs).
 //! - Tool bar Open: Space opens it as well as the docked Tool Properties.
 //! - With no tool on, Space shows the selected item's Name and Item
 //!   Transform in it, under the item's name.

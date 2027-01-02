@@ -1,5 +1,6 @@
 //! Lasso selection: what a finished lasso loop selects on each mesh.
 use super::*;
+use std::collections::HashMap;
 
 impl Operandi {
     pub(crate) fn finish_lasso(&mut self, path: &[Pos2], middle: bool, mods: Modifiers, r: Rect) {
@@ -128,9 +129,9 @@ impl Operandi {
         let partial = self.lasso_takes_partial();
         let prefs = self.selection_preferences;
         let wireframe = self.wireframe_view() && !prefs.lasso_ignore_shading;
-        // Both buttons reach through wireframe components with the default
-        // Polygon Selection setting (#2318).
-        let middle = middle && (!wireframe || self.editor.scene.selection.mode.is_item_selection());
+        // With the default Polygon Selection the right button follows the
+        // style and the middle one does the opposite: in Wireframe right
+        // reaches through and middle takes what is visible (LSH-50, LSH-51).
         let cull = !through && prefs.polygon_selection.lasso_culls(wireframe, middle);
         // Where the points show (on a smooth surface, not its cage).
         let world: Vec<_> = self
@@ -169,8 +170,8 @@ impl Operandi {
         };
         // Components use the same test as clicking (Jason, 2026-10-31 for
         // points, 2026-11-01 for edges and polygons): eligible unless a
-        // surface lies in front of them. Edges are tested at their midpoint
-        // and polygons at their center. This replaces a facing-only rule
+        // surface lies in front of them. Edges are tested at their ends
+        // (`edge_free`) and polygons at their center. This replaces a facing-only rule
         // that skipped unobstructed parts whose polygons face away.
         let surface = self.pick_surface();
         let unhidden = |at: DVec3| !cull || surface.visible(&self.camera, at, r);
@@ -198,8 +199,18 @@ impl Operandi {
                 }
             }
             Mode::Edge => {
+                let mut free_ends = HashMap::new();
                 for (a, b) in item.mesh.edges() {
-                    if accepts(&[a, b]) && unhidden(center(&[a, b])) {
+                    if !accepts(&[a, b]) {
+                        continue;
+                    }
+                    let free = if partial || !cull {
+                        // Partial takes an edge by its middle (LSH-60).
+                        unhidden(center(&[a, b]))
+                    } else {
+                        self.edge_free(&surface, item.id, [a, b], &world, &mut free_ends)
+                    };
+                    if free {
                         hits.push(Component::Edge(a, b));
                     }
                 }
@@ -224,5 +235,31 @@ impl Operandi {
             }
         }
         Ok(hits)
+    }
+    /// Whether the lasso sees an edge of `item` (LSH-10, LSH-42): its own
+    /// mesh must leave both ends free and may cover the middle. Another mesh
+    /// hides it by covering its middle: in the reference it never does, but
+    /// here the lasso goes by what a click sees (Jason, 2026-11-01).
+    /// `free_ends` keeps the points already tested.
+    fn edge_free(
+        &self,
+        surface: &picking::Surface,
+        item: u64,
+        ends: [u32; 2],
+        world: &[DVec3],
+        free_ends: &mut HashMap<u32, bool>,
+    ) -> bool {
+        let camera = &self.camera;
+        let at = |v: u32| world[v as usize];
+        let ends_free = ends.iter().all(|&v| {
+            *free_ends
+                .entry(v)
+                .or_insert_with(|| surface.in_front(camera, at(v), Some(&[item])).is_none())
+        });
+        let middle = (at(ends[0]) + at(ends[1])) * 0.5;
+        ends_free
+            && surface
+                .in_front(camera, middle, None)
+                .is_none_or(|(blocker, _)| blocker == item)
     }
 }

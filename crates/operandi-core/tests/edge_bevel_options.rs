@@ -450,7 +450,8 @@ fn options_are_kept_between_uses_and_drop_undo_cancel_and_save_agree() {
     let before = e.scene.clone();
     e.dispatch(Command::Activate(Tool::EdgeChamfer)).unwrap();
     let mut p = e.session.live.as_ref().unwrap().params.clone();
-    assert_eq!(p.edge_bevel, EdgeBevelOptions::default());
+    // The tool starts with Even Width on, unlike the measured defaults.
+    assert_eq!(p.edge_bevel, EdgeBevelPreset::default().options);
     p.chamfer.offset = 0.1;
     p.chamfer.segments = 3;
     p.edge_bevel.shape = EdgeBevelShape::Square;
@@ -490,7 +491,7 @@ fn options_are_kept_between_uses_and_drop_undo_cancel_and_save_agree() {
     e.dispatch(Command::Activate(Tool::EdgeBevel)).unwrap();
     assert_eq!(
         e.session.live.as_ref().unwrap().params.edge_bevel,
-        EdgeBevelOptions::default()
+        EdgeBevelPreset::default().options
     );
 }
 

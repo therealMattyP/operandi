@@ -214,7 +214,7 @@ pub(crate) struct PanelPopover {
     /// Its top-left; `None` until it first draws, near the pointer then.
     pub at: Option<Pos2>,
     pub pinned: bool,
-    /// Open only while its key is down (space_hold.rs): clicks outside,
+    /// Open only while its key is down (tap_hold.rs): clicks outside,
     /// rolling off and moving it neither close nor pin it.
     pub held: bool,
     /// The pointer has been over it since it opened: rolling off closes it

@@ -8,6 +8,7 @@
 //! the CPU. The C++ side lives in `cycles/` and is reached through a small C
 //! interface, so this crate only deals in plain arrays.
 use glam::{DMat4, DVec3};
+use light_glow::GlowSide;
 use operandi_core::Result;
 pub use overlaps::separate_overlaps;
 
@@ -18,6 +19,7 @@ mod geometry_share;
 pub mod gi_rows;
 pub mod kit_outputs;
 pub mod kit_renderer;
+mod light_glow;
 pub mod live;
 pub mod live_snapshots;
 pub mod motion_samples;
@@ -1620,6 +1622,12 @@ impl LinkSets {
     }
 }
 
+/// Whether `item` is a Replicator's copy. Copies need no light sets of their
+/// own: each is lit as its prototype (`scene_meshes_of`).
+fn is_copy(item: u64) -> bool {
+    operandi_core::replicator::copy_replicator(item).is_some()
+}
+
 /// The distinct non-plain shader rules on each mesh item's polygons.
 fn shader_rules(scene: &Scene) -> Vec<(u64, ShaderLightRule)> {
     let tree = scene.shading_tree();
@@ -1631,7 +1639,7 @@ fn shader_rules(scene: &Scene) -> Vec<(u64, ShaderLightRule)> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for item in scene.items.iter().filter(|i| i.is_mesh()) {
+    for item in scene.items.iter().filter(|i| i.is_mesh() && !is_copy(i.id)) {
         let ancestors = scene.item_ancestors(item.id);
         let locators = scene.locator_frames(item.id);
         let mut sets: Vec<Vec<&str>> = vec![Vec::new(); item.mesh.faces.len()];
@@ -1704,6 +1712,7 @@ pub fn link_sets(scene: &Scene) -> LinkSets {
     let receivers: Vec<(u64, &ShaderLightRule)> = scene
         .items
         .iter()
+        .filter(|i| !is_copy(i.id))
         .map(|i| (i.id, &plain))
         .chain(surface_rules.iter().map(|(i, r)| (*i, r)))
         .collect();
@@ -3372,8 +3381,9 @@ pub fn mesh_light_prototypes(scene: &Scene) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The emission-only surface a cylinder or mesh light renders with.
-fn emitter_shader(light: &LightSettings) -> Option<RenderShader> {
+/// The emission-only surface a cylinder or mesh light renders with, glowing
+/// on the sides `glow` says.
+fn emitter_shader(light: &LightSettings, glow: GlowSide) -> Option<RenderShader> {
     let strength =
         emission_strength(light.intensity) * material_factor(light) * (1.0 - light.dissolve);
     let diffuse = light.affect_diffuse > 0.0;
@@ -3391,16 +3401,17 @@ fn emitter_shader(light: &LightSettings) -> Option<RenderShader> {
         image: -1,
         xform: [0.0; 12],
     };
-    let ops = vec![
+    let mut ops = vec![
         constant([0.0; 3]),
         constant(light.color),
         constant([strength; 3]),
         constant([1.0; 3]),
     ];
+    let emission = glow.mask(&mut ops, 1, 0);
     let mut inputs = [-1; Input::COUNT];
     inputs[Input::BaseColor as usize] = 0;
     inputs[Input::SpecularIorLevel as usize] = 0;
-    inputs[Input::EmissionColor as usize] = 1;
+    inputs[Input::EmissionColor as usize] = emission;
     inputs[Input::EmissionStrength as usize] = 2;
     inputs[Input::Roughness as usize] = 3;
     Some(RenderShader {
@@ -3461,19 +3472,27 @@ pub fn cylinder_tube(world: DMat4, radius: f64, length: f64) -> (Vec<[f32; 3]>, 
             positions.push(p.as_vec3().to_array());
         }
     }
+    // A mirroring transform (negative scale) turns the winding inside out.
+    let mirrored = world.determinant() < 0.0;
     let n = CYLINDER_SEGMENTS as u32;
     let mut triangles = Vec::new();
     for k in 0..n {
         let (a0, a1) = (2 * k, 2 * k + 1);
         let (b0, b1) = (2 * ((k + 1) % n), 2 * ((k + 1) % n) + 1);
-        triangles.push([a0, b0, b1]);
-        triangles.push([a0, b1, a1]);
+        if mirrored {
+            triangles.push([a0, b1, b0]);
+            triangles.push([a0, a1, b1]);
+        } else {
+            triangles.push([a0, b0, b1]);
+            triangles.push([a0, b1, a1]);
+        }
     }
     (positions, triangles)
 }
 
-/// Cylinder lights (LP-CY, tube along local Z with dark ends) and
-/// mesh lights (LP-MS) as glowing surfaces: emission = colour × Radiance
+/// Cylinder lights (LP-CY, tube along local Z with dark ends, glowing on
+/// its outside only) and mesh lights (LP-MS, a closed mesh on its outside
+/// only: `light_glow`) as glowing surfaces: emission = colour × Radiance
 /// × (1 − Dissolve) (`emission_strength`, LXP-B02a), seen by camera rays
 /// only with Visible to Camera, by diffuse / glossy rays with Affect Diffuse / Specular, casting no
 /// shadows. Falloff is ignored as for every light (LPROP-Q17).
@@ -3488,7 +3507,7 @@ pub fn light_meshes(scene: &Scene, render_level: bool) -> Result<Vec<RenderMesh>
         if !light.renders(scene.shows(item)) {
             continue;
         }
-        let Some(shader) = emitter_shader(light) else {
+        let Some(shader) = emitter_shader(light, GlowSide::Front) else {
             continue;
         };
         match light.kind {
@@ -3547,7 +3566,11 @@ pub fn light_meshes(scene: &Scene, render_level: bool) -> Result<Vec<RenderMesh>
                     }
                     Some(scene.world_matrix(item.id)? * proto_world.inverse())
                 };
-                for mut mesh in scene_meshes_of(&only, render_level, false, None, None, None)? {
+                let meshes = scene_meshes_of(&only, render_level, false, None, None, None)?;
+                let Some(shader) = emitter_shader(light, GlowSide::outside(&meshes)) else {
+                    continue;
+                };
+                for mut mesh in meshes {
                     if let Some(m) = move_to {
                         let placed = mesh.transform.map_or(DMat4::IDENTITY, rows_matrix);
                         mesh.transform = Some(transform_rows(m * placed));
@@ -3756,7 +3779,8 @@ fn scene_meshes_of(
     }
     let lights_done = out.len();
     // LP-30..32: the receiver light set of the item, or of its surfaces
-    // whose shader links lights of its own (shader item v1).
+    // whose shader links lights of its own (shader item v1). A Replicator's
+    // copy is lit as its prototype: no item group holds the copy itself.
     let lit_mesh = |item: u64, (p, mut r): surface_export::SurfaceGroup| {
         let rule = p
             .as_ref()
@@ -3828,7 +3852,7 @@ fn scene_meshes_of(
                 .into_iter()
                 .enumerate()
                 .map(|(surface, group)| {
-                    let mut r = lit_mesh(item.id, group);
+                    let mut r = lit_mesh(shade_id, group);
                     // The stamp says nothing of how thick its curves are.
                     r.shared_geometry = curves
                         .is_none()
@@ -10378,6 +10402,8 @@ mod material_extras_tests;
 #[cfg(test)]
 mod caustics_tests;
 
+#[cfg(test)]
+mod cylinder_light_tests;
 #[cfg(test)]
 mod emission_units_tests;
 #[cfg(all(test, feature = "cycles"))]

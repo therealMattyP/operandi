@@ -135,8 +135,8 @@ impl Operandi {
             NumericDrag::TubePoint { plane, index } => {
                 if let Some(q) = self.shape_point(pos, r, *plane, self.shape_plane().1) {
                     let q = self.tube_snap(q, Some(*index), r);
-                    self.set_tube_points(|points| {
-                        if let Some(p) = points.get_mut(*index) {
+                    self.edit_tube(|tube| {
+                        if let Some(p) = tube.point_mut(*index) {
                             *p = q;
                         }
                     });
@@ -170,12 +170,17 @@ impl Operandi {
         }
     }
 
-    /// The live Tube's control points, when the shape session is a Tube.
-    fn tube_points(&self) -> Option<&[DVec3]> {
+    /// The live Tube's settings, when the shape session is a Tube.
+    pub(crate) fn live_tube(&self) -> Option<&TubeParameters> {
         match &self.editor.session.shape.as_ref()?.requested {
-            ShapeParameters::Tube(t) => Some(&t.points),
+            ShapeParameters::Tube(t) => Some(t),
             _ => None,
         }
+    }
+
+    /// Its control points, numbered through all its tubes (#3122).
+    fn tube_points(&self) -> Option<Vec<DVec3>> {
+        Some(self.live_tube()?.all_points().collect())
     }
 
     /// DSN-08/10: a Tube path point snapped to the active targets; the
@@ -185,7 +190,7 @@ impl Operandi {
         if !self.snap_targets().any() {
             return point;
         }
-        let points = self.tube_points().unwrap_or_default().to_vec();
+        let points = self.tube_points().unwrap_or_default();
         // The path's points aren't mesh points: the dragged one is left out
         // of `own`, and nothing is passed as moving, so a point dragged onto
         // a mesh point keeps that target on the next frame.
@@ -198,32 +203,58 @@ impl Operandi {
         self.snap_shape_point(point, &own, r)
     }
 
-    fn set_tube_points(&mut self, edit: impl FnOnce(&mut Vec<DVec3>)) {
-        let Some(session) = &self.editor.session.shape else {
+    fn edit_tube(&mut self, edit: impl FnOnce(&mut TubeParameters)) {
+        let Some(before) = self.live_tube() else {
             return;
         };
-        let mut p = session.requested.clone();
-        if let ShapeParameters::Tube(t) = &mut p {
-            let before = t.points.clone();
-            edit(&mut t.points);
-            if t.points != before {
-                self.run(Command::ConfigureShape(p));
+        let mut tube = before.clone();
+        edit(&mut tube);
+        if tube != *before {
+            self.run(Command::ConfigureShape(ShapeParameters::Tube(tube)));
+        }
+    }
+
+    /// The Tube tool along the selected edges (#3122), started first when
+    /// it isn't on. Path points are ordinary ones from then on.
+    pub(crate) fn tube_along_edges(&mut self) {
+        if !self.editor.has_tube_edges() {
+            self.status = crate::shape_panel::TUBE_NEEDS_EDGES.into();
+            return;
+        }
+        if !self.tube_active() {
+            self.arm_shape(ShapeKind::Tube);
+        }
+        let Some(tube) = self.live_tube() else {
+            return;
+        };
+        match self.editor.tube_along_edges(tube) {
+            Ok(tube) => {
+                let tubes = tube.paths().count();
+                if self.run_ok(Command::ConfigureShape(ShapeParameters::Tube(tube))) {
+                    self.point_modes.tube_current = None;
+                    self.clear_fields();
+                    self.status = match tubes {
+                        1 => "Tube along the selected edges".into(),
+                        n => format!("{n} tubes along the selected edges"),
+                    };
+                }
             }
+            Err(e) => self.status = e,
         }
     }
 
     /// A Tube shape session is on.
     pub(crate) fn tube_active(&self) -> bool {
-        self.tube_points().is_some()
+        self.live_tube().is_some()
     }
 
     /// The Tube path point under `pos` (nearest within 8 px).
     pub(crate) fn tube_hit(&self, pos: Pos2, r: Rect) -> Option<usize> {
         const GRAB_PIXELS: f32 = 8.;
-        self.tube_points()?
-            .iter()
+        self.live_tube()?
+            .all_points()
             .enumerate()
-            .filter_map(|(i, &p)| {
+            .filter_map(|(i, p)| {
                 let screen = self.project_shape(p, r)?;
                 let d = screen.distance(pos);
                 (d <= GRAB_PIXELS).then_some((i, d))
@@ -288,20 +319,11 @@ impl Operandi {
     }
 
     /// DPM-04/06/08: remove Tube path point `index` (with `and_after`, it
-    /// and every later one); the tube re-forms along the rest with its
+    /// and every later one of its tube); the tube re-forms along the rest with its
     /// Sides and Radius unchanged. The point before the gap is current.
     pub(crate) fn delete_tube_point(&mut self, index: usize, and_after: bool) {
-        self.set_tube_points(|points| {
-            if index >= points.len() {
-                return;
-            }
-            if and_after {
-                points.truncate(index);
-            } else {
-                points.remove(index);
-            }
-        });
-        let len = self.tube_points().map_or(0, <[DVec3]>::len);
+        self.edit_tube(|tube| tube.remove_point(index, and_after));
+        let len = self.live_tube().map_or(0, TubeParameters::point_count);
         self.point_modes.tube_current = len
             .checked_sub(1)
             .map(|last| index.saturating_sub(1).min(last));
@@ -322,7 +344,7 @@ impl Operandi {
         use crate::draw_tools::DrawMode;
         self.snap_session = Default::default();
         let mode = self.point_modes.tube;
-        let points = self.tube_points().unwrap_or_default().to_vec();
+        let count = self.live_tube().map_or(0, TubeParameters::point_count);
         if let Some(i) = self.tube_hit(pos, r) {
             if mode == DrawMode::Delete {
                 self.delete_tube_point(i, false);
@@ -335,12 +357,10 @@ impl Operandi {
             return input::GestureKind::Blocked;
         }
         let anchor = self.tube_snap(anchor, None, r);
-        let at = self
-            .point_modes
-            .tube_current
-            .map_or(points.len(), |c| (c + 1).min(points.len()));
-        self.set_tube_points(|points| points.insert(at, anchor));
-        if self.tube_points().map_or(0, <[DVec3]>::len) != points.len() + 1 {
+        let after = self.point_modes.tube_current.filter(|&c| c < count);
+        let mut at = count;
+        self.edit_tube(|tube| at = tube.insert_point(after, anchor));
+        if self.live_tube().map_or(0, TubeParameters::point_count) != count + 1 {
             return input::GestureKind::Blocked;
         }
         self.point_modes.tube_current = Some(at);

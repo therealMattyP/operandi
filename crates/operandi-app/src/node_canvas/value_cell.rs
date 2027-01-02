@@ -33,6 +33,9 @@ pub(crate) enum CellKind {
     Switch(bool),
     /// The choices and the current one.
     Choice(Vec<String>, usize),
+    /// A file, by its whole path (empty for none): a click asks for
+    /// another.
+    File(String),
 }
 
 /// One cell on a box: its row's middle and its span across the box, in
@@ -63,6 +66,8 @@ pub(crate) enum CellEdit {
     Typed(String),
     Switched(bool),
     Picked(usize),
+    /// Ask for a file.
+    Browse,
 }
 
 impl ValueCell {
@@ -85,7 +90,11 @@ impl ValueCell {
         if let Some(why) = &self.locked {
             self.write(f, rect, &font, theme::weak_text());
             if live {
-                ui.interact(rect, id, Sense::hover()).on_hover_text(why);
+                let hit = ui.interact(rect, id, Sense::hover());
+                hit.on_hover_text(match &self.kind {
+                    CellKind::File(path) if !path.is_empty() => format!("{path}\n{why}"),
+                    _ => why.clone(),
+                });
             }
             return None;
         }
@@ -117,6 +126,14 @@ impl ValueCell {
         if let CellKind::Choice(names, now) = &self.kind {
             return pick(&hit, names, *now);
         }
+        if let CellKind::File(path) = &self.kind {
+            let clicked = hit.clicked();
+            hit.on_hover_text(match path.as_str() {
+                "" => "Click to choose a picture".to_owned(),
+                path => format!("{path}\nClick to choose another picture"),
+            });
+            return clicked.then_some(CellEdit::Browse);
+        }
         // Esc ends egui's drag with the button still down: that stop has to
         // reach the level too, which puts the old value back.
         if hit.dragged_by(PointerButton::Primary) || hit.drag_stopped() {
@@ -134,6 +151,18 @@ impl ValueCell {
     fn write(&self, f: &BoxFrame, rect: Rect, font: &FontId, colour: Color32) {
         let inside = rect.shrink2(vec2(PAD * f.transform.zoom, 0.));
         let clip = inside.intersect(f.painter.clip_rect());
+        if let CellKind::File(_) = self.kind {
+            // A name too long keeps its start, which tells pictures apart.
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(self.text.clone(), font.clone(), colour);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(inside.width());
+            let galley = f.painter.layout_job(job);
+            let at = Align2::CENTER_CENTER
+                .anchor_size(rect.center(), galley.size())
+                .min;
+            f.painter.with_clip_rect(clip).galley(at, galley, colour);
+            return;
+        }
         f.painter.with_clip_rect(clip).text(
             rect.center(),
             Align2::CENTER_CENTER,

@@ -18,6 +18,8 @@ Chamfer Edit and the one-shot edge commands.
   the finished chamfer; Edge Bevel's own ring is in `edge_bevel.rs`).
 - `edge_chamfer_rim.rs`: Edge Chamfer on open rim edges (Boundary Extend's
   flaps).
+- `edge_bevel_shading.rs`: Edge Bevel's Clean Shading (fixed normals beside
+  the bevel).
 - `edge_commands.rs`: the one-shot edge commands (ME-C01..C13).
 - `edge_split.rs`: Split with Gap and Cap Sections (also the Mesh Stack
   step).

@@ -239,15 +239,14 @@ fn run(b: &mut Bridge, id: &str, o: &Value) -> Result<(), String> {
                 .unwrap_or(1);
             // The bridge takes depth as 0-1, as the recording does.
             let depth = f("depth").unwrap_or(1.);
-            tool(
-                b,
-                if chamfer_tool {
-                    "edge.chamfer"
-                } else {
-                    "edge.bevel"
-                },
-                json!({"chamfer": {"offset": width, "segments": segments, "depth": depth}}),
-            )
+            let mut chamfer = json!({"offset": width, "segments": segments, "depth": depth});
+            if chamfer_tool {
+                return tool(b, "edge.chamfer", json!({"chamfer": chamfer}));
+            }
+            // The cases were measured without Even Width, which is ours and
+            // starts on (the maintainer, 2027-01-02).
+            chamfer["even_width"] = false.into();
+            tool(b, "edge.bevel", json!({"chamfer": chamfer}))
         }
         "EE" | "VE" => {
             // Edge / Vertex Extrude (extrude-2026-11-05); nothing selected

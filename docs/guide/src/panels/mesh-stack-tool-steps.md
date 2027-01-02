@@ -16,6 +16,30 @@ With a step picked in the list and no tool on, you can also change its
 numbers by dragging in a 3D view: see
 [Mesh Stack operations](../interface/hauling.md#mesh-stack-operations).
 
+## Change X, Y and Z together
+
+A step's **X**, **Y** and **Z** values, such as a **Cube** step's **Size**
+and **Segments**, have the same chain button as the tools, at the end of the
+**X** row. Each click picks the next link:
+
+| Link | What a change to one value does |
+|---|---|
+| Off | Changes only that value. |
+| Same value | Gives all of them that value. |
+| Scale together | Scales the others by the same ratio. |
+| Add together | Adds the same amount to the others. |
+
+It works whether you type a value or drag it, and each change is one undo
+step. Values with only **X** and **Y** link too, and so do the **Start**,
+**End**, **Center** and **Size** of a step's falloff. Whole numbers such as
+**Segments** are rounded and stay within their limits.
+
+To link a single entry, leave the button off and finish typing with
+**Ctrl+Alt+Enter** for the same value, **Ctrl+Enter** to scale together or
+**Alt+Enter** to add together (**Cmd** instead of **Ctrl** on a Mac).
+
+The button stays as you set it for that kind of step until you quit.
+
 ## The steps
 
 | Step | Folder | Works on | What it does |
@@ -27,7 +51,7 @@ numbers by dragging in a 3D view: see
 | **Freeze** | Edit | Polygons | Turns subdivision polygons, curves and patches into plain polygons part way up the stack, as [Freeze](../edit/freeze.md) does, at the mesh's own subdivision level, so the steps above work on the frozen shape. Meshes that **Merge Meshes** brought in come unsmoothed and use this mesh's level too, not their own, so raise it here for a finer cut. Turn a kind off (**Subdivs**, **Catmull-Clark**, **Curves**, **Bezier**, **B-Spline**, **Spline Patch**) to leave it as it is. **Freeze Curves As** works as in the Freeze dialog. **Fixed Spans** cuts every span of a curve into the same number of pieces: half a turn divided by **Curve Refinement Angle**, so 36 at 5°. Off, a bent span gets 7 pieces, or more where it bends sharply and the angle is small, and a straight span gets one. **Polyline**, **Text** and **Curve Fill** are greyed: lines are already straight, and the Text and Curve Fill steps already make polygons. With nothing to freeze the mesh passes through unchanged. |
 | **Merge Meshes** | Edit | Adds | Adds a copy of other meshes to this one, and follows them when they change. See [Merge Meshes step](#merge-meshes-step). |
 | **Stash** | Edit | Whole mesh | Keeps a copy of the mesh coming into it and passes that copy on. Press **Stash** in its **Stash** section (or right-click it on the [graph](mesh-stack-graph.md)) to store the mesh as it is now; **Holds** shows how many polygons it stored. While it holds one, you can change or turn off the steps below without the steps above it working again, which keeps a slow stack quick. **Update Stash** stores their new result; **Clear** forgets the copy, so the live mesh goes through. Turned off, it passes the live mesh and keeps its copy. The copy is saved with the scene. Unlike Freeze, nothing below it is removed. Scripts use `deformer.stash` (`clear:true` to clear). |
-| **Edge Bevel** | Edge | Edges | Bevels the chosen edges, as [Edge Bevel](../edge/edge-bevel.md), with the same options, **Auto Weld** included. **Mitering Offset** adds an edge this far beyond the bevel, to hold its shape when smoothed. |
+| **Edge Bevel** | Edge | Edges | Bevels the chosen edges, as [Edge Bevel](../edge/edge-bevel.md), with the same options, **Even Width** and **Auto Weld** included. A new step starts with **Even Width** on; steps in scenes from before it existed keep it off, so they look the same. **Mitering Offset** adds an edge this far beyond the bevel, to hold its shape when smoothed. |
 | **Edge Slide** | Edge | Edges | Slides the chosen edges along their neighboring edges, as [Slide](../edit/slide.md), by **Percent** or by **Distance**. |
 | **Offset Cut** | Edge | Edges | Cuts a strip of even polygons along a seam, as [Offset Cut](../edge/offset-cut.md). With nothing in its **Selection** it follows the seam of the **Boolean** below it; see [Offset Cut as a step](../edge/offset-cut.md#in-the-mesh-stack). |
 | **Chamfer Edit** | Edge | Polygons | Reworks a chamfer or bevel made lower in the stack: pick its strip polygons, then change **Offset**, **Segments** and **Depth**. [Chamfer Edit](../polygon/more-tools.md) explains **Mode**, **Absolute Size** and **Swap Editing Side**. |

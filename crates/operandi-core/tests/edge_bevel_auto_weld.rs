@@ -177,6 +177,55 @@ fn the_bevel_stops_where_its_points_meet_and_joins_them() {
     }
 }
 
+/// A leaning five-sided post with one corner pointing inward, every edge of
+/// its top and its uprights bevelled. The round at the inward corner ran on
+/// past the strip's other end, and the top and the strip crossed themselves.
+#[test]
+fn a_round_at_an_inward_corner_stays_on_its_strip() {
+    let foot = [
+        [-0.6, -0.4],
+        [0.45, -0.6],
+        [0.7, 0.1],
+        [0.1, 0.25],
+        [-0.35, 0.6],
+    ];
+    let top_at = [
+        [-0.43, -0.34],
+        [0.4625, -0.51],
+        [0.675, 0.085],
+        [0.165, 0.2125],
+        [-0.2175, 0.51],
+    ];
+    let mut post = prism(&foot, 0.5);
+    for (v, [x, z]) in (5..).zip(top_at) {
+        post.vertices[v] = DVec3::new(x, 0.5, -z);
+    }
+    let mut edges = top(5);
+    edges.extend((0..5).map(|i| (i, i + 5)));
+    for width in [0.1, 0.15, 0.2, 0.25, 0.3, 0.6] {
+        for rows in [1, 2, 4] {
+            let made = joined(&post, &edges, width, rows);
+            // Everything on the flat top still faces up.
+            for f in made.faces.iter() {
+                let at = |i: usize| made.vertices[f.vertices[i] as usize];
+                let n = f.vertices.len();
+                if (0..n).any(|i| at(i).y < 0.5 - 1e-9) {
+                    continue;
+                }
+                let area: f64 = (0..n).map(|i| at(i).cross(at((i + 1) % n)).y).sum();
+                assert!(area > 0., "{width} {rows}: turned over");
+            }
+            let level = |p: &&DVec3| (p.y - 0.5).abs() < 1e-9;
+            let on_top: Vec<DVec3> = made.vertices.iter().filter(level).copied().collect();
+            // No point of it has passed the next corner's along the strip.
+            let side = (post.vertices[9] - post.vertices[8]).normalize();
+            let far = |p: &DVec3| (*p - post.vertices[8]).dot(side);
+            let length = post.vertices[9].distance(post.vertices[8]);
+            assert!(on_top.iter().all(|p| far(p) < length), "{width} {rows}");
+        }
+    }
+}
+
 #[test]
 fn nothing_changes_before_the_points_meet() {
     for (name, mesh, edges, stop, _) in shapes() {

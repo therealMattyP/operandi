@@ -15,6 +15,7 @@
 //! **Adding default keys:** add an edition number to [`ROWS`] (Input Map
 //! rows) and [`EXTRAS`] (`keymap::default_extra_keys`), and raise
 //! [`EDITION`] to it.
+use crate::input_devices::hold_keys;
 use crate::input_devices::input;
 use crate::input_devices::keymap::{Binding, Scope};
 use crate::input_devices::keymap_file::Keys;
@@ -23,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The newest edition of the factory keys. Files saved before editions
 /// existed count as edition 0.
-pub const EDITION: u32 = 12;
+pub const EDITION: u32 = 13;
 
 /// Input Map rows that got their factory key in an edition.
 const ROWS: &[(u32, &str)] = &[
@@ -74,6 +75,9 @@ const ROWS: &[(u32, &str)] = &[
     (11, crate::viewport_buttons::TOGGLE_TRANSPARENCY),
     // Moved from Bend.
     (12, "DForm"),
+    // Parts of Drop's and Space's keys before (hold_keys.rs).
+    (hold_keys::EDITION, hold_keys::SUSPEND),
+    (hold_keys::EDITION, hold_keys::SHOW_TOOLBOX),
 ];
 
 /// Extra keys added in an edition: chord and command.

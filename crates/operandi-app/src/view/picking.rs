@@ -1969,9 +1969,19 @@ impl Surface {
         only: Option<&[u64]>,
         own: Option<(u64, u32)>,
     ) -> bool {
-        if camera.project(world, r).is_none() {
-            return false;
-        }
+        camera.project(world, r).is_some()
+            && self
+                .in_front(camera, world, only)
+                .is_none_or(|polygon| own == Some(polygon))
+    }
+    /// The nearest polygon (item, face) that hides `world`, if one does;
+    /// `only` as in `visible_in`.
+    pub fn in_front(
+        &self,
+        camera: &Camera,
+        world: DVec3,
+        only: Option<&[u64]>,
+    ) -> Option<(u64, u32)> {
         // Aim the ray at `world` itself. Going through its screen position
         // (f32) moved the ray off the point by the rounding, and on a
         // surface seen at an angle a neighbouring polygon then lay in front
@@ -1998,9 +2008,8 @@ impl Surface {
             camera.distance.max(world.abs().max_element())
         };
         let tolerance = 1e-5_f64.max(span * 1e-6);
-        self.query_in(o, d, only)
-            .0
-            .is_none_or(|(item, face, t)| own == Some((item, face)) || t + tolerance >= depth)
+        let (item, face, t) = self.query_in(o, d, only).0?;
+        (t + tolerance < depth).then_some((item, face))
     }
     /// Every triangle as (scene-order rank, item, face, corners).
     #[cfg(test)]

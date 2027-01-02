@@ -13,6 +13,9 @@ const PAGE: &str = "../../docs/guide/src/reference/keyboard-shortcuts.md";
 /// "Ctrl"; a saved "Ctrl" is the real Control key on every system and
 /// reads "Control".
 pub(crate) fn guide_chord(chord: &str) -> String {
+    if let Some(key) = crate::input_devices::hold_keys::held_key(chord) {
+        return format!("Hold {}", guide_chord(key));
+    }
     chord
         .split('+')
         .map(|part| match part {

@@ -17,6 +17,7 @@
 //! only in that layout; rows it sets or hides carry a marker whose tooltip
 //! names the layout. Save writes both (layout_keys.rs).
 use crate::input_devices::custom_modifiers;
+use crate::input_devices::hold_keys;
 use crate::input_devices::keymap::{Binding, KeyMap};
 use crate::layout_keys::{self, Mark};
 use crate::unavailable::Gate;
@@ -367,6 +368,10 @@ pub fn context(action: &str) -> String {
         text.push_str(
             ", Items list focused (over a viewport: deletes the selected points, edges or polygons with the points left unused, or the items)",
         );
+    } else if action == hold_keys::SUSPEND {
+        text = "While you hold the key, with a tool on".into();
+    } else if action == hold_keys::SHOW_TOOLBOX {
+        text = "While you hold the key".into();
     } else if action == "Drop Cube" {
         text = "While the Cube tool is active".into();
     }
@@ -394,7 +399,8 @@ pub fn visible(state: &State, action: &str, binding: &str) -> bool {
     // A searched chord ("Shift+X", or one recorded with Find by Key) matches
     // that binding exactly; other text matches names.
     if input::chord(query).is_some() && (query.contains('+') || query.chars().count() == 1) {
-        if same_chord(binding, query) {
+        // A key finds what holding it does too.
+        if same_chord(binding, query) || same_chord(hold_keys::plain(binding), query) {
             return true;
         }
         if query.contains('+') {
@@ -402,6 +408,9 @@ pub fn visible(state: &State, action: &str, binding: &str) -> bool {
         }
     }
     let query = query.to_lowercase();
+    if query == "hold" && hold_keys::held_key(binding).is_some() {
+        return true;
+    }
     action.to_lowercase().contains(&query) || binding.to_lowercase() == query
 }
 
@@ -1116,6 +1125,8 @@ impl Operandi {
 
     /// Put `chord` on `action` in the draft and report any clash.
     pub(crate) fn assign(&mut self, action: &str, chord: String) {
+        // Some rows are holds only, whatever key they get.
+        let chord = hold_keys::for_action(action, &chord);
         if input::reserved_file_chord(action, &chord) {
             self.status = format!(
                 "{} is reserved for the File menu",
@@ -1144,9 +1155,10 @@ impl Operandi {
         });
         let name = self.action_label(action);
         let layout = &self.layouts.current;
+        let key = input::display_chord(&chord);
         self.status = match scope {
             Scope::Global if chord.is_empty() => format!("{name} has no shortcut"),
-            Scope::Global => format!("{name}: {chord} (not saved yet)"),
+            Scope::Global => format!("{name}: {key} (not saved yet)"),
             Scope::Layout if chord.is_empty() => {
                 format!("{name} has no key in the {layout} layout (not saved yet)")
             }
@@ -1162,10 +1174,10 @@ impl Operandi {
                     .map(|(other, _)| other.clone())
                     .collect();
                 if hidden.is_empty() {
-                    format!("{name}: {chord} in the {layout} layout (not saved yet)")
+                    format!("{name}: {key} in the {layout} layout (not saved yet)")
                 } else {
                     format!(
-                        "{name}: {chord} in the {layout} layout, instead of {} there (not saved yet)",
+                        "{name}: {key} in the {layout} layout, instead of {} there (not saved yet)",
                         hidden.join(", ")
                     )
                 }

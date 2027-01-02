@@ -401,11 +401,11 @@ impl Key {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use eframe::egui::Color32;
 
-    fn world() -> WorldDraw {
+    pub(crate) fn world() -> WorldDraw {
         let look = Look::of(crate::view_display::Group::default());
         WorldDraw {
             progressive: None,

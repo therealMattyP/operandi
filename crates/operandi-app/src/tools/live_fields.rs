@@ -678,6 +678,207 @@ fn greyed_check(key: &str, label: &str, on: bool, why: &str) -> tf::Field<Parame
     tf::check(key, label, move |_| on, |_, _| {}).enabled_if(false, why)
 }
 
+/// The names a Material Name field lists: every material in the scene, as
+/// Set Material does (#3236).
+pub(crate) fn scene_materials(app: &Operandi) -> Vec<String> {
+    app.editor.scene.material_names()
+}
+
+/// Polygon Bevel: Shift, Inset, their ranges, and which edges move.
+fn bevel_offset_fields(p: &Parameters, f: &mut Form, profile: bool) {
+    f.field(dist("shift", "Shift", |p| p.shift, |p, v| p.shift = v))
+        .field(dist(
+            "bevel_shift_range",
+            "+/−",
+            |p| p.bevel.shift_range,
+            |p, v| p.bevel.shift_range = v,
+        ))
+        .field(
+            dist("inset", "Inset", |p| p.inset, |p, v| p.inset = v).enabled_if(
+                !(profile && p.bevel.keep_aspect),
+                "Keep Aspect ties Shift to Inset for this profile",
+            ),
+        )
+        .field(dist(
+            "bevel_inset_range",
+            "+/−",
+            |p| p.bevel.inset_range,
+            |p, v| p.bevel.inset_range = v,
+        ))
+        .field(tf::segments(
+            "bevel-edges",
+            "Edges",
+            &[(BevelEdges::Inner, "Inner"), (BevelEdges::Outer, "Outer")],
+            |p: &Parameters| p.bevel.edges,
+            |p, e| p.bevel.edges = e,
+        ));
+}
+
+/// Polygon Bevel: the material of its new polygons.
+fn bevel_material_fields(p: &Parameters, f: &mut Form) {
+    f.field(check(
+        "bevel_use_material",
+        "Use Material",
+        |p| p.bevel.use_material,
+        |p, on| p.bevel.use_material = on,
+    ))
+    .field(
+        tf::text(
+            "bevel_material",
+            "Material Name",
+            |p: &Parameters| p.bevel.material.clone(),
+            |p, t| p.bevel.material = t,
+        )
+        .names_in_use(scene_materials)
+        .enabled_if(p.bevel.use_material, "Turn on Use Material first"),
+    );
+}
+
+/// Polygon Bevel: grouping, segments and how corners are built.
+fn bevel_corner_fields(p: &Parameters, f: &mut Form) {
+    f.field(check(
+        "bevel_group",
+        "Group Polygons",
+        |p| p.group_polygons,
+        |p, on| p.group_polygons = on,
+    ))
+    .field(tf::number(
+        "bevel_segments",
+        "Segments",
+        Unit::Count,
+        |p: &Parameters| p.bevel.segments as f64,
+        |p, v| {
+            if v.fract() != 0. || v > 4096. {
+                return Err("Bevel Segments requires an integer up to 4096".into());
+            }
+            p.bevel.segments = v.max(1.) as u32;
+            Ok(())
+        },
+    ))
+    .field(check(
+        "bevel_square",
+        "Square Corner",
+        |p| p.bevel.square,
+        |p, on| p.bevel.square = on,
+    ))
+    .field(
+        check(
+            "bevel_edge_rail",
+            "Edge Rail",
+            |p| p.bevel.edge_rail,
+            |p, on| p.bevel.edge_rail = on,
+        )
+        .enabled_if(p.group_polygons, "Turn on Group Polygons first"),
+    )
+    .field(check(
+        "bevel_offset_even",
+        "Offset Even",
+        |p| p.bevel.offset_even,
+        |p, on| p.bevel.offset_even = on,
+    ))
+    .field(check(
+        "bevel_thicken",
+        "Thicken Polygon",
+        |p| p.bevel.thicken,
+        |p, on| p.bevel.thicken = on,
+    ))
+    .field(num(
+        "bevel_angle",
+        "Max. Smoothing Angle",
+        Unit::Angle,
+        |p| p.bevel.max_angle,
+        |p, v| p.bevel.max_angle = v.max(0.),
+    ));
+}
+
+/// Polygon Bevel: normals, borders, welding and the falloff's part.
+fn bevel_weld_fields(p: &Parameters, f: &mut Form) {
+    f.field(check(
+        "bevel_normal_map",
+        "Use Vertex Normal Map",
+        |p| p.bevel.use_normal_map,
+        |p, on| p.bevel.use_normal_map = on,
+    ))
+    .field(check(
+        "bevel_open_boundary",
+        "Open Boundary",
+        |p| p.bevel.open_boundary,
+        |p, on| p.bevel.open_boundary = on,
+    ))
+    .field(
+        check(
+            "bevel_auto_weld",
+            "Auto Weld",
+            |p| p.bevel.auto_weld,
+            |p, on| p.bevel.auto_weld = on,
+        )
+        .tip("Repair planar contour contacts; unsupported nonplanar caps refuse atomically"),
+    )
+    .field(
+        // BV-R26: a negative Weld Range entry clamps to zero.
+        dist(
+            "bevel_weld_range",
+            "Weld Range",
+            |p| p.bevel.weld_range,
+            |p, v| p.bevel.weld_range = v.max(0.),
+        )
+        .enabled_if(p.bevel.auto_weld, "Turn on Auto Weld first"),
+    )
+    .field(
+        // PT-BEV-21: Falloff Weight is a popup.
+        pick(
+            "bevel_weight",
+            "Falloff Weight",
+            &[
+                (BevelFalloff::Vertex, "Vertex"),
+                (BevelFalloff::Averaged, "Averaged"),
+                (BevelFalloff::Polygon, "Polygon"),
+            ],
+            |p| p.bevel.falloff,
+            |p, w| p.bevel.falloff = w,
+        )
+        .enabled_if(!p.group_polygons, "Turn off Group Polygons first"),
+    )
+    .field(check(
+        "bevel_falloff_shift",
+        "Falloff Shift",
+        |p| p.bevel.falloff_shift,
+        |p, on| p.bevel.falloff_shift = on,
+    ))
+    .field(check(
+        "bevel_falloff_inset",
+        "Falloff Inset",
+        |p| p.bevel.falloff_inset,
+        |p, on| p.bevel.falloff_inset = on,
+    ));
+}
+
+/// Polygon Bevel: the rows that need a bevel profile.
+fn bevel_profile_fields(f: &mut Form, profile: bool) {
+    for (key, label, get, set) in [
+        (
+            "bevel_reverse_direction",
+            "Reverse Direction",
+            (|p: &Parameters| p.bevel.reverse_direction) as fn(&Parameters) -> bool,
+            (|p: &mut Parameters, on| p.bevel.reverse_direction = on) as fn(&mut Parameters, bool),
+        ),
+        (
+            "bevel_reverse_inset",
+            "Reverse Inset",
+            |p| p.bevel.reverse_inset,
+            |p, on| p.bevel.reverse_inset = on,
+        ),
+        (
+            "bevel_keep_aspect",
+            "Keep Aspect",
+            |p| p.bevel.keep_aspect,
+            |p, on| p.bevel.keep_aspect = on,
+        ),
+    ] {
+        f.field(check(key, label, get, set).enabled_if(profile, "Choose a bevel profile first"));
+    }
+}
+
 /// Use Material and Material Name for Vertex Bevel, Vertex Extrude and
 /// Edge Extrude (VTO-T02/T03, extrude-2026-11-05; defaults off and
 /// empty). The name is applied as typed, like Polygon Bevel's (BV-R16).
@@ -698,6 +899,7 @@ pub(crate) fn vertex_material_fields(p: &Parameters, f: &mut Form) {
             |p: &Parameters| p.vertex_material.clone(),
             |p, t| p.vertex_material = t,
         )
+        .names_in_use(scene_materials)
         .enabled_if(p.vertex_use_material, "Turn on Use Material first"),
     );
 }
@@ -1188,185 +1390,11 @@ impl Operandi {
     /// Polygon Bevel: offsets, profile, grouping and weld settings.
     fn bevel_form(&self, live: &Live, p: &Parameters, f: &mut Form) {
         let profile = self.editor.bevel_profile.is_some();
-        f.field(dist("shift", "Shift", |p| p.shift, |p, v| p.shift = v))
-            .field(dist(
-                "bevel_shift_range",
-                "+/−",
-                |p| p.bevel.shift_range,
-                |p, v| p.bevel.shift_range = v,
-            ))
-            .field(
-                dist("inset", "Inset", |p| p.inset, |p, v| p.inset = v).enabled_if(
-                    !(profile && p.bevel.keep_aspect),
-                    "Keep Aspect ties Shift to Inset for this profile",
-                ),
-            )
-            .field(dist(
-                "bevel_inset_range",
-                "+/−",
-                |p| p.bevel.inset_range,
-                |p, v| p.bevel.inset_range = v,
-            ))
-            .field(tf::segments(
-                "bevel-edges",
-                "Edges",
-                &[(BevelEdges::Inner, "Inner"), (BevelEdges::Outer, "Outer")],
-                |p: &Parameters| p.bevel.edges,
-                |p, e| p.bevel.edges = e,
-            ))
-            .field(check(
-                "bevel_use_material",
-                "Use Material",
-                |p| p.bevel.use_material,
-                |p, on| p.bevel.use_material = on,
-            ))
-            .field(
-                tf::text(
-                    "bevel_material",
-                    "Material Name",
-                    |p: &Parameters| p.bevel.material.clone(),
-                    |p, t| p.bevel.material = t,
-                )
-                .enabled_if(p.bevel.use_material, "Turn on Use Material first"),
-            )
-            .field(check(
-                "bevel_group",
-                "Group Polygons",
-                |p| p.group_polygons,
-                |p, on| p.group_polygons = on,
-            ))
-            .field(tf::number(
-                "bevel_segments",
-                "Segments",
-                Unit::Count,
-                |p: &Parameters| p.bevel.segments as f64,
-                |p, v| {
-                    if v.fract() != 0. || v > 4096. {
-                        return Err("Bevel Segments requires an integer up to 4096".into());
-                    }
-                    p.bevel.segments = v.max(1.) as u32;
-                    Ok(())
-                },
-            ))
-            .field(check(
-                "bevel_square",
-                "Square Corner",
-                |p| p.bevel.square,
-                |p, on| p.bevel.square = on,
-            ))
-            .field(
-                check(
-                    "bevel_edge_rail",
-                    "Edge Rail",
-                    |p| p.bevel.edge_rail,
-                    |p, on| p.bevel.edge_rail = on,
-                )
-                .enabled_if(p.group_polygons, "Turn on Group Polygons first"),
-            )
-            .field(check(
-                "bevel_offset_even",
-                "Offset Even",
-                |p| p.bevel.offset_even,
-                |p, on| p.bevel.offset_even = on,
-            ))
-            .field(check(
-                "bevel_thicken",
-                "Thicken Polygon",
-                |p| p.bevel.thicken,
-                |p, on| p.bevel.thicken = on,
-            ))
-            .field(num(
-                "bevel_angle",
-                "Max. Smoothing Angle",
-                Unit::Angle,
-                |p| p.bevel.max_angle,
-                |p, v| p.bevel.max_angle = v.max(0.),
-            ))
-            .field(check(
-                "bevel_normal_map",
-                "Use Vertex Normal Map",
-                |p| p.bevel.use_normal_map,
-                |p, on| p.bevel.use_normal_map = on,
-            ))
-            .field(check(
-                "bevel_open_boundary",
-                "Open Boundary",
-                |p| p.bevel.open_boundary,
-                |p, on| p.bevel.open_boundary = on,
-            ))
-            .field(
-                check(
-                    "bevel_auto_weld",
-                    "Auto Weld",
-                    |p| p.bevel.auto_weld,
-                    |p, on| p.bevel.auto_weld = on,
-                )
-                .tip(
-                    "Repair planar contour contacts; unsupported nonplanar caps refuse atomically",
-                ),
-            )
-            .field(
-                // BV-R26: a negative Weld Range entry clamps to zero.
-                dist(
-                    "bevel_weld_range",
-                    "Weld Range",
-                    |p| p.bevel.weld_range,
-                    |p, v| p.bevel.weld_range = v.max(0.),
-                )
-                .enabled_if(p.bevel.auto_weld, "Turn on Auto Weld first"),
-            )
-            .field(
-                // PT-BEV-21: Falloff Weight is a popup.
-                pick(
-                    "bevel_weight",
-                    "Falloff Weight",
-                    &[
-                        (BevelFalloff::Vertex, "Vertex"),
-                        (BevelFalloff::Averaged, "Averaged"),
-                        (BevelFalloff::Polygon, "Polygon"),
-                    ],
-                    |p| p.bevel.falloff,
-                    |p, w| p.bevel.falloff = w,
-                )
-                .enabled_if(!p.group_polygons, "Turn off Group Polygons first"),
-            )
-            .field(check(
-                "bevel_falloff_shift",
-                "Falloff Shift",
-                |p| p.bevel.falloff_shift,
-                |p, on| p.bevel.falloff_shift = on,
-            ))
-            .field(check(
-                "bevel_falloff_inset",
-                "Falloff Inset",
-                |p| p.bevel.falloff_inset,
-                |p, on| p.bevel.falloff_inset = on,
-            ));
-        for (key, label, get, set) in [
-            (
-                "bevel_reverse_direction",
-                "Reverse Direction",
-                (|p: &Parameters| p.bevel.reverse_direction) as fn(&Parameters) -> bool,
-                (|p: &mut Parameters, on| p.bevel.reverse_direction = on)
-                    as fn(&mut Parameters, bool),
-            ),
-            (
-                "bevel_reverse_inset",
-                "Reverse Inset",
-                |p| p.bevel.reverse_inset,
-                |p, on| p.bevel.reverse_inset = on,
-            ),
-            (
-                "bevel_keep_aspect",
-                "Keep Aspect",
-                |p| p.bevel.keep_aspect,
-                |p, on| p.bevel.keep_aspect = on,
-            ),
-        ] {
-            f.field(
-                check(key, label, get, set).enabled_if(profile, "Choose a bevel profile first"),
-            );
-        }
+        bevel_offset_fields(p, f, profile);
+        bevel_material_fields(p, f);
+        bevel_corner_fields(p, f);
+        bevel_weld_fields(p, f);
+        bevel_profile_fields(f, profile);
         // PT-BEV-27 lists the choices but not the control kind (asked).
         f.field(tf::segments(
             "bevel-uvs",
@@ -1877,24 +1905,32 @@ fn edge_bevel_form(
     edge_bevel_shape_fields(p, f, user, bevel, (profiled, round), corner_shape);
     if bevel {
         mitering_style_field(p, f, round);
+        even_width_field(f);
         auto_weld_field(f, "Stop the bevel where its new points meet, and join them");
+        clean_shading_field(f);
     } else {
         edge_chamfer_fields(f);
     }
     edge_bevel_material_fields(p, f);
     edge_bevel_unmeasured_fields(f, bevel);
-    if !bevel {
-        // ECO-06: last, where the greyed box was.
-        f.field(
-            check(
-                "ebc_boundary_extend",
-                "Boundary Extend",
-                |p| p.edge_bevel.boundary_extend,
-                |p, on| p.edge_bevel.boundary_extend = on,
-            )
-            .tip("A selected open edge grows a strip of new polygons, Offset wide, in line with its polygon; off leaves open edges as they are"),
-        );
-    }
+    // ECO-06: last, where the greyed box was.
+    boundary_extend_field(f, bevel);
+}
+
+fn boundary_extend_field(f: &mut Form, bevel: bool) {
+    f.field(
+        check(
+            "ebc_boundary_extend",
+            "Boundary Extend",
+            |p| p.edge_bevel.boundary_extend,
+            |p, on| p.edge_bevel.boundary_extend = on,
+        )
+        .tip(if bevel {
+            "A selected open edge grows a strip of new polygons, as wide as the Inset, in line with its polygon; off leaves open edges as they are"
+        } else {
+            "A selected open edge grows a strip of new polygons, Offset wide, in line with its polygon; off leaves open edges as they are"
+        }),
+    );
 }
 
 /// Mode, the width and the mitering distance.
@@ -2080,6 +2116,30 @@ fn mitering_style_field(p: &Parameters, f: &mut Form, round: bool) {
     );
 }
 
+fn even_width_field(f: &mut Form) {
+    f.field(
+        check(
+            "edge_bevel_even_width",
+            "Even Width",
+            |p| p.edge_bevel.even_width,
+            |p, on| p.edge_bevel.even_width = on,
+        )
+        .tip("Keep every strip as wide as the value you typed, sharp corners included; off makes strips narrower toward a sharp corner"),
+    );
+}
+
+fn clean_shading_field(f: &mut Form) {
+    f.field(
+        check(
+            "edge_bevel_clean_shading",
+            "Clean Shading",
+            |p| p.edge_bevel.clean_shading,
+            |p, on| p.edge_bevel.clean_shading = on,
+        )
+        .tip("Keep the sides shaded as they were, so flat ones look flat, and only the bevel looks round. Best as a last step: the shading is stored and doesn't follow later edits"),
+    );
+}
+
 /// Auto Weld, on Edge Bevel and Edge Chamfer alike.
 fn auto_weld_field(f: &mut Form, tip: &str) {
     f.field(
@@ -2148,6 +2208,7 @@ fn edge_bevel_material_fields(p: &Parameters, f: &mut Form) {
             |p: &Parameters| p.edge_bevel.material.clone(),
             |p, t| p.edge_bevel.material = t,
         )
+        .names_in_use(scene_materials)
         .enabled_if(p.edge_bevel.use_material, "Turn on Use Material first"),
     );
 }
@@ -2174,14 +2235,6 @@ fn edge_bevel_unmeasured_fields(f: &mut Form, bevel: bool) {
                 true,
                 why,
             ));
-    }
-    if bevel {
-        f.field(greyed_check(
-            "ebc_boundary_extend",
-            "Boundary Extend",
-            true,
-            why,
-        ));
     }
 }
 

@@ -1401,10 +1401,11 @@ pub(crate) fn number_keyed_d<T: egui::emath::Numeric>(
 /// for the link button, which the group's first row draws, given the link
 /// as `button`. A click on it picks the next link; its tooltip calls a row
 /// of the group a "field". The caller spreads the edit
-/// ([`linked_edit_mode`]).
+/// ([`linked_edit_mode`]). `key` names the field, as in [`number_keyed_d`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn linked_number_d<T: egui::emath::Numeric>(
     ui: &mut Ui,
+    key: &str,
     label: &str,
     value: &mut T,
     default: T,
@@ -1413,7 +1414,7 @@ pub(crate) fn linked_number_d<T: egui::emath::Numeric>(
     tip: &str,
     button: Option<&mut LinkMode>,
 ) -> Response {
-    let mut row = Row::number(label, label, unit, default.to_f64()).tip(tip);
+    let mut row = Row::number(key, label, unit, default.to_f64()).tip(tip);
     row.linked = true;
     let (response, field) = number_row(ui, row, value, default, range);
     if let Some(mode) = button {

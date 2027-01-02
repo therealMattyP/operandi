@@ -573,8 +573,8 @@ fn write_rows(out: &mut Vec<u8>, m: &DMat4) {
 
 /// Every light that takes part in a render: its kind (lower case, as the
 /// Create Light menu names it), world rows (lights shine down their local
-/// −Z), intensity (dimmed by Dissolve), colour and the sizes its kind
-/// uses; angles in degrees. `full` adds the render snapshot's own light
+/// −Z), intensity (dimmed by Dissolve and by the light material's Opacity
+/// and Enable, as renders dim it), colour and the sizes its kind uses; angles in degrees. `full` adds the render snapshot's own light
 /// keys (`scene_snapshot_lights.rs`): unit, Dissolve, size, shape,
 /// falloff, ray visibility, light group, linking, a mesh light's mesh and
 /// a dome's radiance.
@@ -607,7 +607,7 @@ fn lights(scene: &crate::Scene, full: bool) -> Value {
             "name": item.name,
             "kind": kind,
             "world": rows(world),
-            "intensity": l.intensity * (1.0 - l.dissolve),
+            "intensity": l.intensity * l.material_factor() * (1.0 - l.dissolve),
             "color": l.color,
             "shadows": l.shadow != ShadowType::None,
             "visible_to_camera": l.visible_to_camera,
@@ -1123,6 +1123,34 @@ mod tests {
         assert_eq!(l["intensity"], json!(3.0), "Dissolve dims it");
         assert_eq!(l["width"], json!(2.0));
         assert_eq!(l["world"].as_array().unwrap().len(), 4);
+    }
+
+    /// #3239: a light's number is what renders use, in both answers.
+    #[test]
+    fn a_light_materials_opacity_and_enable_dim_its_intensity() {
+        use crate::camera_light::{LightKind, LightSettings};
+        let mut e = editor_with_cube();
+        let mut point = LightSettings::new(LightKind::Point);
+        point.intensity = 10.0;
+        point.stored.opacity = 0.5;
+        let id = e
+            .scene
+            .add_light(point, Default::default())
+            .expect("a light");
+        let intensity = |e: &crate::Editor, args: Value| {
+            let s = ask(e, args);
+            let lights = s["lights"].as_array().expect("lights").clone();
+            let light = lights.iter().find(|l| l["id"] == json!(id));
+            light.expect("listed")["intensity"].clone()
+        };
+        for args in [json!({}), json!({"transforms": true})] {
+            assert_eq!(intensity(&e, args), json!(5.0), "Opacity");
+        }
+        let item = e.scene.items.iter_mut().find(|i| i.id == id).unwrap();
+        item.light.as_mut().unwrap().stored.material_enabled = false;
+        for args in [json!({}), json!({"transforms": true})] {
+            assert_eq!(intensity(&e, args), json!(0.0), "Enable off");
+        }
     }
 
     #[test]

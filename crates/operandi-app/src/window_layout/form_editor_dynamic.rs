@@ -12,7 +12,7 @@
 //!
 //! `operandi.panel.popover panel:form.<id>` opens one just right of the
 //! pointer (panel_popover.rs). The shipped one, `toolbox.dynamic`, opens
-//! while Space is held (space_hold.rs) and has no factory key of its own
+//! while Space is held (tap_hold.rs) and has no factory key of its own
 //! (Jason, 2026-12-27; it was Ctrl+`).
 use super::*;
 
