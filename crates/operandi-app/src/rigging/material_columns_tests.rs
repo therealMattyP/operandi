@@ -130,11 +130,12 @@ fn the_mouse_wires_from_a_column_and_back_onto_it() {
     assert_eq!(steps(&app), count + 1);
     app.execute("app.undo");
     assert_eq!(source(&mut app, "free:Half.in2"), None);
-    // From the node to the column, let go beside the port: the first fit.
+    // From the node to the column, let go beside the port: a new one
+    // (NG-217).
     frame(&mut app, &ctx, vec![]);
     drag(&mut app, in2, pos2(BAR_INSET + 4., 550.));
     let fed = source(&mut app, "free:Half.in2");
-    assert_eq!(fed.as_deref(), Some("level:input.amount"), "{}", app.status);
+    assert_eq!(fed.as_deref(), Some("level:input.in2"), "{}", app.status);
     assert!(app.graph_window.level.adding.is_none());
 }
 

@@ -2221,7 +2221,7 @@ impl Operandi {
             });
         }
         // Channels stored with the light but not used yet (samples,
-        // importance, shadow colour…) are left out until built (UIC-117).
+        // importance, shadow map size…) are left out until built (UIC-117).
     }
 
     /// A dropdown row editing one light setting.
@@ -2532,8 +2532,12 @@ impl Operandi {
     }
 
     /// The colours of the other selected lights an edit of `primary`
-    /// carries to (LP-51), before the edit.
-    fn other_light_colours(&self, primary: u64) -> Vec<(u64, [f64; 3])> {
+    /// carries to (LP-51), before the edit: the colour `of` reads.
+    fn other_light_colours(
+        &self,
+        primary: u64,
+        of: fn(&LightSettings) -> [f64; 3],
+    ) -> Vec<(u64, [f64; 3])> {
         let s = &self.editor.scene.selection;
         if s.item != Some(primary) {
             return Vec::new();
@@ -2543,24 +2547,65 @@ impl Operandi {
             .items
             .iter()
             .filter(|i| i.id != primary && s.also.contains(&i.id))
-            .filter_map(|i| i.light.as_ref().map(|l| (i.id, l.color)))
+            .filter_map(|i| i.light.as_ref().map(|l| (i.id, of(l))))
             .collect()
     }
 
     /// A colour row for the light's colour (LP-13 on the light tab and
     /// LM-10 on the material: the same value).
     fn light_color_row(&mut self, ui: &mut Ui, id: u64, l: &LightSettings, label: &str) {
+        self.light_colour_field(ui, (id, l), label, |l| l.color, LightEdit::Color);
+    }
+
+    /// The light material's Shadow Color, with its key light. Left out
+    /// unless the picked renderer says it uses it (UIC-117: Cycles doesn't
+    /// have it yet); the light keeps its value.
+    fn shadow_color_row(&mut self, ui: &mut Ui, id: u64, l: &LightSettings) {
+        let Some(renderer) =
+            operandi_core::kit_render::renderer(&self.editor.scene.render.renderer)
+                .filter(|r| r.uses(operandi_core::kit_render::SHADOW_COLOR))
+        else {
+            return;
+        };
+        self.probe_light_row(&Command::EditLight {
+            item: id,
+            edit: LightEdit::ShadowColor(l.stored.shadow_color),
+        });
+        self.light_colour_field(
+            ui,
+            (id, l),
+            "Shadow Color",
+            |l| l.stored.shadow_color,
+            LightEdit::ShadowColor,
+        )
+        .on_hover_text(format!(
+            "Tints the shadows this light casts when {} renders. Black is a plain \
+             shadow. The viewport draws every shadow black",
+            renderer.label
+        ));
+    }
+
+    /// A row editing one colour of light `id` (`l` its settings): `of`
+    /// reads the colour, `make` is its edit. Returns the colour field.
+    fn light_colour_field(
+        &mut self,
+        ui: &mut Ui,
+        (id, l): (u64, &LightSettings),
+        label: &str,
+        of: fn(&LightSettings) -> [f64; 3],
+        make: fn([f64; 3]) -> LightEdit,
+    ) -> egui::Response {
         ui.horizontal(|ui| {
             crate::option_row::label(ui, label);
             crate::option_row::fill(ui, |ui| {
-                let mut rgb = l.color;
+                let mut rgb = of(l);
                 let field =
                     crate::colour_field::show(ui, &mut rgb, crate::colour_field::Options::ui());
                 if field.changed() {
-                    let others = self.other_light_colours(id);
+                    let others = self.other_light_colours(id, of);
                     self.run_light(Command::EditLight {
                         item: id,
-                        edit: LightEdit::Color(rgb),
+                        edit: make(rgb),
                     });
                     // A5: a modifier drag moves each other selected light's
                     // own colour by the same amount (the command above set
@@ -2569,21 +2614,24 @@ impl Operandi {
                         for (other, colour) in others {
                             self.run_light(Command::EditLight {
                                 item: other,
-                                edit: LightEdit::Color(gang.apply(colour)),
+                                edit: make(gang.apply(colour)),
                             });
                         }
                     }
                 }
+                field.response
             })
-        });
+        })
+        .inner
     }
 
-    /// Light material rows: Color (= Light Color), Affect Diffuse and
+    /// Light material rows: Color (= Light Color), Shadow Color, Affect Diffuse and
     /// Affect Specular as on/off switches (LPQ-07: stored 0 or 100 %; a
     /// loaded value in between counts as on and is flagged), and Set
     /// Temperature (LM-16).
     fn light_material_rows(&mut self, ui: &mut Ui, id: u64, l: &LightSettings) {
         self.light_color_row(ui, id, l, "Color");
+        self.shadow_color_row(ui, id, l);
         let partial = |v: f64| v > 0.0 && (v - 1.0).abs() > 1e-9;
         for (label, value, make) in [
             (

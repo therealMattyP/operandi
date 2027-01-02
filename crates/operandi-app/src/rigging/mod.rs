@@ -19,6 +19,8 @@ mod material_arrange;
 pub(crate) mod material_canvas;
 #[cfg(test)]
 mod material_columns_tests;
+mod material_group_panel;
+mod material_groups;
 mod material_inputs;
 mod material_picture;
 mod material_state;

@@ -20,8 +20,8 @@ runner online.
    - Require a pull request before merging: 1 approval, "Require review from
      Code Owners" (`.github/CODEOWNERS` names you for everything), dismiss
      stale approvals on new commits.
-   - Require status checks to pass: `macOS`, `Linux` (CI) and
-     `Signed-off-by check` (DCO).
+   - Require status checks to pass: `Quick checks` (CI) and
+     `Signed-off-by check` (DCO). Not `Linux`: our own pull requests skip it.
    - Bypass list: add yourself (Repository admin), so your own merges and
      the coordinator's merge round keep working as now.
 3. **Create the issue labels** the forms use (Issues > Labels):

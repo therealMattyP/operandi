@@ -41,6 +41,7 @@ on the command line does the same.
 | **Flip** | Mirrors the text so it reads from the other side. | Off |
 | **Make UVs** | Gives the letters a UV layout. | Off |
 | **Output Type** | **Polygon** fills the letters. **Bezier** draws each letter's outline as a closed Bezier curve instead (an **o** gives two: outside and inside). Curves get no UVs. | Polygon |
+| **Quads** | Fills the letters with four-sided polygons only, as few as it can. Each letter's polygons are joined, so it bevels, extrudes and subdivides as one piece. Off, a letter is filled with a few many-sided polygons. Greyed while **Output Type** is **Bezier**. | Off |
 
 - **Apply** adds the text to the mesh and keeps the tool, so you can
   make another.
@@ -53,6 +54,11 @@ on the command line does the same.
 - Once dropped, text is ordinary polygons: you can't edit it as text
   again.
 - With **Text** empty, **Drop** adds nothing.
+- Turn on **Quads** before you bevel or smooth letters. The outline keeps
+  its shape: **Quads** only adds points along it, never moves it. Fancy
+  signs can take more polygons than plain letters.
+- In a few fonts a sign's outline crosses itself. **Quads** can't fill
+  that sign, so it keeps its ordinary polygons.
 
 ## Related
 

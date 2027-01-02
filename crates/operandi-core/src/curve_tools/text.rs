@@ -81,6 +81,10 @@ pub struct TextParameters {
     pub make_uvs: bool,
     pub split: TextSplit,
     pub output: TextOutput,
+    /// Fill the letters with quads only, which share their points
+    /// (`text_quads.rs`; Output Type Polygon).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quads: bool,
 }
 impl Default for TextParameters {
     /// TXT-09 factory values (the font is ours).
@@ -98,6 +102,7 @@ impl Default for TextParameters {
             make_uvs: false,
             split: TextSplit::Line,
             output: TextOutput::Polygon,
+            quads: false,
         }
     }
 }
@@ -369,7 +374,7 @@ fn inside(p: DVec2, c: &[DVec2]) -> bool {
 /// Flat polygons (counter-clockwise, as 2D point lists) for one glyph's
 /// contours: each filled region with its holes is triangulated, then the
 /// triangles are joined back into as few simple polygons as possible.
-fn fill(contours: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
+pub(crate) fn fill(contours: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
     // Nesting depth decides outside (even) and hole (odd), whatever the
     // font's own winding convention.
     let parent: Vec<Option<usize>> = (0..contours.len())
@@ -554,24 +559,53 @@ pub(crate) fn for_each_glyph(
     Ok(())
 }
 
-/// Every polygon of the text as 2D points in metres on its own frame.
-fn layout(p: &TextParameters) -> Result<Vec<Vec<DVec2>>> {
-    let mut polys = Vec::new();
-    for_each_glyph(p, |face, g, offset, scale| {
-        let mut outline = Outline {
-            offset,
-            scale,
-            ..Default::default()
-        };
-        if face.outline_glyph(g, &mut outline).is_some() {
-            outline_close(&mut outline);
-            polys.extend(fill(outline.contours));
-        }
-    })?;
-    Ok(polys)
+/// Points in metres on the text's own frame, and the polygons on them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Piece {
+    pub points: Vec<DVec2>,
+    pub polygons: Vec<Vec<u32>>,
 }
-fn outline_close(o: &mut Outline) {
-    ttf_parser::OutlineBuilder::close(o);
+impl Piece {
+    /// One polygon with its own points.
+    pub fn polygon(points: Vec<DVec2>) -> Self {
+        let all = (0..points.len() as u32).collect();
+        Self {
+            points,
+            polygons: vec![all],
+        }
+    }
+}
+
+/// Every polygon of the text.
+fn layout(p: &TextParameters) -> Result<Vec<Piece>> {
+    if p.quads {
+        return crate::curve_tools::text_quads::layout(p);
+    }
+    let mut pieces = Vec::new();
+    for_each_glyph(p, |face, g, offset, scale| {
+        let contours = glyph_contours(face, g, offset, scale);
+        pieces.extend(fill(contours).into_iter().map(Piece::polygon));
+    })?;
+    Ok(pieces)
+}
+
+/// The glyph's closed contours, flattened, at `offset` and `scale`.
+pub(crate) fn glyph_contours(
+    face: &ttf_parser::Face,
+    glyph: ttf_parser::GlyphId,
+    offset: DVec2,
+    scale: f64,
+) -> Vec<Vec<DVec2>> {
+    let mut outline = Outline {
+        offset,
+        scale,
+        ..Default::default()
+    };
+    if face.outline_glyph(glyph, &mut outline).is_none() {
+        return Vec::new();
+    }
+    ttf_parser::OutlineBuilder::close(&mut outline);
+    outline.contours
 }
 
 /// The text as a mesh, in the frame given by Axis, Position and Flip.
@@ -582,39 +616,38 @@ pub fn text_geometry(parameters: &TextParameters) -> Result<Mesh> {
     if p.output == TextOutput::Bezier {
         return crate::curve_tools::text_outlines::outline_curves(&p);
     }
-    let polys = layout(&p)?;
+    let pieces = layout(&p)?;
     let (along, up) = p.frame();
     let mut mesh = Mesh::default();
-    let (lo, hi) = polys.iter().flatten().fold(
+    let (lo, hi) = pieces.iter().flat_map(|piece| &piece.points).fold(
         (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
         |(lo, hi), q| (lo.min(*q), hi.max(*q)),
     );
     let span = (hi - lo).max_element().max(1e-9);
     let mut uvs = p.make_uvs.then(Vec::new);
-    for poly in polys {
+    for piece in pieces {
         let start = mesh.vertices.len() as u32;
-        if start as usize + poly.len() > 1_000_000 {
+        if start as usize + piece.points.len() > 1_000_000 {
             return Err("Text exceeds the polygon budget; use fewer letters".into());
         }
         mesh.vertices
-            .extend(poly.iter().map(|q| p.position + along * q.x + up * q.y));
-        let mut vertices: Vec<u32> = (start..start + poly.len() as u32).collect();
-        let mut corner_uvs: Vec<Option<DVec2>> =
-            poly.iter().map(|q| Some((*q - lo) / span)).collect();
-        if p.flip {
-            vertices.reverse();
-            corner_uvs.reverse();
-        }
-        mesh.faces.push(Face {
-            vertices,
-            uv: None,
-            material: Default::default(),
-            smooth: false,
-            part: None,
-            material_label: None,
-        });
-        if let Some(uvs) = &mut uvs {
-            uvs.push(corner_uvs);
+            .extend((piece.points.iter()).map(|q| p.position + along * q.x + up * q.y));
+        for mut polygon in piece.polygons {
+            if p.flip {
+                polygon.reverse();
+            }
+            if let Some(uvs) = &mut uvs {
+                let uv = |&i: &u32| Some((piece.points[i as usize] - lo) / span);
+                uvs.push(polygon.iter().map(uv).collect::<Vec<Option<DVec2>>>());
+            }
+            mesh.faces.push(Face {
+                vertices: polygon.iter().map(|i| start + i).collect(),
+                uv: None,
+                material: Default::default(),
+                smooth: false,
+                part: None,
+                material_label: None,
+            });
         }
     }
     if let Some(uvs) = uvs {

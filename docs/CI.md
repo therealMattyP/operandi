@@ -1,17 +1,48 @@
 # Automatic test runs (CI)
 
-`.github/workflows/ci.yml` runs `cargo fmt --check` (Linux), clippy with
-`-D warnings` and `cargo test` on every pull request, every push to `main`,
-and by hand from the repo's Actions tab.
+Checks run in three places: GitHub (`.github/workflows/ci.yml` and the
+small workflows beside it), the maintainer's Mac (`scripts/merge-check.sh`)
+and Debian in WSL on the Windows build machine (`scripts/linux-check.sh`).
 
-- **What gates a merge (Jason, 2026-12-08)**: Mac and Windows are the main
-  audience. The Mac merge check (`scripts/merge-check.sh`) is the main gate
-  and covers macOS. The cloud **macOS**, **Linux** and **Windows** jobs are
-  advisory: they run on every pull request and train, and a failure is
-  worth a look, but a train lands without waiting for them. GitHub's
-  hosted macOS machines can queue for an hour. USD conformance, the
-  sign-off check and split-when-touched still gate. merge-check.sh's last
-  lines say which is which.
+## Which check counts
+
+Since 2027-01-02 (Jason: GitHub's runs are too slow and fail too much):
+
+| Pull request | On GitHub | On our machines |
+|---|---|---|
+| Our own (opened by the maintainer's account, which our agents use) | Quick checks and the small ones | Linux tests in WSL and the Mac check, once, on the train |
+| Leo's, Sylvain's and everyone else's | Quick checks, the small ones **and Linux** | After review, in a train: the same two |
+| Markdown and `.github/` only | Quick checks and the small ones | Nothing |
+| User Guide pages (`docs/guide/`) | The same | Linux tests in WSL if GitHub's Linux didn't run (the app's tests read the pages) |
+| The merge train, the exact version that lands | Quick checks and the small ones | Linux tests in WSL and the Mac check, no failures in either |
+
+- **Quick checks**: formatting, the script checks (area dependencies,
+  function size, notes, scene versions) and the three Clippy passes. About
+  10 minutes.
+- **The small ones**: USD conformance, sign-off, split when touched, and
+  the guide build when a page changed.
+- **Linux**: every test of the default build and the published kits.
+- On a small UI-only or data-only change the Mac check is the quick one or
+  none, as AGENTS.md's check tiers say. This table doesn't change those.
+- **Windows** on GitHub is advisory. It runs on `main` and every night, and
+  so does GitHub's own Linux, as a second look after a landing. A failure
+  there is worth a look; nothing waits for it.
+- If the WSL machine is off, start **CI** by hand on the train's branch
+  (Actions > CI > Run workflow): GitHub's "Linux" then counts instead.
+- **Other people's code never starts by itself on a machine of ours.** The
+  repository is public, so no pull request job may use a self-hosted
+  runner, and "Require approval for all external contributors" stays on.
+  `linux-check.sh` is started by hand or by `merge-train.sh`, and takes only
+  branches of our own repository, whose code somebody has read.
+
+There is no macOS job any more. It stopped at its own two-hour limit on 28
+of its last 34 failures, and held up the runs queued behind it. Its tests
+all run on the maintainer's Mac: with Cycles and USD on in the merge check,
+and as the plain build in `scripts/nightly.sh`. What is lost: a much slower
+Mac, which now and then showed up a test that depends on timing.
+
+## GitHub's jobs
+
 - **Windows** runs on GitHub's `windows-latest` with painting, physics and
   Python. It links the same pinned x86_64 MSVC CPython as the Windows
   release. Cycles and USD are off in the CI build.
@@ -21,12 +52,12 @@ and by hand from the repo's Actions tab.
   test builds and GPU or speed questions.
 
 - **Where it runs**: GitHub's own machines (`ubuntu-latest`,
-  `macos-latest`, `windows-latest`), for everyone. The repo is public, so
+  `windows-latest`), for everyone. The repo is public, so
   they cost no minutes. The self-hosted Linux and Mac runners are gone
   (the sections about them below are kept for setting one up again).
 - **Linux is split over machines** (2026-12-27). One machine took 35-60
   minutes, about 30 of them running tests.
-  - *Linux checks*: fmt, the script checks, both clippy passes.
+  - *Quick checks*: a job of its own, above; *Linux* needs it green too.
   - *Linux test build*: builds every test program once and packs them
     (`scripts/test-parts.py pack`); then the doc tests and the published
     kits, which need the build folder.
@@ -42,31 +73,29 @@ and by hand from the repo's Actions tab.
 - **On main a run finishes** instead of being cancelled by the next push;
   of the pushes waiting behind it only the newest runs. The nightly has its
   own group, so a push can't cancel it.
-- **macOS** covers what the Mac merge check does too, so it's a second
-  opinion. The Mac's nightly huge-scene test needs the real machine, so it
-  runs from the Mac's own scheduler instead of a runner
+- The Mac's nightly huge-scene test needs the real machine, so it runs from the Mac's own scheduler instead of a runner
   (`scripts/huge-scene-nightly-install.sh`, docs/HUGE_SCENE_TEST.md).
-- Physics is on by default since 2026-12-09 (maintainer). All three CI
+- Physics is on by default since 2026-12-09 (maintainer). Both test
   jobs and all test and release packages include it. Particle compute uses
   wgpu (Metal, Vulkan or DX12) and falls back to the CPU when the GPU path
   is unavailable.
 - The Cycles and USD libraries aren't built, and the tests run with those
-  features off. They're the Mac merge check's job (below). The Linux job
-  does compile their code and tests (clippy with both features on, against
+  features off. They're the Mac merge check's job (below). The quick checks
+  do compile their code and tests (clippy with both features on, against
   an empty library folder), so a change that breaks them shows up there
   first.
-- Python scripting is a default feature, so all three
+- Python scripting is a default feature, so both
   jobs build and test it, with the same pinned CPython the app bundles
   (`scripts/fetch-python.sh`). The separate "macOS + Python" job
   (2026-11-29) is gone.
-- Pushes to `merge-train/...` branches run CI too, so a merge train
-  (`scripts/merge-train.sh --push`) gets a cloud result.
-- The Linux job also runs `scripts/area-deps.py --check --strict`, and
+- Pushes to `merge-train/...` branches run the quick checks too, so a merge
+  train (`scripts/merge-train.sh --push`) gets a cloud result.
+- The quick checks run `scripts/area-deps.py --check --strict`, and
   so does `scripts/merge-check.sh`: either fails when a branch adds an area
   link against the flow inside a dependency cycle (see
   [AREA_DEPENDENCIES.md](AREA_DEPENDENCIES.md); what to do is in
   CONTRIBUTING.md, step 5).
-- The Linux job also runs `scripts/function-size.py --check --base` against
+- The quick checks also run `scripts/function-size.py --check --base` against
   main: it fails when a function passes 150 code lines, when an
   allowlisted long function grows, or when a branch adds or raises a line
   in `scripts/function-size-allowlist.txt` (CONTRIBUTING.md, "Code style").
@@ -80,13 +109,33 @@ and by hand from the repo's Actions tab.
   or removing the label re-runs only this check. GitHub's Linux machine, a
   few seconds.
 
-## The merge check: cloud half and Mac half
+## The Linux tests in WSL
 
-Since 2026-11-29 a merge needs two green results for the same commit:
+`scripts/linux-check.sh <branch>` tests a branch that is on GitHub, in
+Debian on the Windows build machine: every test, then the published kits,
+without a GPU, as GitHub's Linux machine does. `merge-train.sh --push` starts
+it for every train, beside the Mac check, and waits for both. Name the
+machine with `OPERANDI_LINUX_WSL=user@host` (or `OPERANDI_WINDOWS_SSH`, as
+for test builds).
+
+It shares that machine with the bug fixer, test builds and nightly jobs. So
+it runs at low priority, one at a time, with a limit on compile jobs, in a
+checkout of its own (`~/Development/Operandi-linux-check`). It waits for a
+huge-scene speed test, and runs beside a bug fixer batch. A single branch
+tests only the crates it can break; a train tests everything.
+
+On a quiet machine all 19,194 tests and the kits took 18 minutes with the
+build folder kept and 32 from scratch (2027-01-02); the Mac check beside it
+takes 13 to 20. Beside a bug fixer batch it hasn't been measured.
+
+## What the merge check is made of
+
+A merge needs these green for the same commit:
 
 | Where | What | Why there |
 |---|---|---|
-| Cloud CI (this file's jobs) | fmt, area dependencies, clippy and tests of the default build, with Python on macOS, Linux and Windows; on Linux also clippy with Cycles and USD on (compiled, not run) | Needs nothing of Jason's; runs in parallel with other PRs |
+| GitHub's quick checks | fmt, the script checks, clippy of the default build, with Cycles and USD on (compiled, not run) and without Python and physics | Needs nothing of Jason's; runs in parallel with other PRs |
+| Linux tests (WSL for our work, GitHub for other people's) | every test of the default build, the published kits | Linux bugs, which the Mac can't show |
 | `scripts/merge-check.sh` on Jason's Mac | fmt, area dependencies, then clippy and every test with Cycles and USD on (Python too, a default feature) | Cycles and USD libraries, the private spec tests and the real Apple GPU are only there |
 | Nightly (`scripts/nightly.sh`) | Cycles alone and USD alone, each with every test; monkey sessions | Catches a feature that only breaks on its own, within a day |
 
@@ -105,10 +154,9 @@ night and on merge trains.
   means the whole workspace. In practice the saving is for changes inside
   `operandi-app` and the crates only the app uses (USD, Cycles, MCP,
   Python, layout, kit worker). `--self-test` checks its rules.
-- Cloud CI on a pull request: only the Linux jobs, with that scope. The
-  macOS job (the Mac merge check covers macOS) and Windows (advisory) run
-  on main, every night (08:30 UTC, full) and by hand; macOS also on merge
-  trains.
+- GitHub on a pull request: the quick checks, and Linux for other people's,
+  with that scope. Windows runs on main, every night (08:30 UTC, full) and
+  by hand. `linux-check.sh` uses the same scope for a single branch.
 - `merge-check.sh` for one branch uses the same scope. Merge trains
   (`OPERANDI_MERGE_CHECK_TRAIN=1`, set by `merge-train.sh`) and
   `OPERANDI_MERGE_CHECK_ALL=1` test the whole workspace.
@@ -132,8 +180,9 @@ folders. The nightly still runs everything.
 
 **Merge trains.** `scripts/merge-train.sh [--push] <branch or PR number> ...`
 merges approved branches together onto `origin/main` (without touching any
-checkout), saves the result as `merge-train/<time>`, optionally pushes it so
-cloud CI runs on it, and runs the Mac half on it once. On success it prints
+checkout), saves the result as `merge-train/<time>`, and with `--push` has
+GitHub's quick checks and the Linux tests in WSL run on it. It runs the Mac
+half on it once. On success it prints
 the fast-forward push for main; on failure, the two halves to try next.
 
 ## The Mac runner

@@ -7,11 +7,11 @@
 #   and CI never build it): one clippy build and every test with both on;
 # - the spec-backed tests (the private specs checkout is only here);
 # - the GPU tests on a real Apple GPU (they're in the same test run).
-# Cloud CI (.github/workflows/ci.yml) is the other half: fmt, clippy and
-# every test of the default build (Python included) on GitHub's Mac and
-# Linux. A merge
-# needs both green; the last thing this prints is CI's result for this
-# commit. Each extra on its own (Cycles alone, USD alone) is no longer
+# The rest runs elsewhere (docs/CI.md, "Which check counts"): GitHub's quick
+# checks (.github/workflows/ci.yml: fmt, the script checks, clippy), and the
+# full Linux tests, in WSL for our own work (scripts/linux-check.sh) and on
+# GitHub for other people's pull requests. The last thing this prints is
+# GitHub's result for this commit. Each extra on its own (Cycles alone, USD alone) is no longer
 # compiled here: the nightly builds and tests each alone (scripts/nightly.sh).
 #
 # Before 2026-11-29 this built the workspace six ways (plain clippy, each
@@ -22,7 +22,7 @@
 #
 # A branch that changes only docs (Markdown, the User Guide's folder,
 # .github) skips the Mac half: green cloud CI is enough for it (Jason,
-# 2026-11-29). OPERANDI_MERGE_CHECK_FORCE=1 runs it anyway. To check
+# 2026-11-29), and User Guide pages also get scripts/linux-check.sh. OPERANDI_MERGE_CHECK_FORCE=1 runs it anyway. To check
 # several branches as one merge, see scripts/merge-train.sh.
 #
 # Quick UI check (Jason, 2026-12-17): OPERANDI_MERGE_CHECK_QUICK=1 runs
@@ -90,9 +90,9 @@ if [ -z "${OPERANDI_MERGE_CHECK_LOCKED:-}" ]; then
     if [ "$REV" = HEAD ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
         echo "merge-check: note, uncommitted changes to tracked files are included in this check."
     fi
-    # Docs only? Then nothing here can catch what cloud CI doesn't. The
+    # Docs only? Then nothing here can catch what the other checks don't. The
     # guide's tests (guide_*_tests.rs) compare its pages with the code; they
-    # need no Mac and run in CI.
+    # need no Mac and run with the full Linux tests.
     CHANGED=$({
         git diff --name-only "$(git merge-base main "$CHECK_SHA")" "$CHECK_SHA"
         if [ "$REV" = HEAD ]; then git diff --name-only HEAD; fi
@@ -101,6 +101,9 @@ if [ -z "${OPERANDI_MERGE_CHECK_LOCKED:-}" ]; then
     if [ -n "$CHANGED" ] && [ -z "$NOT_DOCS" ] && [ -z "${OPERANDI_MERGE_CHECK_FORCE:-}" ]; then
         echo "merge-check: docs only ($(printf '%s\n' "$CHANGED" | wc -l | tr -d ' ') files); the Mac check isn't needed."
         echo "merge-check: green cloud CI is enough for this merge (OPERANDI_MERGE_CHECK_FORCE=1 runs it anyway)."
+        if printf '%s\n' "$CHANGED" | grep -q '^docs/guide/'; then
+            echo "merge-check: it changes User Guide pages, which the Linux tests read: scripts/linux-check.sh <branch> too, if GitHub's \"Linux\" job didn't run."
+        fi
         exit 0
     fi
     # New kinds of saved data get their scene file version when they land,
@@ -361,12 +364,11 @@ fi
 if [ -z "$CI" ]; then
     echo "merge-check: cloud CI: no result found for $(git rev-parse --short "$CHECK_SHA") (not pushed yet, or no gh). Check it on GitHub before merging."
 else
-    # The Mac half covers macOS, so the cloud macOS, Linux and Windows
-    # jobs (Linux's parts too: "Linux checks", "Linux tests (1 of 4)") are
-    # advisory: reported, never waited for (Jason, 2026-12-08;
-    # AGENTS.md "Merge it"). The rest (USD conformance, sign-off, split
-    # when touched) still gate.
-    ADVISORY='^(macOS|Linux|Windows)( .*)?$'
+    # GitHub's Windows job, and its full Linux jobs where they ran ("Linux
+    # tests (1 of 4)"), are reported here, never waited for: this commit's
+    # Linux tests run in WSL (docs/CI.md). The rest (quick checks, USD
+    # conformance, sign-off, split when touched) gates.
+    ADVISORY='^(Linux|Windows)( .*)?$'
     GATE=$(printf '%s\n' "$CI" | awk -F'\t' -v adv="$ADVISORY" '$1 !~ adv')
     SIDE=$(printf '%s\n' "$CI" | awk -F'\t' -v adv="$ADVISORY" '$1 ~ adv')
     FAILS=$(printf '%s\n' "$GATE" | awk -F'\t' 'NF && $2 == "completed" && $3 != "success" && $3 != "skipped" && $3 != "neutral" { print $1 }' | sort -u | tr '\n' ' ')
@@ -380,7 +382,7 @@ else
     elif [ -n "$WAITING" ]; then
         echo "merge-check: cloud CI still running for this commit: $WAITING- merge once it's green."
     else
-        echo "merge-check: cloud CI gates green for this commit (macOS, Linux and Windows are advisory)."
+        echo "merge-check: cloud CI gates green for this commit (Windows and its own Linux tests are advisory)."
     fi
 fi
 if [ "$QUICK" = 1 ]; then

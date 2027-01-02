@@ -81,6 +81,10 @@ pub(crate) struct MaterialLevel {
     pub(crate) adding: Option<Adding>,
     /// The open list of a node's inputs (its + IN).
     pub(crate) pick: Option<InputPick>,
+    /// A node's open right-click menu, and where it is on screen.
+    pub(crate) menu: Option<(String, Pos2)>,
+    /// A group's name, or one of its ports', being typed in the side panel.
+    pub(crate) naming: Option<Naming>,
     /// The read-only line lights up when an edit is refused (NG-83).
     pub(crate) refusal: Refusal,
     /// The problem the state line shows, by its place in the list.
@@ -133,6 +137,20 @@ pub(crate) struct InputPick {
     pub(crate) wire: Option<(CanvasPort, Option<CanvasPort>)>,
     pub(crate) at: Pos2,
     pub(crate) search: String,
+}
+
+/// A group's or a port's name being typed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Naming {
+    /// The group, by its name.
+    pub(crate) group: String,
+    /// The port; `None` for the group itself.
+    pub(crate) port: Option<String>,
+    /// The name when typing began.
+    pub(crate) was: String,
+    pub(crate) text: String,
+    /// Typing just began: the field takes the keyboard.
+    pub(crate) opening: bool,
 }
 
 /// A replacement waiting for the user's answer.
@@ -256,6 +274,36 @@ pub(crate) fn inside(tree: &ShaderTree, address: &Address) -> Option<Vec<(Step, 
         Some((step, level.name))
     });
     named.collect()
+}
+
+/// Where the group gone into is after the graph changed from `old` to
+/// `now`. Groups are numbered as the graph reads them, so making or
+/// removing one renumbers the others: the name says which is meant. One
+/// that got another name is still the same. Empty when it's gone.
+pub(crate) fn follow_group(
+    old: Option<&StoredGraph>,
+    now: &StoredGraph,
+    inside: &[(Step, String)],
+) -> Vec<(Step, String)> {
+    let names = |g: &StoredGraph| -> Vec<String> {
+        let mx = g.materialx.as_ref();
+        let doc = mx.and_then(|mx| Some((mx.document().ok()?, &mx.material)));
+        doc.map_or_else(Vec::new, |(doc, m)| mtlx_graph::nodegraphs(&doc, m))
+    };
+    let [(Step::NodeGraph(_), name)] = inside else {
+        return inside.to_vec();
+    };
+    let here = names(now);
+    let at = here.iter().position(|n| n == name).or_else(|| {
+        // Renamed: one name went and one came.
+        let before = names(old?);
+        let mut came = (0..here.len()).filter(|k| !before.contains(&here[*k]));
+        let new = came.next()?;
+        let went = before.iter().filter(|n| !here.contains(n)).count();
+        (went == 1 && came.next().is_none() && before.contains(name)).then_some(new)
+    });
+    at.map(|k| vec![(Step::NodeGraph(k), here[k].clone())])
+        .unwrap_or_default()
 }
 
 /// A port's name on the canvas: a part's is `fg.r`.
@@ -500,10 +548,43 @@ impl GraphWindow {
 }
 
 impl Operandi {
+    /// Keeps the group gone into open when the graph changed: it may have
+    /// another number or another name now. When it's gone, the window goes
+    /// back to the graph's top.
+    pub(crate) fn material_follow_group(&mut self) {
+        let w = &mut self.graph_window;
+        let graphs = &self.editor.scene.shader_tree.node_graphs;
+        let Some(now) = w.graph.and_then(|id| graphs.get(id)) else {
+            return;
+        };
+        let old = w.level.read.as_ref().map(|(g, _)| g);
+        if w.inside.is_empty() || old == Some(now) {
+            return;
+        }
+        let inside = follow_group(old, now, &w.inside);
+        if inside == w.inside {
+            return;
+        }
+        if inside.is_empty() {
+            w.zoom = 0.;
+        } else {
+            // The same level under another address: what is selected stays.
+            let was = std::mem::take(&mut w.level.address);
+            let at = address(now.id, &inside).to_string();
+            let open = std::mem::take(&mut w.level.open).into_iter();
+            w.level.open = open
+                .map(|(a, port)| (if a == was { at.clone() } else { a }, port))
+                .collect();
+            w.level.address = at;
+        }
+        w.inside = inside;
+    }
+
     /// The level the graph window shows, read again only when the graph or
     /// the layers using it change. A
     /// group that's gone takes the window back to the graph's top.
     pub(crate) fn material_level(&mut self) -> Result<Arc<GraphLevel>, String> {
+        self.material_follow_group();
         let tree = &self.editor.scene.shader_tree;
         let w = &mut self.graph_window;
         let graph = w.graph.ok_or("No graph is shown")?;

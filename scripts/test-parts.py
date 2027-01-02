@@ -5,6 +5,7 @@ One machine builds the test programs and packs them; the others unpack them
 and each run their part; a last one checks that the parts add up to every
 test. Building once matters: it takes as long as a quarter of the tests.
 
+    scripts/test-parts.py build [cargo scope...]      build only
     scripts/test-parts.py pack OUT [cargo scope...]   build, list, pack
     scripts/test-parts.py run OUT PART/PARTS RESULTS  run one part (1/4)
     scripts/test-parts.py check OUT PARTS RESULTS     did every test run once?
@@ -100,21 +101,27 @@ def build_rounds(scope):
     ]
 
 
-def pack(out, scope):
-    out.mkdir(parents=True, exist_ok=True)
+def build(scope):
+    """Builds the test programs; the last round's finished cargo process."""
     for options in build_rounds(scope):
-        build = subprocess.run(
+        done = subprocess.run(
             ["cargo", "test", "--locked", *options, "--no-run",
              "--message-format=json-render-diagnostics"],
             cwd=ROOT, stdout=subprocess.PIPE, text=True,
         )
-        if build.returncode:
+        if done.returncode:
             break
+    return done
+
+
+def pack(out, scope):
+    out.mkdir(parents=True, exist_ok=True)
+    built = build(scope)
     # The last round lists every program, the ones already built included.
-    if build.returncode:
+    if built.returncode:
         print("test-parts: the test build failed; no tests were run.", file=sys.stderr)
-        return build.returncode
-    programs, others = cargo_programs(build.stdout)
+        return built.returncode
+    programs, others = cargo_programs(built.stdout)
     if not programs:
         print("test-parts: Cargo built no test programs; nothing to test.", file=sys.stderr)
         return 1
@@ -250,6 +257,8 @@ def main(argv):
         return self_test()
     if len(argv) >= 2 and argv[0] == "pack":
         return pack(Path(argv[1]), argv[2:])
+    if argv[:1] == ["build"]:
+        return build(argv[1:]).returncode
     if len(argv) == 4 and argv[0] == "run":
         part, parts = map(int, argv[2].split("/"))
         return run(Path(argv[1]), part, parts, Path(argv[3]))

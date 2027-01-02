@@ -36,6 +36,10 @@ possible.
   packs an open mesh on another thread, once for every copy of its
   content (undo steps too); `Editor::shed_open_copies` then frees the open
   form everywhere the editor keeps it.
+- `quad_fill.rs`: fills flat outlines with holes using only quads, as few
+  as it can (`quad_fill_outlines`); used by Text and Rich Text, not tied to
+  them. Helpers: `quad_fill_triangles.rs`, `quad_fill_tile.rs`,
+  `quad_fill_outline.rs`.
 - `mesh_report.rs`, `near_miss.rs`: checks for agents (the MCP tool
   `mesh_check`): is a mesh a closed solid, its open and non-manifold
   edges, pieces, holes, volume and where it leaks; and pairs of meshes

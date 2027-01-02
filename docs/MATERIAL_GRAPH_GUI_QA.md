@@ -2,7 +2,7 @@
 
 Guide: docs/guide/src/materials/material-graphs.md. Use the QA app with its
 own data folder. Show a box with UVs in a **Quality** view, so each edit shows.
-About ten minutes. Every numbered edit is one undo step unless it says so.
+About fifteen minutes. Every numbered edit is one undo step unless it says so.
 
 ## A graph from nothing
 
@@ -47,14 +47,36 @@ open its graph.
     rough in the right one. Cmd+Up (Ctrl+Up on Windows and Linux) comes back to
     the same view.
 
+## Groups
+
+Still on the sample graph, out of Wear.
+
+16. **Group.** Select Noise and Mix, Cmd+G (Ctrl+G): one card, selected, where
+    they were; no other node moves and the box looks the same. Cmd+Shift+G: both
+    are back where they were, selected. Undo twice, redo twice.
+17. **Refused.** Cmd+G with one node, with Wear and Mix, and with Surface and
+    Mix: the status bar says why each time, and nothing changes.
+18. **Menu.** Right-click a node outside the selection: it alone is selected,
+    and Group is grey with its reason. Right-click Wear: Ungroup and Go In work.
+19. **Names and ports.** Select Wear. On the right, rename it, then rename rough:
+    Surface keeps its wire. Press Esc while typing: the old name stays. ✕ on a
+    port: the status bar says how many wires went. Undo.
+20. **New ports.** Go into Wear. Drag from Half's in2 onto the left column's
+    empty part: a port in2 appears there, wired. Drag from Half's out onto the
+    right column: a port out. Drag from out onto the left one: refused. Come out:
+    the card has both ports.
+21. **Two tabs.** With Wear open in one Schematic panel, group Noise and Mix in
+    another: the first still shows Wear.
+22. **Save and reopen.** Groups, names, ports and places are as they were.
+
 ## Shared, read-only and broken graphs
 
-16. **Shared.** Duplicate the layer: "Used by 2 layers" shows, and an edit
+23. **Shared.** Duplicate the layer: "Used by 2 layers" shows, and an edit
     changes both. Make Unique, edit again: only that layer changes, in the
     same tab. Undo.
-17. **Read only.** Open `fixtures/material-graph/blender-style.opscene` and its
+24. **Read only.** Open `fixtures/material-graph/blender-style.opscene` and its
     graph: the reason, padlocks and dashed wires show. Drag a node: nothing
     moves and the line lights up.
-18. **Not rendering.** Open `not-rendering.opscene` and its graph: Noise is
+25. **Not rendering.** Open `not-rendering.opscene` and its graph: Noise is
     red. Pan away and click Show: it's selected and in view. Point at it: the
     reason shows.

@@ -92,6 +92,7 @@ pub fn light(scene: &crate::Scene, item: &crate::Item, notes: &mut Vec<String>) 
         ies_path: (l.kind == LightKind::Photometric && !l.photometry_file.is_empty())
             .then(|| absolute(&l.photometry_file)),
         shadows: l.shadow != ShadowType::None,
+        shadow_colour: l.stored.shadow_color.map(|c| c as f32),
         visibility: LightVisibility {
             camera: l.visible_to_camera,
             diffuse: l.affect_diffuse > 0.0,

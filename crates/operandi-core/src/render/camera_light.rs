@@ -1377,6 +1377,8 @@ pub enum LightEdit {
     AffectSubsurface(f64),
     /// Direct Caustics spec v1: the light's share of caustics, fraction.
     AffectCaustics(f64),
+    /// The light material's Shadow Color, linear RGB (black: plain shadows).
+    ShadowColor([f64; 3]),
     /// Light material image layers.
     Layer(LayerEdit),
     /// LP-30..32.
@@ -1424,6 +1426,7 @@ impl LightEdit {
             LightEdit::Opacity(_) => "Opacity",
             LightEdit::AffectSubsurface(_) => "Affect Subsurface",
             LightEdit::AffectCaustics(_) => "Affect Caustics",
+            LightEdit::ShadowColor(_) => "Shadow Color",
             LightEdit::Layer(LayerEdit::Add(_)) => "Add Image Layer",
             LightEdit::Layer(LayerEdit::Remove(_)) => "Remove Layer",
             LightEdit::Layer(LayerEdit::Image(..)) => "Layer Image",
@@ -1652,6 +1655,14 @@ impl LightSettings {
             LightEdit::Opacity(v) => next.stored.opacity = v,
             LightEdit::AffectSubsurface(v) => next.stored.affect_subsurface = v,
             LightEdit::AffectCaustics(v) => next.stored.affect_caustics = v,
+            LightEdit::ShadowColor(c) => {
+                // Checked here, not in `validate`: an imported scene that
+                // already holds an odd value must still open.
+                if !c.iter().all(|v| v.is_finite() && *v >= 0.0) {
+                    return Err("Shadow Color can't be negative".into());
+                }
+                next.stored.shadow_color = c;
+            }
             LightEdit::LinkControl(on) => {
                 next.linking.get_or_insert_with(Default::default).control = on
             }

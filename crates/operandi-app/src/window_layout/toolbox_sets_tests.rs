@@ -423,42 +423,6 @@ fn only_the_uv_tab_still_starts_the_tools_dform_replaced() {
         "xfrm.twist",
         "xfrm.pole",
     ];
-    let mut left = Vec::new();
-    let mut dform = Vec::new();
-    for (file, text) in started_by_shipped_forms() {
-        let line = text.trim().to_ascii_lowercase();
-        let tool = line.strip_prefix("tool.set ").unwrap_or(&line);
-        let tool = tool.split_whitespace().next().unwrap_or("");
-        // "Twist Bevel" is a tool of its own.
-        if GONE.contains(&tool) && line != "twist bevel" {
-            left.push((file, text));
-        } else if line == "dform" {
-            dform.push(file);
-        }
-    }
-    let uv = left.iter().all(|(file, _)| file.contains("toolbox.uv"));
-    assert!(uv && left.len() == 2, "{left:?}");
-    assert!(dform.iter().any(|f| f.contains("toolbox.deform")));
-}
-
-/// Edge Bevel does what Edge Chamfer was for (the maintainer, 2027-01-02):
-/// no button, menu or pie starts it, and the command still does.
-#[test]
-fn nothing_shipped_starts_edge_chamfer() {
-    let starts = started_by_shipped_forms();
-    let lines = |text: &str| {
-        starts
-            .iter()
-            .filter(|(_, line)| line.to_lowercase().contains(text))
-            .count()
-    };
-    assert_eq!(lines("edge chamfer") + lines("edge.chamfer"), 0);
-    assert!(lines("edge bevel") > 0);
-    assert!(operandi_core::command_registry::find("Edge Chamfer").is_some());
-}
-
-/// Every form that ships with what its entries start: (file, command line).
-fn started_by_shipped_forms() -> Vec<(&'static str, String)> {
     /// Every string under `value`, whatever its key.
     fn strings<'v>(value: &'v serde_json::Value, key: &'v str, out: &mut Vec<(&'v str, &'v str)>) {
         match value {
@@ -468,7 +432,8 @@ fn started_by_shipped_forms() -> Vec<(&'static str, String)> {
             _ => {}
         }
     }
-    let mut out = Vec::new();
+    let mut left = Vec::new();
+    let mut dform = Vec::new();
     for (file, text) in crate::toolbox_form::SHIPPED_FORMS
         .iter()
         .chain(crate::toolbox_form::PAINTING_FORMS)
@@ -476,9 +441,24 @@ fn started_by_shipped_forms() -> Vec<(&'static str, String)> {
         let form: serde_json::Value = serde_json::from_str(text).unwrap();
         let mut found = Vec::new();
         strings(&form, "", &mut found);
-        // Labels and icons don't start anything.
-        found.retain(|(key, _)| !["label", "icon", "tooltip", "shortcut"].contains(key));
-        out.extend(found.into_iter().map(|(_, text)| (*file, text.to_owned())));
+        for (key, text) in found {
+            // Labels and icons don't start anything.
+            if ["label", "icon", "tooltip", "shortcut"].contains(&key) {
+                continue;
+            }
+            let line = text.trim().to_ascii_lowercase();
+            let tool = line.strip_prefix("tool.set ").unwrap_or(&line);
+            let tool = tool.split_whitespace().next().unwrap_or("");
+            // "Twist Bevel" is a tool of its own.
+            if GONE.contains(&tool) && line != "twist bevel" {
+                left.push((*file, text.to_owned()));
+            }
+            if line == "dform" {
+                dform.push(*file);
+            }
+        }
     }
-    out
+    let uv = left.iter().all(|(file, _)| file.contains("toolbox.uv"));
+    assert!(uv && left.len() == 2, "{left:?}");
+    assert!(dform.iter().any(|f| f.contains("toolbox.deform")));
 }

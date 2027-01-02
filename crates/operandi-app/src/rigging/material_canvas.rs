@@ -4,16 +4,20 @@
 //! Its values edit in the nodes and in the side panel
 //! (`material_values.rs`) and its nodes move (NG-311d). Wires are
 //! `material_wires.rs`, new nodes `material_add.rs` and Arrange
-//! `material_arrange.rs` (NG-311e). The level's own ends are the columns at
+//! `material_arrange.rs` (NG-311e), and groups `material_groups.rs`
+//! (NG-311g). The level's own ends are the columns at
 //! the canvas's edges (NG-272, `nodes/material_columns.rs`).
+use super::material_group_panel::{self as group_panel, group_view};
+use super::material_groups::{self, GROUP_TIP, UNGROUP_TIP};
 use super::material_state::node_problem;
 use super::material_values::{self, Edits};
 use super::material_wires::Wires;
 use super::schematic_canvas::{PresetNav, rig_style};
 use crate::Operandi;
+use crate::controls::unavailable::Gate;
 use crate::node_canvas::canvas::{BoxFrame, CanvasInput};
 use crate::node_canvas::events::{CanvasEvent, MoveEnd};
-use crate::node_canvas::model::PortRef;
+use crate::node_canvas::model::{CanvasModel, PortRef};
 use crate::nodes::material_columns::{end_key, event_on_level, on_level};
 use crate::nodes::material_level::{
     AddTo, VIEW_ONLY, address, blender_scope, closed_sizes, inside, step_into,
@@ -47,6 +51,28 @@ pub(super) fn placed(node: NodeAt, [x, y]: [f32; 2], width: f32) -> (NodeAt, [f6
     (node, to_mtlx_place([x.into(), y.into()]), width)
 }
 
+/// The edit saving `level` as `model` draws it, but for the nodes `moved`.
+/// `at` names a node as the graph's edits do.
+pub(super) fn level_places(
+    level: &GraphLevel,
+    model: &CanvasModel,
+    moved: &[(String, [f32; 2])],
+    at: impl Fn(&str) -> Result<NodeAt, String>,
+) -> Result<Option<GraphEdit>, String> {
+    let mut places = Vec::new();
+    let nodes = level.graph.nodes.iter().map(|n| n.key.to_string());
+    let widths: BTreeMap<String, f32> = nodes
+        .zip(closed_sizes(level, None).into_iter().map(|size| size.x))
+        .collect();
+    for b in model.boxes.iter().filter(|b| b.movable) {
+        let width = widths.get(&b.id.0).copied().unwrap_or(b.rect[2]);
+        let own = moved.iter().find(|(key, _)| *key == b.id.0);
+        let to = own.map_or([b.rect[0], b.rect[1]], |(_, to)| *to);
+        places.push(placed(at(&b.id.0)?, to, width));
+    }
+    Ok((!places.is_empty()).then_some(GraphEdit::Arrange(places)))
+}
+
 impl Operandi {
     /// The Node Material level's body on the current Schematic panel.
     pub(crate) fn material_level_body(&mut self, ui: &mut Ui) {
@@ -67,6 +93,7 @@ impl Operandi {
             });
         self.material_values_edit(&level, edits);
         self.material_input_list(ui);
+        self.material_node_menu(ui, &level);
         self.graph_window.level.shell.show_no_add(ui);
         self.material_add_browser(ui.ctx());
         self.material_replace_dialog(ui.ctx());
@@ -77,6 +104,7 @@ impl Operandi {
     /// values and problem.
     fn material_values_panel(&mut self, ui: &mut Ui, level: &GraphLevel, edits: &mut Edits) {
         let id = self.schematic_salt("node-graph-values");
+        let mut naming = self.graph_window.level.naming.take();
         let w = &self.graph_window;
         let tree = &self.editor.scene.shader_tree;
         let Some(graph) = w.graph.and_then(|g| tree.node_graphs.get(g)) else {
@@ -92,6 +120,15 @@ impl Operandi {
             let nodes = level.graph.nodes.iter();
             nodes.into_iter().find(|n| n.key.to_string() == *key)
         });
+        let own = one.map(String::as_str);
+        let group = (selected.len() < 2)
+            .then(|| group_view(level, &w.inside, own))
+            .flatten()
+            .filter(|_| graph.materialx.is_some());
+        let can = material_groups::can(level, selected);
+        let fixed = level.read_only.is_some();
+        let mut asks = Vec::new();
+        let (mut make, mut undo) = (false, false);
         egui::SidePanel::right(id)
             .default_width(VALUES_W)
             .resizable(true)
@@ -104,9 +141,26 @@ impl Operandi {
                 egui::ScrollArea::vertical().show(ui, |ui| match node {
                     _ if selected.len() > 1 => {
                         ui.weak(format!("{} nodes selected", selected.len()));
+                        let button = ui.gated(can.group.as_deref(), egui::Button::new("Group"));
+                        make = button.on_hover_text(GROUP_TIP).clicked();
+                        if can.ungroup.is_none() {
+                            let button = ui.button("Ungroup");
+                            undo = button.on_hover_text(UNGROUP_TIP).clicked();
+                        }
                     }
                     Some(n) if graph.materialx.is_some() => {
+                        if let Some(g) = &group {
+                            group_panel::heading(ui, g, &mut naming, fixed, &mut asks);
+                        }
                         material_values::panel(ui, level, n, w.level.held.as_ref(), edits);
+                        if let Some(g) = &group {
+                            group_panel::ports(ui, g, &mut naming, fixed, &mut asks);
+                        }
+                    }
+                    None if group.is_some() => {
+                        let g = group.as_ref().expect("checked");
+                        group_panel::heading(ui, g, &mut naming, fixed, &mut asks);
+                        group_panel::ports(ui, g, &mut naming, fixed, &mut asks);
                     }
                     // A Blender-style node also has settings, ramps and
                     // pictures; with no node, the graph's exposed inputs.
@@ -118,6 +172,16 @@ impl Operandi {
                     }
                 });
             });
+        self.graph_window.level.naming = naming.filter(|_| group.is_some());
+        if let Some(g) = group {
+            self.material_group_asks(&g, asks);
+        }
+        if make {
+            self.material_group();
+        }
+        if undo {
+            self.material_ungroup();
+        }
     }
 
     fn material_canvas(&mut self, ui: &mut Ui, level: &Arc<GraphLevel>, edits: &mut Edits) {
@@ -190,6 +254,9 @@ impl Operandi {
         {
             self.material_add_key();
         }
+        if out.response.hovered() {
+            self.material_group_keys(ui);
+        }
     }
 
     /// What the canvas reported: the selection first, as every level does,
@@ -229,6 +296,11 @@ impl Operandi {
             CanvasEvent::ContextMenu { hits, page, screen } if hits.node.is_none() => {
                 let to = hits.wire.map_or(AddTo::At(page), AddTo::Into);
                 self.material_add_open(to, screen);
+            }
+            CanvasEvent::ContextMenu { hits, screen, .. } => {
+                if let Some(node) = hits.node {
+                    self.material_open_menu(node.0, screen);
+                }
             }
             CanvasEvent::MovedWith { boxes, end } => {
                 let boxes = boxes.into_iter().filter(|_| end == MoveEnd::Finished);
@@ -278,18 +350,7 @@ impl Operandi {
     ) -> Result<Option<GraphEdit>, String> {
         let level = self.material_level()?;
         let model = self.graph_window.level.model(&level);
-        let mut places = Vec::new();
-        let nodes = level.graph.nodes.iter().map(|n| n.key.to_string());
-        let widths: BTreeMap<String, f32> = nodes
-            .zip(closed_sizes(&level, None).into_iter().map(|size| size.x))
-            .collect();
-        for b in model.boxes.iter().filter(|b| b.movable) {
-            let width = widths.get(&b.id.0).copied().unwrap_or(b.rect[2]);
-            let own = moved.iter().find(|(key, _)| *key == b.id.0);
-            let at = own.map_or([b.rect[0], b.rect[1]], |(_, to)| *to);
-            places.push(placed(self.material_node_at(&b.id.0)?, at, width));
-        }
-        Ok((!places.is_empty()).then_some(GraphEdit::Arrange(places)))
+        level_places(&level, &model, moved, |key| self.material_node_at(key))
     }
 
     /// Runs `edit` on the graph shown, one undo step.
@@ -315,10 +376,16 @@ impl Operandi {
                 return false;
             }
         };
+        self.material_run_steps(label, places.into_iter().chain(edits).collect())
+    }
+
+    /// Runs `edits` as they are, one undo step named `label`. Whether it
+    /// was made.
+    pub(super) fn material_run_steps(&mut self, label: &str, edits: Vec<GraphEdit>) -> bool {
         let mark = self.editor.history_mark();
         self.material_edit(GraphEdit::Steps {
             label: label.to_owned(),
-            edits: places.into_iter().chain(edits).collect(),
+            edits,
         });
         self.editor.steps_since(mark) > 0
     }

@@ -13,7 +13,8 @@ kit.
   format buttons.
 - `typeop_layout.rs`: shaping with rustybuzz, wrapping, alignment.
 - `typeop_hyphen.rs` (+ `hyphenation/*.dic`): hyphenation patterns.
-- `typeop_tessellate.rs`: glyph outlines into polygons with holes.
+- `typeop_tessellate.rs`: glyph outlines into polygons with holes, as
+  triangles or (Quads) through `geometry/quad_fill.rs`.
 - `typeop_effect.rs`: the built-in effector and Text Modifier.
 - `typeop_fonts.rs` (+ `fonts/`): the DejaVu Sans faces it ships.
 

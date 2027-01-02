@@ -1682,6 +1682,8 @@ impl Operandi {
         } else {
             self.status = format!("{} · {}", title(brush), live.stroke.label());
         }
+        // Mesh Instances of the sculpted mesh follow the stroke (#3167).
+        self.editor.live_instances.begin_stroke(&self.editor.scene);
         live.stroke.flush(&mut self.editor.scene);
         self.sculpt.stroke = Some(live);
         input::GestureKind::Sculpt
@@ -1873,6 +1875,7 @@ impl Operandi {
         let Some(live) = self.sculpt.stroke.take() else {
             return;
         };
+        self.editor.live_instances.end_stroke();
         // Painting builds: a mask stroke becomes the mesh's mask and the
         // borrowed meshes go back (PNT-260).
         if !self.painting.brush.mask_lent.is_empty() {

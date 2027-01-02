@@ -33,6 +33,7 @@ the Solid Sketch tool session.
 - `topology_pen.rs`: Topology Pen's modes and edits; `contour.rs`.
 - `sketch.rs`, `sketch_extrude.rs`: free strokes and Sketch Extrude.
 - `text.rs`: the Text primitive (flat lettering from a font).
+  `text_quads.rs`: its Quads option (`geometry/quad_fill.rs`).
 - `solid_sketch_editor.rs`, `solid_sketch_store.rs`,
   `solid_sketch_symmetry.rs`: Solid Sketch's session; the surface maths is
   in `../solid_sketch.rs`.

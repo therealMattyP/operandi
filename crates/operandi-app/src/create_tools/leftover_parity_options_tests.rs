@@ -172,3 +172,17 @@ fn cone_bulge_row_reshapes_the_preview_and_refuses_below_the_floor() {
     assert!(a.field_errors.contains_key("cone_bulge"));
     assert_eq!(ConeFields::params(&a).unwrap().bulge, 0.5);
 }
+
+#[test]
+fn text_quads_row_fills_the_letters_with_quads() {
+    let mut a = app("Text");
+    assert!(!text_params(&a).quads, "off to begin with");
+    set_row::<ShapeFields>(&mut a, "txt-quads", 1);
+    assert!(text_params(&a).quads);
+    a.fields.insert("txt_text".into(), "Ro".into());
+    assert!(a.confirm_fields(), "{}", a.status);
+    a.run(Command::Drop);
+    let m = &a.editor.scene.active().unwrap().mesh;
+    assert!(!m.faces.is_empty());
+    assert!(m.faces.iter().all(|f| f.vertices.len() == 4));
+}

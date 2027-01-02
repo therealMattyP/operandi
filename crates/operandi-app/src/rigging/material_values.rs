@@ -15,7 +15,7 @@ use crate::theme;
 use crate::*;
 use operandi_core::nodes::graph_layer_edit::{Gesture, GraphEdit};
 use operandi_core::nodes::graph_model::{Direction, Node, NodeRole, PortRef, PortType};
-use operandi_core::nodes::mtlx_graph::{GraphLevel, OwnValue};
+use operandi_core::nodes::mtlx_graph::{GROUP, GraphLevel, OwnValue};
 use operandi_core::shader_tree::ShaderTreeEdit;
 
 /// How much a number and a whole number move per point dragged.
@@ -247,7 +247,10 @@ pub(super) fn panel(
     held: Option<&PortRef>,
     edits: &mut Edits,
 ) {
-    ui.strong(&n.label);
+    // A group's name is its heading, a button to rename it.
+    if n.kind != GROUP {
+        ui.strong(&n.label);
+    }
     if let Some(detail) = &n.detail {
         ui.weak(detail);
     }

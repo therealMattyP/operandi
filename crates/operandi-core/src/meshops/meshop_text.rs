@@ -37,6 +37,10 @@ pub struct TextOp {
     /// 0 Polygon, 1 Bezier.
     #[serde(rename = "type")]
     pub kind: u32,
+    /// Fill the letters with quads only. Off, and not saved, in scenes from
+    /// before 2027-01-02.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quads: bool,
 }
 impl Default for TextOp {
     fn default() -> Self {
@@ -55,10 +59,14 @@ impl Default for TextOp {
             uvs: false,
             flip: false,
             kind: 0,
+            quads: false,
         }
     }
 }
 impl TypedOp for TextOp {
+    fn field_unavailable(key: &str, values: &serde_json::Value) -> Option<String> {
+        (key == "quads" && values["type"] == 1).then(|| "Only for Polygon output".into())
+    }
     fn run(&self, ctx: &OpContext) -> Result<Mesh> {
         let location = match self.location {
             0 => TextLocation::Top,
@@ -104,6 +112,7 @@ impl TypedOp for TextOp {
             make_uvs: self.uvs,
             split,
             output,
+            quads: self.quads,
         };
         p.validate()?;
         let letters = crate::text::text_geometry(&p)?;
@@ -146,6 +155,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                 check("uvs", "Make UVs"),
                 check("flip", "Flip Polygons"),
                 choice("type", "Output Type", &["Polygon", "Bezier"]),
+                check("quads", "Quads"),
             ],
         )
         .with_groups(&[("text", "Text")]),

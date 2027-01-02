@@ -138,6 +138,7 @@ for the keys it shares with this list (see
 | `falloff` | Point, spot, area: `inverse_square`, `linear` or `none`. |
 | `ies_path` | Photometric: the IES file's absolute path. |
 | `shadows` | Casts shadows. |
+| `shadow_colour` | Linear RGB: the color the light's shadows are tinted with, from the light's **Shadow Color**. Black is a plain shadow. Older snapshots lack it: read that as black. The row shows once your renderer lists `"shadow_color"` in [`uses`](renderers.md). |
 | `visibility` | `camera`, `diffuse`, `specular`, `reflection`, `refraction`. |
 | `light_group` | The light's own pass name, if any. |
 | `links` | Light linking, or absent: `mode` (`include` or `exclude`) and `items` (item ids). |
@@ -402,7 +403,7 @@ one line):
       "id": 2, "name": "Directional Light", "kind": "distant",
       "transform": [0.8776, -0.3439, 0.3340, 0,  0, 0.6967, 0.7174, 0,  -0.4794, -0.6295, 0.6114, 0],
       "colour": [1, 1, 1], "intensity": 3.0, "intensity_unit": "W/m2",
-      "dissolve": 0.0, "angle_degrees": 0.0, "shadows": true,
+      "dissolve": 0.0, "angle_degrees": 0.0, "shadows": true, "shadow_colour": [0.0, 0.0, 0.0],
       "visibility": { "camera": false, "diffuse": true, "specular": true, "reflection": false, "refraction": false }
     }
   ],

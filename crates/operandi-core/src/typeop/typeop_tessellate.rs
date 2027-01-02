@@ -7,6 +7,7 @@
 //! depth outer, odd a hole), and every glyph is tessellated once in font
 //! units and cached: a placed glyph only scales and moves the cached
 //! points.
+use crate::geometry::quad_fill::quad_fill_outlines;
 use crate::typeop_fonts::FontFace;
 use glam::DVec2;
 use std::collections::HashMap;
@@ -19,6 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub struct GlyphCap {
     pub points: Vec<DVec2>,
     pub triangles: Vec<[u32; 3]>,
+    /// The fill as quads instead (`quad_cap`); `triangles` is empty then.
+    pub quads: Vec<[u32; 4]>,
     pub loops: Vec<Vec<u32>>,
     pub border: Vec<[u32; 2]>,
 }
@@ -146,6 +149,14 @@ pub fn classify(contours: Vec<Vec<DVec2>>) -> Vec<Group> {
     groups
 }
 
+impl GlyphCap {
+    /// The fill's polygons, counter-clockwise.
+    pub fn polygons(&self) -> impl Iterator<Item = &[u32]> {
+        let triangles = self.triangles.iter().map(<[u32; 3]>::as_slice);
+        triangles.chain(self.quads.iter().map(<[u32; 4]>::as_slice))
+    }
+}
+
 /// Every edge used by exactly one triangle, as the triangle winds it.
 fn border_edges(tris: &[[u32; 3]]) -> Vec<[u32; 2]> {
     let mut count: HashMap<(u32, u32), u32> = HashMap::new();
@@ -205,6 +216,25 @@ fn tessellate(contours: Vec<Vec<DVec2>>) -> GlyphCap {
     cap
 }
 
+/// The cap filled with quads only. Its outline has the quads' new points,
+/// so walls built on `border` share them. A glyph whose outline crosses
+/// itself can't be filled that way and keeps its triangles.
+fn quad_cap(contours: Vec<Vec<DVec2>>) -> GlyphCap {
+    let Some(fill) = quad_fill_outlines(&contours) else {
+        return tessellate(contours);
+    };
+    let border = (fill.loops.iter())
+        .flat_map(|l| (0..l.len()).map(|i| [l[i], l[(i + 1) % l.len()]]))
+        .collect();
+    GlyphCap {
+        points: fill.points,
+        quads: fill.quads,
+        loops: fill.loops,
+        border,
+        ..Default::default()
+    }
+}
+
 /// A box for a glyph with no outline (a missing letter's tofu).
 fn notdef_box(face: &FontFace) -> Vec<Vec<DVec2>> {
     let (w, h) = (face.units_per_em * 0.5, face.cap_height);
@@ -216,13 +246,14 @@ fn notdef_box(face: &FontFace) -> Vec<Vec<DVec2>> {
     ]]
 }
 
-/// The glyph's cap in font units, cached per face, glyph and tolerance.
+/// The glyph's cap in font units, cached per face, glyph, tolerance and
+/// fill (`quads`: quads only, instead of triangles).
 /// `tolerance_rel` is the chord error relative to the capital height.
-pub fn glyph_cap(face: &FontFace, glyph: u16, tolerance_rel: f64) -> Arc<GlyphCap> {
-    type Key = (String, u16, u64);
+pub fn glyph_cap(face: &FontFace, glyph: u16, tolerance_rel: f64, quads: bool) -> Arc<GlyphCap> {
+    type Key = (String, u16, u64, bool);
     static CACHE: OnceLock<Mutex<HashMap<Key, Arc<GlyphCap>>>> = OnceLock::new();
     let tol = (face.cap_height * tolerance_rel).max(0.5);
-    let key = (face.key.clone(), glyph, (tol * 1000.).round() as u64);
+    let key = (face.key.clone(), glyph, (tol * 1000.).round() as u64, quads);
     let cache = CACHE.get_or_init(Default::default);
     if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return hit;
@@ -240,7 +271,11 @@ pub fn glyph_cap(face: &FontFace, glyph: u16, tolerance_rel: f64) -> Arc<GlyphCa
     } else {
         pen.contours
     };
-    let cap = Arc::new(tessellate(contours));
+    let cap = Arc::new(if quads {
+        quad_cap(contours)
+    } else {
+        tessellate(contours)
+    });
     if let Ok(mut c) = cache.lock() {
         c.insert(key, cap.clone());
     }
@@ -255,7 +290,7 @@ mod tests {
     fn cap_of(ch: char) -> Arc<GlyphCap> {
         let f = face(DEFAULT_REGULAR).unwrap();
         let g = f.shaper().glyph_index(ch).unwrap().0;
-        glyph_cap(&f, g, 0.003)
+        glyph_cap(&f, g, 0.003, false)
     }
 
     #[test]
@@ -303,7 +338,10 @@ mod tests {
     fn finer_tolerance_gives_more_points_and_space_is_empty() {
         let f = face(DEFAULT_REGULAR).unwrap();
         let g = f.shaper().glyph_index('S').unwrap().0;
-        assert!(glyph_cap(&f, g, 0.0005).points.len() > glyph_cap(&f, g, 0.01).points.len());
+        assert!(
+            glyph_cap(&f, g, 0.0005, false).points.len()
+                > glyph_cap(&f, g, 0.01, false).points.len()
+        );
         assert!(cap_of(' ').triangles.is_empty());
     }
 }

@@ -1135,6 +1135,16 @@ static LIGHT: &[Channel] = &[
         },
     },
     Channel {
+        name: "shadowColor",
+        ty: ChannelType::Colour,
+        applies: is_light,
+        get: |s, t| light(s, t).map(|l| ChannelValue::Colour(l.stored.shadow_color)),
+        set: |_, t, v| match v {
+            ChannelValue::Colour(c) => light_edit(t, LightEdit::ShadowColor(c)),
+            _ => Err("Expected r,g,b".into()),
+        },
+    },
+    Channel {
         name: "visCamera",
         ty: ChannelType::Bool,
         applies: is_light,
@@ -1378,6 +1388,7 @@ pub fn light_line(item: u64, edit: &LightEdit) -> Option<String> {
         LightEdit::VisibleToCamera(b) => ("visCamera", b.to_string()),
         LightEdit::SpreadAngle(v) => ("spread", v.to_string()),
         LightEdit::Color(c) => ("color", format!("{},{},{}", c[0], c[1], c[2])),
+        LightEdit::ShadowColor(c) => ("shadowColor", format!("{},{},{}", c[0], c[1], c[2])),
         LightEdit::AffectDiffuse(v) => ("diffuse", v.to_string()),
         LightEdit::AffectSpecular(v) => ("specular", v.to_string()),
         LightEdit::Radius(v) => ("radius", distance_value(*v)),
@@ -1462,6 +1473,8 @@ mod tests {
         round_trip(&mut e, l, "color", "1,0.5,0", "1,0.5,0"); // colour
         round_trip(&mut e, l, "color.g", "0.25", "0.25"); // colour part
         assert_eq!(get(&e.scene, l, "color").unwrap(), "1,0.25,0");
+        round_trip(&mut e, l, "shadowColor", "0.1,0.2,0.6", "0.1,0.2,0.6");
+        round_trip(&mut e, l, "shadowColor.b", "0.5", "0.5");
         round_trip(&mut e, l, "radius", "50cm", "0.5"); // distance
         round_trip(&mut e, l, "dissolve", "25%", "0.25"); // percent
         round_trip(&mut e, l, "dissolve", "0.5", "0.5");

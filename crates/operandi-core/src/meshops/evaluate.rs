@@ -277,7 +277,9 @@ impl crate::Editor {
     /// stack asked on the unposed document instead sees other inputs and
     /// runs again, and the two would take turns forever.
     pub fn stack_scene(&self) -> Cow<'_, Scene> {
-        match self.morph_shown_document(Purpose::Pick) {
+        // With the instances the views show: an instance with a stack of
+        // its own evaluates on the mesh it shows (instance_live.rs).
+        match self.at_picked_morph(self.document_with_live_instances()) {
             Cow::Borrowed(doc) => evaluate(
                 doc,
                 &self.mesh_stack,
@@ -351,6 +353,7 @@ impl crate::Editor {
         ok(self.ellipsoid_preview_scene())
             .or_else(|| ok(self.shape_preview_scene()))
             .or_else(|| ok(self.cone_preview_scene()))
+            .map(|shown| shown.with_live_instances(&self.scene))
     }
     /// Everything the viewport shows when it isn't the document scene: an
     /// open tool's preview, else the Mesh Stack result. Drawing and view

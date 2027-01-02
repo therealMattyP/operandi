@@ -74,4 +74,4 @@ step's row says so.
 ## Related
 
 - [Booleans](../edit/booleans.md)
-- [Edge Bevel](edge-bevel.md)
+- [Edge Bevel and Edge Chamfer](edge-bevel.md)

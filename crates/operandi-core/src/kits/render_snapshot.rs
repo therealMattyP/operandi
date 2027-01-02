@@ -393,6 +393,11 @@ pub struct Light {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ies_path: Option<String>,
     pub shadows: bool,
+    /// The light material's Shadow Color, linear: what the light's shadows
+    /// are tinted with. Black (also when a snapshot lacks it) is a plain
+    /// shadow.
+    #[serde(default)]
+    pub shadow_colour: [f32; 3],
     pub visibility: LightVisibility,
     /// The light's own pass name (LPE Label), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]

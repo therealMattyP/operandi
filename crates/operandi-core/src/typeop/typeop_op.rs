@@ -93,6 +93,10 @@ pub struct RichTextOp {
     /// 0 faces, 1 solid, 2 curves, 3 points.
     pub output_mode: u32,
     pub depth: f64,
+    /// Fill the letters with quads only (Faces and Solid). Off, and not
+    /// saved, in scenes from before 2027-01-02.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quads: bool,
     /// 0 polyline, 1 curve.
     pub curve_type: u32,
     pub rim_set: bool,
@@ -171,6 +175,7 @@ impl Default for RichTextOp {
             resolution: 1.,
             output_mode: 0,
             depth: 0.02,
+            quads: false,
             curve_type: 0,
             rim_set: true,
             write_maps: true,
@@ -275,8 +280,8 @@ pub struct Fragment {
     pub z: f64,
 }
 impl Fragment {
-    fn new(placed: Placed, tolerance_rel: f64) -> Self {
-        let cap = glyph_cap(&placed.face, placed.glyph, tolerance_rel);
+    fn new(placed: Placed, tolerance_rel: f64, quads: bool) -> Self {
+        let cap = glyph_cap(&placed.face, placed.glyph, tolerance_rel, quads);
         let o = DVec2::new(placed.x, placed.y);
         let points = cap.points.iter().map(|p| o + *p * placed.scale).collect();
         Self {
@@ -545,13 +550,14 @@ impl RichTextOp {
         let d = self.document(notes)?;
         let (mut placed, _) = layout(&d)?;
         let tol = 0.003 / self.resolution.max(0.05);
+        let quads = self.quads && self.output_mode <= 1;
         let tracking = self.fx_mode != 0 && self.fx_tracking != 0.;
         let weighting = self.vf_enable && self.fx_mode != 0 && self.vf_fx_weight != 0.;
         let acts = if tracking || weighting {
             let first: Vec<Fragment> = placed
                 .iter()
                 .cloned()
-                .map(|p| Fragment::new(p, tol))
+                .map(|p| Fragment::new(p, tol, quads))
                 .collect();
             self.activations(env, &first)
         } else {
@@ -563,7 +569,10 @@ impl RichTextOp {
         if self.vf_enable {
             self.instance_fonts(&mut placed, acts.as_ref().filter(|_| weighting), notes);
         }
-        let frags = placed.into_iter().map(|p| Fragment::new(p, tol)).collect();
+        let frags = placed
+            .into_iter()
+            .map(|p| Fragment::new(p, tol, quads))
+            .collect();
         Ok((d, frags))
     }
 
@@ -770,8 +779,7 @@ impl RichTextOp {
                     .extend((0..f.points.len()).map(|i| f.point(i, 0.)));
                 faces.extend(
                     f.cap
-                        .triangles
-                        .iter()
+                        .polygons()
                         .map(|t| face(t.iter().map(|i| base + i).collect())),
                 );
             } else {
@@ -780,7 +788,7 @@ impl RichTextOp {
                     .extend((0..f.points.len()).map(|i| f.point(i, depth / 2.)));
                 mesh.vertices
                     .extend((0..f.points.len()).map(|i| f.point(i, -depth / 2.)));
-                for t in &f.cap.triangles {
+                for t in f.cap.polygons() {
                     faces.push(face(t.iter().map(|i| base + i).collect()));
                     faces.push(face(t.iter().rev().map(|i| back + i).collect()));
                 }
@@ -1012,6 +1020,16 @@ impl TypedOp for RichTextOp {
     }
 }
 
+/// Whether a scene has a Text or Rich Text step with Quads on: it is only
+/// saved then.
+pub(crate) fn has_text_quads(scene: &crate::Scene) -> bool {
+    (scene.items.iter())
+        .filter_map(|item| item.mesh_stack.as_ref())
+        .flat_map(|stack| &stack.ops)
+        .filter(|op| ["prim.text.item", RICH_TEXT_ID].contains(&op.kind.type_id()))
+        .any(|op| op.kind.values().get("quads").is_some())
+}
+
 pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
     let num = |k, l| Field::new(k, l, FieldKind::Number);
     let text = |k, l| Field::new(k, l, FieldKind::Text);
@@ -1059,6 +1077,7 @@ pub(crate) fn entries() -> Vec<Arc<dyn OpDef>> {
                 &["Faces", "Solid", "Curves", "Points"],
             ),
             distance("depth", "Depth"),
+            check("quads", "Quads"),
             choice("curveType", "Curve Type", &["Polyline", "Curve"]),
             check("writeMaps", "Write Weight Maps"),
             check("writeSets", "Write Selection Sets"),
@@ -1146,6 +1165,7 @@ impl OpDef for RichTextDef {
             "align" | "tracking" | "lineSpacing" => {
                 why(!json, "A JSON document sets this per paragraph")
             }
+            "quads" => why(v.output_mode <= 1, "Only for Faces and Solid output"),
             "depth" => why(v.output_mode == 1, "Only for Solid output"),
             "curveType" => why(v.output_mode == 2, "Only for Curves output"),
             "rimSet" => why(v.output_mode == 1, "Only for Solid output"),

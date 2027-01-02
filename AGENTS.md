@@ -57,8 +57,9 @@ Several agents (Claude and Codex) share the same machines and repository.
   licences, the Modo rules, anything else outside the folders.
   - Fix clashes on a `merge-train/*` branch, never on theirs. If a fix means
     choosing how their code behaves, ask on the PR and leave it out.
-  - Cloud CI green and the full Mac check at zero failures, both on the
-    exact version that lands. Then note on the PR what we changed. If it
+  - Their PR green on GitHub, "Linux" included. Then the train's quick
+    checks green, and its Linux tests and full Mac check at zero failures,
+    all on the exact version that lands. Then note on the PR what we changed. If it
     breaks something, back it out first and talk after.
   - "Stop merging" from the maintainer stops this too.
 - **Self-merging fixes (trial, second exception):** while the maintainer's
@@ -69,8 +70,12 @@ Several agents (Claude and Codex) share the same machines and repository.
   Mac merge check at a time. Tag `main` first (`pre-train-<mon><dd>-<letter>`)
   and report the tag plus one undo line per PR. A PR goes alone only if it
   is a big file-moving refactor, risky, conflicts, or is already failing.
+- **Which check counts** for whose PR: the table in [docs/CI.md](docs/CI.md).
+  Ours get only quick checks on GitHub; their full Linux tests run once per
+  train in WSL (`scripts/linux-check.sh`). Never let a PR start a job on a
+  machine of ours.
 - **Check tiers:** docs-only PRs (Markdown, `docs/guide/`, `.github/`) need
-  only green cloud CI. Small UI-only PRs (only `crates/operandi-app` +
+  only green cloud CI, and guide pages the Linux tests too. Small UI-only PRs (only `crates/operandi-app` +
   docs; no rendering, file format, geometry or core logic) use the quick
   Mac check `OPERANDI_MERGE_CHECK_QUICK=1`. Everything else: full check.
   All still need "merge it" and wait their turn.

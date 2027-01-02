@@ -153,6 +153,7 @@ says about the light, under the same names and with the same values:
 | `dissolve` | How much Dissolve dims it (0..1). |
 | `size`, `shape` | Area and portal: `[width, height]` in metres with the item's scale applied, and `rectangle` or `ellipse`. |
 | `falloff` | Point, spot, area: `inverse_square`, `linear` or `none`. |
+| `shadow_color` | Linear RGB: the color the light's shadows are tinted with. Black is a plain shadow. A render snapshot calls it `shadow_colour`. |
 | `visibility` | `camera`, `diffuse`, `specular`, `reflection`, `refraction`. |
 | `light_group` | The light's own pass name (LPE Label), if it has one. |
 | `links` | Light linking, if it is on: `mode` (`include` or `exclude`) and `items` (item IDs). |

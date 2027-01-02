@@ -438,7 +438,7 @@ fn arc(f: &mut ToolForm<P>) {
     ));
 }
 
-fn text(f: &mut ToolForm<P>) {
+fn text(f: &mut ToolForm<P>, t: &TextParameters) {
     let fonts = operandi_core::text::font_names();
     let options: Vec<(String, &str)> = fonts.iter().map(|n| (n.clone(), n.as_str())).collect();
     f.field(tf::text(
@@ -550,6 +550,20 @@ fn text(f: &mut ToolForm<P>) {
             put!(Text, |t, o| t.output = o),
         )
         .tip("Polygon fills the letters; Bezier writes each letter outline as a closed Bezier curve"),
+    )
+    // #3108, Operandi's own extra. Greyed, not hidden, for Bezier (UIC-117).
+    .field(
+        tf::check(
+            "txt-quads",
+            "Quads",
+            get!(Text, |t| t.quads),
+            put!(Text, |t, b| t.quads = b),
+        )
+        .enabled_if(
+            t.output == TextOutput::Polygon,
+            "Only for Output Type Polygon",
+        )
+        .tip("Fills the letters with four-sided polygons only, as few as it can, joined so each letter bevels and subdivides as one piece"),
     );
 }
 
@@ -837,7 +851,7 @@ impl ToolFields for ShapeFields {
                 // Each profile's curve beside its name.
                 crate::profile_library::add_picker_thumbs(&mut f, &app.profile_library.user);
             }
-            ShapeParameters::Text(_) => text(&mut f),
+            ShapeParameters::Text(t) => text(&mut f, t),
             ShapeParameters::Teapot(_) => teapot(&mut f),
         }
         // #35: the falloff shapes the Torus and Capsule as they're made.

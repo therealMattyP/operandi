@@ -15,7 +15,8 @@ All of these are true:
 3. The other AI reviewed the exact version that lands and has no open
    objection: Codex reviews Claude's work, Claude reviews Codex's. The
    Claude reviewer is a fresh session that wrote none of it.
-4. Cloud CI is green and the full Mac check has zero failures.
+4. GitHub's quick checks are green, and the Linux tests and the full Mac
+   check have zero failures ([docs/CI.md](../CI.md), "Which check counts").
 
 For parity work that means corrections, a measured option missing from an
 existing tool's own panel, and a missing default shortcut on a free key. A

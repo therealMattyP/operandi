@@ -1753,6 +1753,8 @@ mod tangent_basis;
 mod taz_kits;
 #[path = "teapot_spec.rs"]
 mod teapot_spec;
+#[path = "text_quads.rs"]
+mod text_quads;
 #[path = "timeline_audio.rs"]
 mod timeline_audio;
 #[cfg(operandi_specs)]

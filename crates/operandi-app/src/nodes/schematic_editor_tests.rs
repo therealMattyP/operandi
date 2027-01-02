@@ -267,3 +267,50 @@ fn entry_points_run_between_two_frames_all_show_their_panels() {
     assert!(panels.contains("#1 docked panel: "), "{panels}");
     assert!(panels.contains(" window 1: "), "{panels}");
 }
+
+/// NG-215: over a docked Schematic, Ctrl+G is the canvas's own key. It
+/// leaves the scene's items alone; over the view it still runs Parent to
+/// Group Locator (N11).
+#[test]
+fn ctrl_g_over_a_schematic_leaves_the_scene_items_alone() {
+    use eframe::egui::{Context, Event, Id, Key, Modifiers, Pos2, Rect, ViewportId, vec2};
+    let mut a = box_app();
+    let ctx = Context::default();
+    let size = vec2(1600., 1000.);
+    a.run(Command::Mode(operandi_core::Mode::Item));
+    let first = a.editor.scene.items[0].id;
+    a.editor.scene.select_item(Some(first));
+    a.reveal_registry_panel(crate::panel_registry::PanelKind::Schematic)
+        .unwrap();
+    for _ in 0..2 {
+        crate::tests::draw(&mut a, &ctx, size, vec![]);
+    }
+    let id = Id::new("schematic-panel-key-rects").with(ViewportId::ROOT);
+    let (_, rects) = ctx
+        .data(|d| d.get_temp::<(u64, Vec<Rect>)>(id))
+        .expect("the Schematic was drawn");
+    let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    let press = |a: &mut crate::Operandi, at: Pos2| {
+        let key = |pressed| Event::Key {
+            key: Key::G,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        let moved = Event::PointerMoved(at);
+        for events in [
+            vec![moved.clone()],
+            vec![moved, key(true)],
+            vec![key(false)],
+        ] {
+            crate::tests::draw_held(a, &ctx, size, events, ctrl);
+        }
+    };
+    let items = a.editor.scene.items.len();
+    press(&mut a, rects[0].center());
+    assert_eq!(a.editor.scene.items.len(), items, "{}", a.status);
+    let view = a.viewport_rect.center();
+    press(&mut a, view);
+    assert_eq!(a.editor.scene.items.len(), items + 1, "{}", a.status);
+}

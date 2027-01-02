@@ -276,6 +276,13 @@ fn a_blender_style_graph_refuses_every_edit() {
     app.graph_window.level.shell.selected = [key].into();
     app.material_event(CanvasEvent::DeleteKey { backspace: false });
     assert!(!app.status.is_empty());
+    let all = m.boxes.iter().filter(|b| b.id.0 != "columns");
+    app.graph_window.level.shell.selected = all.map(|b| b.id.0.clone()).collect();
+    for edit in [Operandi::material_group, Operandi::material_ungroup] {
+        app.status.clear();
+        edit(&mut app);
+        assert!(!app.status.is_empty());
+    }
     let to = crate::nodes::material_level::AddTo::At(Pos2::ZERO);
     app.material_add_open(to, Pos2::ZERO);
     assert!(app.graph_window.level.adding.is_none());

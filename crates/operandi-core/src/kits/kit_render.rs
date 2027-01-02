@@ -86,7 +86,7 @@ pub struct KitRenderer {
     pub live_command: Option<String>,
     /// Shared rows of the Render item it doesn't use ([`IGNORABLE_ROWS`]).
     pub ignores: Vec<String>,
-    /// Cycles' own rows of the Render item it does use ([`USABLE_ROWS`]).
+    /// Rows it says it uses ([`USABLE_ROWS`]).
     pub uses: Vec<String>,
     /// Each frame's render snapshot is written for it (`snapshot = "none"`
     /// says no).
@@ -111,9 +111,12 @@ pub struct KitRenderer {
 pub const IGNORABLE_ROWS: &[&str] = &["samples"];
 /// Transparent Background, as a renderer names it in `uses`.
 pub const TRANSPARENT_BACKGROUND: &str = "transparent_background";
-/// Cycles' own rows a renderer may say it uses too (`uses`). The snapshot
-/// carries each one's value whether or not it does.
-pub const USABLE_ROWS: &[&str] = &[TRANSPARENT_BACKGROUND];
+/// A light's Shadow Color, as a renderer names it in `uses`.
+pub const SHADOW_COLOR: &str = "shadow_color";
+/// Rows a renderer may say it uses (`uses`): Cycles' own ones on the Render
+/// item, and light rows Cycles has no use for. The snapshot carries each
+/// one's value whether or not it does.
+pub const USABLE_ROWS: &[&str] = &[SHADOW_COLOR, TRANSPARENT_BACKGROUND];
 
 impl KitRenderer {
     /// Whether this frame is one somebody watches ([`PREVIEWS_ENV`]).
@@ -127,7 +130,7 @@ impl KitRenderer {
         self.ignores.iter().any(|r| r == row)
     }
 
-    /// Whether it says it uses `row`, one of Cycles' own.
+    /// Whether it says it uses `row`, one of [`USABLE_ROWS`].
     pub fn uses(&self, row: &str) -> bool {
         self.uses.iter().any(|r| r == row)
     }

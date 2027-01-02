@@ -42,8 +42,8 @@ language.
   opening a pull request needs only their own OK, not the maintainer's.)
 - Merging: one merge at a time (one merge slot; wait for the one in progress
   to land). Bring the branch up to date by merging `main` into it, never by
-  rebasing. Then cloud CI and `scripts/merge-check.sh` (the Mac half) check
-  the result, and `main` moves by fast-forward only. After the maintainer
+  rebasing. Then GitHub's quick checks, the Linux tests and
+  `scripts/merge-check.sh` (the Mac half) check the result, and `main` moves by fast-forward only. After the maintainer
   says "merge it" in the thread or chat where you work, and the Mac merge
   check passed with zero failures (cloud CI alone for docs-only), the agent
   doing the merge fast-forwards and pushes `main` itself; without those
@@ -102,5 +102,5 @@ skip them on your machine.
 - `scripts/nightly.sh` runs every night from a launchd job
   (`scripts/nightly-install.sh`) and writes its report to a test results
   folder; see docs/CI.md.
-- CI's macOS and Linux jobs run on the maintainer's own machines while the
-  repository is private (docs/CI.md).
+- The full Linux tests for our own work run in WSL on the Windows build
+  machine (`scripts/linux-check.sh`, docs/CI.md).

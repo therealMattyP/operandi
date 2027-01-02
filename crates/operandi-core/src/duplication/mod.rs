@@ -14,6 +14,7 @@ pub mod duplicate_items;
 pub mod duplicate_sweep;
 pub mod duplicate_transform;
 pub mod generator;
+pub mod instance_live;
 pub mod instance_lod;
 pub mod instance_override;
 pub mod instance_set;

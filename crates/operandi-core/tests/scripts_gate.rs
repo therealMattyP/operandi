@@ -233,3 +233,49 @@ fn merge_check_locked_run_keeps_the_first_runs_scope() {
     let default = merge_check_locked_plan(&[]);
     assert!(default.contains("quick=0 scope=--workspace "), "{default}");
 }
+
+/// linux-check.sh runs a branch's own code on a machine of ours, so it turns
+/// down pull request numbers and forks before it goes near the network.
+#[test]
+fn linux_check_takes_only_branches_of_our_own_repository() {
+    for name in [
+        "123",
+        "#123",
+        "pull/123/head",
+        "refs/pull/123/head",
+        "someone:branch",
+    ] {
+        let out = Command::new("sh")
+            .arg(repo_root().join("scripts/linux-check.sh"))
+            .arg(name)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{name}: {text}");
+        assert!(
+            text.contains("branch of our own repository"),
+            "{name}: {text}"
+        );
+    }
+}
+
+/// The repository is public: a pull request's jobs must run on GitHub's
+/// machines, never on a self-hosted one.
+#[test]
+fn no_pull_request_workflow_uses_our_own_machines() {
+    let mut checked = 0;
+    for entry in fs::read_dir(repo_root().join(".github/workflows")).unwrap() {
+        let path = entry.unwrap().path();
+        let code: String = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        if code.contains("pull_request") {
+            checked += 1;
+            assert!(!code.contains("self-hosted"), "{}", path.display());
+        }
+    }
+    assert!(checked > 0, "no pull request workflow found");
+}

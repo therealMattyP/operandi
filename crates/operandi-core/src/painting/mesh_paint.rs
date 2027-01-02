@@ -595,7 +595,8 @@ impl Editor {
     /// recorded step are the same copies.
     pub fn mesh_paint_preview(&self, stroke: &MeshPaintStroke) -> Result<Option<Scene>> {
         self.require_idle()?;
-        self.mesh_painted(stroke)
+        let shown = self.mesh_painted(stroke)?;
+        Ok(shown.map(|s| s.with_live_instances(&self.scene)))
     }
 
     /// `stroke`'s copies placed into a copy of the scene.

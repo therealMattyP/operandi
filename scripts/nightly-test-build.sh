@@ -15,9 +15,9 @@
 # scripts/nightly.sh runs it after the night's tests pass, when the
 # schedule was installed with `scripts/nightly-install.sh --test-builds`.
 # It can also be run by hand. Needs what test-build.sh needs: the GitHub CLI
-# signed in (Linux builds on GitHub's machine unless OPERANDI_LINUX_SSH or
-# OPERANDI_LINUX_WSL names one), and OPERANDI_WINDOWS_SSH for Windows (left
-# out when unset; such a build can't be published).
+# signed in, and OPERANDI_WINDOWS_SSH for Windows (left out when unset; such
+# a build can't be published). Linux builds in that machine's WSL too, or on
+# GitHub's machine when it can't.
 #
 # Where things go:
 #   ~/Developer/Operandi-Builds/nightly/<date> <commit>/

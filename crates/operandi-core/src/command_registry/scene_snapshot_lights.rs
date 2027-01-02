@@ -39,6 +39,8 @@ pub(super) fn extra(scene: &crate::Scene, item: &crate::Item) -> Map<String, Val
             out.insert(key.into(), v);
         }
     }
+    // Named as this answer's own `color` is.
+    out.insert("shadow_color".into(), json!(l.stored.shadow_color));
     match l.kind {
         // The mesh item whose shape glows. A render draws it as this
         // light, not as itself: use the mesh or the light, never both.

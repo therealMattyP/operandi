@@ -160,6 +160,7 @@ fn every_field_is_sorted(e: Editor) {
         picked_color_maps: _,
         color_map_shown: _,
         morph_lens: _,
+        live_instances: _,
         background_constraint: _,
         background_constraint_preset: _,
         background_view: _,

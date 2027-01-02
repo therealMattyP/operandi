@@ -1816,3 +1816,35 @@ fn middle_drag_says_when_offset_amount_is_not_used() {
     let status = middle_drag(&mut a);
     assert!(status.contains("Offset Amount: 40.0 %"), "{status}");
 }
+
+/// #3167: Mesh Instances of the sculpted mesh show each dab while the
+/// button is still down; the document's take it at the release.
+#[test]
+fn instances_follow_a_stroke_in_progress() {
+    let (mut a, ctx) = app();
+    let source = a.editor.scene.selection.item.unwrap();
+    a.run(Command::InstanceItems);
+    let copy = a.editor.scene.items.last().unwrap().id;
+    a.editor.scene.select_item(Some(source));
+    brush(&mut a, SculptBrush::Move, 60.);
+    frame(&mut a, &ctx, vec![]);
+    let from = centre(&a);
+    let none = Modifiers::NONE;
+    frame(&mut a, &ctx, vec![Event::PointerMoved(from)]);
+    let down = press(from, true, PointerButton::Primary, none);
+    frame(&mut a, &ctx, vec![down]);
+    let to = from + vec2(30., 0.);
+    frame(&mut a, &ctx, vec![Event::PointerMoved(to)]);
+    let was = grid().vertices[MID];
+    let point = |s: &operandi_core::Scene, id| s.item(id).unwrap().mesh.vertices[MID];
+    let moved = point(&a.editor.scene, source);
+    assert_ne!(moved, was);
+    assert_eq!(point(&a.editor.scene, copy), was);
+    let shown = a.editor.shown_display().expect("the instance follows");
+    assert_eq!(point(&shown, copy), moved);
+    let up = press(to, false, PointerButton::Primary, none);
+    frame(&mut a, &ctx, vec![up]);
+    frame(&mut a, &ctx, vec![]);
+    assert_eq!(point(&a.editor.scene, copy), point(&a.editor.scene, source));
+    assert!(a.editor.shown_display().is_none());
+}

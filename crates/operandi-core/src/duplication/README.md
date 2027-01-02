@@ -20,6 +20,8 @@ drag), mesh instances and Replicators.
   makes.
 - `mesh_instance.rs`: an item whose `instance_of` names a mesh item and
   shares its storage.
+- `instance_live.rs`: the shown scene's instances follow an edit still in
+  progress (a live tool, a brush stroke); the document's wait for the step.
 - `painted_instancer.rs`: which Instancer a Mesh Paint stroke adds to.
 - `replicator.rs`: virtual copies of a prototype and the shared viewport
   and render expansion path.

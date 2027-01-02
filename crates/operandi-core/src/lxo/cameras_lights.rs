@@ -246,6 +246,9 @@ pub fn channel(kind: &str, modo: &str) -> Option<String> {
         if let Some(axis) = modo.strip_prefix("lightCol.") {
             return Some(format!("color.{}", axis.to_ascii_lowercase()));
         }
+        if let Some(axis) = modo.strip_prefix("shadCol.") {
+            return Some(format!("shadowColor.{}", axis.to_ascii_lowercase()));
+        }
         return Some(
             match modo {
                 "diffuse" => "diffuse",
@@ -272,4 +275,17 @@ pub fn channel(kind: &str, modo: &str) -> Option<String> {
         }
         .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::channel;
+
+    #[test]
+    fn light_material_colour_keys_keep_their_channel() {
+        let of = |modo| channel("lightMaterial", modo);
+        assert_eq!(of("lightCol.G").as_deref(), Some("color.g"));
+        assert_eq!(of("shadCol.B").as_deref(), Some("shadowColor.b"));
+        assert_eq!(of("scatteringColor.R"), None);
+    }
 }

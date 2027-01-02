@@ -946,6 +946,7 @@ fn light_rows_through_commands_match_direct_edits() {
         ("light.spot", LightEdit::Shadow(ShadowType::None)),
         ("light.spot", LightEdit::VisibleToCamera(false)),
         ("light.spot", LightEdit::Color([0.2, 0.4, 0.6])),
+        ("light.spot", LightEdit::ShadowColor([0.1, 0.0, 0.3])),
         ("light.spot", LightEdit::AffectDiffuse(0.5)),
         ("light.spot", LightEdit::AffectSpecular(0.25)),
         ("light.spot", LightEdit::Radius(0.2)),

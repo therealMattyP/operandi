@@ -300,6 +300,7 @@ impl Operandi {
     /// for what the panel shows becomes the active one.
     pub(crate) fn schematic_tabs_frame(&mut self) {
         self.material_follow_layer();
+        self.material_follow_group();
         let (serial, picked) = self.schematics.list_pick;
         let pages = schematic_pages::pages(&self.editor.scene);
         let stacks = self.schematic_stacks();

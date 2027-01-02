@@ -118,15 +118,26 @@ impl Editor {
     /// The document as the views and picking see it: at the picked morph
     /// when there is one (MRF-20). Final renders read the base.
     pub(crate) fn morph_shown_document(&self, purpose: crate::evaluate::Purpose) -> Cow<'_, Scene> {
-        if matches!(purpose, crate::evaluate::Purpose::Final) {
-            return Cow::Borrowed(&self.scene);
+        use crate::evaluate::Purpose;
+        let document = match purpose {
+            // Tools pick on the document (instance_live.rs).
+            Purpose::Pick => Cow::Borrowed(&self.scene),
+            Purpose::Display { .. } | Purpose::Final => self.document_with_live_instances(),
+        };
+        if matches!(purpose, Purpose::Final) {
+            return document;
         }
+        self.at_picked_morph(document)
+    }
+
+    /// `document` at the picked morph, when there is one.
+    pub(crate) fn at_picked_morph<'a>(&self, document: Cow<'a, Scene>) -> Cow<'a, Scene> {
         match self
             .edit_morph()
-            .and_then(|name| self.lensed_scene(&self.scene, name))
+            .and_then(|name| self.lensed_scene(&document, name))
         {
             Some(scene) => Cow::Owned(scene),
-            None => Cow::Borrowed(&self.scene),
+            None => document,
         }
     }
 

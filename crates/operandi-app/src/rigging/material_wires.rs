@@ -189,11 +189,16 @@ impl Operandi {
     }
 
     /// Let go on no port: on a node's body it takes the first port that
-    /// fits (NG-181). On empty space a picked-up wire is disconnected
+    /// fits (NG-181), and on a group's column it makes one. On empty space a picked-up wire is disconnected
     /// (NG-183), and a new one opens the Add browser (NG-173).
     fn material_wire_on_nothing(&mut self, from: &PortRef, lifted: Option<PortRef>) {
         if let Some(key) = self.graph_window.level.over.clone() {
             if key == from.node.0 {
+                return;
+            }
+            // A group's column takes a new port (NG-217).
+            if let Some(input) = self.material_on_group_column(&key) {
+                self.material_port_from_wire(input, from, lifted.as_ref());
                 return;
             }
             match self.material_wires(|w| (w.on_body(from, &key), named_node(w.level, &key))) {

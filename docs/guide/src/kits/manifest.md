@@ -465,6 +465,7 @@ is in [renderers](renderers.md); the scene format the helper reads is
 | `discover` | true/false | no | The helper lists its renderers (`<helper> list`). |
 | `live` | true/false | no | The helper runs live sessions; the Preview window draws with it. |
 | `ignores` | list of text | no | Rows of the Render item it doesn't use: `"samples"`. |
+| `uses` | list of text | no | Rows it uses that only show or stay live for renderers that say so: `"shadow_color"`, `"transparent_background"`. |
 | `command` | text | no | The kit's `[[python.command]]` that [renders a frame](renderers.md#render-with-a-command), instead of a helper. |
 | `[[renderer.setting]]` | tables | no | The renderer's [settings](renderers.md#renderer-settings). |
 | `[[renderer.button]]` | tables | no | [Buttons](renderers.md#add-buttons) among its settings: `label`, `command`, `hint`, `tab`, `section`, `enabled_by`, `shown_by`. |

@@ -299,6 +299,36 @@ fn affect_caustics_edits_undo_and_save() {
     assert_eq!(caustics(&e), 1.0);
 }
 
+/// A light's Shadow Color starts black, is one undo step, refuses negative
+/// colours and is saved.
+#[test]
+fn shadow_color_edits_undo_and_save() {
+    use operandi_core::camera_light::{LightEdit, LightKind, LightSettings};
+    let mut e = new_scene();
+    let id = e
+        .scene
+        .add_light(LightSettings::new(LightKind::Spot), Default::default())
+        .unwrap();
+    let edit = |c| Command::EditLight {
+        item: id,
+        edit: LightEdit::ShadowColor(c),
+    };
+    let shadow = |e: &Editor| {
+        let item = e.scene.items.iter().find(|i| i.id == id).unwrap();
+        item.light.as_ref().unwrap().stored.shadow_color
+    };
+    assert_eq!(shadow(&e), [0.0; 3]);
+    e.dispatch(edit([0.1, 0.2, 0.6])).unwrap();
+    assert_eq!(shadow(&e), [0.1, 0.2, 0.6]);
+    let back = persistence::decode(&persistence::encode(&e.scene).unwrap()).unwrap();
+    assert_eq!(back, e.scene);
+    assert!(e.dispatch(edit([0.1, -0.2, 0.6])).is_err());
+    assert!(e.dispatch(edit([f64::NAN, 0.2, 0.6])).is_err());
+    assert_eq!(shadow(&e), [0.1, 0.2, 0.6]);
+    e.dispatch(Command::Undo).unwrap();
+    assert_eq!(shadow(&e), [0.0; 3]);
+}
+
 /// Global Illumination tab (mapping plan 2026-12-12): its rows save and
 /// reopen at version 122, are left out of files at their defaults (old
 /// scenes keep their version and render), an older-version file holding

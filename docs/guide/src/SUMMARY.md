@@ -165,7 +165,7 @@
         - [Remove and Collapse](vertex/remove-collapse.md)
         - [Index order and Show Vertices](vertex/index-order.md)
     - [Edge tab](edge/index.md)
-        - [Edge Bevel](edge/edge-bevel.md)
+        - [Edge Bevel and Edge Chamfer](edge/edge-bevel.md)
         - [Edge Extrude](edge/edge-extrude.md)
         - [Extend](edge/extend.md)
         - [Edge Relax](edge/edge-relax.md)

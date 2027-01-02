@@ -266,10 +266,6 @@ fn an_older_name_finds_a_renamed_tool() {
         t.search(text);
         t.row("Commands", "DForm");
     }
-    // Edge Bevel has Edge Chamfer's place (2027-01-02).
-    let mut t = Test::opened(Mode::Edge);
-    t.search("edge chamfer");
-    t.row("Commands", "Edge Bevel");
 }
 
 #[test]

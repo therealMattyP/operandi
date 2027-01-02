@@ -36,4 +36,5 @@ pub mod spiral;
 pub mod spiral_shape;
 pub mod text;
 pub(crate) mod text_outlines;
+pub(crate) mod text_quads;
 pub mod topology_pen;

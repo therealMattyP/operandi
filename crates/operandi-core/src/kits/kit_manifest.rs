@@ -988,8 +988,8 @@ pub struct RendererDecl {
     /// ([`crate::kit_render::IGNORABLE_ROWS`]); they grey out.
     #[serde(default)]
     pub ignores: Vec<String>,
-    /// Cycles' own rows it uses too ([`crate::kit_render::USABLE_ROWS`]);
-    /// they stay live.
+    /// Rows it says it uses ([`crate::kit_render::USABLE_ROWS`]): Cycles'
+    /// own stay live, a light's Shadow Color shows.
     #[serde(default)]
     pub uses: Vec<String>,
     /// The helper program per platform, as for `[importer.helper]`.

@@ -48,6 +48,7 @@ pub(super) fn every_light() -> (Editor, u64) {
                 l.lpe_label = "key".into();
                 l.stored.opacity = 0.5;
                 l.stored.visible_to_refraction = false;
+                l.stored.shadow_color = [0.25, 0.5, 1.0];
             }
             LightKind::Area => {
                 l.dissolve = 0.25;
@@ -144,6 +145,14 @@ fn the_kit_snapshot_and_ors_describe_every_light_alike() {
         assert_eq!(colour, o.colour);
         assert!(close(q["intensity"].as_f64().unwrap(), o.intensity));
         assert_eq!(q["shadows"], json!(o.shadows));
+        // Shadow Color: the spot's own, black on the rest.
+        let tint = if o.kind == "spot" {
+            [0.25, 0.5, 1.0]
+        } else {
+            [0.0; 3]
+        };
+        assert_eq!(q["shadow_color"], json!(tint), "{}", o.name);
+        assert_eq!(ov["shadow_colour"], json!(tint), "{}", o.name);
         assert_eq!(q["visible_to_camera"], json!(o.visibility.camera));
         let same = |query: &str, ors: &str| {
             if let Some(v) = ov.get(ors) {

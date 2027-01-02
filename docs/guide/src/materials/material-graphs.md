@@ -27,9 +27,6 @@ Double-click the **Node Material** layer, or click **Show Graph** in its
 The columns at the canvas's edges are the graph's own ends. At the top of a graph,
 the right one is the material itself.
 
-A group shows as one card with a double outline. Click the orange mark in its
-corner to go in, and press **Ctrl+Up** to come back out.
-
 ## Change a value
 
 A node shows the inputs that are wired or set. Select one node to see all of them
@@ -84,6 +81,32 @@ them. They only move over when a node gets wider or a new one needs room.
 
 Click **Arrange** in the toolbar to lay out the selected nodes, or all of them if
 none is selected.
+
+## Group nodes
+
+Put nodes that do one job into a group, and a big graph reads in parts. Grouping
+never changes how the material looks.
+
+1. Select two or more nodes.
+2. Press **Ctrl+G**, or right-click one of them and choose **Group**.
+
+The group shows as one card with a double outline. Every wire that crossed its
+edge now goes through a port on the card.
+
+| To | Do this |
+| --- | --- |
+| See inside | Click the orange mark in the card's corner. **Ctrl+Up** comes back out |
+| Rename the group | Select the card and click its name on the right |
+| Rename a port | Click the port's name on the right |
+| Reorder or remove a port | Click **▲**, **▼** or **✕** beside it. Removing a port removes its wires |
+| Add a port | Inside the group, drag a wire from a node and let go on a column's empty part: an input on the left column, an output on the right one |
+| Take the group apart | Select the card and press **Ctrl+Shift+G** |
+
+Inside a group, click empty space to see the group's own name and ports on the
+right.
+
+A group can't hold another group, the surface node or the material itself. Names
+use letters, digits and **_**, with no spaces.
 
 ## Edit one layer of several
 

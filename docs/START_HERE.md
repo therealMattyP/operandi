@@ -140,9 +140,8 @@ These are the rules most likely to trip a newcomer. The full set is in
   <name>` for matching tests). It runs fmt, clippy and the tests for what
   changed. `python3 scripts/function-size.py --check` checks function
   sizes in a few seconds.
-- Before a merge: the full tier in AGENTS.md "Checks". Cloud CI runs it
-  on every pull request; the maintainer's Mac runs the Cycles, USD and
-  GPU half.
+- Before a merge: the full tier in AGENTS.md "Checks". Who runs
+  what, and which check counts, is in [CI.md](CI.md).
 
 ## 8. Keep these pages true
 

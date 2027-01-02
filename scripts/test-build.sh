@@ -27,18 +27,19 @@
 # OPERANDI_WINDOWS_SSH=user@host is the Windows machine. Windows builds
 # there over ssh, in its checkout (OPERANDI_WINDOWS_SSH_REPO, default
 # Developer/Operandi under its home folder), the same way scripts/release.sh
-# does, while the Mac builds here. Linux builds on GitHub's own Linux
-# machine (the "Linux build" workflow, .github/workflows/linux-build.yml),
-# in the older-Linux container so the AppImage runs on older Linux too;
-# nothing of yours needs to be on. To build on a Linux machine of your own
-# instead, set OPERANDI_LINUX_SSH=user@host: it builds there in its
-# checkout (OPERANDI_LINUX_SSH_REPO, default Development/Operandi) with
-# scripts/build-release-container.sh, which needs podman. Or set
-# OPERANDI_LINUX_WSL=user@host to build in WSL on a Windows machine (the
-# Windows build machine's Debian, say): ssh lands in Windows and the build
-# runs in its WSL distro (OPERANDI_LINUX_WSL_DISTRO, default Debian), in
-# the same checkout path and container. Unlike GitHub's machine, both keep
-# the Cycles and Rust builds between runs, so only what changed rebuilds.
+# does, while the Mac builds here. Linux builds on that same Windows
+# machine, in its WSL distro (OPERANDI_LINUX_WSL_DISTRO, default Debian):
+# in its checkout there (OPERANDI_LINUX_SSH_REPO, default
+# Development/Operandi) with scripts/build-release-container.sh, which needs
+# podman and makes an AppImage that runs on older Linux too. The Cycles and
+# Rust builds are kept between runs, so only what changed rebuilds.
+#   OPERANDI_LINUX_WSL=user@host  WSL on another Windows machine instead
+#   OPERANDI_LINUX_SSH=user@host  a real Linux machine instead
+#   OPERANDI_LINUX_ON_GITHUB=1    GitHub's own Linux machine instead (the
+#                                 "Linux build" workflow, linux-build.yml)
+# GitHub's machine, in the same container, is also what Linux falls back to
+# when the machine can't be reached or isn't set up. It is slower: it often
+# has to build Cycles from scratch.
 #
 # It builds what is on GitHub, never a local-only commit, so each file's
 # source is public (the GPL). The Mac app is a QA build
@@ -120,13 +121,18 @@ WIN_REPO="${OPERANDI_WINDOWS_SSH_REPO:-Developer/Operandi}"
 LINUX_SSH="${OPERANDI_LINUX_SSH:-}"
 LINUX_REPO="${OPERANDI_LINUX_SSH_REPO:-Development/Operandi}"
 # Linux in WSL on a Windows machine: ssh to Windows, then into the distro.
+# The Windows build machine's own, unless another machine is named.
 LINUX_WSL=""
-if [ -n "${OPERANDI_LINUX_WSL:-}" ]; then
-    LINUX_SSH="$OPERANDI_LINUX_WSL"
+LINUX_WSL_SSH="${OPERANDI_LINUX_WSL:-}"
+[ -n "$LINUX_WSL_SSH$LINUX_SSH" ] || LINUX_WSL_SSH="$WIN_SSH"
+if [ "${OPERANDI_LINUX_ON_GITHUB:-0}" = 1 ]; then
+    LINUX_SSH=""
+elif [ -n "$LINUX_WSL_SSH" ]; then
+    LINUX_SSH="$LINUX_WSL_SSH"
     LINUX_WSL="${OPERANDI_LINUX_WSL_DISTRO:-Debian}"
 fi
 LINUX_WORKFLOW=linux-build.yml
-# Linux on GitHub's machine unless a Linux machine of your own is named.
+# Linux on GitHub's machine when there is no machine of your own for it.
 LINUX_ON_GITHUB=0
 [ "$WANT_LINUX" = 1 ] && [ -z "$LINUX_SSH" ] && LINUX_ON_GITHUB=1
 
@@ -247,7 +253,7 @@ if [ "$WANT_LINUX" = 1 ] && [ "$LINUX_ON_GITHUB" = 0 ]; then
     if remote_sh "$LINUX_SSH" "$LINUX_WSL" "cd $LINUX_REPO && git rev-parse --git-dir && command -v podman" >/dev/null 2>&1; then
         :
     else
-        say "   Linux: can't reach $LINUX_SSH (or it has no checkout at $LINUX_REPO, or no podman); building on GitHub's machine instead"
+        say "   Linux: can't reach $LINUX_SSH${LINUX_WSL:+ (WSL $LINUX_WSL)} (or it has no checkout at $LINUX_REPO, or no podman); building on GitHub's machine instead"
         LINUX_ON_GITHUB=1
     fi
 fi
@@ -410,14 +416,15 @@ EOF
     if [ -n "$wsl" ]; then
         # wsl starts in the Windows home folder (/mnt/c/Users/<you>), where
         # scp put the files; the build runs from the distro's own home, on
-        # its own disk, which is far faster than /mnt/c.
+        # its own disk, which is far faster than /mnt/c. At a low priority:
+        # that machine has other jobs, and with none running it costs nothing.
         cat > "$OUT/$key/operandi-wsl-hop.sh" <<'EOF'
 #!/bin/bash
 set -eu
 WIN="$PWD"
 NAME="${1%.sh}"
 mv "$WIN/$NAME.bundle" ~/
-bash -l "$WIN/$1"
+nice -n 10 bash -l "$WIN/$1"
 cp ~/"$NAME.out" ~/"$NAME.list" "$WIN/"
 EOF
         runner="wsl -d $wsl -- bash -l operandi-wsl-hop.sh"

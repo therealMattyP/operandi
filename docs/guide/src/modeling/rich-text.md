@@ -75,6 +75,7 @@ of runs, each with its own `text`, `font`, `size` or `sizeFactor`,
 | **Effector Weight** | Added to Weight times each letter's effector activation, so a falloff or a type-on makes letters bolder one by one. | 0 |
 | **Weight Step** | Weights are rounded to this step; each step is drawn once and reused. | 25 |
 | **Output** | **Faces** (flat letters facing +Z), **Solid** (front, back and walls, **Depth** thick), **Curves** (the letters' outlines) or **Points** (one point per letter). | Faces |
+| **Quads** | For **Faces** and **Solid**: fills the letters with four-sided polygons only, as few as it can. The walls of a solid use the same points as its front and back. Off, letters are filled with triangles. | Off |
 | **Write Weight Maps** | Adds the maps below, one value per letter, so deformers move letters whole. | On |
 | **Write Selection Sets** | Adds a polygon set per letter, word and line (`TypeChar_0007`, `TypeWord_002`, `TypeLine_000`). | On |
 | **Rim Selection Set** | With Solid, puts the walls in `TypeOp_Rim`. | On |
@@ -124,9 +125,9 @@ several stack and add up.
 
 ## Tips
 
-- Thicken or bevel flat letters with a step above Rich Text: the caps
-  are triangles that keep the letters' shapes.
+- Thicken or bevel flat letters with a step above Rich Text: turn
+  on **Quads** first, so the letters have clean four-sided polygons instead
+  of triangles.
 - A Text Modifier on a label with a block transform turns it about the
   mesh's axes; use the Effector to turn labels in their own plane.
-- Not built yet: variable font weights, morphing between texts, grid and
-  quad caps, hyphenation and Word files.
+- Not built yet: variable font weights, morphing between texts, grid caps, hyphenation and Word files.

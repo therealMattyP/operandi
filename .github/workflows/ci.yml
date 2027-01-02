@@ -1,46 +1,52 @@
-# Runs the same checks AGENTS.md asks for (fmt, clippy, tests) on every
-# pull request and every push to main, on macOS, Linux and Windows.
+# GitHub's half of the checks. Which check counts for which kind of pull
+# request is in docs/CI.md; the other halves run on the maintainer's own
+# machines: the Mac merge check (scripts/merge-check.sh) and the full Linux
+# tests in WSL (scripts/linux-check.sh).
+#
+# What runs when (Jason, 2027-01-02: GitHub was too slow for our own work):
+#
+#   Quick checks      every pull request, merge train and push to main
+#   USD conformance   the same
+#   Linux, in full    other people's pull requests, main, nightly, by hand
+#   Windows           main, nightly, by hand (advisory)
+#
+# Our own pull requests and the merge trains leave "Linux, in full" out: it
+# runs in WSL instead, once per train. Other people's keep it here on
+# purpose. The repo is public, and their code must never run by itself on a
+# machine of ours, so nothing in this file may use a self-hosted runner.
+#
+# There is no macOS job. 28 of its last 34 failures were its own two-hour
+# limit (2026-12-31 to 2027-01-02), and a run that slow kept the next one
+# on main waiting. The Mac merge check runs the same tests with Cycles
+# and USD on, and scripts/nightly.sh runs the plain build's every night.
 #
 # Cycles and USD are NOT built here: their features link libraries that only
 # the Mac check has, and nothing turns them on by default, so tests run
-# without them. The Linux job does compile their code and tests (below).
+# without them. The quick checks do compile their code and tests (below).
 #
 # Machines: all GitHub's. The repo is public, so they cost no minutes.
 #
 # Linux is split (2026-12-27; it took up to an hour on one machine, two
-# thirds of it running tests): the checks and clippy on one machine, the
-# test build on a second, then the built programs go to four machines that
-# each run a quarter of the tests (scripts/test-parts.py). The last job,
-# "Linux", is the result: it's green only if everything before it is and the
-# four parts add up to every test, each run once.
+# thirds of it running tests): the quick checks on one machine, the test
+# build on a second, then the built programs go to four machines that each
+# run a quarter of the tests (scripts/test-parts.py). The last job, "Linux",
+# is the result: it's green only if everything before it is and the four
+# parts add up to every test, each run once.
 #
-# Which jobs gate a merge (docs/CI.md, AGENTS.md "Merge it"): the Mac merge
-# check covers macOS, so the cloud macOS, Linux and Windows jobs are
-# advisory: a train lands without waiting for them. Windows is new and
-# starts advisory until its known test failures are fixed.
+# A pull request builds and tests only the crates it can break
+# (scripts/test-scope.py); everything else takes the whole workspace.
 #
 # Pushes to other branches don't run CI, except merge trains
-# (`merge-train/...`, scripts/merge-train.sh) so a train has a cloud result
-# too; start a run by hand from the Actions tab (workflow_dispatch) if needed.
-#
-# Faster daytime CI (Jason, 2026-12-17). On a pull request only the Linux
-# job runs, and it builds and tests only the crates the change can break
-# (scripts/test-scope.py). The macOS job repeats what the Mac merge check
-# already covers and Windows is advisory, so both run only on main, merge
-# trains (not Windows), by hand, and every night (the schedule below),
-# with every test. Merge trains still test the whole workspace on Linux
-# and macOS.
-#
-# The Mac merge check (scripts/merge-check.sh) runs only what needs
-# Jason's Mac: Cycles, USD, the private spec tests and his GPU. This file
-# is the rest of the merge check, so a merge needs both green (2026-11-29).
+# (`merge-train/...`, scripts/merge-train.sh). Started by hand from the
+# Actions tab (workflow_dispatch) it runs everything on any branch: that is
+# also the way to get the full Linux tests when the WSL machine is off.
 name: CI
 
 on:
   push:
     branches: [main, "merge-train/**"]
   pull_request:
-  # Every night, the whole set on all three systems (08:30 UTC).
+  # Every night, the whole set on Linux and Windows (08:30 UTC).
   schedule:
     - cron: "30 8 * * *"
   workflow_dispatch:
@@ -65,8 +71,10 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  linux-checks:
-    name: Linux checks
+  # On every pull request, ours included, and every train. It builds no test
+  # programs: formatting, the script checks and Clippy, about 10 minutes.
+  quick-checks:
+    name: Quick checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -201,6 +209,13 @@ jobs:
   # needs Cargo and the build folder: doc tests and the published kits.
   linux-build:
     name: Linux test build
+    # Not for our own pull requests (the maintainer's account, which our
+    # agents use too) or merge trains: see the top of this file.
+    if: >-
+      (github.event_name == 'pull_request'
+      && github.event.pull_request.user.login != 'manfriday')
+      || (github.event_name != 'pull_request'
+      && (github.event_name != 'push' || github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -335,18 +350,19 @@ jobs:
           path: ${{ runner.temp }}/results
           retention-days: 1
 
-  # The Linux result (merge-check.sh reads it by this name).
+  # The full Linux result.
   linux:
     name: Linux
-    needs: [linux-checks, linux-build, linux-tests]
-    if: ${{ !cancelled() }}
+    needs: [quick-checks, linux-build, linux-tests]
+    # Skipped with the test build, but not when something before it failed.
+    if: ${{ !cancelled() && needs.linux-build.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Everything before this passed
         run: |
-          echo "checks: ${{ needs.linux-checks.result }}, build: ${{ needs.linux-build.result }}, tests: ${{ needs.linux-tests.result }}"
-          [ "${{ needs.linux-checks.result }}${{ needs.linux-build.result }}${{ needs.linux-tests.result }}" = successsuccesssuccess ]
+          echo "checks: ${{ needs.quick-checks.result }}, build: ${{ needs.linux-build.result }}, tests: ${{ needs.linux-tests.result }}"
+          [ "${{ needs.quick-checks.result }}${{ needs.linux-build.result }}${{ needs.linux-tests.result }}" = successsuccesssuccess ]
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -359,56 +375,6 @@ jobs:
           path: ${{ runner.temp }}/results
       - name: Every test ran once
         run: python3 scripts/test-parts.py check "$RUNNER_TEMP/tests" 4 "$RUNNER_TEMP/results"
-
-  macos:
-    name: macOS
-    # Not on pull requests (see the top of this file).
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    # GitHub's Macs differ a lot: building the tests took 22 minutes on one and
-    # 68 on another the same day (2026-12-27).
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v7
-
-      # rustup is preinstalled; this installs the version pinned in
-      # rust-toolchain.toml (with clippy and rustfmt).
-      - name: Install Rust from rust-toolchain.toml
-        run: rustup toolchain install && rustup show active-toolchain
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # Only main saves the cache; PRs reuse it.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          # Also after a failure: a run that ran out of time used to leave
-          # nothing, so the next one started from nothing and did the same.
-          cache-on-failure: true
-
-      # Python scripting is a default feature: link the pinned CPython the app
-      # bundles. The Mac library names its own path.
-      - name: Fetch the bundled Python
-        run: scripts/fetch-python.sh
-
-      - name: Python settings
-        run: |
-          echo "PYO3_CONFIG_FILE=$PWD/development/python/pyo3-config.txt" >> "$GITHUB_ENV"
-          echo "OPERANDI_PYTHON_BUILD_HOME=$PWD/development/python/python" >> "$GITHUB_ENV"
-
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      # Tests run even when clippy found something, so one unused import
-      # doesn't hide a real failure.
-      # The libraries' tests are built first, so the biggest programs don't all
-      # compile at once: this machine has 7 GB of memory (test-parts.py
-      # `build_rounds`). The limit is shorter than the job's, so there is
-      # time left to save the cache.
-      - name: Test
-        if: ${{ !cancelled() }}
-        timeout-minutes: 120
-        run: |
-          cargo test --locked --workspace --lib --no-run
-          cargo test --locked --workspace
 
   # Windows on GitHub's machine, with painting, physics and the same
   # pinned Python as the release build. No Cycles or USD. Advisory for now

@@ -154,22 +154,19 @@ it's good (2026-12-16). So it's two steps:
    It needs all three systems from one commit, and refuses otherwise.
 
 (`OPERANDI_WINDOWS_SSH` is the ssh login of the Windows build machine;
-`docs/RELEASE_BUILDS.md` sets it up. Linux builds on GitHub's own Linux
-machine, the "Linux build" workflow, so nothing of yours has to be on for
-it; the script waits for it and fetches the AppImage. To build Linux on a
-machine of your own instead, add `OPERANDI_LINUX_SSH=<user>@<linux
-machine>`: it builds in its checkout at `~/Development/Operandi`, or
-`OPERANDI_LINUX_SSH_REPO`, inside the older-Linux container, so it needs
-podman there. Or add `OPERANDI_LINUX_WSL=<user>@<windows machine>` to
-build in the Debian WSL on a Windows machine, the same way; see
-"Linux in WSL" in `docs/RELEASE_BUILDS.md`. Both keep their builds
-between runs, so they are much faster than GitHub's machine, which starts
-from nothing each time. If the machine can't be reached, Linux builds on
-GitHub's machine instead.)
+`docs/RELEASE_BUILDS.md` sets it up. Linux builds on that same machine, in
+its Debian WSL; see "Linux in WSL" in `docs/RELEASE_BUILDS.md`. It keeps its
+Cycles and Rust builds between runs, so only what changed is rebuilt. If WSL
+there can't be reached or isn't set up, Linux builds on GitHub's own Linux
+machine instead, which is slower. To choose yourself, add one of these:
+`OPERANDI_LINUX_WSL=<user>@<windows machine>` for WSL on another machine,
+`OPERANDI_LINUX_SSH=<user>@<linux machine>` for a real Linux machine with
+podman and a checkout at `~/Development/Operandi` (or
+`OPERANDI_LINUX_SSH_REPO`), or `OPERANDI_LINUX_ON_GITHUB=1` for GitHub's.)
 
 It builds GitHub's `main` (give a branch name at the end to build a pushed
-branch instead): the Mac app here, the Windows zip on its machine and the Linux
-AppImage on GitHub's, all at the same time, and checks none of them has
+branch instead): the Mac app here, the Windows zip and the Linux AppImage on
+the Windows machine, all at the same time, and checks none of them has
 files that mustn't be shared. `--publish` replaces the files on the page.
 The page is a GitHub
 *pre-release* called "Test build", so it never shows up as the latest

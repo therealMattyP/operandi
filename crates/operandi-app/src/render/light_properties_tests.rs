@@ -411,6 +411,41 @@ fn every_kind_is_in_the_create_light_menu() {
 
 // --- Tier 3 (lights) -------------------------------------------------------
 
+/// UIC-117: Cycles has no shadow colour yet, so the row comes only with a
+/// kit renderer that says it uses it, and goes without touching the value.
+#[test]
+fn shadow_color_shows_for_a_renderer_that_uses_it() {
+    use operandi_core::kit_render::{self, SHADOW_COLOR};
+    let _turn = crate::render_kit_tests::TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (mut a, _ctx, mut renderer) = crate::render_item_ui_tests::renderer_panel();
+    let id = new_light(&mut a, LightKind::Spot);
+    a.properties_tab = "Spot Light".into();
+    let tint = [0.1, 0.0, 0.3];
+    a.run_light(Command::EditLight {
+        item: id,
+        edit: LightEdit::ShadowColor(tint),
+    });
+    let shown = |a: &mut Operandi| {
+        let t = properties_texts(a);
+        y_of(&t, "Affect Diffuse");
+        t.iter().any(|(s, _)| shows(s, "Shadow Color"))
+    };
+    renderer.uses = Vec::new();
+    kit_render::set_kit_renderers(vec![renderer.clone()]);
+    a.execute("operandi.render.renderer name:fake.fast");
+    assert!(!shown(&mut a), "a renderer that doesn't say so");
+    renderer.uses = vec![SHADOW_COLOR.into()];
+    kit_render::set_kit_renderers(vec![renderer]);
+    assert!(shown(&mut a));
+    a.execute("operandi.render.renderer name:cycles");
+    assert!(!shown(&mut a), "Cycles");
+    let light = a.editor.scene.item(id).unwrap().light.as_ref().unwrap();
+    assert_eq!(light.stored.shadow_color, tint, "the light keeps its color");
+    kit_render::set_kit_renderers(Vec::new());
+}
+
 #[test]
 fn tier3_light_rows() {
     use operandi_core::camera_light::LightKind as K;
@@ -430,7 +465,8 @@ fn tier3_light_rows() {
                 "Affect Subsurface",
                 "Add Image Layer...",
             ],
-            vec![],
+            // Cycles doesn't have it yet (UIC-117).
+            vec!["Shadow Color"],
         ),
         (
             K::Dome,

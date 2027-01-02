@@ -1,7 +1,7 @@
 <!-- help-ids: Instance, Instance Without Children, Select Source of Instance, Select Instances, Change Source of Instance, Convert to Mesh, select.itemSourceSelected, select.itemInstances, select.itemSource, item.instanceSource, item.instanceToMesh ; template: concept ; since: 0.1.0 -->
 # Instances: select, change source, convert to mesh
 
-A **Mesh Instance** shows another mesh item's mesh, so editing either one changes both. The commands on this page are buttons under **Instances**, at the bottom of the **Duplicate** tool tab, and entries in the **Item Operations** menu (the right-click menu in **Items** mode).
+A **Mesh Instance** shows another mesh item's mesh, so editing either one changes both. They change together while you work: drag a point or sculpt on one, and the others follow before you let go. The commands on this page are buttons under **Instances**, at the bottom of the **Duplicate** tool tab, and entries in the **Item Operations** menu (the right-click menu in **Items** mode).
 
 An instance of a mesh with a [Mesh Stack](../panels/mesh-stack-tool-steps.md) shows the stack's result and follows every change to its steps. The steps stay on the source: edit them there. If the source is deleted, or you use **Convert to Mesh**, the item gets its own copy of the steps, so it still looks the same.
 

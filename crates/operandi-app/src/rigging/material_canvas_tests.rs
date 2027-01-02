@@ -204,7 +204,7 @@ fn ng311a_a_group_address_that_names_nothing_is_refused() {
 fn a_group_that_goes_away_takes_the_panel_to_the_graphs_top() {
     let (mut app, _) = app();
     app.material_go_in("group:Wear");
-    app.graph_window.inside[0].0 = Step::NodeGraph(7);
+    app.graph_window.inside[0] = (Step::NodeGraph(7), "Gone".into());
     let level = app.material_level().unwrap();
     assert_eq!(level.name, "Painted_Wood");
     assert!(app.graph_window.inside.is_empty());

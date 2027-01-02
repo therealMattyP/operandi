@@ -66,6 +66,10 @@ pub const LIGHT_FIELDS: &[(&str, &str)] = &[
         "Default, Yes, No (as the panel; On and Off are accepted for Yes and No)",
     ),
     ("shadow", "None, Ray Traced"),
+    (
+        "shadow_color",
+        "[r, g, b] linear, 0–1: tints the light's shadows in renderers that read it; Cycles draws them black",
+    ),
     ("visible_to_camera", "bool"),
     ("dissolve", "0–1"),
     ("spread_angle", "rad (Directional: sun disc)"),
@@ -145,6 +149,7 @@ pub fn light_json(l: &LightSettings) -> Value {
         "color": l.color,
         "render": l.render.label(),
         "shadow": l.shadow.label(),
+        "shadow_color": l.stored.shadow_color,
         "visible_to_camera": l.visible_to_camera,
         "dissolve": l.dissolve,
         "spread_angle": l.spread_angle,
@@ -553,6 +558,7 @@ pub fn light_set(e: &mut Editor, args: &Map<String, Value>) -> Result<()> {
                 })
             }
             "shadow" => LightEdit::Shadow(pick(&ShadowType::ALL, ShadowType::label, key, v)?),
+            "shadow_color" => LightEdit::ShadowColor(rgb(key, v)?),
             "visible_to_camera" => LightEdit::VisibleToCamera(flag(key, v)?),
             "dissolve" => LightEdit::Dissolve(number(key, v)?),
             "spread_angle" => LightEdit::SpreadAngle(number(key, v)?),

@@ -68,7 +68,9 @@ checks. Never without that OK. Never rebase anyone's branch.
 3. Build and check the train (all approved PRs together):
    `OPERANDI_SPECS=~/Developer/Operandi-specs-train scripts/merge-train.sh --push <n> <n> ...`.
    It merges them on top of `origin/main`, pushes `merge-train/<date-time>`
-   so cloud CI runs, and runs the Mac half (`scripts/merge-check.sh`,
+   so GitHub's quick checks run, starts the Linux tests in WSL
+   (`scripts/linux-check.sh`; name the machine with
+   `OPERANDI_LINUX_WSL=<login>`), and runs the Mac half (`scripts/merge-check.sh`,
    which skips the Mac half by itself for docs-only trains). One branch
    alone: `OPERANDI_MERGE_CHECK_COMMIT=origin/<branch> OPERANDI_SPECS=~/Developer/Operandi-specs-train scripts/merge-check.sh`.
    A branch with new saved data (a new `.feature` file) always goes through
@@ -78,9 +80,9 @@ checks. Never without that OK. Never rebase anyone's branch.
    merge. After backing a feature out, leave its
    line in `numbers.txt`.
 4. It must end with zero failures, and the train branch's gating cloud jobs
-   (USD conformance, sign-off, split when touched) must be green. The
-   cloud macOS, Linux and Windows jobs are advisory: don't wait for them;
-   the Mac half covers macOS (the maintainer, 2026-12-03 and 2026-12-08).
+   (quick checks, USD conformance, sign-off, split when touched) must be
+   green. The Linux tests in WSL must pass too; if that machine is off, run
+   CI by hand on the train branch and wait for its "Linux" job.
    If `main` moves while the check runs, say so and rerun once on the new
    `main`. If it fails, the script prints two halves to try (split and
    bisect); tell the maintainer which pull request broke it.

@@ -46,8 +46,8 @@ name. Use this one for builds you hand to other people.
 ### Linux in WSL
 
 The Windows build machine's WSL Debian can build the Linux test build
-too, in the same container, instead of GitHub's machine
-(`OPERANDI_LINUX_WSL=<user>@<windows machine> scripts/test-build.sh`).
+too, in the same container. `scripts/test-build.sh` does this by itself
+once that Debian is set up, and uses GitHub's machine when it isn't.
 Once, in that Debian:
 
 ```bash
@@ -59,7 +59,8 @@ git clone https://github.com/operandi3d/operandi.git ~/Development/Operandi
 lives on WSL's own disk (not `/mnt/c`), and keeps the container image, the
 Cycles build and the Rust build between runs, so a test build only
 rebuilds what changed. It shares the machine with the Windows build, which
-runs at the same time.
+runs at the same time, and runs at a low priority so other jobs there keep
+going.
 
 ## Windows VM (Windows 11 or Server 2022, x86_64)
 

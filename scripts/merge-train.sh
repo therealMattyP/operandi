@@ -17,13 +17,14 @@
 #    of saved data then get their scene file versions
 #    (scripts/scene-features.py record).
 # 2. Saves the result as the local branch merge-train/<date-time>. With
-#    --push, it also pushes that branch so cloud CI runs on it (ci.yml
-#    runs on merge-train/** pushes); the Mac check's last line then shows
-#    CI's result for it.
+#    --push, it also pushes that branch: GitHub runs the quick checks on it
+#    (the Mac check's last line shows their result), and the full Linux
+#    tests start in WSL (scripts/linux-check.sh, which says how to name the
+#    machine).
 # 3. Runs scripts/merge-check.sh on that commit (the Mac half; a second
-#    check waits for the first, as always).
+#    check waits for the first, as always), then waits for the Linux tests.
 #
-# When it passes and cloud CI is green, main moves with (after "merge it"):
+# When all three are green, main moves with (after "merge it"):
 #   git push origin <train commit>:main
 # which is a fast-forward, so a push that isn't one is refused.
 #
@@ -108,17 +109,49 @@ git branch "$TRAIN" "$TIP"
 echo "merge-train: $TRAIN is $(git rev-parse --short "$TIP"):$LANDED"
 if [ -n "$PUSH" ]; then
     git push -q origin "$TRAIN"
-    echo "merge-train: pushed $TRAIN; cloud CI runs on it."
+    echo "merge-train: pushed $TRAIN; GitHub's quick checks run on it."
 fi
+
+# The full Linux tests, on our own Linux machine, while the Mac works.
+LINUX_LOG=""
+LINUX_PID=""
+if [ -n "$PUSH" ]; then
+    LINUX_LOG=$(mktemp)
+    scripts/linux-check.sh "$TRAIN" >"$LINUX_LOG" 2>&1 &
+    LINUX_PID=$!
+    echo "merge-train: the Linux tests started too (log: $LINUX_LOG)."
+fi
+# linux_result: waits for them; passes when they passed.
+linux_result() {
+    if [ -z "$LINUX_PID" ]; then
+        echo "merge-train: NOTE, no Linux tests and no quick checks without --push; both are still needed."
+        return 0
+    fi
+    echo "merge-train: waiting for the Linux tests."
+    if wait "$LINUX_PID"; then
+        tail -3 "$LINUX_LOG"
+        return 0
+    fi
+    grep -E '^(test .* FAILED|linux-check:|test-all:|=== FAILED|error)' "$LINUX_LOG" | tail -30 || true
+    echo "merge-train: the Linux tests did NOT pass (whole log: $LINUX_LOG)."
+    return 1
+}
 
 # A train tests the whole workspace (OPERANDI_MERGE_CHECK_TRAIN): only
 # single branches narrow to the crates they changed (Jason, 2026-12-17).
-if OPERANDI_MERGE_CHECK_TRAIN=1 OPERANDI_MERGE_CHECK_COMMIT="$TRAIN" scripts/merge-check.sh; then
+status=0
+OPERANDI_MERGE_CHECK_TRAIN=1 OPERANDI_MERGE_CHECK_COMMIT="$TRAIN" scripts/merge-check.sh || status=$?
+echo
+linux_result || LINUX_FAILED=1
+if [ "$status" = 0 ] && [ -z "${LINUX_FAILED:-}" ]; then
     echo
-    echo "merge-train: passed. Once cloud CI is green and Jason says \"merge it\":"
+    echo "merge-train: passed. Once GitHub's quick checks are green and Jason says \"merge it\":"
     echo "  git push origin $(git rev-parse "$TIP"):main"
+elif [ "$status" = 0 ]; then
+    echo "merge-train: the Mac half passed, the Linux half didn't. Don't merge until it does:"
+    echo "  scripts/linux-check.sh $TRAIN"
+    exit 1
 else
-    status=$?
     # shellcheck disable=SC2086
     set -- $LANDED
     if [ $# -gt 1 ]; then

@@ -445,6 +445,16 @@ impl Operandi {
         let mut event_commands: Vec<String> = winners
             .into_iter()
             .filter_map(|b| {
+                // Over a Schematic the key groups the selected nodes, which
+                // the canvas does itself (NG-215): scene items stay as they
+                // are.
+                if scope.schematic_panel
+                    && key == Key::G
+                    && modifiers.command
+                    && b.command == "Parent to Group Locator"
+                {
+                    return None;
+                }
                 if scope.viewport_delete && b.command.starts_with("Delete Item") {
                     return Some(input::viewport_delete_action(scope.mode).to_owned());
                 }

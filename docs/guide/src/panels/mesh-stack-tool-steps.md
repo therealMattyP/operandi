@@ -63,7 +63,7 @@ The button stays as you set it for that kind of step until you quit.
 | **Assign Selection Set** | Selection | Polygons | Stores the chosen polygons as a selection set called **Name**, so steps above it can pick them with **Select by Selection Set**. |
 | **Set Edge Weight** | Vertex Map | Edges | Gives the chosen edges a subdivision weight, as [Edge Weight](../edge/edge-weight.md). **0%** removes their weights. |
 | **Radial Sweep** | Duplicate | Edges | Spins a profile round an axis into a surface, as [Radial Sweep](../duplicate/radial-sweep.md). With nothing selected the whole mesh is the profile, and its lines and curves are used up. **Source** says what happens to polygons you sweep: **Separate** leaves them beside the sweep, **Keep** starts the sweep on their own points, and **Remove** does that and takes the polygons away. |
-| **Text** | Create / Primitives | Adds | Adds the letters of **Text** as flat polygons, as the [Text](../modeling/text.md) tool. Empty text adds nothing. **Font** lists the fonts on your computer: open it and type in **Filter** to find one by name. |
+| **Text** | Create / Primitives | Adds | Adds the letters of **Text** as flat polygons, as the [Text](../modeling/text.md) tool. Empty text adds nothing. **Font** lists the fonts on your computer: open it and type in **Filter** to find one by name. **Quads** fills the letters with four-sided polygons only, as the tool's. |
 | **Arc** | Create / Primitives | Adds | Adds an arc-shaped polygon round **Center**, starting toward **Start** and turning **Angle** toward **End**, as the [Arc](../modeling/arc.md) tool. |
 
 ## Bridge step

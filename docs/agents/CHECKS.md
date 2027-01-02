@@ -29,16 +29,17 @@ and `scripts/merge-check.sh` refuses to run.
 
 Run the full tier once before calling a tool done, and again only if you
 change shared code after that. At merge time it runs on the branch with
-main merged in, and main moves only when both halves pass (2026-11-29):
-- **Cloud CI** (`.github/workflows/ci.yml`, on the pull request): fmt, the
-  strict area dependency check, clippy and every test of the default
-  build (Python included, with the bundled CPython) on GitHub's Mac and
-  Linux, and the Windows release build's features on GitHub's Windows.
-  Those three jobs are advisory; see docs/CI.md. **On a pull request only
-  Linux runs, and only for the crates the change can break**
-  (`scripts/test-scope.py`); macOS and Windows run on main and nightly
-  (the maintainer, 2026-12-17). Linux also compiles the Cycles and USD
-  code and tests, without running them.
+main merged in, and main moves only when all three parts pass
+([docs/CI.md](../CI.md), "Which check counts"):
+- **GitHub's quick checks** (`.github/workflows/ci.yml`): fmt, the script
+  checks and clippy, which also compiles the Cycles and USD code and tests
+  without running them. Our own pull requests get only these there; other
+  people's also get the full Linux tests.
+- **The Linux tests**, `scripts/linux-check.sh <branch>`: every test of the
+  default build and the published kits, in WSL on the Windows build
+  machine. A train starts them by itself. Run them on a single branch only
+  when the change could behave differently on Linux (files, paths, fonts,
+  windows, kit helpers): that machine has other work too.
 - **The Mac half**, `scripts/merge-check.sh` on the maintainer's Mac: only
   what the cloud can't run. That's the Cycles and USD extras (they only
   build with `--features cycles` / `usd`, and their libraries are only

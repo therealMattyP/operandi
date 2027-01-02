@@ -212,6 +212,9 @@ pub struct Editor {
     /// The meshes drawn at the picked morph, kept until a mesh changes.
     #[doc(hidden)]
     pub morph_lens: crate::morph_edit::LensCache,
+    /// Mesh Instances following the edit in progress (instance_live.rs).
+    #[doc(hidden)]
+    pub live_instances: crate::duplication::instance_live::LiveInstances,
     /// Last Linear and Radial settings, offered on reactivation (FAL-M-03).
     pub linear_falloff_preset: crate::LinearFalloff,
     pub radial_falloff_preset: crate::RadialFalloff,
